@@ -867,4 +867,13 @@
   <data name="WorkspaceSearchResultsName" xml:space="preserve">
     <value>フォルダ検索結果</value>
   </data>
+  <data name="IncreaseDocumentFont" xml:space="preserve">
+    <value>文字サイズを拡大</value>
+  </data>
+  <data name="DecreaseDocumentFont" xml:space="preserve">
+    <value>文字サイズを縮小</value>
+  </data>
+  <data name="ResetDocumentFont" xml:space="preserve">
+    <value>文字サイズを既定に戻す</value>
+  </data>
 </root>

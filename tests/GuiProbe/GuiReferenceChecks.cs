@@ -435,6 +435,7 @@ internal sealed partial class GuiPerformanceProbe
             await CheckMethodNavigationAsync(root, before, Hash, Require, ct);
             await CheckCppNavigationAsync(root, before, Hash, Require, ct);
             await CheckOriginalCopyAsync(root, before, Hash, Require, ct);
+            await CheckDocumentFontAsync(root, before, Hash, Require, ct);
             await CheckMarkdownSearchAsync(root, before, Hash, Require, ct);
             await CheckMarkdownContentsAsync(root, before, Hash, Require, ct);
             Require(before.All(pair => Hash(pair.Key) == pair.Value), "all-input-sha256-unchanged");
@@ -1396,6 +1397,78 @@ internal sealed partial class GuiPerformanceProbe
             await _viewModel.PendingWork.WaitAsync(ct);
             await Frame(ct); await Frame(ct);
             return key;
+        }
+    }
+
+    private async Task CheckDocumentFontAsync(string root, Dictionary<string, string> inputs,
+        Func<string, string> hash, Action<bool, string> require, CancellationToken ct)
+    {
+        var source = Path.Combine(root, "reading-font.cs");
+        var markdown = Path.Combine(root, "reading-font.md");
+        await File.WriteAllTextAsync(source, string.Concat(Enumerable.Repeat("internal class Reader {}\n", 180)), ct);
+        await File.WriteAllTextAsync(markdown, "# Reading size\n\nBody of the document\n\n```\nexample text\n```\n", ct);
+        inputs.Add(source, hash(source));
+        inputs.Add(markdown, hash(markdown));
+        await _viewModel.OpenFilesAsync([source], OpenOrigin.Menu);
+        await Frame(ct);
+        var view = _editor.TextArea.TextView;
+        var scrollable = (IScrollable)view;
+        scrollable.Offset = new Vector(0, view.DefaultLineHeight * 40);
+        await Frame(ct);
+        view.EnsureVisualLines();
+        var startLine = view.VisualLines[0].FirstDocumentLine.LineNumber;
+        var initial = _editor.FontSize;
+        using var pointer = new Pointer(100023, PointerType.Mouse, true);
+        var wheelUp = Wheel(view, KeyModifiers.Control, new Vector(0, 1));
+        await Frame(ct);
+        await Frame(ct);
+        view.EnsureVisualLines();
+        require(wheelUp.Handled && _editor.FontSize == initial + 1 &&
+            Math.Abs(view.VisualLines[0].FirstDocumentLine.LineNumber - startLine) <= 1,
+            "reading-font-control-wheel-enlarges-and-keeps-source-position");
+        Wheel(view, KeyModifiers.Control, new Vector(0, -1));
+        await Frame(ct);
+        require(_editor.FontSize == initial, "reading-font-control-wheel-reduces-source");
+        var offset = view.VerticalOffset;
+        Wheel(view, KeyModifiers.None, new Vector(0, -1));
+        await Frame(ct);
+        require(_editor.FontSize == initial && view.VerticalOffset > offset, "reading-font-normal-wheel-still-scrolls");
+        Click("IncreaseDocumentFontMenu");
+        Click("IncreaseDocumentFontMenu");
+        Click("DecreaseDocumentFontMenu");
+        require(_editor.FontSize == initial + 1, "reading-font-view-menu-adjusts-source");
+        Click("ResetDocumentFontMenu");
+        await _viewModel.OpenFilesAsync([markdown], OpenOrigin.Menu);
+        var surface = _window.FindControl<Border>("MarkdownSurface")!;
+        while (surface.Child is not MarkdownPreview { Child: MarkdownViewer }) await Frame(ct);
+        var viewer = (MarkdownViewer)((MarkdownPreview)surface.Child).Child!;
+        await Frame(ct);
+        var markdownBlocks = viewer.GetVisualDescendants().OfType<TextBlock>().ToArray();
+        var heading = markdownBlocks.First(block => block.Classes.Contains("markdown-h1"));
+        var paragraph = markdownBlocks.First(block => block.Classes.Contains("markdown-paragraph"));
+        var code = markdownBlocks.First(block => block.Text?.TrimEnd() == "example text"
+            || block.Inlines?.OfType<Avalonia.Controls.Documents.Run>().Any(run => run.Text?.TrimEnd() == "example text") == true);
+        var sizes = (Heading: heading.FontSize, Paragraph: paragraph.FontSize, Code: code.FontSize);
+        Wheel(viewer, KeyModifiers.Control, new Vector(0, 1));
+        await Frame(ct);
+        require(surface.IsVisible && heading.FontSize > sizes.Heading && paragraph.FontSize > sizes.Paragraph
+            && code.FontSize > sizes.Code && _editor.FontSize == initial + 1, "reading-font-enlarges-markdown-text");
+        Click("ResetDocumentFontMenu");
+        await Frame(ct);
+        require(surface.IsVisible && (heading.FontSize, paragraph.FontSize, code.FontSize) == sizes
+            && _editor.FontSize == initial, "reading-font-reset-restores-markdown-and-source");
+
+        void Click(string name) => _window.FindControl<MenuItem>(name)!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+
+        PointerWheelEventArgs Wheel(Control target, KeyModifiers modifiers, Vector delta)
+        {
+            var rootPoint = target.TranslatePoint(new Point(12, 12), _window)!.Value;
+            var args = new PointerWheelEventArgs(target, pointer, _window, rootPoint, 0,
+                new PointerPointProperties(), modifiers, delta);
+            _scriptedRowPointer = args;
+            try { target.RaiseEvent(args); }
+            finally { _scriptedRowPointer = null; }
+            return args;
         }
     }
 

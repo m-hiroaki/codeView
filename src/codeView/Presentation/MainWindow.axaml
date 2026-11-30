@@ -93,6 +93,10 @@
                 <MenuItem Header="{resources:UiText Exit}" Click="ExitClicked" />
             </MenuItem>
             <MenuItem Header="{resources:UiText View}">
+                <MenuItem x:Name="IncreaseDocumentFontMenu" Header="{resources:UiText IncreaseDocumentFont}" IsEnabled="{Binding HasDocument}" />
+                <MenuItem x:Name="DecreaseDocumentFontMenu" Header="{resources:UiText DecreaseDocumentFont}" IsEnabled="{Binding HasDocument}" />
+                <MenuItem x:Name="ResetDocumentFontMenu" Header="{resources:UiText ResetDocumentFont}" IsEnabled="{Binding HasDocument}" />
+                <Separator />
                 <MenuItem x:Name="MarkdownViewMenu" Header="{resources:UiText ShowMarkdown}" IsEnabled="False" Click="ToggleMarkdownViewClicked" />
                 <MenuItem Header="{resources:UiText FileTree}" ToggleType="CheckBox" IsChecked="{Binding IsTreeVisible, Mode=TwoWay}" IsEnabled="{Binding HasWorkspace}" />
                 <MenuItem x:Name="StickyScrollMenu" Header="{resources:UiText StickyScroll}" ToggleType="CheckBox"
@@ -228,7 +232,7 @@
             <editor:TextEditor x:Name="Editor"
                                IsVisible="{Binding HasDocument}"
                                Document="{Binding Document}" IsReadOnly="True" ShowLineNumbers="True"
-                               WordWrap="False" FontFamily="Menlo,Consolas,monospace" FontSize="14"
+                               WordWrap="False" FontFamily="Menlo,Consolas,monospace" FontSize="{x:Static vm:MainWindow.DefaultDocumentFontSize}"
                                Background="{StaticResource ReadingBackground}" Foreground="{StaticResource ReadingForeground}" LineNumbersForeground="{StaticResource MutedForeground}"
                                HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
                 <editor:TextEditor.Options>
