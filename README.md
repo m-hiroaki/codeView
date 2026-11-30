@@ -32,6 +32,7 @@ C/C++では、ビルド設定がなくてもフォルダの定義タグを作成
 | タブ | 複数のファイルを開き、タブごとにカーソルやスクロール位置を保持します。タブがない状態で閉じる操作をするとアプリを終了します。 | 次へ `Ctrl+Tab`、前へ `Ctrl+Shift+Tab`（両OS）。閉じる Windows `Ctrl+W` ／ macOS `Cmd+W` |
 | ソースコード閲覧 | 読み取り専用の本文に行番号と現在行を表示し、対応言語は構文色分けします。対応する `()`・`[]`・`{}` を入れ子の深さごとに3色で表示し、複数行の括弧には同色の縦ガイド線を表示します。原文を選択してコピーできます。 | コピー Windows `Ctrl+C` ／ macOS `Cmd+C` |
 | Markdown閲覧 | `.md`・`.markdown` を開くと本文を整形して表示します。コードの構文色とMermaidに対応します。ローカルファイルへのリンクは別タブで開きます。「表示 → ソースを表示」で原文に戻れます。PlantUMLはローカル設定がある場合に表示します。[対応範囲と設定](docs/detailed-design/04-documents-tabs.md#52-markdown表示と埋め込み図) | Windows `Ctrl+P` ／ macOS `Cmd+P` |
+| Markdownの目次 | 見出しがあるMarkdownを整形表示すると、右サイドバーに目次が開きます。見出しへの移動後も目次を表示します。検索結果も開くと、同じ列の上に目次、下に検索結果を表示します。上部の「目次」ボタンで開閉できます。 | Windows `Ctrl+T` ／ macOS `Cmd+T`。目次で `↑`／`↓`、移動 `Enter`、閉じる `Esc` |
 | Sticky Scroll | C#・C・C++で、いま読んでいる型や関数の宣言を、行番号・構文色付きで本文上端に最大2行固定します。既定はオンです。「表示 → Sticky Scroll」で切り替え、次回起動時も設定を引き継ぎます。[C#の対応範囲](docs/detailed-design/02-runtime-ui.md#74-sticky-scroll-の設計案)・[C/C++の対応範囲](docs/detailed-design/02-runtime-ui.md#75-ccのsticky-scroll対応案) | — |
 | 再読込・文字コード指定 | 開いているファイルを読み直せます。自動判定のほか、UTF-8、UTF-16、UTF-32、Shift_JIS（CP932）を指定できます。 | — |
 | ファイル内検索 | 検索語と条件をタブごとに保持します。Markdownの整形表示でも、表示本文の一致箇所をハイライトできます。大小文字の区別と単語単位は両方の表示で使え、正規表現は原文表示で使えます。[Markdownの検索範囲](docs/detailed-design/04-documents-tabs.md#52-markdown表示と埋め込み図) | Windows `Ctrl+F` ／ macOS `Cmd+F`。次へ `Enter`、前へ `Shift+Enter`、閉じる `Esc` |

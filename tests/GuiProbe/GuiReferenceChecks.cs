@@ -436,6 +436,7 @@ internal sealed partial class GuiPerformanceProbe
             await CheckCppNavigationAsync(root, before, Hash, Require, ct);
             await CheckOriginalCopyAsync(root, before, Hash, Require, ct);
             await CheckMarkdownSearchAsync(root, before, Hash, Require, ct);
+            await CheckMarkdownContentsAsync(root, before, Hash, Require, ct);
             Require(before.All(pair => Hash(pair.Key) == pair.Value), "all-input-sha256-unchanged");
             if (Environment.GetEnvironmentVariable("CODEVIEW_CHROME_CAPTURE") == "1")
             {
@@ -1457,6 +1458,102 @@ internal sealed partial class GuiPerformanceProbe
             var args = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = key, KeyModifiers = modifiers };
             RaiseSearchKey(target, args);
             return args;
+        }
+    }
+
+    private async Task CheckMarkdownContentsAsync(string root, Dictionary<string, string> inputs,
+        Func<string, string> hash, Action<bool, string> require, CancellationToken ct)
+    {
+        var path = Path.Combine(root, "contents-preview.md");
+        var empty = Path.Combine(root, "contents-empty.md");
+        await File.WriteAllTextAsync(path, "# はじめに\n\n" + string.Concat(Enumerable.Repeat("本文です。\n\n", 80))
+            + "## ファイル内検索\n\n" + string.Concat(Enumerable.Repeat("検索の説明です。\n\n", 40)), ct);
+        await File.WriteAllTextAsync(empty, "見出しのないMarkdownです。", ct);
+        inputs.Add(path, hash(path));
+        inputs.Add(empty, hash(empty));
+        _viewModel.SearchPanel.IsVisible = false;
+        await _viewModel.OpenFilesAsync([path], OpenOrigin.Menu);
+        var surface = _window.FindControl<Border>("MarkdownSurface")!;
+        while (surface.Child is not MarkdownPreview { Child: MarkdownViewer }) await Frame(ct);
+        var viewer = (MarkdownViewer)((MarkdownPreview)surface.Child).Child!;
+        var pane = _window.FindControl<Border>("MarkdownContentsPane")!;
+        var button = _window.FindControl<Button>("MarkdownContentsButton")!;
+        var list = _window.FindControl<ListBox>("MarkdownContentsList")!;
+        var searchResults = _window.FindControl<Border>("SearchResultsPane")!;
+        var modifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+        while (list.ItemCount < 2) await Frame(ct);
+        await Frame(ct);
+        var width = surface.Bounds.Width;
+        require(pane.IsVisible && button.IsVisible && !list.IsKeyboardFocusWithin
+            && Origin(pane).X >= Origin(surface).X + width, "markdown-contents-visible-beside-document-by-default");
+        _viewModel.SearchPanel.IsVisible = true;
+        await Frame(ct);
+        require(searchResults.IsVisible && pane.IsVisible && pane.Bounds.Height > 0 && searchResults.Bounds.Height > 0
+            && Origin(pane).X == Origin(searchResults).X && Origin(pane).Y + pane.Bounds.Height <= Origin(searchResults).Y
+            && surface.Bounds.Width == width, "markdown-contents-shares-right-column-with-results");
+        Press(viewer, Key.J, modifier);
+        await Frame(ct);
+        require(pane.IsVisible && !searchResults.IsVisible && viewer.IsFocused && surface.Bounds.Width == width,
+            "markdown-contents-kept-when-search-results-closed");
+        _viewModel.SearchPanel.IsVisible = true;
+        await Frame(ct);
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Frame(ct);
+        require(!pane.IsVisible && viewer.IsFocused && searchResults.IsVisible && surface.Bounds.Width == width,
+            "markdown-contents-button-keeps-search-results");
+        _viewModel.SearchPanel.IsVisible = false;
+        await Frame(ct);
+        require(surface.Bounds.Width > width, "markdown-contents-closing-right-column-restores-document-width");
+        Press(viewer, Key.T, modifier);
+        await Frame(ct);
+        require(pane.IsVisible && list.IsKeyboardFocusWithin, "markdown-contents-shortcut-opens-and-focuses");
+        var first = list.SelectedIndex;
+        Press(list, Key.Down);
+        await Frame(ct);
+        require(first == 0 && list.SelectedIndex == 1, "markdown-contents-arrow-selects-heading");
+        Press(list, Key.Enter);
+        var scroll = viewer.GetVisualDescendants().OfType<ScrollViewer>().First();
+        while (scroll.Offset.Y < 100) await Frame(ct);
+        require(pane.IsVisible && surface.IsVisible && surface.Bounds.Width == width
+            && list.IsKeyboardFocusWithin && list.SelectedIndex == 1, "markdown-contents-enter-jumps-and-keeps-sidebar");
+        var firstHeading = (ListBoxItem)list.ContainerFromIndex(0)!;
+        var point = firstHeading.TranslatePoint(new Rect(firstHeading.Bounds.Size).Center, _window)!.Value;
+        using var pointer = new Pointer(100011, PointerType.Mouse, true);
+        RaisePointer(new PointerPressedEventArgs(firstHeading, pointer, _window, point, 0,
+            new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed),
+            KeyModifiers.None));
+        var click = new PointerReleasedEventArgs(firstHeading, pointer, _window, point, 0,
+            new PointerPointProperties(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased),
+            KeyModifiers.None, MouseButton.Left);
+        RaisePointer(click);
+        for (var tick = 0; tick < 100 && scroll.Offset.Y > 48; tick++) await Task.Delay(16, ct);
+        if (scroll.Offset.Y > 48 || list.SelectedIndex != 0)
+            throw new InvalidOperationException($"markdown-contents-click: handled={click.Handled}, offset={scroll.Offset.Y}, selected={list.SelectedIndex}");
+        require(scroll.Offset.Y <= 48 && pane.IsVisible && surface.IsVisible
+            && surface.Bounds.Width == width && list.SelectedIndex == 0,
+            "markdown-contents-click-jumps-and-keeps-sidebar");
+        Press(list, Key.Escape);
+        require(!pane.IsVisible && viewer.IsFocused, "markdown-contents-escape-hides");
+        Press(viewer, Key.T, modifier);
+        await Frame(ct);
+        Press(list, Key.T, modifier);
+        require(!pane.IsVisible, "markdown-contents-shortcut-also-hides");
+        await _viewModel.OpenFilesAsync([empty], OpenOrigin.Menu);
+        await Frame(ct);
+        await Frame(ct);
+        require(surface.IsVisible && !button.IsVisible && !pane.IsVisible && list.ItemCount == 0,
+            "markdown-contents-hidden-without-headings");
+
+        void Press(Control target, Key key, KeyModifiers modifiers = KeyModifiers.None) =>
+            RaiseSearchKey(target, new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = key, KeyModifiers = modifiers });
+
+        Point Origin(Control control) => control.TranslatePoint(new Point(), _window)!.Value;
+
+        void RaisePointer(PointerEventArgs args)
+        {
+            _scriptedRowPointer = args;
+            try { firstHeading.RaiseEvent(args); }
+            finally { _scriptedRowPointer = null; }
         }
     }
 

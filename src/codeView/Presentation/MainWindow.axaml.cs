@@ -546,26 +546,31 @@ internal sealed partial class MainWindow : Window
     private void ConfigureResizablePanels(MainWindowViewModel viewModel)
     {
         const double MinimumTreeWidth = 160;
-        const double MinimumResultsWidth = 252;
+        const double MinimumSidebarWidth = 252;
         const double MinimumDocumentWidth = 224;
         var columns = this.FindControl<Grid>("DocumentLayout")!.ColumnDefinitions;
+        var sidebarRows = this.FindControl<Grid>("RightSidebar")!.RowDefinitions;
+        var contents = this.FindControl<Border>("MarkdownContentsPane")!;
+        var sidebarSplitter = this.FindControl<GridSplitter>("SearchResultsSplitter")!;
         var tree = columns[0];
-        var results = columns[2];
+        var sidebar = columns[2];
         var savedTreeWidth = 280d;
-        var savedResultsWidth = 336d;
+        var savedSidebarWidth = 336d;
+
+        bool SidebarVisible() => contents.IsVisible || viewModel.SearchPanel.IsVisible;
 
         void UpdateLimits()
         {
             var width = Bounds.Width > 0 ? Bounds.Width : Width;
-            if (viewModel.IsTreeVisible && viewModel.SearchPanel.IsVisible)
+            if (viewModel.IsTreeVisible && SidebarVisible())
             {
-                tree.MaxWidth = Math.Max(MinimumTreeWidth, Math.Min(width * 0.30, width - MinimumResultsWidth - MinimumDocumentWidth));
-                results.MaxWidth = Math.Max(MinimumResultsWidth, Math.Min(width * 0.40, width - tree.MaxWidth - MinimumDocumentWidth));
+                tree.MaxWidth = Math.Max(MinimumTreeWidth, Math.Min(width * 0.30, width - MinimumSidebarWidth - MinimumDocumentWidth));
+                sidebar.MaxWidth = Math.Max(MinimumSidebarWidth, Math.Min(width * 0.40, width - tree.MaxWidth - MinimumDocumentWidth));
             }
             else
             {
                 tree.MaxWidth = Math.Max(MinimumTreeWidth, width * 0.48);
-                results.MaxWidth = Math.Max(MinimumResultsWidth, width * 0.55);
+                sidebar.MaxWidth = Math.Max(MinimumSidebarWidth, width * 0.55);
             }
         }
 
@@ -585,19 +590,24 @@ internal sealed partial class MainWindow : Window
             }
         }
 
-        void UpdateResults()
+        void UpdateSidebar()
         {
             UpdateLimits();
-            if (viewModel.SearchPanel.IsVisible)
+            var showResults = viewModel.SearchPanel.IsVisible;
+            sidebarRows[0].Height = contents.IsVisible ? new GridLength(2, GridUnitType.Star) : new GridLength(0);
+            sidebarRows[1].Height = new GridLength(contents.IsVisible && showResults ? 6 : 0);
+            sidebarRows[2].Height = showResults ? new GridLength(3, GridUnitType.Star) : new GridLength(0);
+            sidebarSplitter.IsVisible = SidebarVisible();
+            if (sidebarSplitter.IsVisible)
             {
-                results.MinWidth = MinimumResultsWidth;
-                if (results.Width.Value == 0) results.Width = new GridLength(savedResultsWidth);
+                sidebar.MinWidth = MinimumSidebarWidth;
+                if (sidebar.Width.Value == 0) sidebar.Width = new GridLength(savedSidebarWidth);
             }
             else
             {
-                if (results.Width.Value > 0) savedResultsWidth = results.Width.Value;
-                results.MinWidth = 0;
-                results.Width = new GridLength(0);
+                if (sidebar.Width.Value > 0) savedSidebarWidth = sidebar.Width.Value;
+                sidebar.MinWidth = 0;
+                sidebar.Width = new GridLength(0);
             }
         }
 
@@ -608,10 +618,14 @@ internal sealed partial class MainWindow : Window
         };
         viewModel.SearchPanel.PropertyChanged += (_, change) =>
         {
-            if (change.PropertyName == nameof(SearchPanelViewModel.IsVisible)) UpdateResults();
+            if (change.PropertyName == nameof(SearchPanelViewModel.IsVisible)) UpdateSidebar();
+        };
+        contents.PropertyChanged += (_, change) =>
+        {
+            if (change.Property == IsVisibleProperty) UpdateSidebar();
         };
         UpdateTree();
-        UpdateResults();
+        UpdateSidebar();
     }
 
     private async Task<bool> HandleSearchKeyAsync(KeyEventArgs key)
@@ -811,7 +825,8 @@ internal sealed partial class MainWindow : Window
     private void HideSearch()
     {
         _viewModel.SearchPanel.IsVisible = false;
-        if (_viewModel.HasDocument) this.FindControl<TextEditor>("Editor")!.TextArea.Focus();
+        if (VisibleMarkdownViewer is { } preview) preview.Focus();
+        else if (_viewModel.HasDocument) this.FindControl<TextEditor>("Editor")!.TextArea.Focus();
         else this.FindControl<Button>("EmptyOpenFileButton")!.Focus();
     }
     private async void SearchResultDoubleTapped(object? sender, TappedEventArgs args)

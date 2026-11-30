@@ -1,10 +1,32 @@
 using Avalonia.Input;
 using CodeView.Presentation;
+using MarkView.Avalonia;
 
 namespace CodeView.Tests.Presentation;
 
 internal sealed class MarkdownPreviewTests
 {
+    [TestCase(KeyModifiers.Control)]
+    [TestCase(KeyModifiers.Meta)]
+    public void ContentsShortcutRequiresExactlyThePlatformModifierAndT(KeyModifiers modifier)
+    {
+        var gesture = MainWindow.CreateMarkdownContentsGesture(modifier);
+        Assert.That(gesture.Matches(new KeyEventArgs { Key = Key.T, KeyModifiers = modifier }), Is.True);
+        Assert.That(gesture.Matches(new KeyEventArgs { Key = Key.T, KeyModifiers = KeyModifiers.None }), Is.False);
+        Assert.That(gesture.Matches(new KeyEventArgs { Key = Key.T, KeyModifiers = modifier | KeyModifiers.Shift }), Is.False);
+        Assert.That(gesture.Matches(new KeyEventArgs { Key = Key.P, KeyModifiers = modifier }), Is.False);
+    }
+
+    [Test]
+    public void ContentsKeepsHeadingOrderLevelsAndDistinctAnchors()
+    {
+        TocEntry last = new() { Text = "同じ見出し", Level = 2, Slug = "second", Children = [] };
+        TocEntry child = new() { Text = "同じ見出し", Level = 3, Slug = "first", Children = [] };
+        TocEntry root = new() { Text = "概要", Level = 1, Slug = "overview", Children = [child] };
+        Assert.That(MainWindow.FlattenMarkdownContents([root, last]), Is.EqualTo(new[] { root, child, last }));
+        Assert.That(MainWindow.FlattenMarkdownContents([]), Is.Empty);
+    }
+
     [TestCase(KeyModifiers.Control)]
     [TestCase(KeyModifiers.Meta)]
     public void ViewShortcutRequiresPAndOnlyThePlatformModifier(KeyModifiers modifier)
