@@ -34,7 +34,7 @@ C/C++では、ビルド設定がなくてもフォルダの定義タグを作成
 | Markdown閲覧 | `.md`・`.markdown` を開くと本文を整形して表示します。コードの構文色とMermaidに対応します。ローカルファイルへのリンクは別タブで開きます。「表示 → ソースを表示」で原文に戻れます。PlantUMLはローカル設定がある場合に表示します。[対応範囲と設定](docs/detailed-design/04-documents-tabs.md#52-markdown表示と埋め込み図) | Windows `Ctrl+P` ／ macOS `Cmd+P` |
 | Sticky Scroll | C#・C・C++で、いま読んでいる型や関数の宣言を、行番号・構文色付きで本文上端に最大2行固定します。既定はオンです。「表示 → Sticky Scroll」で切り替え、次回起動時も設定を引き継ぎます。[C#の対応範囲](docs/detailed-design/02-runtime-ui.md#74-sticky-scroll-の設計案)・[C/C++の対応範囲](docs/detailed-design/02-runtime-ui.md#75-ccのsticky-scroll対応案) | — |
 | 再読込・文字コード指定 | 開いているファイルを読み直せます。自動判定のほか、UTF-8、UTF-16、UTF-32、Shift_JIS（CP932）を指定できます。 | — |
-| ファイル内検索 | 検索語と条件をタブごとに保持します。文字列、大小文字の区別、単語単位、正規表現に対応します。[検索仕様](docs/detailed-design/05-search.md#74-ファイル内検索の実装) | Windows `Ctrl+F` ／ macOS `Cmd+F`。次へ `Enter`、前へ `Shift+Enter`、閉じる `Esc` |
+| ファイル内検索 | 検索語と条件をタブごとに保持します。Markdownの整形表示でも、表示本文の一致箇所をハイライトできます。大小文字の区別と単語単位は両方の表示で使え、正規表現は原文表示で使えます。[Markdownの検索範囲](docs/detailed-design/04-documents-tabs.md#52-markdown表示と埋め込み図) | Windows `Ctrl+F` ／ macOS `Cmd+F`。次へ `Enter`、前へ `Shift+Enter`、閉じる `Esc` |
 | フォルダ横断検索 | 作業フォルダ内のテキストを検索します。大小文字の区別、単語単位、正規表現に対応します。検索語の上限はファイル内検索と共通で16,384 UTF-16単位です。 | 開く Windows `Ctrl+Shift+F` ／ macOS `Cmd+Shift+F`。検索欄で `Enter`、検索欄・結果一覧で取消 `Esc` |
 | 検索結果パネル | 右側にファイル名・行と列・一致の抜粋を表示します。左端で幅を調整でき、閉じても検索・結果・幅を保持します。マウスを重ねるとフルパスと抜粋を確認できます。 | 閉じる Windows `Ctrl+J` ／ macOS `Cmd+J`。確定行に移動 `Enter` |
 | 同じ識別子のハイライト | 識別子をクリックすると、同じタブ内で大小文字まで一致する単語を本文と縦スクロールバーに最大10,000件表示します。コメントや文字列も対象です。 | 解除 `Esc`（本文にフォーカス中） |

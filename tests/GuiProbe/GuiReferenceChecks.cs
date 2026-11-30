@@ -13,6 +13,7 @@ using Avalonia.VisualTree;
 using AvaloniaEdit.Editing;
 using CodeView.Operations;
 using CodeView.Settings;
+using MarkView.Avalonia;
 
 namespace CodeView.Presentation;
 
@@ -434,6 +435,7 @@ internal sealed partial class GuiPerformanceProbe
             await CheckMethodNavigationAsync(root, before, Hash, Require, ct);
             await CheckCppNavigationAsync(root, before, Hash, Require, ct);
             await CheckOriginalCopyAsync(root, before, Hash, Require, ct);
+            await CheckMarkdownSearchAsync(root, before, Hash, Require, ct);
             Require(before.All(pair => Hash(pair.Key) == pair.Value), "all-input-sha256-unchanged");
             if (Environment.GetEnvironmentVariable("CODEVIEW_CHROME_CAPTURE") == "1")
             {
@@ -1393,6 +1395,68 @@ internal sealed partial class GuiPerformanceProbe
             await _viewModel.PendingWork.WaitAsync(ct);
             await Frame(ct); await Frame(ct);
             return key;
+        }
+    }
+
+    private async Task CheckMarkdownSearchAsync(string root, Dictionary<string, string> inputs,
+        Func<string, string> hash, Action<bool, string> require, CancellationToken ct)
+    {
+        var path = Path.Combine(root, "find-preview.md");
+        const string heading = "# Match **me**\n\n[Visible link](https://example.invalid/hidden-target)\n\n";
+        var body = heading + string.Concat(Enumerable.Repeat("Paragraph for scrolling.\n\n", 80))
+            + "## Match **me**\n\nMatching\n";
+        await File.WriteAllTextAsync(path, body, ct);
+        inputs.Add(path, hash(path));
+        await _viewModel.OpenFilesAsync([path], OpenOrigin.Menu);
+        var surface = _window.FindControl<Border>("MarkdownSurface")!;
+        while (surface.Child is not MarkdownPreview { Child: MarkdownViewer }) await Frame(ct);
+        var viewer = (MarkdownViewer)((MarkdownPreview)surface.Child).Child!;
+        await Frame(ct);
+        viewer.Focus();
+        var input = _window.FindControl<TextBox>("InFileQuery")!;
+        var modifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+        var find = Press(viewer, Key.F, modifier);
+        input.Text = "Match me";
+        await Frame(ct);
+        await Frame(ct);
+        require(find.Handled && surface.IsVisible && ReferenceEquals(((MarkdownPreview)surface.Child).Child, viewer)
+            && _viewModel.InFileSearch.IsVisible && input.IsFocused && viewer.FindMatchCount == 2,
+            "markdown-find-highlights-rendered-text");
+        Press(input, Key.Enter);
+        await Frame(ct);
+        var first = viewer.CurrentFindMatchIndex;
+        Press(input, Key.Enter);
+        await Frame(ct);
+        require(first == 0 && viewer.CurrentFindMatchIndex == 1, "markdown-find-next-navigates-matches");
+        Press(input, Key.Enter, KeyModifiers.Shift);
+        await Frame(ct);
+        require(viewer.CurrentFindMatchIndex == 0, "markdown-find-previous-navigates-matches");
+        input.Text = "hidden-target";
+        await Frame(ct);
+        await Frame(ct);
+        require(viewer.FindMatchCount == 0 && surface.IsVisible, "markdown-find-omits-hidden-link-target");
+        input.Text = "Match me";
+        await Frame(ct);
+        await Frame(ct);
+        if (viewer.FindMatchCount != 2) throw new InvalidOperationException("Markdown matches were not restored before closing.");
+        Press(input, Key.Escape);
+        require(!_viewModel.InFileSearch.IsVisible && viewer.FindMatchCount == 0 && surface.IsVisible && viewer.IsFocused,
+            "markdown-find-escape-preserves-preview");
+
+        Press(viewer, Key.P, modifier);
+        _window.FindControl<MenuItem>("InFileSearchMenu")!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        input.Text = "hidden-target";
+        await _viewModel.PendingWork.WaitAsync(ct);
+        await Frame(ct);
+        require(!surface.IsVisible && _viewModel.InFileSearch.IsVisible
+            && _viewModel.InFileSearch.Matches.Count == 1, "markdown-source-find-retains-original-search");
+        Press(input, Key.Escape);
+
+        KeyEventArgs Press(Control target, Key key, KeyModifiers modifiers = KeyModifiers.None)
+        {
+            var args = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = key, KeyModifiers = modifiers };
+            RaiseSearchKey(target, args);
+            return args;
         }
     }
 

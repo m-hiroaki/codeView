@@ -17,6 +17,9 @@ internal sealed class InFileSearchViewModel(AppOperations operations) : INotifyP
     private State? _active;
     private CancellationTokenSource? _request;
     private bool _visible, _stopped, _running, _navigating;
+    private bool _renderedMarkdown;
+    private int _markdownMatchCount;
+    private int _markdownMatchIndex = -1;
     private string? _navigationNotice;
     private readonly List<TextRange> _identifierMatches = [];
     private string? _identifier;
@@ -39,7 +42,8 @@ internal sealed class InFileSearchViewModel(AppOperations operations) : INotifyP
     public event Action? FatalFailure;
     internal long Revision { get; private set; }
     public Task PendingWork => Task.WhenAll(_work.Append(_failure));
-    public IReadOnlyList<TextRange> Matches => _active is { } active && IsVisible ? active.Matches : Array.Empty<TextRange>();
+    public IReadOnlyList<TextRange> Matches => !_renderedMarkdown && _active is { } active && IsVisible
+        ? active.Matches : Array.Empty<TextRange>();
     internal IReadOnlyList<TextRange> IdentifierMatches => _identifierMatches;
 
     internal void HighlightIdentifier(TextDocument document, int offset, bool isCSharp)
@@ -185,11 +189,36 @@ internal sealed class InFileSearchViewModel(AppOperations operations) : INotifyP
         set { if (_active is { } state) SetOptions(state, state.Options with { UseRegex = value }); }
     }
 
+    public bool CanUseRegex => !_renderedMarkdown;
+    public bool ShowRegexLimits => CanUseRegex && UseRegex;
+
+    internal void SetRenderedMarkdown(bool enabled)
+    {
+        if (_renderedMarkdown == enabled) return;
+        _renderedMarkdown = enabled;
+        _markdownMatchCount = 0;
+        _markdownMatchIndex = -1;
+        Cancel();
+        if (!enabled) Resume();
+        Notify();
+    }
+
+    internal void SetMarkdownMatches(int count, int index)
+    {
+        if (!_renderedMarkdown || (_markdownMatchCount, _markdownMatchIndex) == (count, index)) return;
+        (_markdownMatchCount, _markdownMatchIndex) = (count, index);
+        PropertyChanged?.Invoke(this, new(nameof(Summary)));
+    }
+
     public string Summary
     {
         get
         {
             if (_active is not { Query.Length: > 0 } state) return "検索語を入力してください。";
+            if (_renderedMarkdown)
+                return _markdownMatchCount == 0 ? "見つかりません。"
+                    : _markdownMatchIndex < 0 ? $"{_markdownMatchCount:N0} 件。"
+                    : $"{_markdownMatchIndex + 1:N0} / {_markdownMatchCount:N0} 件。";
             if (_navigationNotice is { } notice) return notice;
             var count = state.Matches.Count;
             return state.Scan switch
@@ -255,7 +284,7 @@ internal sealed class InFileSearchViewModel(AppOperations operations) : INotifyP
 
     private void Resume(bool afterMove = false)
     {
-        if (_stopped || !IsVisible || _active is not { Document: { } document, Query.Length: > 0, Scan: null } state
+        if (_stopped || _renderedMarkdown || !IsVisible || _active is not { Document: { } document, Query.Length: > 0, Scan: null } state
             || state.Matches.Count == SearchLimits.ResultLimit) return;
         var request = BeginRequest(preserveNavigation: afterMove);
         var query = state.Query;
@@ -341,7 +370,7 @@ internal sealed class InFileSearchViewModel(AppOperations operations) : INotifyP
 
     public Task<TextRange?> MoveAsync(long caret, long selectionStart, int selectionLength, bool previous)
     {
-        if (_stopped || !IsVisible || _active is not { Document: { } document, Query.Length: > 0 } state)
+        if (_stopped || _renderedMarkdown || !IsVisible || _active is not { Document: { } document, Query.Length: > 0 } state)
             return Task.FromResult<TextRange?>(null);
         if (_navigating) Cancel();
         if (state.Scan is { Error.Code: ErrorCode.InvalidPattern }) return Task.FromResult<TextRange?>(null);
@@ -485,7 +514,8 @@ internal sealed class InFileSearchViewModel(AppOperations operations) : INotifyP
 
     private void Notify()
     {
-        foreach (var name in new[] { nameof(CanOpen), nameof(IsVisible), nameof(Query), nameof(MatchCase), nameof(WholeWord), nameof(UseRegex) })
+        foreach (var name in new[] { nameof(CanOpen), nameof(IsVisible), nameof(Query), nameof(MatchCase), nameof(WholeWord),
+            nameof(UseRegex), nameof(CanUseRegex), nameof(ShowRegexLimits) })
             PropertyChanged?.Invoke(this, new(name));
         NotifyResults();
     }

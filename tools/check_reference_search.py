@@ -91,6 +91,9 @@ CHECKS = [
     'cpp-candidate-enter-opens-original-header-position', 'cpp-tags-wait-for-menu', 'cpp-tags-created-by-menu',
     'cpp-tags-rank-explicit-qualifiers', 'cpp-tags-reused-after-workspace-reopen',
     'original-copy-keeps-mixed-newlines-and-unicode', 'original-copy-empty-final-line-keeps-clipboard',
+    'markdown-find-highlights-rendered-text', 'markdown-find-next-navigates-matches',
+    'markdown-find-previous-navigates-matches', 'markdown-find-omits-hidden-link-target',
+    'markdown-find-escape-preserves-preview', 'markdown-source-find-retains-original-search',
     'all-input-sha256-unchanged',
 ]
 
