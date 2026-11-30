@@ -898,3 +898,4 @@ macOSとWindows 11 ARM VMでの確認結果は[検証記録](validation-results/
 - [x] **Markdownの整形表示に目次を自動表示する**。上部のボタン、Windowsの `Ctrl+T`、macOSの `Cmd+T` で開閉し、見出しを選ぶと本文へ移動する。対象単体試験60件とmacOSのGUI検証218項目が通過した。
 - [x] **Markdownの目次を右サイドバーに表示する**。本文と重ならない右列を検索結果と共用する。両方を開いた場合は上下に並べ、双方を閉じると本文幅を戻す。対象単体試験77件とmacOSのGUI検証221項目が通過した。
 - [x] **Markdownの目次を見出し移動後も表示する**。[Issue #5](https://github.com/m-hiroaki/codeView/issues/5)。クリックとEnterで移動した後も目次と本文幅を維持する。既存の開閉を含むmacOSのGUI検証222項目が通過した。
+- [x] **右サイドバーの上下の表示領域を調整する**。[Issue #7](https://github.com/m-hiroaki/codeView/issues/7)。目次と検索結果の境界をドラッグし、開き直しても同じ起動中は比率を復元する。対象単体試験46件とmacOSのGUI検証225項目が通過した。

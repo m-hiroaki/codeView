@@ -552,10 +552,13 @@ internal sealed partial class MainWindow : Window
         var sidebarRows = this.FindControl<Grid>("RightSidebar")!.RowDefinitions;
         var contents = this.FindControl<Border>("MarkdownContentsPane")!;
         var sidebarSplitter = this.FindControl<GridSplitter>("SearchResultsSplitter")!;
+        var heightSplitter = this.FindControl<GridSplitter>("RightSidebarHeightSplitter")!;
         var tree = columns[0];
         var sidebar = columns[2];
         var savedTreeWidth = 280d;
         var savedSidebarWidth = 336d;
+        var savedContentsHeight = new GridLength(2, GridUnitType.Star);
+        var savedSearchHeight = new GridLength(3, GridUnitType.Star);
 
         bool SidebarVisible() => contents.IsVisible || viewModel.SearchPanel.IsVisible;
 
@@ -594,9 +597,19 @@ internal sealed partial class MainWindow : Window
         {
             UpdateLimits();
             var showResults = viewModel.SearchPanel.IsVisible;
-            sidebarRows[0].Height = contents.IsVisible ? new GridLength(2, GridUnitType.Star) : new GridLength(0);
-            sidebarRows[1].Height = new GridLength(contents.IsVisible && showResults ? 6 : 0);
-            sidebarRows[2].Height = showResults ? new GridLength(3, GridUnitType.Star) : new GridLength(0);
+            var showBoth = contents.IsVisible && showResults;
+            // The splitter updates the star weights. Capture them before collapsing either row.
+            if (heightSplitter.IsVisible && !showBoth)
+            {
+                savedContentsHeight = sidebarRows[0].Height;
+                savedSearchHeight = sidebarRows[2].Height;
+            }
+            heightSplitter.IsVisible = showBoth;
+            sidebarRows[0].MinHeight = showBoth ? 80 : 0;
+            sidebarRows[2].MinHeight = showBoth ? 160 : 0;
+            sidebarRows[0].Height = contents.IsVisible ? savedContentsHeight : new GridLength(0);
+            sidebarRows[1].Height = new GridLength(showBoth ? heightSplitter.Height : 0);
+            sidebarRows[2].Height = showResults ? savedSearchHeight : new GridLength(0);
             sidebarSplitter.IsVisible = SidebarVisible();
             if (sidebarSplitter.IsVisible)
             {
