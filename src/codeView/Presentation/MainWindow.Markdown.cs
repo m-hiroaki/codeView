@@ -176,6 +176,7 @@ internal sealed partial class MainWindow
             _markdownSurface.Child = new MarkdownPreview { Child = viewer };
             _sourceSurface.IsVisible = false;
             _markdownSurface.IsVisible = true;
+            InitializeMarkdownFont(viewer);
             StartMarkdownContents(viewer);
             _viewModel.InFileSearch.SetRenderedMarkdown(true);
             RefreshMarkdownFind();

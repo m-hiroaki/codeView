@@ -1,7 +1,26 @@
 <Border xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:mv="using:MarkView.Avalonia"
         x:Class="CodeView.Presentation.MarkdownPreview">
     <Border.Styles>
         <StyleInclude Source="avares://MarkView.Avalonia/Themes/MarkdownTheme.axaml" />
+        <Style Selector=":is(mv|MarkdownViewer).reading-font-adjusted :is(TextBlock).markdown-h1">
+            <Setter Property="FontSize" Value="{DynamicResource ReadingHeading1FontSize}" />
+        </Style>
+        <Style Selector=":is(mv|MarkdownViewer).reading-font-adjusted :is(TextBlock).markdown-h2">
+            <Setter Property="FontSize" Value="{DynamicResource ReadingHeading2FontSize}" />
+        </Style>
+        <Style Selector=":is(mv|MarkdownViewer).reading-font-adjusted :is(TextBlock).markdown-h3">
+            <Setter Property="FontSize" Value="{DynamicResource ReadingHeading3FontSize}" />
+        </Style>
+        <Style Selector=":is(mv|MarkdownViewer).reading-font-adjusted :is(TextBlock).markdown-h4">
+            <Setter Property="FontSize" Value="{DynamicResource ReadingHeading4FontSize}" />
+        </Style>
+        <Style Selector=":is(mv|MarkdownViewer).reading-font-adjusted :is(TextBlock).markdown-h5">
+            <Setter Property="FontSize" Value="{DynamicResource ReadingHeading5FontSize}" />
+        </Style>
+        <Style Selector=":is(mv|MarkdownViewer).reading-font-adjusted :is(TextBlock).markdown-h6">
+            <Setter Property="FontSize" Value="{DynamicResource ReadingHeading6FontSize}" />
+        </Style>
     </Border.Styles>
 </Border>

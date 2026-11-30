@@ -133,6 +133,7 @@ internal sealed partial class MainWindow : Window
         var editor = this.FindControl<TextEditor>("Editor")!;
         ConfigureStickyScroll(editor);
         ConfigureMarkdownView(modifier);
+        ConfigureDocumentFontSize(editor);
         ConfigureIdentifierClicks(editor);
         // AvaloniaEdit can consume Escape even without a selection.
         AddHandler(KeyDownEvent, (_, key) =>

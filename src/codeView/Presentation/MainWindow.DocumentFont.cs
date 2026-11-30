@@ -1,0 +1,128 @@
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
+using AvaloniaEdit;
+using AvaloniaEdit.Document;
+using MarkView.Avalonia;
+
+namespace CodeView.Presentation;
+
+internal sealed partial class MainWindow
+{
+    public const double DefaultDocumentFontSize = 14;
+    private const double MinimumDocumentFontSize = 8;
+    private const double MaximumDocumentFontSize = 32;
+    private double _documentFontSize = DefaultDocumentFontSize;
+    private double _markdownUnscaledFontSize;
+    private double _fontWheelRemainder;
+    private (TextDocument Document, long View, long Interaction, int Line, double HorizontalUnits)? _fontViewport;
+
+    private void ConfigureDocumentFontSize(TextEditor editor)
+    {
+        this.FindControl<MenuItem>("IncreaseDocumentFontMenu")!.Click += (_, _) =>
+            Run(() => SetDocumentFontSize(editor, _documentFontSize + 1));
+        this.FindControl<MenuItem>("DecreaseDocumentFontMenu")!.Click += (_, _) =>
+            Run(() => SetDocumentFontSize(editor, _documentFontSize - 1));
+        this.FindControl<MenuItem>("ResetDocumentFontMenu")!.Click += (_, _) =>
+            Run(() => SetDocumentFontSize(editor, DefaultDocumentFontSize));
+        _sourceSurface.AddHandler(PointerWheelChangedEvent, AdjustByWheel, RoutingStrategies.Tunnel);
+        _markdownSurface.AddHandler(PointerWheelChangedEvent, AdjustByWheel, RoutingStrategies.Tunnel);
+        return;
+
+        void AdjustByWheel(object? sender, PointerWheelEventArgs wheel)
+        {
+            if (_closing || !_viewModel.HasDocument || wheel.KeyModifiers != KeyModifiers.Control)
+            {
+                _fontWheelRemainder = 0;
+                return;
+            }
+            if (wheel.Delta.Y == 0 || !double.IsFinite(wheel.Delta.Y)) return;
+            wheel.Handled = true;
+            var (steps, remainder) = AccumulateDocumentFontWheel(_fontWheelRemainder, wheel.Delta.Y);
+            if (steps != 0) Run(() => SetDocumentFontSize(editor, _documentFontSize + steps));
+            _fontWheelRemainder = remainder;
+        }
+    }
+
+    internal static (int Steps, double Remainder) AccumulateDocumentFontWheel(double remainder, double delta)
+    {
+        // Cap the contribution of a single event. Small trackpad deltas accumulate to one notch.
+        var total = remainder + Math.Clamp(delta, -24, 24);
+        var steps = (int)total;
+        return (steps, total - steps);
+    }
+
+    internal static double LimitDocumentFontSize(double size) =>
+        Math.Clamp(size, MinimumDocumentFontSize, MaximumDocumentFontSize);
+
+    private void SetDocumentFontSize(TextEditor editor, double size)
+    {
+        if (_closing || !_viewModel.HasDocument) return;
+        _fontWheelRemainder = 0;
+        var next = LimitDocumentFontSize(size);
+        if (next == _documentFontSize) return;
+        if (VisibleMarkdownViewer is null) KeepSourcePositionOnFontChange(editor);
+        _documentFontSize = editor.FontSize = next;
+        _stickyType.Number.FontSize = _stickyType.Code.FontSize = next;
+        _stickyMethod.Number.FontSize = _stickyMethod.Code.FontSize = next;
+        if (VisibleMarkdownViewer is { } viewer) ApplyMarkdownFont(viewer);
+    }
+
+    private void KeepSourcePositionOnFontChange(TextEditor editor)
+    {
+        var view = editor.TextArea.TextView;
+        var epoch = _viewModel.ViewEpoch;
+        var interaction = _viewModel.InteractionEpoch;
+        if (_fontViewport is { } pending && pending.View == epoch && ReferenceEquals(pending.Document, editor.Document))
+        {
+            _fontViewport = pending with { Interaction = interaction };
+            return;
+        }
+        if (!view.VisualLinesValid || view.VisualLines.Count == 0) return;
+        _fontViewport = (editor.Document, epoch, interaction, view.VisualLines[0].FirstDocumentLine.LineNumber,
+            view.HorizontalOffset / _documentFontSize);
+        Dispatcher.UIThread.Post(() =>
+        {
+            var saved = _fontViewport;
+            _fontViewport = null;
+            if (_closing || VisibleMarkdownViewer is not null || saved is not { } anchor
+                || !ReferenceEquals(anchor.Document, editor.Document) || anchor.View != _viewModel.ViewEpoch
+                || anchor.Interaction != _viewModel.InteractionEpoch) return;
+            var scrollable = (IScrollable)view;
+            scrollable.Offset = EditorViewport.Constrain(anchor.HorizontalUnits * _documentFontSize,
+                view.GetVisualTopByDocumentLine(anchor.Line), scrollable.Extent, scrollable.Viewport);
+        }, DispatcherPriority.Loaded);
+    }
+
+    private void InitializeMarkdownFont(MarkdownViewer viewer)
+    {
+        _markdownUnscaledFontSize = viewer.FontSize;
+        if (_documentFontSize != DefaultDocumentFontSize) ApplyMarkdownFont(viewer);
+    }
+
+    private void ApplyMarkdownFont(MarkdownViewer viewer)
+    {
+        var scale = _documentFontSize / DefaultDocumentFontSize;
+        if (scale == 1)
+        {
+            viewer.ClearValue(TemplatedControl.FontSizeProperty);
+            viewer.Classes.Set("reading-font-adjusted", false);
+            viewer.Resources.Remove("MarkdownCodeFontSize");
+            viewer.Resources.Remove("MarkdownAlertHeaderFontSize");
+            return;
+        }
+
+        viewer.FontSize = _markdownUnscaledFontSize * scale;
+        viewer.Resources["MarkdownCodeFontSize"] = 13 * scale;
+        viewer.Resources["MarkdownAlertHeaderFontSize"] = 13 * scale;
+        viewer.Resources["ReadingHeading1FontSize"] = 28 * scale;
+        viewer.Resources["ReadingHeading2FontSize"] = 24 * scale;
+        viewer.Resources["ReadingHeading3FontSize"] = 20 * scale;
+        viewer.Resources["ReadingHeading4FontSize"] = 18 * scale;
+        viewer.Resources["ReadingHeading5FontSize"] = 16 * scale;
+        viewer.Resources["ReadingHeading6FontSize"] = 14 * scale;
+        viewer.Classes.Set("reading-font-adjusted", true);
+    }
+}
