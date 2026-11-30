@@ -7,6 +7,7 @@ using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using MarkView.Avalonia;
+using CodeView.Resources;
 
 namespace CodeView.Presentation;
 
@@ -113,8 +114,8 @@ internal sealed partial class MainWindow
     {
         _markdownContentsRequested = show;
         _markdownContentsPane.IsVisible = show && _markdownContentsButton.IsVisible;
-        var action = _markdownContentsPane.IsVisible ? "目次を隠す" : "目次を表示";
-        ToolTip.SetTip(_markdownContentsButton, $"{action}（{_markdownContentsShortcut}）");
+        var action = _markdownContentsPane.IsVisible ? UiStrings.HideMarkdownContents : UiStrings.ShowMarkdownContents;
+        ToolTip.SetTip(_markdownContentsButton, string.Format(UiStrings.MarkdownContentsTooltip, action, _markdownContentsShortcut));
         AutomationProperties.SetName(_markdownContentsButton, action);
         _markdownContentsButton.Classes.Set("primary", _markdownContentsPane.IsVisible);
         if (_markdownContentsPane.IsVisible)

@@ -2,20 +2,21 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using CodeView.Contracts;
 using CodeView.Files;
+using CodeView.Resources;
 
 namespace CodeView.Settings;
 
 internal sealed record RecentItem(string FullPath, bool IsFolder, DateTimeOffset OpenedAt)
 {
     public string Name => Path.GetFileName(FullPath) is { Length: > 0 } name ? name : FullPath;
-    public string Kind => IsFolder ? "フォルダ" : "ファイル";
+    public string Kind => IsFolder ? UiStrings.Folder : UiStrings.File;
     public string DateLabel
     {
         get
         {
             var date = OpenedAt.LocalDateTime.Date;
             var today = DateTime.Today;
-            return date == today ? "今日" : date == today.AddDays(-1) ? "昨日" : date.ToString("d");
+            return date == today ? UiStrings.RecentToday : date == today.AddDays(-1) ? UiStrings.RecentYesterday : date.ToString("d");
         }
     }
 

@@ -1,0 +1,870 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms</value>
+  </resheader>
+  <data name="AppliedSearchConditions" xml:space="preserve">
+    <value>実行した条件 「{0}」・{1}・{2}・{3}</value>
+  </data>
+  <data name="AutoEncoding" xml:space="preserve">
+    <value>自動判定</value>
+  </data>
+  <data name="Browse" xml:space="preserve">
+    <value>参照…</value>
+  </data>
+  <data name="BrowseField" xml:space="preserve">
+    <value>{0}を選ぶ</value>
+  </data>
+  <data name="BundledClangdMissing" xml:space="preserve">
+    <value>同梱の clangd が見つかりません。C/C++ では簡易検索を使用します。</value>
+  </data>
+  <data name="BundledRoslynMissing" xml:space="preserve">
+    <value>同梱の Roslyn が見つかりません。C# では簡易検索を使用します。</value>
+  </data>
+  <data name="BundledServersMissing" xml:space="preserve">
+    <value>同梱の Roslyn と clangd が見つかりません。配布物を確認してください。</value>
+  </data>
+  <data name="Cancel" xml:space="preserve">
+    <value>キャンセル</value>
+  </data>
+  <data name="CancelCppTags" xml:space="preserve">
+    <value>タグ作成を取り消す</value>
+  </data>
+  <data name="CancelSearch" xml:space="preserve">
+    <value>検索を取り消す</value>
+  </data>
+  <data name="CancelSearchButton" xml:space="preserve">
+    <value>取消</value>
+  </data>
+  <data name="ClangdDefinitionFallback" xml:space="preserve">
+    <value>clangdでの定義検索に失敗しました。検索方法を切り替えました。</value>
+  </data>
+  <data name="ClangdDocumentNotReady" xml:space="preserve">
+    <value>現在の本文の解析状態を確認できませんでした。</value>
+  </data>
+  <data name="ClangdIndexNotReady" xml:space="preserve">
+    <value>clangdの索引は準備中、または状態が不明です。</value>
+  </data>
+  <data name="ClearRecent" xml:space="preserve">
+    <value>履歴を消去</value>
+  </data>
+  <data name="ClearSearch" xml:space="preserve">
+    <value>クリア</value>
+  </data>
+  <data name="ClipboardUnavailable" xml:space="preserve">
+    <value>クリップボードを利用できません。再試行してください。</value>
+  </data>
+  <data name="Close" xml:space="preserve">
+    <value>閉じる</value>
+  </data>
+  <data name="CloseSearchResultsPanel" xml:space="preserve">
+    <value>検索結果パネルを閉じる</value>
+  </data>
+  <data name="CloseTab" xml:space="preserve">
+    <value>タブを閉じる</value>
+  </data>
+  <data name="CloseWorkspace" xml:space="preserve">
+    <value>フォルダを閉じる</value>
+  </data>
+  <data name="CompilationDatabaseFallback" xml:space="preserve">
+    <value>コンパイルデータベースを確認できなかったため、検索方法を切り替えました。</value>
+  </data>
+  <data name="CompilationDatabaseIncomplete" xml:space="preserve">
+    <value>コンパイルデータベースに未確認の構成があります。</value>
+  </data>
+  <data name="CompilationDatabaseLabel" xml:space="preserve">
+    <value>C/C++ の compile_commands.json</value>
+  </data>
+  <data name="CompilationDatabasePlaceholder" xml:space="preserve">
+    <value>空欄の場合は作業フォルダと build から検出</value>
+  </data>
+  <data name="CompilationDatabaseUnset" xml:space="preserve">
+    <value>コンパイル条件未設定</value>
+  </data>
+  <data name="CompileCommandUnverified" xml:space="preserve">
+    <value>このファイルのコンパイル条件を確認できませんでした。</value>
+  </data>
+  <data name="Contents" xml:space="preserve">
+    <value>目次</value>
+  </data>
+  <data name="CppDefinitionSearching" xml:space="preserve">
+    <value>C/C++の定義を検索しています…</value>
+  </data>
+  <data name="CppTagDefinitions" xml:space="preserve">
+    <value>C/C++の定義タグ</value>
+  </data>
+  <data name="CppTagSearchLimit" xml:space="preserve">
+    <value>タグ候補は10,000件で打ち切りました。</value>
+  </data>
+  <data name="CppTagSearchPartial" xml:space="preserve">
+    <value>タグが未評価のファイルがあります。定義候補の部分結果です。</value>
+  </data>
+  <data name="CppTagSearchResults" xml:space="preserve">
+    <value>タグから取得した定義候補です。</value>
+  </data>
+  <data name="CppTags" xml:space="preserve">
+    <value>C/C++のタグ</value>
+  </data>
+  <data name="CppTagsCancelled" xml:space="preserve">
+    <value>C/C++のタグ作成を取り消しました。</value>
+  </data>
+  <data name="CppTagsChangedAfterSearch" xml:space="preserve">
+    <value>タグ作成後にファイルが変更されました。F12で再検索できます。</value>
+  </data>
+  <data name="CppTagsCreating" xml:space="preserve">
+    <value>C/C++のタグを作成中…</value>
+  </data>
+  <data name="CppTagsPartial" xml:space="preserve">
+    <value> 未評価のファイルがあります。</value>
+  </data>
+  <data name="CppTagsProgress" xml:space="preserve">
+    <value>C/C++のタグを作成中… {0:N0} ファイル、{1:N0} 件。</value>
+  </data>
+  <data name="CppTagsSaveFailed" xml:space="preserve">
+    <value>C/C++のタグを保存できませんでした。フォルダの変更、保存先、他の起動中のアプリを確認してください。</value>
+  </data>
+  <data name="CppTagsSaved" xml:space="preserve">
+    <value>C/C++のタグを保存しました。{0:N0} ファイル、{1:N0} 件。</value>
+  </data>
+  <data name="CppTagsStale" xml:space="preserve">
+    <value>タグ作成後にファイルが変更されました。タグを更新できます。</value>
+  </data>
+  <data name="CursorPosition" xml:space="preserve">
+    <value>行 {0}, 列 {1}</value>
+  </data>
+  <data name="DeclarationDelegate" xml:space="preserve">
+    <value>デリゲート</value>
+  </data>
+  <data name="DeclarationEnumerator" xml:space="preserve">
+    <value>列挙子</value>
+  </data>
+  <data name="DeclarationField" xml:space="preserve">
+    <value>フィールド</value>
+  </data>
+  <data name="DeclarationFunction" xml:space="preserve">
+    <value>関数</value>
+  </data>
+  <data name="DeclarationMacro" xml:space="preserve">
+    <value>マクロ</value>
+  </data>
+  <data name="DeclarationMethod" xml:space="preserve">
+    <value>メソッド</value>
+  </data>
+  <data name="DeclarationProperty" xml:space="preserve">
+    <value>プロパティ</value>
+  </data>
+  <data name="DeclarationType" xml:space="preserve">
+    <value>型</value>
+  </data>
+  <data name="DeclarationVariable" xml:space="preserve">
+    <value>変数</value>
+  </data>
+  <data name="DefinitionMenu" xml:space="preserve">
+    <value>定義へジャンプ</value>
+  </data>
+  <data name="DefinitionNotFound" xml:space="preserve">
+    <value>定義が見つかりません。</value>
+  </data>
+  <data name="DefinitionSourceDescription" xml:space="preserve">
+    <value>定義へジャンプ（{0}）</value>
+  </data>
+  <data name="DropLimit" xml:space="preserve">
+    <value>ドロップの項目数またはパス文字数が上限を超えています。</value>
+  </data>
+  <data name="DropLocalItemsRequired" xml:space="preserve">
+    <value>ローカルのファイルまたはフォルダをドロップしてください。</value>
+  </data>
+  <data name="DuplicateTabLabel" xml:space="preserve">
+    <value>{0} — {1}</value>
+  </data>
+  <data name="EnableSemantic" xml:space="preserve">
+    <value>有効にする</value>
+  </data>
+  <data name="ExcludedFolderNames" xml:space="preserve">
+    <value>除外フォルダ名</value>
+  </data>
+  <data name="ExcludedFoldersInstructions" xml:space="preserve">
+    <value>除外するフォルダ名を1行に1つ入力します。保存した設定は再起動後に適用されます。</value>
+  </data>
+  <data name="ExcludedFoldersMenu" xml:space="preserve">
+    <value>除外フォルダの設定…</value>
+  </data>
+  <data name="ExcludedFoldersSaveFailed" xml:space="preserve">
+    <value>除外フォルダの設定を保存できません。入力内容と保存先を確認してください。</value>
+  </data>
+  <data name="ExcludedFoldersSaved" xml:space="preserve">
+    <value>除外フォルダの設定を保存しました。再起動後に適用されます。</value>
+  </data>
+  <data name="ExcludedFoldersTitle" xml:space="preserve">
+    <value>除外フォルダの設定</value>
+  </data>
+  <data name="Exit" xml:space="preserve">
+    <value>終了</value>
+  </data>
+  <data name="File" xml:space="preserve">
+    <value>ファイル</value>
+  </data>
+  <data name="FileAccessDenied" xml:space="preserve">
+    <value>ファイルを読む権限がありません。</value>
+  </data>
+  <data name="FileBinary" xml:space="preserve">
+    <value>バイナリのため表示できません。テキストの場合は文字コードを指定して再試行してください。</value>
+  </data>
+  <data name="FileBrokenLink" xml:space="preserve">
+    <value>リンク先のファイルが見つかりません。</value>
+  </data>
+  <data name="FileChangedDuringRead" xml:space="preserve">
+    <value>読込中にファイルが更新されました。再読み込みしてください。</value>
+  </data>
+  <data name="FileDecodeFailed" xml:space="preserve">
+    <value>指定した文字コードで読み取れないか、自動判定できません。文字コードを選び直してください。</value>
+  </data>
+  <data name="FileLoading" xml:space="preserve">
+    <value>読み込み中… {0}</value>
+  </data>
+  <data name="FileNotFound" xml:space="preserve">
+    <value>ファイルが見つかりません。</value>
+  </data>
+  <data name="FileNotRegular" xml:space="preserve">
+    <value>通常のファイルを指定してください。</value>
+  </data>
+  <data name="FileReadCancelled" xml:space="preserve">
+    <value>読込を取り消しました。</value>
+  </data>
+  <data name="FileReadFailed" xml:space="preserve">
+    <value>ファイルを読み込めませんでした。</value>
+  </data>
+  <data name="FileReloading" xml:space="preserve">
+    <value>再読み込み中… {0}</value>
+  </data>
+  <data name="FileTree" xml:space="preserve">
+    <value>ファイルツリー</value>
+  </data>
+  <data name="FileUnsupportedSize" xml:space="preserve">
+    <value>本文の位置が表示モデルの範囲を超えています。</value>
+  </data>
+  <data name="Folder" xml:space="preserve">
+    <value>フォルダ</value>
+  </data>
+  <data name="GoBack" xml:space="preserve">
+    <value>戻る</value>
+  </data>
+  <data name="GoForward" xml:space="preserve">
+    <value>進む</value>
+  </data>
+  <data name="HideMarkdownContents" xml:space="preserve">
+    <value>目次を隠す</value>
+  </data>
+  <data name="HideSearch" xml:space="preserve">
+    <value>検索パネルを隠す</value>
+  </data>
+  <data name="HideSearchTooltip" xml:space="preserve">
+    <value>パネルを閉じる（{0}）。検索は継続します。</value>
+  </data>
+  <data name="IdentifierLimit" xml:space="preserve">
+    <value>同じ識別子: 少なくとも10,000件</value>
+  </data>
+  <data name="IgnoreCase" xml:space="preserve">
+    <value>大小文字を無視</value>
+  </data>
+  <data name="InFileCount" xml:space="preserve">
+    <value>{0:N0} 件。</value>
+  </data>
+  <data name="InFileMatchIndex" xml:space="preserve">
+    <value>{0:N0} / {1:N0} 件。</value>
+  </data>
+  <data name="InFileMinimumCount" xml:space="preserve">
+    <value>少なくとも {0:N0} 件。</value>
+  </data>
+  <data name="InFileNoMatch" xml:space="preserve">
+    <value>見つかりません。</value>
+  </data>
+  <data name="InFilePartialCount" xml:space="preserve">
+    <value>少なくとも {0:N0} 件。未評価あり。</value>
+  </data>
+  <data name="InFilePartialMoved" xml:space="preserve">
+    <value>一致に移動しました。未評価あり。</value>
+  </data>
+  <data name="InFilePartialNoMatch" xml:space="preserve">
+    <value>見つかりませんでした。未評価あり。</value>
+  </data>
+  <data name="InFilePartialWrapped" xml:space="preserve">
+    <value>折り返しました。未評価あり。</value>
+  </data>
+  <data name="InFileQueryName" xml:space="preserve">
+    <value>ファイル内検索語</value>
+  </data>
+  <data name="InFileSearchingCount" xml:space="preserve">
+    <value>検索中… {0:N0} 件。</value>
+  </data>
+  <data name="InFileSkippedLongLines" xml:space="preserve">
+    <value> 長行未評価 {0:N0}行。</value>
+  </data>
+  <data name="InFileSkippedScalarMatches" xml:space="preserve">
+    <value> 文字の途中での一致を除外 {0:N0}件。</value>
+  </data>
+  <data name="InFileTimeout" xml:space="preserve">
+    <value>正規表現がタイムアウトしました。未評価あり。</value>
+  </data>
+  <data name="InFileTimeoutCount" xml:space="preserve">
+    <value>正規表現がタイムアウトしました。少なくとも {0:N0} 件。</value>
+  </data>
+  <data name="InFileUnconfirmedCount" xml:space="preserve">
+    <value>件数未確定。少なくとも {0:N0} 件。</value>
+  </data>
+  <data name="InFileWrapped" xml:space="preserve">
+    <value>折り返しました。</value>
+  </data>
+  <data name="InvalidPath" xml:space="preserve">
+    <value>パスを確認してください。</value>
+  </data>
+  <data name="InvalidRegex" xml:space="preserve">
+    <value>正規表現の構文が不正です。</value>
+  </data>
+  <data name="LanguageServerStartFailed" xml:space="preserve">
+    <value>言語サーバーを起動できませんでした。</value>
+  </data>
+  <data name="LanguageServerTimedOut" xml:space="preserve">
+    <value>言語サーバーの応答がタイムアウトしました。</value>
+  </data>
+  <data name="LiteralReferencesDescription" xml:space="preserve">
+    <value>参照検索（名前一致）：宣言・コメント・文字列も含みます。意味解析は行いません。</value>
+  </data>
+  <data name="LiteralReferencesMenu" xml:space="preserve">
+    <value>参照を検索（名前一致）</value>
+  </data>
+  <data name="LiteralReferencesSearching" xml:space="preserve">
+    <value>参照検索（名前一致）：宣言・コメント・文字列を含む全テキストが対象です。</value>
+  </data>
+  <data name="LiteralSearch" xml:space="preserve">
+    <value>通常</value>
+  </data>
+  <data name="MainMenu" xml:space="preserve">
+    <value>メインメニュー</value>
+  </data>
+  <data name="MarkdownContentsKeys" xml:space="preserve">
+    <value>↑↓ 選択　Enter 移動　Esc 閉じる</value>
+  </data>
+  <data name="MarkdownContentsName" xml:space="preserve">
+    <value>Markdownの目次</value>
+  </data>
+  <data name="MarkdownContentsTooltip" xml:space="preserve">
+    <value>{0}（{1}）</value>
+  </data>
+  <data name="MarkdownLinkFolder" xml:space="preserve">
+    <value>リンク先がフォルダのため、タブでは開けません。</value>
+  </data>
+  <data name="MatchCase" xml:space="preserve">
+    <value>大小文字を区別</value>
+  </data>
+  <data name="Menu" xml:space="preserve">
+    <value>メニュー</value>
+  </data>
+  <data name="Navigate" xml:space="preserve">
+    <value>移動</value>
+  </data>
+  <data name="NavigationFileRequired" xml:space="preserve">
+    <value>探索するファイルを開いてください。</value>
+  </data>
+  <data name="NavigationFolderRequired" xml:space="preserve">
+    <value>探索するフォルダを開いてください。</value>
+  </data>
+  <data name="NavigationIdentifierLimit" xml:space="preserve">
+    <value>4,096文字以内の識別子を1つ選択してください。</value>
+  </data>
+  <data name="NavigationIdentifierRequired" xml:space="preserve">
+    <value>有効な識別子を1つ選択するか、その語にカーソルを置いてください。Unicodeエスケープ表記は対象外です。</value>
+  </data>
+  <data name="NavigationUnavailableInProjection" xml:space="preserve">
+    <value>定義・参照探索は通常の本文表示で利用してください。表示投影の専用試作では未接続です。</value>
+  </data>
+  <data name="Next" xml:space="preserve">
+    <value>次へ</value>
+  </data>
+  <data name="OpenFile" xml:space="preserve">
+    <value>ファイルを開く</value>
+  </data>
+  <data name="OpenFileMenu" xml:space="preserve">
+    <value>ファイルを開く…</value>
+  </data>
+  <data name="OpenFolder" xml:space="preserve">
+    <value>フォルダを開く</value>
+  </data>
+  <data name="OpenFolderMenu" xml:space="preserve">
+    <value>フォルダを開く…</value>
+  </data>
+  <data name="OpenItemsFailed" xml:space="preserve">
+    <value>開けなかった項目 {0:N0}件。 {1}</value>
+  </data>
+  <data name="OpenQueueFull" xml:space="preserve">
+    <value>開く要求が上限に達しました。</value>
+  </data>
+  <data name="OpenTabs" xml:space="preserve">
+    <value>開いているファイル</value>
+  </data>
+  <data name="PartialDefinitionNotFound" xml:space="preserve">
+    <value>定義は見つかりませんでした。未評価あり。</value>
+  </data>
+  <data name="PathAccessDenied" xml:space="preserve">
+    <value>読み取る権限がありません。</value>
+  </data>
+  <data name="PathBrokenLink" xml:space="preserve">
+    <value>リンク先が見つかりません。</value>
+  </data>
+  <data name="PathNotFound" xml:space="preserve">
+    <value>パスが見つかりません。</value>
+  </data>
+  <data name="PathNotRegular" xml:space="preserve">
+    <value>対応する通常ファイルまたはフォルダを指定してください。</value>
+  </data>
+  <data name="PathReadFailed" xml:space="preserve">
+    <value>読み取れませんでした。</value>
+  </data>
+  <data name="PickerLocalItemsRequired" xml:space="preserve">
+    <value>ローカルのファイルまたはフォルダを選択してください。</value>
+  </data>
+  <data name="PickerSelectionLimit" xml:space="preserve">
+    <value>選択した項目数またはパス文字数が上限を超えています。</value>
+  </data>
+  <data name="Previous" xml:space="preserve">
+    <value>前へ</value>
+  </data>
+  <data name="ReadOnly" xml:space="preserve">
+    <value>読み取り専用</value>
+  </data>
+  <data name="ReadQueueFull" xml:space="preserve">
+    <value>読込待ちが上限に達しました。</value>
+  </data>
+  <data name="RebuildCppTags" xml:space="preserve">
+    <value>タグを全件再作成</value>
+  </data>
+  <data name="RecentItems" xml:space="preserve">
+    <value>最近開いたもの</value>
+  </data>
+  <data name="RecentOpenFailed" xml:space="preserve">
+    <value>履歴のファイルを開けません。 {0}</value>
+  </data>
+  <data name="RecentToday" xml:space="preserve">
+    <value>今日</value>
+  </data>
+  <data name="RecentUpdateFailed" xml:space="preserve">
+    <value>最近開いたものを更新できませんでした。履歴ファイルを確認してください。</value>
+  </data>
+  <data name="RecentYesterday" xml:space="preserve">
+    <value>昨日</value>
+  </data>
+  <data name="ReferencesNotFound" xml:space="preserve">
+    <value>参照が見つかりません。</value>
+  </data>
+  <data name="Regex" xml:space="preserve">
+    <value>正規表現</value>
+  </data>
+  <data name="RegexLimits" xml:space="preserve">
+    <value>行ごとに照合します。{0:N0} UTF-16単位を超える行は未評価です。照合がタイムアウト（{1:N0} ms）すると検索を中断します。</value>
+  </data>
+  <data name="ReloadFile" xml:space="preserve">
+    <value>再読み込み</value>
+  </data>
+  <data name="ReloadTree" xml:space="preserve">
+    <value>再読込</value>
+  </data>
+  <data name="ReloadTreeTooltip" xml:space="preserve">
+    <value>選択フォルダを再読込（F5）。未選択ならルートを再読込</value>
+  </data>
+  <data name="ReloadWorkspace" xml:space="preserve">
+    <value>フォルダを再読み込み</value>
+  </data>
+  <data name="RemoveRecent" xml:space="preserve">
+    <value>履歴から削除</value>
+  </data>
+  <data name="ReopenEncoding" xml:space="preserve">
+    <value>文字コードを指定して開き直す</value>
+  </data>
+  <data name="ResizeFileTree" xml:space="preserve">
+    <value>ファイルツリーの幅を調整</value>
+  </data>
+  <data name="ResizeRightSidebar" xml:space="preserve">
+    <value>右サイドバーの幅を調整</value>
+  </data>
+  <data name="ResultChecking" xml:space="preserve">
+    <value>結果の更新情報を確認しています…</value>
+  </data>
+  <data name="ResultContentMismatch" xml:space="preserve">
+    <value>一致内容が変わっています。選択せず移動しました。再検索してください。</value>
+  </data>
+  <data name="ResultLengthUnverified" xml:space="preserve">
+    <value>長い一致の全体を再確認できないため、選択せず移動しました。再検索してください。</value>
+  </data>
+  <data name="ResultMoveError" xml:space="preserve">
+    <value>{0} 再読み込み・再検索してください。</value>
+  </data>
+  <data name="ResultMoveQueued" xml:space="preserve">
+    <value>検索結果への移動を待機しています…</value>
+  </data>
+  <data name="ResultMoved" xml:space="preserve">
+    <value>検索結果へ移動しました。</value>
+  </data>
+  <data name="ResultPositionInvalid" xml:space="preserve">
+    <value>結果位置が古い可能性があります。有効な位置へ移動しました。再検索してください。</value>
+  </data>
+  <data name="ResultStale" xml:space="preserve">
+    <value>ファイルまたはタブ本文が検索時と異なります。再読み込み・再検索してください。選択は行いません。</value>
+  </data>
+  <data name="RoslynConfigurationAmbiguous" xml:space="preserve">
+    <value>C#ファイルの解析構成を一つに確定できませんでした。</value>
+  </data>
+  <data name="RoslynProjectLabel" xml:space="preserve">
+    <value>C# のソリューションまたはプロジェクト</value>
+  </data>
+  <data name="RoslynProjectLoadIssue" xml:space="preserve">
+    <value>C#プロジェクトの読み込みで問題が報告されました。</value>
+  </data>
+  <data name="RoslynProjectNotReady" xml:space="preserve">
+    <value>C#プロジェクトの読み込みが完了していません。</value>
+  </data>
+  <data name="RoslynProjectPlaceholder" xml:space="preserve">
+    <value>空欄の場合は作業フォルダ直下から選択</value>
+  </data>
+  <data name="RoslynProjectRequired" xml:space="preserve">
+    <value>意味解析の設定で、対象のC#ソリューションまたはプロジェクトを指定してください。</value>
+  </data>
+  <data name="RoslynReferencesUnverified" xml:space="preserve">
+    <value>C#プロジェクトの参照関係を確認できませんでした。</value>
+  </data>
+  <data name="Save" xml:space="preserve">
+    <value>保存</value>
+  </data>
+  <data name="Search" xml:space="preserve">
+    <value>検索</value>
+  </data>
+  <data name="SearchCancelled" xml:space="preserve">
+    <value>検索を取り消しました。部分結果です。</value>
+  </data>
+  <data name="SearchCancelling" xml:space="preserve">
+    <value>取消処理中… 採用済みの確定結果を保持します。</value>
+  </data>
+  <data name="SearchComplete" xml:space="preserve">
+    <value>検索完了。</value>
+  </data>
+  <data name="SearchConditionsChanged" xml:space="preserve">
+    <value>入力が変わりました。Enterまたは検索ボタンで反映します。</value>
+  </data>
+  <data name="SearchFailed" xml:space="preserve">
+    <value>検索を完了できませんでした。部分結果です。</value>
+  </data>
+  <data name="SearchInFile" xml:space="preserve">
+    <value>ファイル内を検索</value>
+  </data>
+  <data name="SearchLimit" xml:space="preserve">
+    <value>結果は10,000件で打ち切りました。未完了の結果には移動できません。</value>
+  </data>
+  <data name="SearchPartial" xml:space="preserve">
+    <value>検索終了・部分結果です。</value>
+  </data>
+  <data name="SearchProgress" xml:space="preserve">
+    <value>走査 {0:N0}ファイル / 読取完了 {1:N1} MiB / 対象外 {2:N0}項目</value>
+  </data>
+  <data name="SearchQueryContainsNewline" xml:space="preserve">
+    <value>通常の検索語に改行は指定できません。</value>
+  </data>
+  <data name="SearchQueryInvalidUnicode" xml:space="preserve">
+    <value>検索語に不正なUnicode文字列が含まれています。</value>
+  </data>
+  <data name="SearchQueryRequired" xml:space="preserve">
+    <value>検索語を入力してください。</value>
+  </data>
+  <data name="SearchQueryTooLong" xml:space="preserve">
+    <value>検索語が長すぎます。上限は {0:N0} UTF-16単位です。</value>
+  </data>
+  <data name="SearchRegexTimeout" xml:space="preserve">
+    <value>正規表現がタイムアウトしました。部分結果です。</value>
+  </data>
+  <data name="SearchResultCommitted" xml:space="preserve">
+    <value>確定</value>
+  </data>
+  <data name="SearchResultCoordinates" xml:space="preserve">
+    <value>{0}:{1}</value>
+  </data>
+  <data name="SearchResultIncomplete" xml:space="preserve">
+    <value>未完了・移動不可</value>
+  </data>
+  <data name="SearchResultInvalid" xml:space="preserve">
+    <value>無効</value>
+  </data>
+  <data name="SearchResultLocation" xml:space="preserve">
+    <value>{0} : {1}:{2}</value>
+  </data>
+  <data name="SearchResultVerifying" xml:space="preserve">
+    <value>検証中</value>
+  </data>
+  <data name="SearchResults" xml:space="preserve">
+    <value>検索結果</value>
+  </data>
+  <data name="SearchResultsCleared" xml:space="preserve">
+    <value>結果をクリアしました。</value>
+  </data>
+  <data name="SearchResultsPanel" xml:space="preserve">
+    <value>検索結果パネル</value>
+  </data>
+  <data name="SearchSkippedDetails" xml:space="preserve">
+    <value> 読取等の失敗 {0:N0}件、長行未評価 {1:N0}行、スカラー境界での除外 {2:N0}件。</value>
+  </data>
+  <data name="SearchStarting" xml:space="preserve">
+    <value>検索を開始しています…</value>
+  </data>
+  <data name="SearchSummary" xml:space="preserve">
+    <value>{0} 確定 {1:N0}件 / 未確定 {2:N0}件</value>
+  </data>
+  <data name="SearchVerifying" xml:space="preserve">
+    <value>検索中… 検証中の結果には移動できません。</value>
+  </data>
+  <data name="SearchWorkspaceMenu" xml:space="preserve">
+    <value>フォルダを検索…</value>
+  </data>
+  <data name="SearchWorkspaceRequired" xml:space="preserve">
+    <value>フォルダを開いて検索してください。</value>
+  </data>
+  <data name="SemanticCancelled" xml:space="preserve">
+    <value>意味解析を取り消しました。部分結果です。</value>
+  </data>
+  <data name="SemanticConfiguration" xml:space="preserve">
+    <value> 解析構成 {0}</value>
+  </data>
+  <data name="SemanticDefinition" xml:space="preserve">
+    <value>定義へジャンプ（意味解析）</value>
+  </data>
+  <data name="SemanticDefinitionResults" xml:space="preserve">
+    <value>意味解析による定義候補です。</value>
+  </data>
+  <data name="SemanticEnabled" xml:space="preserve">
+    <value>このフォルダの意味解析を有効にしました。</value>
+  </data>
+  <data name="SemanticFailed" xml:space="preserve">
+    <value>意味解析を完了できませんでした。</value>
+  </data>
+  <data name="SemanticPartial" xml:space="preserve">
+    <value>意味解析の部分結果です。</value>
+  </data>
+  <data name="SemanticPositionUnavailable" xml:space="preserve">
+    <value>カーソル位置を原文に対応づけられませんでした。</value>
+  </data>
+  <data name="SemanticReferenceResults" xml:space="preserve">
+    <value>意味解析による参照です。</value>
+  </data>
+  <data name="SemanticReferencesDescription" xml:space="preserve">
+    <value>参照検索（意味解析）</value>
+  </data>
+  <data name="SemanticReferencesMenu" xml:space="preserve">
+    <value>参照を検索（意味解析）</value>
+  </data>
+  <data name="SemanticRequestFailed" xml:space="preserve">
+    <value>言語サーバーが解析要求を完了できませんでした。</value>
+  </data>
+  <data name="SemanticSearchLimit" xml:space="preserve">
+    <value>意味解析の結果は10,000件で打ち切りました。</value>
+  </data>
+  <data name="SemanticSearchUnavailable" xml:space="preserve">
+    <value>言語サーバーまたは解析ファイルを確認できませんでした。設定と依存関係を確認してください。</value>
+  </data>
+  <data name="SemanticSearching" xml:space="preserve">
+    <value>意味解析で検索しています…</value>
+  </data>
+  <data name="SemanticSettingsInvalid" xml:space="preserve">
+    <value>指定したプロジェクト設定の絶対パスと、同梱の言語サーバーを確認してください。</value>
+  </data>
+  <data name="SemanticSettingsMenu" xml:space="preserve">
+    <value>意味解析の設定…</value>
+  </data>
+  <data name="SemanticSettingsTitle" xml:space="preserve">
+    <value>意味解析の設定</value>
+  </data>
+  <data name="SemanticSettingsTrustNote" xml:space="preserve">
+    <value>信頼できる作業フォルダで有効にしてください。Roslyn のプロジェクト読込では、プロジェクト由来の処理が実行される場合があります。</value>
+  </data>
+  <data name="SemanticSourceChanged" xml:space="preserve">
+    <value>探索元の本文が更新されました。読み直して再検索してください。</value>
+  </data>
+  <data name="SemanticTargetsUnverified" xml:space="preserve">
+    <value>移動先を確認できない結果があります。</value>
+  </data>
+  <data name="SettingsBlockedByResultMove" xml:space="preserve">
+    <value>検索結果への移動が完了してから設定を保存してください。</value>
+  </data>
+  <data name="SettingsLoadFallback" xml:space="preserve">
+    <value>{0} 設定を読み込めないため、既定値を使用します。</value>
+  </data>
+  <data name="SettingsSaveConflict" xml:space="preserve">
+    <value>設定が外部で変更されたか、保存先を確認できません。再起動してからお試しください。</value>
+  </data>
+  <data name="ShowMarkdown" xml:space="preserve">
+    <value>Markdownを表示</value>
+  </data>
+  <data name="ShowMarkdownContents" xml:space="preserve">
+    <value>目次を表示</value>
+  </data>
+  <data name="ShowSource" xml:space="preserve">
+    <value>ソースを表示</value>
+  </data>
+  <data name="SimpleDefinitionDescription" xml:space="preserve">
+    <value>定義へジャンプ（簡易・名前一致）</value>
+  </data>
+  <data name="SimpleDefinitionMenu" xml:space="preserve">
+    <value>定義へジャンプ（簡易）</value>
+  </data>
+  <data name="SimpleDefinitionPartial" xml:space="preserve">
+    <value>名前一致による宣言候補の部分結果です。</value>
+  </data>
+  <data name="SimpleDefinitionResults" xml:space="preserve">
+    <value>名前一致による宣言候補です。</value>
+  </data>
+  <data name="SimpleDefinitionSearching" xml:space="preserve">
+    <value>定義を検索しています（簡易・名前一致）。</value>
+  </data>
+  <data name="SimpleDefinitionUnsupported" xml:space="preserve">
+    <value>簡易定義ジャンプはC#、C、C++のファイルに対応しています。</value>
+  </data>
+  <data name="SimpleSearchEnabled" xml:space="preserve">
+    <value>このフォルダでは簡易検索を使用します。</value>
+  </data>
+  <data name="SkippedFolders" xml:space="preserve">
+    <value> 後続のフォルダ{0}件は開いていません。</value>
+  </data>
+  <data name="SpecifyEncoding" xml:space="preserve">
+    <value>文字コードを指定…</value>
+  </data>
+  <data name="StickyScroll" xml:space="preserve">
+    <value>Sticky Scroll</value>
+  </data>
+  <data name="StickyScrollSaveFailed" xml:space="preserve">
+    <value>Sticky Scrollの設定を保存できません。切替はこのセッションに適用されます。</value>
+  </data>
+  <data name="SubstringMatch" xml:space="preserve">
+    <value>部分一致</value>
+  </data>
+  <data name="SyntaxLongLine" xml:space="preserve">
+    <value>構文色なし（長行）</value>
+  </data>
+  <data name="SyntaxNoGrammar" xml:space="preserve">
+    <value>構文色なし（文法なし）</value>
+  </data>
+  <data name="SyntaxParseFailed" xml:space="preserve">
+    <value>構文色なし（文法読込・解析失敗）</value>
+  </data>
+  <data name="SyntaxSourceLimit" xml:space="preserve">
+    <value>構文色なし（本文上限）</value>
+  </data>
+  <data name="SyntaxSpanLimit" xml:space="preserve">
+    <value>構文色なし（色範囲の上限）</value>
+  </data>
+  <data name="SyntaxTimeLimit" xml:space="preserve">
+    <value>構文色なし（処理時間上限）</value>
+  </data>
+  <data name="TabCancelled" xml:space="preserve">
+    <value>取消</value>
+  </data>
+  <data name="TabFailed" xml:space="preserve">
+    <value>失敗</value>
+  </data>
+  <data name="TabLoading" xml:space="preserve">
+    <value>読込中</value>
+  </data>
+  <data name="TabReloading" xml:space="preserve">
+    <value>再読込中</value>
+  </data>
+  <data name="ToggleTreeNode" xml:space="preserve">
+    <value>展開または折りたたみ</value>
+  </data>
+  <data name="TreeEmpty" xml:space="preserve">
+    <value>空</value>
+  </data>
+  <data name="TreeExpandFailed" xml:space="preserve">
+    <value>展開できません。</value>
+  </data>
+  <data name="TreeFolderAccessibleName" xml:space="preserve">
+    <value>{0} フォルダ {1}</value>
+  </data>
+  <data name="TreeItemNotExpandable" xml:space="preserve">
+    <value>このリンクまたは特殊項目は展開できません。フォルダリンクはルートとして明示指定してください。</value>
+  </data>
+  <data name="TreeLink" xml:space="preserve">
+    <value>リンク</value>
+  </data>
+  <data name="TreeLoadFailedRetry" xml:space="preserve">
+    <value>読込失敗・再試行可</value>
+  </data>
+  <data name="TreeLoading" xml:space="preserve">
+    <value>読込中…</value>
+  </data>
+  <data name="TreePartialRetry" xml:space="preserve">
+    <value>部分一覧・再試行可</value>
+  </data>
+  <data name="TreeQueueFull" xml:space="preserve">
+    <value>展開待ちが上限に達しました。後でもう一度お試しください。</value>
+  </data>
+  <data name="UnexpectedFailure" xml:space="preserve">
+    <value>予期しないエラーのため終了します。</value>
+  </data>
+  <data name="UnexpectedSearchFailure" xml:space="preserve">
+    <value>予期しない検索エラーのため終了します。</value>
+  </data>
+  <data name="UnexpectedSettingsFailure" xml:space="preserve">
+    <value>予期しない設定読込エラーのため終了します。</value>
+  </data>
+  <data name="UnexpectedSyntaxFailure" xml:space="preserve">
+    <value>予期しない構文色分けエラーのため終了します。</value>
+  </data>
+  <data name="UpdateCppTags" xml:space="preserve">
+    <value>C/C++のタグを作成・更新</value>
+  </data>
+  <data name="UseSimpleSearch" xml:space="preserve">
+    <value>簡易検索に戻す</value>
+  </data>
+  <data name="View" xml:space="preserve">
+    <value>表示</value>
+  </data>
+  <data name="WelcomeStatus" xml:space="preserve">
+    <value>ファイルを開いて、読み始めましょう。</value>
+  </data>
+  <data name="WholeWord" xml:space="preserve">
+    <value>単語単位</value>
+  </data>
+  <data name="WindowFileTitle" xml:space="preserve">
+    <value>{0} — codeView</value>
+  </data>
+  <data name="WorkspaceClosed" xml:space="preserve">
+    <value>フォルダを閉じました。</value>
+  </data>
+  <data name="WorkspaceLoadFailed" xml:space="preserve">
+    <value>フォルダを読み込めません。 {0}</value>
+  </data>
+  <data name="WorkspaceLoading" xml:space="preserve">
+    <value>フォルダを読み込み中… {0}</value>
+  </data>
+  <data name="WorkspaceOpened" xml:space="preserve">
+    <value>フォルダを開きました。</value>
+  </data>
+  <data name="WorkspaceQueryName" xml:space="preserve">
+    <value>フォルダ検索の検索語</value>
+  </data>
+  <data name="WorkspaceQueryTooltip" xml:space="preserve">
+    <value>検索語の前後の空白も検索します。Unicode結合文字の正規化や文字幅の同一視は行いません。</value>
+  </data>
+  <data name="WorkspaceSearchDescription" xml:space="preserve">
+    <value>フォルダ内のテキスト検索</value>
+  </data>
+  <data name="WorkspaceSearchPlaceholder" xml:space="preserve">
+    <value>フォルダ内を検索</value>
+  </data>
+  <data name="WorkspaceSearchResultsName" xml:space="preserve">
+    <value>フォルダ検索結果</value>
+  </data>
+</root>

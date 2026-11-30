@@ -66,6 +66,8 @@ dotnet build codeView.slnx -c Release --no-restore
 dotnet run --project src/codeView/codeView.csproj --no-restore
 ```
 
+アプリの表示言語は日本語です。表示文言の変更や翻訳リソースの追加方法は[表示文言の設計](docs/detailed-design/02-runtime-ui.md#76-表示文言のリソース)を参照してください。
+
 ## テスト
 
 ### macOS

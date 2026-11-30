@@ -1,6 +1,7 @@
 using CodeView.Contracts;
 using CodeView.Files;
 using CodeView.Search;
+using CodeView.Resources;
 
 namespace CodeView.Navigation;
 
@@ -39,14 +40,14 @@ internal sealed class SimpleSymbolNavigator(TextSearch search, FileReader files,
 
     internal static string Label(DeclarationKind kind) => kind switch
     {
-        DeclarationKind.Type => "型",
-        DeclarationKind.Delegate => "デリゲート",
-        DeclarationKind.Method => "メソッド",
-        DeclarationKind.Property => "プロパティ",
-        DeclarationKind.Function => "関数",
-        DeclarationKind.Variable => "変数",
-        DeclarationKind.Macro => "マクロ",
-        DeclarationKind.Enumerator => "列挙子",
-        _ => "フィールド"
+        DeclarationKind.Type => UiStrings.DeclarationType,
+        DeclarationKind.Delegate => UiStrings.DeclarationDelegate,
+        DeclarationKind.Method => UiStrings.DeclarationMethod,
+        DeclarationKind.Property => UiStrings.DeclarationProperty,
+        DeclarationKind.Function => UiStrings.DeclarationFunction,
+        DeclarationKind.Variable => UiStrings.DeclarationVariable,
+        DeclarationKind.Macro => UiStrings.DeclarationMacro,
+        DeclarationKind.Enumerator => UiStrings.DeclarationEnumerator,
+        _ => UiStrings.DeclarationField
     };
 }

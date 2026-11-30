@@ -1,18 +1,24 @@
 using System.ComponentModel;
+using System.Text;
 using Avalonia.Collections;
 using CodeView.Search;
+using CodeView.Resources;
 
 namespace CodeView.Presentation;
 
 internal sealed class SearchResultFile(long id, int start) : INotifyPropertyChanged
 {
+    private static readonly string InvalidStatus = UiStrings.SearchResultInvalid;
+    private static readonly string CommittedStatus = UiStrings.SearchResultCommitted;
+    private static readonly string IncompleteStatus = UiStrings.SearchResultIncomplete;
+    private static readonly string VerifyingStatus = UiStrings.SearchResultVerifying;
     public long Id { get; } = id;
     internal int Start { get; } = start;
     internal int Count { get; set; }
     public bool IsCommitted { get; private set; }
     public bool IsInvalidated { get; private set; }
     private bool _incomplete;
-    public string Status => IsInvalidated ? "無効" : IsCommitted ? "確定" : _incomplete ? "未完了・移動不可" : "検証中";
+    public string Status => IsInvalidated ? InvalidStatus : IsCommitted ? CommittedStatus : _incomplete ? IncompleteStatus : VerifyingStatus;
     public event PropertyChangedEventHandler? PropertyChanged;
     internal void Commit() { IsCommitted = true; Changed(); }
     internal void Invalidate() { IsInvalidated = true; Changed(); }
@@ -26,6 +32,8 @@ internal sealed class SearchResultFile(long id, int start) : INotifyPropertyChan
 
 internal sealed class SearchResultRow
 {
+    private static readonly CompositeFormat CoordinatesFormat = CompositeFormat.Parse(UiStrings.SearchResultCoordinates);
+    private static readonly CompositeFormat LocationFormat = CompositeFormat.Parse(UiStrings.SearchResultLocation);
     internal object Generation { get; }
     public SearchHit Hit { get; }
     public SearchResultFile File { get; }
@@ -33,7 +41,7 @@ internal sealed class SearchResultRow
     public string FullPath => Hit.Path.FullPath;
     public string FileName => Path.GetFileName(FullPath);
     public string? ParentFolder => Path.GetFileName(Path.GetDirectoryName(FullPath));
-    public string Coordinates => $"{Hit.Range.Start.Line}:{Hit.Range.Start.Column}";
+    public string Coordinates => string.Format(null, CoordinatesFormat, Hit.Range.Start.Line, Hit.Range.Start.Column);
     public string Before { get; }
     public string Match { get; }
     public string After { get; }
@@ -53,7 +61,8 @@ internal sealed class SearchResultRow
     internal SearchResultRow(SearchHit hit, SearchResultFile file, string root, object generation)
     {
         (Hit, File, Generation) = (hit, file, generation);
-        Location = $"{Path.GetRelativePath(root, hit.Path.FullPath)} : {hit.Range.Start.Line}:{hit.Range.Start.Column}";
+        Location = string.Format(null, LocationFormat, Path.GetRelativePath(root, hit.Path.FullPath),
+            hit.Range.Start.Line, hit.Range.Start.Column);
         Before = hit.Snippet.Text[..hit.Snippet.MatchStart];
         Match = hit.Snippet.Text.Substring(hit.Snippet.MatchStart, hit.Snippet.MatchLength);
         After = hit.Snippet.Text[(hit.Snippet.MatchStart + hit.Snippet.MatchLength)..];

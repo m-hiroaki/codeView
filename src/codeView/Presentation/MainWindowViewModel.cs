@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Text;
 using Avalonia.Input;
 using Avalonia.Collections;
 using CodeView.Documents;
@@ -8,16 +9,18 @@ using CodeView.Files;
 using CodeView.Operations;
 using CodeView.Settings;
 using CodeView.Navigation;
+using CodeView.Resources;
 
 namespace CodeView.Presentation;
 
 internal sealed class MainWindowViewModel(AppOperations operations, SettingsStore settingsStore, Func<Task>? treeYield = null,
     TimeProvider? timeProvider = null, RecentHistoryStore? recentHistory = null) : INotifyPropertyChanged
 {
+    private static readonly CompositeFormat CursorPositionFormat = CompositeFormat.Parse(UiStrings.CursorPosition);
     private readonly string _baseDirectory = Environment.CurrentDirectory;
     private readonly CancellationTokenSource _lifetime = new();
     private TextDocument? _document;
-    private string _status = "ファイルを開いて、読み始めましょう。";
+    private string _status = UiStrings.WelcomeStatus;
     private string _filePath = "";
     private string _encodingName = "";
     private string _position = "";
@@ -90,7 +93,7 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
         }
     }
     public string FilePath => _filePath;
-    public string WindowTitle => FilePath.Length == 0 ? "codeView" : $"{FilePath} — codeView";
+    public string WindowTitle => FilePath.Length == 0 ? "codeView" : string.Format(UiStrings.WindowFileTitle, FilePath);
     public string Breadcrumb => FormatBreadcrumb(WorkspacePath, FilePath);
     public string BreadcrumbPath => FilePath.Length == 0 ? WorkspacePath : FilePath;
 
@@ -112,15 +115,15 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
     }
     public string Status => _status;
     public string EncodingName => _encodingName;
-    public string EncodingLabel => HasDocument ? _encodingName : "文字コードを指定…";
+    public string EncodingLabel => HasDocument ? _encodingName : UiStrings.SpecifyEncoding;
     public string Position => _position;
     public bool HasWorkspace => operations.Workspace is not null;
     public bool CanSearchWorkspace => operations.Workspace?.CanSearch == true;
     public bool CanUpdateCppIndex => !_stopping && CanSearchWorkspace && !IsUpdatingCppIndex;
     public bool IsUpdatingCppIndex => _cppIndexRequest is not null;
-    public string DefinitionMenuLabel => CppDeclarationScanner.IncludesPath(FilePath) ? "定義へジャンプ"
-        : operations.UsesSemanticNavigation(FilePath) ? "定義へジャンプ（意味解析）" : "定義へジャンプ（簡易）";
-    public string ReferencesMenuLabel => operations.UsesSemanticNavigation(FilePath) ? "参照を検索（意味解析）" : "参照を検索（名前一致）";
+    public string DefinitionMenuLabel => CppDeclarationScanner.IncludesPath(FilePath) ? UiStrings.DefinitionMenu
+        : operations.UsesSemanticNavigation(FilePath) ? UiStrings.SemanticDefinition : UiStrings.SimpleDefinitionMenu;
+    public string ReferencesMenuLabel => operations.UsesSemanticNavigation(FilePath) ? UiStrings.SemanticReferencesMenu : UiStrings.LiteralReferencesMenu;
     internal SemanticWorkspaceOptions? SemanticOptions => operations.SemanticOptions;
 #if CODEVIEW_PERFORMANCE_PROBE || CODEVIEW_SEMANTIC_PROBE
     internal int[] SemanticServerProcessIds => operations.SemanticServerProcessIds;
@@ -159,13 +162,13 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
         var (roslyn, clangd) = BundledLanguageServers.Resolve(appDirectory);
         if (roslyn is null && clangd is null)
         {
-            SetStatus("同梱の Roslyn と clangd が見つかりません。配布物を確認してください。");
+            SetStatus(UiStrings.BundledServersMissing);
             return false;
         }
 
         if (!ConfigureSemanticNavigation(rootEpoch, new(roslyn, project, clangd, database))) return false;
-        if (roslyn is null) SetStatus("同梱の Roslyn が見つかりません。C# では簡易検索を使用します。");
-        if (clangd is null) SetStatus("同梱の clangd が見つかりません。C/C++ では簡易検索を使用します。");
+        if (roslyn is null) SetStatus(UiStrings.BundledRoslynMissing);
+        if (clangd is null) SetStatus(UiStrings.BundledClangdMissing);
         return true;
     }
 
@@ -178,14 +181,14 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
             || options.CSharpProject is { } project && (!Path.IsPathFullyQualified(project) || !RoslynNavigation.SupportsProject(project) || !File.Exists(project))
             || options.CompilationDatabase is { } database && (!Path.IsPathFullyQualified(database) || !File.Exists(database))))
         {
-            SetStatus("指定したプロジェクト設定の絶対パスと、同梱の言語サーバーを確認してください。");
+            SetStatus(UiStrings.SemanticSettingsInvalid);
             return false;
         }
         RecordUserInteraction();
         SearchPanel.Clear();
         operations.ConfigureSemanticNavigation(options);
         Changed(nameof(DefinitionMenuLabel), nameof(ReferencesMenuLabel));
-        SetStatus(options is null ? "このフォルダでは簡易検索を使用します。" : "このフォルダの意味解析を有効にしました。");
+        SetStatus(options is null ? UiStrings.SimpleSearchEnabled : UiStrings.SemanticEnabled);
         return true;
 
         static bool ValidExecutable(string? path) => path is null || Path.IsPathFullyQualified(path) && File.Exists(path);
@@ -199,21 +202,21 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
         if (GuiPerformanceProbe.HasContextualRows && GuiPerformanceProbe.TryGetOriginalPosition(out _, out var source))
             document = source;
 #endif
-        if (document is null) { SetStatus("探索するファイルを開いてください。"); return; }
-        if (!CanSearchWorkspace) { SetStatus("探索するフォルダを開いてください。"); return; }
+        if (document is null) { SetStatus(UiStrings.NavigationFileRequired); return; }
+        if (!CanSearchWorkspace) { SetStatus(UiStrings.NavigationFolderRequired); return; }
         if ((uint)caret > document.TextLength || (uint)selectionStart > document.TextLength || selectionLength < 0
             || selectionLength > document.TextLength - selectionStart)
-        { SetStatus("4,096文字以内の識別子を1つ選択してください。"); return; }
+        { SetStatus(UiStrings.NavigationIdentifierLimit); return; }
         var center = selectionLength > 0 ? selectionStart : caret;
         var cpp = definitions && CppDeclarationScanner.IncludesPath(FilePath);
         if (!cpp && operations.UsesSemanticNavigation(FilePath) && operations.CurrentFile is { } file)
         {
             if (operations.PrepareSemanticSearch(file, center, ViewEpoch, definitions) is not { } worker)
             {
-                SetStatus("意味解析の設定で、対象のC#ソリューションまたはプロジェクトを指定してください。");
+                SetStatus(UiStrings.RoslynProjectRequired);
                 return;
             }
-            const string searching = "意味解析で検索しています…";
+            var searching = UiStrings.SemanticSearching;
             SetStatus(searching);
             if (definitions)
                 await StartDefinitionAsync(() => SearchPanel.StartSemanticAsync(true, worker));
@@ -223,26 +226,26 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
             return;
         }
         if (selectionLength > IdentifierExtractor.MaximumChars + 1)
-        { SetStatus("4,096文字以内の識別子を1つ選択してください。"); return; }
+        { SetStatus(UiStrings.NavigationIdentifierLimit); return; }
         var origin = Math.Max(0, center - IdentifierExtractor.MaximumChars - 2);
         var end = (int)Math.Min(document.TextLength, (long)center + IdentifierExtractor.MaximumChars + 2);
         var context = document.GetText(origin, end - origin);
         var isCSharp = string.Equals(Path.GetExtension(FilePath), ".cs", StringComparison.OrdinalIgnoreCase);
-        if (definitions && !isCSharp && !cpp) { SetStatus("簡易定義ジャンプはC#、C、C++のファイルに対応しています。"); return; }
+        if (definitions && !isCSharp && !cpp) { SetStatus(UiStrings.SimpleDefinitionUnsupported); return; }
         // Selection is authoritative even if the native caret is at its other end.
         var localCaret = selectionLength > 0 ? selectionStart - origin : caret - origin;
         if (!IdentifierExtractor.TryExtract(context, localCaret, selectionLength > 0 ? selectionStart - origin : localCaret,
                 selectionLength, isCSharp, out var name, out var start, out var length)
             || (start == 0 && origin > 0) || (start + length == context.Length && end < document.TextLength))
-        { SetStatus("有効な識別子を1つ選択するか、その語にカーソルを置いてください。Unicodeエスケープ表記は対象外です。"); return; }
+        { SetStatus(UiStrings.NavigationIdentifierRequired); return; }
         if (!definitions)
         {
-            SetStatus("参照検索（名前一致）：宣言・コメント・文字列を含む全テキストが対象です。");
+            SetStatus(UiStrings.LiteralReferencesSearching);
             await SearchPanel.StartReferencesAsync(name);
             return;
         }
 
-        SetStatus(cpp ? "C/C++の定義を検索しています…" : "定義を検索しています（簡易・名前一致）。");
+        SetStatus(cpp ? UiStrings.CppDefinitionSearching : UiStrings.SimpleDefinitionSearching);
         var cppWorker = cpp
             ? operations.PrepareCppDefinitions(operations.CurrentFile, center, ViewEpoch, CppDefinitionSearch.QualifierAt(context, start))
             : null;
@@ -274,7 +277,7 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
         var tagGeneration = row.Hit.CppIndexGeneration;
         if (tagGeneration is { } generation && !operations.IsCppIndexCurrent(generation))
         {
-            SetStatus("タグ作成後にファイルが変更されました。F12で再検索できます。");
+            SetStatus(UiStrings.CppTagsChangedAfterSearch);
             return;
         }
         var interaction = _interactionEpoch;
@@ -282,7 +285,7 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
         ClearSearchSelection?.Invoke();
         var navigator = operations.ResultNavigator;
         var request = navigator.Start(source, row.Hit);
-        var moveStatus = "検索結果への移動を待機しています…";
+        var moveStatus = UiStrings.ResultMoveQueued;
         SetStatus(moveStatus);
         if (await request.Started is not null && !_stopping)
         {
@@ -290,7 +293,7 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
             DisplayActiveTab(updateStatus: !IsCurrentMove() && OwnsMoveStatus());
             if (IsCurrentMove() && OwnsMoveStatus())
             {
-                moveStatus = "結果の更新情報を確認しています…";
+                moveStatus = UiStrings.ResultChecking;
                 SetStatus(moveStatus);
             }
         }
@@ -303,12 +306,12 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
         {
             if (tagGeneration is not null && result.Error!.Code == ErrorCode.ChangedDuringRead)
                 operations.InvalidateCppIndex();
-            SetStatus(FileErrorText(result.Error!.Code) + " 再読み込み・再検索してください。");
+            SetStatus(string.Format(UiStrings.ResultMoveError, FileErrorText(result.Error!.Code)));
             return;
         }
         if (tagGeneration is { } current && !operations.IsCppIndexCurrent(current))
         {
-            SetStatus("タグ作成後にファイルが変更されました。F12で再検索できます。");
+            SetStatus(UiStrings.CppTagsChangedAfterSearch);
             return;
         }
         if (result.Status != OperationStatus.Success || !navigator.CanAdopt(request, result.Value)) return;
@@ -326,11 +329,11 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
             RecordJump(from, to with { Position = move.Position });
         SetStatus(move.Warning switch
         {
-            DocumentMoveWarning.Stale => "ファイルまたはタブ本文が検索時と異なります。再読み込み・再検索してください。選択は行いません。",
-            DocumentMoveWarning.InvalidPosition => "結果位置が古い可能性があります。有効な位置へ移動しました。再検索してください。",
-            DocumentMoveWarning.ContentMismatch => "一致内容が変わっています。選択せず移動しました。再検索してください。",
-            DocumentMoveWarning.UnverifiedLength => "長い一致の全体を再確認できないため、選択せず移動しました。再検索してください。",
-            _ => "検索結果へ移動しました。"
+            DocumentMoveWarning.Stale => UiStrings.ResultStale,
+            DocumentMoveWarning.InvalidPosition => UiStrings.ResultPositionInvalid,
+            DocumentMoveWarning.ContentMismatch => UiStrings.ResultContentMismatch,
+            DocumentMoveWarning.UnverifiedLength => UiStrings.ResultLengthUnverified,
+            _ => UiStrings.ResultMoved
         });
 
         bool IsCurrentMove() => interaction == _interactionEpoch && ReferenceEquals(navigator.Current, request)
@@ -393,7 +396,7 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
                 SyncTabs();
                 DisplayActiveTab();
                 if (result.Status == OperationStatus.Failure)
-                    SetStatus("履歴のファイルを開けません。 " + FileErrorText(result.Error!.Code));
+                    SetStatus(string.Format(UiStrings.RecentOpenFailed, FileErrorText(result.Error!.Code)));
                 return;
             }
 
@@ -450,7 +453,7 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
         // Keep the fallback notice visible after queued files finish loading instead
         // of immediately replacing it with their loading/completion status.
         if (!_stopping && settings.Warning is not null)
-            SetStatus((Status + " 設定を読み込めないため、既定値を使用します。").TrimStart());
+            SetStatus(string.Format(UiStrings.SettingsLoadFallback, Status).TrimStart());
         if (_stickyPreferenceChanged) await PersistStickyScrollAsync();
     }
 
@@ -460,7 +463,7 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
         catch (OperationCanceledException error) when (_lifetime.IsCancellationRequested && error.CancellationToken == _lifetime.Token) { }
         catch (Exception) when (!_stopping)
         {
-            try { SetStatus("予期しない設定読込エラーのため終了します。"); }
+            try { SetStatus(UiStrings.UnexpectedSettingsFailure); }
             finally { FatalFailure?.Invoke(); }
         }
     }
@@ -508,7 +511,7 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
             or ArgumentException or System.Text.Json.JsonException or Win32Exception)
         {
-            if (reportFailure && !_stopping) SetStatus("最近開いたものを更新できませんでした。履歴ファイルを確認してください。");
+            if (reportFailure && !_stopping) SetStatus(UiStrings.RecentUpdateFailed);
         }
     }
 
@@ -518,8 +521,8 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
         var extracted = FileDropInput.Read(data);
         if (extracted.Status == OperationStatus.Failure)
         {
-            SetStatus(extracted.Error!.Code == ErrorCode.QueueFull ? "ドロップの項目数またはパス文字数が上限を超えています。"
-                : "ローカルのファイルまたはフォルダをドロップしてください。");
+            SetStatus(extracted.Error!.Code == ErrorCode.QueueFull ? UiStrings.DropLimit
+                : UiStrings.DropLocalItemsRequired);
             return Task.CompletedTask;
         }
         if (!Submit(extracted.Value, OpenOrigin.Drop)) return Task.CompletedTask;
@@ -531,7 +534,7 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
     {
         var result = operations.Startup.Submit(paths, origin);
         if (result.Status == OperationStatus.Failure)
-            SetStatus(result.Error!.Code == ErrorCode.QueueFull ? "開く要求が上限に達しました。" : "パスを確認してください。");
+            SetStatus(result.Error!.Code == ErrorCode.QueueFull ? UiStrings.OpenQueueFull : UiStrings.InvalidPath);
         return result.Status == OperationStatus.Success;
     }
 
@@ -578,9 +581,9 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
                     {
                         var notice = firstFailure ?? Status;
                         if (firstFailure is not null && request.Paths.Count > 1)
-                            notice = $"開けなかった項目 {failedPaths:N0}件。 {firstFailure}";
+                            notice = string.Format(UiStrings.OpenItemsFailed, failedPaths, firstFailure);
                         if (skippedFolders > 0)
-                            notice += $" 後続のフォルダ{skippedFolders}件は開いていません。";
+                            notice += string.Format(UiStrings.SkippedFolders, skippedFolders);
                         if (notice != Status) SetStatus(notice.TrimStart());
                     }
                 }
@@ -599,7 +602,7 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
     {
         SourcePath path;
         try { path = SourcePath.Create(input, _baseDirectory); }
-        catch (ArgumentException) { return (false, "パスを確認してください。"); }
+        catch (ArgumentException) { return (false, UiStrings.InvalidPath); }
         OperationResult<SourceEntry> inspected;
         try { inspected = await operations.InspectPathAsync(path, _lifetime.Token); }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { return (false, null); }
@@ -609,7 +612,7 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
         var fromMarkdown = origin == OpenOrigin.MarkdownLink;
         if (inspected.Value.Kind == SourceEntryKind.Directory)
         {
-            if (fromMarkdown) return (false, "リンク先がフォルダのため、タブでは開けません。");
+            if (fromMarkdown) return (false, UiStrings.MarkdownLinkFolder);
             return (true, allowFolder ? await OpenFolderAsync(path, opened) : null);
         }
         return (false, await LoadAsync(path, opened, discardFailedTab: fromMarkdown));
@@ -625,7 +628,7 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
             _jumpIndex = 0;
             Changed(nameof(CanJumpBack), nameof(CanJumpForward));
         }
-        SetStatus("フォルダを読み込み中… " + path.DisplayPath);
+        SetStatus(string.Format(UiStrings.WorkspaceLoading, path.DisplayPath));
         var work = operations.OpenFolderAsync(path, settings);
         var workspace = operations.Workspace;
         FileTree.Clear();
@@ -637,9 +640,9 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
         WorkspaceChanged();
         if (result.Status == OperationStatus.Cancelled) return null;
         var failure = result.Status == OperationStatus.Failure
-            ? "フォルダを読み込めません。 " + ErrorText(result.Error!.Code) : null;
+            ? string.Format(UiStrings.WorkspaceLoadFailed, ErrorText(result.Error!.Code)) : null;
         if (result.Status == OperationStatus.Success) AppendRecent(opened, path, isFolder: true);
-        SetStatus(failure ?? "フォルダを開きました。");
+        SetStatus(failure ?? UiStrings.WorkspaceOpened);
         return failure;
     }
 
@@ -662,23 +665,23 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
         var owner = new Progress<CppIndexUpdate>(progress =>
         {
             if (IsCurrent() && !request.IsCancellationRequested)
-                SetStatus($"C/C++のタグを作成中… {progress.Files:N0} ファイル、{progress.Definitions:N0} 件。");
+                SetStatus(string.Format(UiStrings.CppTagsProgress, progress.Files, progress.Definitions));
         });
-        SetStatus("C/C++のタグを作成中…");
+        SetStatus(UiStrings.CppTagsCreating);
         try
         {
             var stats = await operations.UpdateCppIndexAsync(rebuild, ((IProgress<CppIndexUpdate>)owner).Report, request.Token);
-            if (IsCurrent()) SetStatus($"C/C++のタグを保存しました。{stats.Files:N0} ファイル、{stats.Definitions:N0} 件。"
-                + (stats.Complete ? "" : " 未評価のファイルがあります。"));
+            if (IsCurrent()) SetStatus(string.Format(UiStrings.CppTagsSaved, stats.Files, stats.Definitions)
+                + (stats.Complete ? "" : UiStrings.CppTagsPartial));
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
-            if (IsCurrent()) SetStatus("C/C++のタグ作成を取り消しました。");
+            if (IsCurrent()) SetStatus(UiStrings.CppTagsCancelled);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException
             or System.ComponentModel.Win32Exception)
         {
-            if (IsCurrent()) SetStatus("C/C++のタグを保存できませんでした。フォルダの変更、保存先、他の起動中のアプリを確認してください。");
+            if (IsCurrent()) SetStatus(UiStrings.CppTagsSaveFailed);
         }
         finally
         {
@@ -741,13 +744,13 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
         }
         else if (!operations.PendingResultMoveWork.IsCompleted)
         {
-            SetStatus("検索結果への移動が完了してから設定を保存してください。");
+            SetStatus(UiStrings.SettingsBlockedByResultMove);
             return;
         }
         if (_stopping || _settingsForSave is not { } loaded) return;
         if (!loaded.CanSave)
         {
-            if (stickyScroll.HasValue) SetStatus("Sticky Scrollの設定を保存できません。切替はこのセッションに適用されます。");
+            if (stickyScroll.HasValue) SetStatus(UiStrings.StickyScrollSaveFailed);
             return;
         }
         var snapshot = names is null
@@ -765,14 +768,14 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
             if (saved.Status == OperationStatus.Success)
             {
                 _settingsForSave = saved.Value;
-                if (names is not null) SetStatus("除外フォルダの設定を保存しました。再起動後に適用されます。");
+                if (names is not null) SetStatus(UiStrings.ExcludedFoldersSaved);
             }
             else if (stickyScroll.HasValue)
-                SetStatus("Sticky Scrollの設定を保存できません。切替はこのセッションに適用されます。");
+                SetStatus(UiStrings.StickyScrollSaveFailed);
             else if (saved.Error?.Code == ErrorCode.ChangedDuringRead)
-                SetStatus("設定が外部で変更されたか、保存先を確認できません。再起動してからお試しください。");
+                SetStatus(UiStrings.SettingsSaveConflict);
             else
-                SetStatus("除外フォルダの設定を保存できません。入力内容と保存先を確認してください。");
+                SetStatus(UiStrings.ExcludedFoldersSaveFailed);
         }
         catch (OperationCanceledException error) when (_lifetime.IsCancellationRequested &&
             error.CancellationToken == _lifetime.Token) { }
@@ -792,7 +795,7 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
         operations.CloseWorkspace();
         FileTree.Clear();
         WorkspaceChanged();
-        SetStatus("フォルダを閉じました。");
+        SetStatus(UiStrings.WorkspaceClosed);
     }
 
     public async Task ActivateTreeRowAsync(FileTreeRow row)
@@ -804,7 +807,7 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
             else await ExpandTreeRowAsync(row);
         }
         else if (row.IsFile) await OpenFilesAsync([row.Node.Entry.Path.FullPath], OpenOrigin.Tree);
-        else SetStatus("このリンクまたは特殊項目は展開できません。フォルダリンクはルートとして明示指定してください。");
+        else SetStatus(UiStrings.TreeItemNotExpandable);
     }
 
     public async Task ExpandTreeRowAsync(FileTreeRow row, bool reload = false)
@@ -826,11 +829,11 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
 
     private static string ErrorText(ErrorCode code) => code switch
     {
-        ErrorCode.NotFound => "パスが見つかりません。",
-        ErrorCode.AccessDenied => "読み取る権限がありません。",
-        ErrorCode.NotRegularFile => "対応する通常ファイルまたはフォルダを指定してください。",
-        ErrorCode.BrokenLink => "リンク先が見つかりません。",
-        _ => "読み取れませんでした。"
+        ErrorCode.NotFound => UiStrings.PathNotFound,
+        ErrorCode.AccessDenied => UiStrings.PathAccessDenied,
+        ErrorCode.NotRegularFile => UiStrings.PathNotRegular,
+        ErrorCode.BrokenLink => UiStrings.PathBrokenLink,
+        _ => UiStrings.PathReadFailed
     };
 
     public async Task ReloadAsync()
@@ -856,7 +859,7 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
         SyncTabs();
         if (ReferenceEquals(_tabManager.ActiveTab, tab)) DisplayActiveTab();
         if (result.Status == OperationStatus.Failure && result.Error!.Code == ErrorCode.QueueFull)
-            SetStatus("読込待ちが上限に達しました。");
+            SetStatus(UiStrings.ReadQueueFull);
     }
 
     private async Task<string?> LoadAsync(SourcePath path, List<RecentItem>? opened, bool discardFailedTab)
@@ -884,7 +887,7 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
             if (result.Status == OperationStatus.Success) AppendRecent(opened, path, isFolder: false);
             return null;
         }
-        return result.Error!.Code == ErrorCode.QueueFull ? "読込待ちが上限に達しました。" : FileErrorText(result.Error.Code);
+        return result.Error!.Code == ErrorCode.QueueFull ? UiStrings.ReadQueueFull : FileErrorText(result.Error.Code);
     }
 
     private void AppendRecent(List<RecentItem>? opened, SourcePath path, bool isFolder) =>
@@ -947,12 +950,12 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
                 _ => file!.EncodingName.ToUpperInvariant()
             };
             if (updateStatus)
-                SetStatus(tab is null ? "ファイルを開いて、読み始めましょう。" : tab.Status switch
+                SetStatus(tab is null ? UiStrings.WelcomeStatus : tab.Status switch
                 {
-                    TabStatus.Loading => "読み込み中… " + tab.Path.DisplayPath,
-                    TabStatus.Reloading => "再読み込み中… " + tab.Path.DisplayPath,
+                    TabStatus.Loading => string.Format(UiStrings.FileLoading, tab.Path.DisplayPath),
+                    TabStatus.Reloading => string.Format(UiStrings.FileReloading, tab.Path.DisplayPath),
                     _ when tab.Error is not null => FileErrorText(tab.Error.Code),
-                    _ when tab.WasCancelled => "読込を取り消しました。",
+                    _ when tab.WasCancelled => UiStrings.FileReadCancelled,
                     _ => ""
                 });
             if (changedDocument) Changed(nameof(Document), nameof(HasDocument));
@@ -982,15 +985,15 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
 
     private static string FileErrorText(ErrorCode code) => code switch
     {
-        ErrorCode.Binary => "バイナリのため表示できません。テキストの場合は文字コードを指定して再試行してください。",
-        ErrorCode.DecodeFailed => "指定した文字コードで読み取れないか、自動判定できません。文字コードを選び直してください。",
-        ErrorCode.NotFound => "ファイルが見つかりません。",
-        ErrorCode.AccessDenied => "ファイルを読む権限がありません。",
-        ErrorCode.NotRegularFile => "通常のファイルを指定してください。",
-        ErrorCode.BrokenLink => "リンク先のファイルが見つかりません。",
-        ErrorCode.ChangedDuringRead => "読込中にファイルが更新されました。再読み込みしてください。",
-        ErrorCode.UnsupportedSize => "本文の位置が表示モデルの範囲を超えています。",
-        _ => "ファイルを読み込めませんでした。"
+        ErrorCode.Binary => UiStrings.FileBinary,
+        ErrorCode.DecodeFailed => UiStrings.FileDecodeFailed,
+        ErrorCode.NotFound => UiStrings.FileNotFound,
+        ErrorCode.AccessDenied => UiStrings.FileAccessDenied,
+        ErrorCode.NotRegularFile => UiStrings.FileNotRegular,
+        ErrorCode.BrokenLink => UiStrings.FileBrokenLink,
+        ErrorCode.ChangedDuringRead => UiStrings.FileChangedDuringRead,
+        ErrorCode.UnsupportedSize => UiStrings.FileUnsupportedSize,
+        _ => UiStrings.FileReadFailed
     };
 
     public void CycleTab(int direction)
@@ -1023,7 +1026,7 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
 #endif
         _line = document is null ? 1 : Math.Clamp(line, 1, document.LineCount);
         _column = document is null ? 1 : Math.Clamp(column, 1, document.GetLineByNumber(_line).Length + 1);
-        _position = HasDocument ? $"行 {_line}, 列 {_column}" : "";
+        _position = HasDocument ? string.Format(null, CursorPositionFormat, _line, _column) : "";
         if (!_stopping && _displayedTab is { } tab && _document is not null)
             _tabManager.SaveView(tab, new(_line, _column), tab.HorizontalOffset, tab.VerticalOffset);
         Changed(nameof(Position));
@@ -1068,7 +1071,7 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
                 return;
             }
 
-            try { SetStatus("予期しない構文色分けエラーのため終了します。"); }
+            try { SetStatus(UiStrings.UnexpectedSyntaxFailure); }
             catch (Exception notificationError) { error = new AggregateException(error, notificationError); }
             RecordSyntaxFailure(error);
             FatalFailure?.Invoke();

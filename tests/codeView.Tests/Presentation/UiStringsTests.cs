@@ -1,0 +1,51 @@
+using System.Globalization;
+using CodeView.Presentation;
+using CodeView.Resources;
+using CodeView.Search;
+
+namespace CodeView.Tests.Presentation;
+
+internal sealed class UiStringsTests
+{
+    [TestCase("ja-JP")]
+    [TestCase("en-US")]
+    public void MenuLabelUsesJapaneseForSupportedAndUnsupportedUiCultures(string culture)
+    {
+        var previous = CultureInfo.CurrentUICulture;
+        try
+        {
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
+            Assert.That(UiStrings.OpenFileMenu, Is.EqualTo("ファイルを開く…"));
+            Assert.That(new UiTextExtension(nameof(UiStrings.OpenFileMenu)).ProvideValue(), Is.EqualTo(UiStrings.OpenFileMenu));
+        }
+        finally
+        {
+            CultureInfo.CurrentUICulture = previous;
+        }
+    }
+
+    [Test]
+    public void MissingXamlKeyReportsTheKey()
+    {
+        var extension = new UiTextExtension("MissingTestKey");
+        Assert.That(extension.ProvideValue, Throws.InvalidOperationException.With.Message.Contains("MissingTestKey"));
+    }
+
+    [Test]
+    [SetCulture("ja-JP")]
+    public void RegexHelpFormatsBothLimits()
+    {
+        Assert.That(SearchMessages.RegexLimits, Is.EqualTo(
+            "行ごとに照合します。1,048,576 UTF-16単位を超える行は未評価です。"
+            + "照合がタイムアウト（100 ms）すると検索を中断します。"));
+    }
+
+    [Test]
+    [SetCulture("ja-JP")]
+    public void InvalidQueryReportsTheFirstLengthBeyondTheLimit()
+    {
+        var query = new string('a', SearchLimits.QueryChars + 1);
+        Assert.That(SearchMessages.InvalidQuery(query, default),
+            Is.EqualTo("検索語が長すぎます。上限は 16,384 UTF-16単位です。"));
+    }
+}

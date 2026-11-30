@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using CodeView.Operations;
+using CodeView.Resources;
 
 namespace CodeView.Presentation;
 
@@ -11,15 +12,15 @@ internal sealed class TabViewModel(TabState state) : INotifyPropertyChanged
     public string Label { get; private set; } = Path.GetFileName(state.Path.FullPath);
     public string StatusText => State.Status switch
     {
-        TabStatus.Loading => "読込中",
-        TabStatus.Reloading => "再読込中",
-        TabStatus.Failed => State.WasCancelled ? "取消" : "失敗",
+        TabStatus.Loading => UiStrings.TabLoading,
+        TabStatus.Reloading => UiStrings.TabReloading,
+        TabStatus.Failed => State.WasCancelled ? UiStrings.TabCancelled : UiStrings.TabFailed,
         _ => ""
     };
     public event PropertyChangedEventHandler? PropertyChanged;
     internal void Refresh(bool duplicateName)
     {
-        Label = duplicateName ? Name + " — " + Path.GetDirectoryName(FullPath) : Name;
+        Label = duplicateName ? string.Format(UiStrings.DuplicateTabLabel, Name, Path.GetDirectoryName(FullPath)) : Name;
         PropertyChanged?.Invoke(this, new(nameof(Label)));
         PropertyChanged?.Invoke(this, new(nameof(StatusText)));
     }

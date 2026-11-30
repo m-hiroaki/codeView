@@ -2,6 +2,7 @@
     <PropertyGroup>
         <OutputType>WinExe</OutputType>
         <RootNamespace>CodeView</RootNamespace>
+        <NeutralLanguage>ja</NeutralLanguage>
         <AssemblyName>codeView</AssemblyName>
         <ApplicationIcon>../../build/codeView.ico</ApplicationIcon>
         <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
@@ -21,6 +22,11 @@
         <Compile Include="../../tests/GuiProbe/BundledSemanticProbe.cs;../../tests/GuiProbe/GuiSemanticChecks.cs" />
     </ItemGroup>
     <ItemGroup>
+        <EmbeddedResource Update="Resources/UiStrings.resx"
+                          StronglyTypedLanguage="CSharp"
+                          StronglyTypedNamespace="CodeView.Resources"
+                          StronglyTypedClassName="UiStrings"
+                          StronglyTypedFileName="$(IntermediateOutputPath)UiStrings.g.cs" />
         <AvaloniaResource Include="Assets/welcome-background.png" />
         <PackageReference Include="Avalonia.Desktop" Version="12.1.4" />
         <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.4" />
