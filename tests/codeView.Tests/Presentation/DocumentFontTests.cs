@@ -1,9 +1,26 @@
+using Avalonia.Input;
 using CodeView.Presentation;
 
 namespace CodeView.Tests.Presentation;
 
 internal sealed class DocumentFontTests
 {
+    [TestCase(KeyModifiers.Control)]
+    [TestCase(KeyModifiers.Meta)]
+    public void FontShortcutsUseUnshiftedBrackets(KeyModifiers modifier)
+    {
+        var (increase, decrease) = MainWindow.CreateDocumentFontGestures(modifier);
+        Assert.Multiple(() =>
+        {
+            Assert.That(increase.Matches(new KeyEventArgs { Key = Key.OemCloseBrackets, KeyModifiers = modifier }), Is.True);
+            Assert.That(decrease.Matches(new KeyEventArgs { Key = Key.OemOpenBrackets, KeyModifiers = modifier }), Is.True);
+            Assert.That(increase.Matches(new KeyEventArgs { Key = Key.OemCloseBrackets }), Is.False);
+            Assert.That(decrease.Matches(new KeyEventArgs { Key = Key.OemOpenBrackets, KeyModifiers = modifier | KeyModifiers.Shift }), Is.False);
+            Assert.That(increase.Matches(new KeyEventArgs { Key = Key.OemOpenBrackets, KeyModifiers = modifier }), Is.False);
+            Assert.That(decrease.Matches(new KeyEventArgs { Key = Key.OemCloseBrackets, KeyModifiers = modifier }), Is.False);
+        });
+    }
+
     [TestCase(7, 8)]
     [TestCase(8, 8)]
     [TestCase(MainWindow.DefaultDocumentFontSize, 14)]
