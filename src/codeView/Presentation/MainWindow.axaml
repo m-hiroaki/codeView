@@ -254,33 +254,6 @@
             <vm:IdentifierScrollMarkers x:Name="IdentifierMarkers" IsHitTestVisible="False" />
         </Grid>
         <Border x:Name="MarkdownSurface" Grid.Row="2" IsVisible="False" />
-        <Border x:Name="MarkdownContentsPane" Grid.Row="2" IsVisible="False" ZIndex="1"
-                HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8"
-                Width="292" MaxHeight="380" Padding="10" CornerRadius="8" BorderThickness="1"
-                BorderBrush="{StaticResource SystemControlHighlightListAccentMediumBrush}"
-                Background="{StaticResource PanelBackground}" BoxShadow="0 4 14 0 #66000000">
-            <Grid RowDefinitions="Auto,*,Auto" RowSpacing="6">
-                <TextBlock Text="目次" FontWeight="SemiBold" Foreground="{StaticResource ReadingForeground}" />
-                <ListBox Grid.Row="1" x:Name="MarkdownContentsList" Focusable="True" AutomationProperties.Name="Markdownの目次"
-                         Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-                    <ListBox.Styles>
-                        <Style Selector="ListBoxItem">
-                            <Setter Property="Padding" Value="5,3" />
-                            <Setter Property="MinHeight" Value="24" />
-                        </Style>
-                    </ListBox.Styles>
-                    <ListBox.ItemTemplate>
-                        <DataTemplate x:DataType="markdown:TocEntry">
-                            <TextBlock Text="{Binding Text}" ToolTip.Tip="{Binding Text}"
-                                       Margin="{Binding Level, Converter={x:Static vm:MainWindow.MarkdownContentsIndent}}"
-                                       TextTrimming="CharacterEllipsis" />
-                        </DataTemplate>
-                    </ListBox.ItemTemplate>
-                </ListBox>
-                <TextBlock Grid.Row="2" Text="↑↓ 選択　Enter 移動　Esc 閉じる"
-                           Foreground="{StaticResource MutedForeground}" FontSize="10" TextWrapping="Wrap" />
-            </Grid>
-        </Border>
         <Border Grid.Row="2" x:Name="WelcomeBackground" IsVisible="{Binding IsWelcomeVisible}" IsHitTestVisible="False" />
         <StackPanel Grid.Row="2" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12"
                     IsVisible="{Binding !HasDocument}">
@@ -330,8 +303,33 @@
             </Grid>
         </StackPanel>
             </Grid>
-            <Border x:Name="SearchResultsPane" Grid.Column="2" Margin="6,0,0,0" Background="{StaticResource PanelBackground}"
-                    IsVisible="{Binding SearchPanel.IsVisible}" Padding="10,8" ClipToBounds="True">
+            <Grid x:Name="RightSidebar" Grid.Column="2" Margin="6,0,0,0" RowDefinitions="0,0,0">
+                <Border x:Name="MarkdownContentsPane" IsVisible="False" Padding="10,8"
+                        Background="{StaticResource PanelBackground}" ClipToBounds="True">
+                    <Grid RowDefinitions="Auto,*,Auto" RowSpacing="6">
+                        <TextBlock Text="目次" FontWeight="SemiBold" Foreground="{StaticResource ReadingForeground}" />
+                        <ListBox Grid.Row="1" x:Name="MarkdownContentsList" Focusable="True" AutomationProperties.Name="Markdownの目次"
+                                 Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                            <ListBox.Styles>
+                                <Style Selector="ListBoxItem">
+                                    <Setter Property="Padding" Value="5,3" />
+                                    <Setter Property="MinHeight" Value="24" />
+                                </Style>
+                            </ListBox.Styles>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate x:DataType="markdown:TocEntry">
+                                    <TextBlock Text="{Binding Text}" ToolTip.Tip="{Binding Text}"
+                                               Margin="{Binding Level, Converter={x:Static vm:MainWindow.MarkdownContentsIndent}}"
+                                               TextTrimming="CharacterEllipsis" />
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        <TextBlock Grid.Row="2" Text="↑↓ 選択　Enter 移動　Esc 閉じる"
+                                   Foreground="{StaticResource MutedForeground}" FontSize="10" TextWrapping="Wrap" />
+                    </Grid>
+                </Border>
+                <Border x:Name="SearchResultsPane" Grid.Row="2" Background="{StaticResource PanelBackground}"
+                        IsVisible="{Binding SearchPanel.IsVisible}" Padding="10,8" ClipToBounds="True">
                 <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,*">
                     <Grid ColumnDefinitions="*,Auto">
                         <TextBlock Text="検索結果" FontSize="12" Foreground="{StaticResource MutedForeground}" VerticalAlignment="Center" />
@@ -403,10 +401,11 @@
                         </ListBox.ItemTemplate>
                     </ListBox>
                 </Grid>
-            </Border>
+                </Border>
+            </Grid>
             <GridSplitter x:Name="SearchResultsSplitter" Classes="reading-splitter" Grid.Column="2" Width="6" HorizontalAlignment="Left" VerticalAlignment="Stretch"
                           ResizeDirection="Columns" ResizeBehavior="PreviousAndCurrent" Focusable="True"
-                          IsVisible="{Binding SearchPanel.IsVisible}" AutomationProperties.Name="検索結果パネルの幅を調整" />
+                          IsVisible="False" AutomationProperties.Name="右サイドバーの幅を調整" />
         </Grid>
         <Border Grid.Row="2" x:Name="StatusBar" Background="{StaticResource ReadingBackground}" Padding="12,6">
             <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto">

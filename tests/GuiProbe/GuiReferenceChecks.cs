@@ -1471,6 +1471,7 @@ internal sealed partial class GuiPerformanceProbe
         await File.WriteAllTextAsync(empty, "見出しのないMarkdownです。", ct);
         inputs.Add(path, hash(path));
         inputs.Add(empty, hash(empty));
+        _viewModel.SearchPanel.IsVisible = false;
         await _viewModel.OpenFilesAsync([path], OpenOrigin.Menu);
         var surface = _window.FindControl<Border>("MarkdownSurface")!;
         while (surface.Child is not MarkdownPreview { Child: MarkdownViewer }) await Frame(ct);
@@ -1478,14 +1479,31 @@ internal sealed partial class GuiPerformanceProbe
         var pane = _window.FindControl<Border>("MarkdownContentsPane")!;
         var button = _window.FindControl<Button>("MarkdownContentsButton")!;
         var list = _window.FindControl<ListBox>("MarkdownContentsList")!;
+        var searchResults = _window.FindControl<Border>("SearchResultsPane")!;
+        var modifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
         while (list.ItemCount < 2) await Frame(ct);
+        await Frame(ct);
         var width = surface.Bounds.Width;
-        require(pane.IsVisible && button.IsVisible && !list.IsKeyboardFocusWithin, "markdown-contents-visible-by-default");
+        require(pane.IsVisible && button.IsVisible && !list.IsKeyboardFocusWithin
+            && Origin(pane).X >= Origin(surface).X + width, "markdown-contents-visible-beside-document-by-default");
+        _viewModel.SearchPanel.IsVisible = true;
+        await Frame(ct);
+        require(searchResults.IsVisible && pane.IsVisible && pane.Bounds.Height > 0 && searchResults.Bounds.Height > 0
+            && Origin(pane).X == Origin(searchResults).X && Origin(pane).Y + pane.Bounds.Height <= Origin(searchResults).Y
+            && surface.Bounds.Width == width, "markdown-contents-shares-right-column-with-results");
+        Press(viewer, Key.J, modifier);
+        await Frame(ct);
+        require(pane.IsVisible && !searchResults.IsVisible && viewer.IsFocused && surface.Bounds.Width == width,
+            "markdown-contents-kept-when-search-results-closed");
+        _viewModel.SearchPanel.IsVisible = true;
+        await Frame(ct);
         button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Frame(ct);
-        require(!pane.IsVisible && viewer.IsFocused && surface.Bounds.Width == width,
-            "markdown-contents-button-hides-without-resizing");
-        var modifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+        require(!pane.IsVisible && viewer.IsFocused && searchResults.IsVisible && surface.Bounds.Width == width,
+            "markdown-contents-button-keeps-search-results");
+        _viewModel.SearchPanel.IsVisible = false;
+        await Frame(ct);
+        require(surface.Bounds.Width > width, "markdown-contents-closing-right-column-restores-document-width");
         Press(viewer, Key.T, modifier);
         await Frame(ct);
         require(pane.IsVisible && list.IsKeyboardFocusWithin, "markdown-contents-shortcut-opens-and-focuses");
@@ -1513,6 +1531,8 @@ internal sealed partial class GuiPerformanceProbe
 
         void Press(Control target, Key key, KeyModifiers modifiers = KeyModifiers.None) =>
             RaiseSearchKey(target, new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = key, KeyModifiers = modifiers });
+
+        Point Origin(Control control) => control.TranslatePoint(new Point(), _window)!.Value;
     }
 
     private async Task CheckOriginalCopyAsync(string root, Dictionary<string, string> inputs,

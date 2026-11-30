@@ -28,12 +28,6 @@ internal sealed partial class MainWindow
         _markdownContentsList = this.FindControl<ListBox>("MarkdownContentsList")!;
         _markdownContentsShortcut = modifier == KeyModifiers.Meta ? "Cmd+T" : "Ctrl+T";
         var gesture = CreateMarkdownContentsGesture(modifier);
-        _markdownSurface.SizeChanged += (_, _) =>
-        {
-            var size = _markdownSurface.Bounds.Size;
-            _markdownContentsPane.MaxWidth = Math.Max(0, size.Width - 16);
-            _markdownContentsPane.MaxHeight = Math.Clamp(size.Height - 16, 0, 380);
-        };
         _markdownContentsButton.Click += (_, _) => Run(ToggleMarkdownContents);
         _markdownContentsList.AddHandler(PointerReleasedEvent, (_, pointer) =>
         {
@@ -141,7 +135,11 @@ internal sealed partial class MainWindow
     private void OpenMarkdownHeading(TocEntry entry)
     {
         if (VisibleMarkdownViewer is not { } viewer) return;
-        viewer.ScrollToAnchor(entry.Slug);
         SetMarkdownContents(false, moveFocus: true);
+        // The sidebar can change the line wrapping, so scroll after the new layout.
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!_closing && ReferenceEquals(VisibleMarkdownViewer, viewer)) viewer.ScrollToAnchor(entry.Slug);
+        }, DispatcherPriority.Loaded);
     }
 }
