@@ -328,6 +328,13 @@
                                    Foreground="{StaticResource MutedForeground}" FontSize="10" TextWrapping="Wrap" />
                     </Grid>
                 </Border>
+                <Border Grid.Row="1" Height="1" VerticalAlignment="Center" IsHitTestVisible="False"
+                        Background="{StaticResource SystemControlHighlightListAccentMediumBrush}"
+                        IsVisible="{Binding #RightSidebarHeightSplitter.IsVisible}" />
+                <GridSplitter x:Name="RightSidebarHeightSplitter" Grid.Row="1" Classes="reading-splitter"
+                              HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Height="8"
+                              ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" Focusable="True"
+                              IsVisible="False" AutomationProperties.Name="目次と検索結果の高さを調整" />
                 <Border x:Name="SearchResultsPane" Grid.Row="2" Background="{StaticResource PanelBackground}"
                         IsVisible="{Binding SearchPanel.IsVisible}" Padding="10,8" ClipToBounds="True">
                 <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,*">

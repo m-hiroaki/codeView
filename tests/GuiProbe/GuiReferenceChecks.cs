@@ -1480,6 +1480,8 @@ internal sealed partial class GuiPerformanceProbe
         var button = _window.FindControl<Button>("MarkdownContentsButton")!;
         var list = _window.FindControl<ListBox>("MarkdownContentsList")!;
         var searchResults = _window.FindControl<Border>("SearchResultsPane")!;
+        var sidebar = _window.FindControl<Grid>("RightSidebar")!;
+        var heightSplitter = _window.FindControl<GridSplitter>("RightSidebarHeightSplitter")!;
         var modifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
         while (list.ItemCount < 2) await Frame(ct);
         await Frame(ct);
@@ -1491,15 +1493,33 @@ internal sealed partial class GuiPerformanceProbe
         require(searchResults.IsVisible && pane.IsVisible && pane.Bounds.Height > 0 && searchResults.Bounds.Height > 0
             && Origin(pane).X == Origin(searchResults).X && Origin(pane).Y + pane.Bounds.Height <= Origin(searchResults).Y
             && surface.Bounds.Width == width, "markdown-contents-shares-right-column-with-results");
+        var originalContentsHeight = pane.Bounds.Height;
+        var originalSearchHeight = searchResults.Bounds.Height;
+        DragSplitter(heightSplitter, new Vector(0, 44));
+        await Frame(ct);
+        var adjustedContentsHeight = pane.Bounds.Height;
+        require(heightSplitter.IsVisible && adjustedContentsHeight > originalContentsHeight + 30
+            && searchResults.Bounds.Height < originalSearchHeight - 30 && surface.Bounds.Width == width,
+            "right-sidebar-height-splitter-redistributes-space");
         Press(viewer, Key.J, modifier);
         await Frame(ct);
-        require(pane.IsVisible && !searchResults.IsVisible && viewer.IsFocused && surface.Bounds.Width == width,
+        require(pane.IsVisible && !searchResults.IsVisible && !heightSplitter.IsVisible && viewer.IsFocused
+            && pane.Bounds.Height == sidebar.Bounds.Height && surface.Bounds.Width == width,
             "markdown-contents-kept-when-search-results-closed");
         _viewModel.SearchPanel.IsVisible = true;
         await Frame(ct);
+        require(Math.Abs(pane.Bounds.Height - adjustedContentsHeight) < 1, "right-sidebar-height-restored-after-reopening");
+        DragSplitter(heightSplitter, new Vector(0, -1000));
+        await Frame(ct);
+        var minimumContentsHeight = pane.Bounds.Height;
+        DragSplitter(heightSplitter, new Vector(0, 1000));
+        await Frame(ct);
+        require(Math.Abs(minimumContentsHeight - 80) < 1 && Math.Abs(searchResults.Bounds.Height - 160) < 1,
+            "right-sidebar-height-splitter-keeps-both-panes-usable");
         button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Frame(ct);
-        require(!pane.IsVisible && viewer.IsFocused && searchResults.IsVisible && surface.Bounds.Width == width,
+        require(!pane.IsVisible && !heightSplitter.IsVisible && viewer.IsFocused && searchResults.IsVisible
+            && searchResults.Bounds.Height == sidebar.Bounds.Height && surface.Bounds.Width == width,
             "markdown-contents-button-keeps-search-results");
         _viewModel.SearchPanel.IsVisible = false;
         await Frame(ct);
