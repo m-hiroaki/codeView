@@ -11,6 +11,7 @@ import time
 CHECKS = [
     'cli-first-folder-and-both-files-open', 'cli-status-reports-missing-and-skipped-folder',
     'cli-original-path-position-and-encoding-visible', 'chrome-menu-hidden-until-requested', 'chrome-menu-shared-groups',
+    'chrome-menu-compact-header-fits-row',
     'settings-dialog-cancel-does-not-write', 'settings-dialog-saves-only-after-confirmation',
     'original-readonly-document', 'identifier-click-highlights-whole-word', 'identifier-highlights-short-document-without-rail',
     'identifier-click-preserves-drag-selection', 'identifier-click-blank-clears', 'identifier-rail-spans-first-middle-and-last-line',

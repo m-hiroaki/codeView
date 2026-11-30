@@ -25,6 +25,13 @@
         <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundCheckedPressed" Color="#101216" />
     </Window.Resources>
     <Window.Styles>
+        <Style Selector="Menu#MainMenu > MenuItem">
+            <Setter Property="Padding" Value="12,2" />
+        </Style>
+        <Style Selector="Menu#MainMenu > MenuItem /template/ ContentPresenter#PART_HeaderPresenter">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="Medium" />
+        </Style>
         <Style Selector="GridSplitter.reading-splitter">
             <Setter Property="Background" Value="Transparent" />
         </Style>
@@ -70,7 +77,8 @@
             <Button Classes="ink quiet" x:Name="MarkdownContentsButton" Grid.Column="3" Content="{resources:UiText Contents}"
                     IsVisible="False" WindowDecorationProperties.ElementRole="User" Margin="0,0,6,0" />
         </Grid>
-        <Menu x:Name="MainMenu" Background="{StaticResource PanelBackground}" IsVisible="False" AutomationProperties.Name="{resources:UiText MainMenu}">
+        <Menu x:Name="MainMenu" Height="26" Background="{StaticResource PanelBackground}" IsVisible="False"
+              AutomationProperties.Name="{resources:UiText MainMenu}">
             <MenuItem Header="{resources:UiText File}">
                 <MenuItem x:Name="OpenMenu" Header="{resources:UiText OpenFileMenu}" Click="OpenClicked" />
                 <MenuItem Header="{resources:UiText OpenFolderMenu}" Click="OpenFolderClicked" />

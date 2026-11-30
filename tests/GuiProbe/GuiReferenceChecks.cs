@@ -78,6 +78,13 @@ internal sealed partial class GuiPerformanceProbe
             await Frame(ct);
             Require(chromeMenu.IsVisible && chromeMenu.IsOpen && chromeMenu.Items.OfType<MenuItem>()
                 .Select(item => item.Header).SequenceEqual(new[] { "ファイル", "表示", "検索", "移動" }), "chrome-menu-shared-groups");
+            var menuGroups = chromeMenu.Items.OfType<MenuItem>();
+            Require(Math.Abs(chromeMenu.Bounds.Height - 26) < 1 && menuGroups.All(item =>
+                Math.Abs(item.Bounds.Height - chromeMenu.Bounds.Height) < 1 && item.Padding == new Thickness(12, 2)
+                && item.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>().FirstOrDefault(p =>
+                    p.Name == "PART_HeaderPresenter" && ReferenceEquals(p.TemplatedParent, item))
+                    is { FontSize: 12, FontWeight: Avalonia.Media.FontWeight.Medium } header
+                && header.DesiredSize.Height <= item.Bounds.Height), "chrome-menu-compact-header-fits-row");
             chromeMenu.Close();
             await CheckSettingsDialogAsync(Require, ct);
             var root = _output + ".inputs";
