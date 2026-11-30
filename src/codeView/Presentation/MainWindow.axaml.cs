@@ -651,7 +651,8 @@ internal sealed partial class MainWindow : Window
 
         var bar = this.FindControl<Border>("InFileSearchBar")!;
         var editor = this.FindControl<TextEditor>("Editor")!;
-        if (_viewModel.InFileSearch.IsVisible && (bar.IsKeyboardFocusWithin || editor.TextArea.IsKeyboardFocusWithin)
+        if (_viewModel.InFileSearch.IsVisible && (bar.IsKeyboardFocusWithin || editor.TextArea.IsKeyboardFocusWithin
+                || _markdownSurface.IsKeyboardFocusWithin)
             && !IsComposing(inFileInput))
         {
             key.Handled = true;
@@ -688,7 +689,6 @@ internal sealed partial class MainWindow : Window
     private void ShowInFileSearch()
     {
         if (!_viewModel.InFileSearch.CanOpen) return;
-        ShowMarkdownPreview(false);
         var interaction = _viewModel.InteractionEpoch;
         _viewModel.InFileSearch.IsVisible = true;
         var input = this.FindControl<TextBox>("InFileQuery")!;
@@ -710,11 +710,19 @@ internal sealed partial class MainWindow : Window
     private void HideInFileSearch()
     {
         _viewModel.InFileSearch.IsVisible = false;
-        this.FindControl<TextEditor>("Editor")!.TextArea.Focus();
+        if (VisibleMarkdownViewer is { } preview) preview.Focus();
+        else this.FindControl<TextEditor>("Editor")!.TextArea.Focus();
     }
 
     private async Task MoveInFileAsync(bool previous)
     {
+        if (VisibleMarkdownViewer is { } preview)
+        {
+            RefreshMarkdownFind();
+            if (previous) preview.FindPrevious();
+            else preview.FindNext();
+            return;
+        }
         var editor = this.FindControl<TextEditor>("Editor")!;
         var document = editor.Document;
         var epoch = _viewModel.ViewEpoch;

@@ -19,6 +19,10 @@ internal sealed partial class MainWindow
     private Control _sourceSurface = null!;
     private Border _markdownSurface = null!;
     private MenuItem _markdownViewMenu = null!;
+    private (string Query, MarkdownFindOptions Options) _markdownFind;
+    private bool _markdownFindQueued;
+    private MarkdownViewer? VisibleMarkdownViewer => _markdownSurface.IsVisible
+        && _markdownSurface.Child is MarkdownPreview { Child: MarkdownViewer viewer } ? viewer : null;
 
     private void ConfigureMarkdownView(KeyModifiers modifier)
     {
@@ -36,6 +40,15 @@ internal sealed partial class MainWindow
         }, RoutingStrategies.Tunnel, handledEventsToo: true);
         Closed += (_, _) => ShowMarkdownPreview(false);
         _viewModel.RevealSource += () => ShowMarkdownPreview(false);
+        _viewModel.InFileSearch.PropertyChanged += (_, change) =>
+        {
+            if (VisibleMarkdownViewer is null) return;
+            if (change.PropertyName == nameof(InFileSearchViewModel.IsVisible) && !_viewModel.InFileSearch.IsVisible)
+                RefreshMarkdownFind();
+            else if (change.PropertyName is nameof(InFileSearchViewModel.IsVisible) or nameof(InFileSearchViewModel.Query)
+                or nameof(InFileSearchViewModel.MatchCase) or nameof(InFileSearchViewModel.WholeWord))
+                QueueMarkdownFind();
+        };
         _viewModel.PropertyChanged += (_, change) =>
         {
             if (change.PropertyName != nameof(MainWindowViewModel.Document)) return;
@@ -52,6 +65,30 @@ internal sealed partial class MainWindow
                     ShowMarkdownPreview(true);
             }, DispatcherPriority.Background);
         };
+    }
+
+    private void QueueMarkdownFind()
+    {
+        if (_markdownFindQueued) return;
+        _markdownFindQueued = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            _markdownFindQueued = false;
+            if (!_closing) RefreshMarkdownFind();
+        }, DispatcherPriority.Background);
+    }
+
+    private void RefreshMarkdownFind()
+    {
+        if (VisibleMarkdownViewer is not { } viewer) return;
+        var search = _viewModel.InFileSearch;
+        var query = search.IsVisible ? search.Query : "";
+        var options = (search.MatchCase ? MarkdownFindOptions.MatchCase : MarkdownFindOptions.None)
+            | (search.WholeWord ? MarkdownFindOptions.WholeWord : MarkdownFindOptions.None);
+        if (_markdownFind == (query, options)) return;
+        _markdownFind = (query, options);
+        if (query.Length == 0) viewer.ClearFind();
+        else viewer.Find(query, options);
     }
 
     internal static KeyGesture CreateMarkdownViewGesture(KeyModifiers modifier) =>
@@ -83,9 +120,12 @@ internal sealed partial class MainWindow
         _markdownPreviewRequested = false;
         if (!show)
         {
+            if (VisibleMarkdownViewer is { } previous) previous.ClearFind();
             _markdownSurface.IsVisible = false;
             _sourceSurface.IsVisible = true;
             _markdownSurface.Child = null;
+            _markdownFind = default;
+            _viewModel.InFileSearch.SetRenderedMarkdown(false);
             _markdownLifetime?.Cancel();
             _markdownLifetime?.Dispose();
             _markdownLifetime = null;
@@ -123,9 +163,18 @@ internal sealed partial class MainWindow
             if (PlantUmlPreview.FromEnvironment() is { } plantUml)
                 viewer.UseFenceRenderer("plantuml", (code, _) => plantUml.CreateBlock(code, ct));
             viewer.Markdown = document.Text;
+            viewer.PropertyChanged += (_, change) =>
+            {
+                if (ReferenceEquals(VisibleMarkdownViewer, viewer)
+                    && (change.Property == MarkdownViewer.FindMatchCountProperty
+                        || change.Property == MarkdownViewer.CurrentFindMatchIndexProperty))
+                    _viewModel.InFileSearch.SetMarkdownMatches(viewer.FindMatchCount, viewer.CurrentFindMatchIndex);
+            };
             _markdownSurface.Child = new MarkdownPreview { Child = viewer };
             _sourceSurface.IsVisible = false;
             _markdownSurface.IsVisible = true;
+            _viewModel.InFileSearch.SetRenderedMarkdown(true);
+            RefreshMarkdownFind();
             _markdownViewMenu.Header = "ソースを表示";
             if (focusPreview) viewer.Focus();
         }

@@ -9,6 +9,32 @@ namespace CodeView.Tests.Presentation;
 
 internal sealed class InFileSearchTests
 {
+    [Test]
+    public void RenderedMarkdownUsesPreviewCountsAndRestoresSourceOptions() => WithView("foo foobar FOO", async (view, _, _) =>
+    {
+        var search = view.InFileSearch;
+        search.IsVisible = true;
+        search.Query = "^foo";
+        search.UseRegex = true;
+        await search.PendingWork;
+        Assert.That(search.Matches, Has.Count.EqualTo(1));
+
+        search.SetRenderedMarkdown(true);
+        search.SetMarkdownMatches(0, -1);
+        Assert.That(search.Summary, Is.EqualTo("見つかりません。"));
+        search.SetMarkdownMatches(2, 1);
+        Assert.That(search.Summary, Is.EqualTo("2 / 2 件。"));
+        Assert.That(search.Matches, Is.Empty);
+        Assert.That(await search.MoveAsync(0, 0, 0, false), Is.Null);
+        Assert.That(search.CanUseRegex || search.ShowRegexLimits, Is.False);
+
+        search.SetRenderedMarkdown(false);
+        await search.PendingWork;
+        Assert.That(search.Query, Is.EqualTo("^foo"));
+        Assert.That(search.UseRegex && search.CanUseRegex && search.ShowRegexLimits, Is.True);
+        Assert.That(search.Matches, Has.Count.EqualTo(1));
+    });
+
     [TestCase(1, 1, 0)]
     [TestCase(1, 101, 0)]
     [TestCase(51, 101, 127)]
