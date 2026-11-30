@@ -213,6 +213,8 @@ Operationsが現在のフォルダに対して言語ごとのセッションを�
 
 macOSの実Roslyn試験で、3形式からプロジェクト参照先の定義と参照を取得し、条件付きコンパイルの有効な分岐、共有ソースの複数構成、SDK不足、外部ライブラリの定義を確認した。[Roslynのプロジェクト読込](https://github.com/dotnet/roslyn/blob/main/src/LanguageServer/Microsoft.CodeAnalysis.LanguageServer/HostWorkspace/LanguageServerProjectSystem.cs)
 
+SDK不足の結合テストでは、一時プロジェクトの親をRoslynの作業ディレクトリとし、一時プロジェクトだけを明示的に開く。Windowsでビルドホストが作業ディレクトリを保持している間も、テスト専用ディレクトリを後片付けできるようにする。
+
 ### 8.5 CとC++のコンパイル条件（P5-09-05）
 
 指定された`compile_commands.json`を使用する。指定がなければ作業フォルダの直下と`build`を順に調べる。作業ディレクトリとソースパスを正規化してユーザーのキャッシュへコピーし、clangdにそのコピーを渡す。コンパイル条件が変わると別のキャッシュ先を使用し、旧条件の索引から結果を取得しない。同じ条件ではアプリの再起動後も索引を再利用する。

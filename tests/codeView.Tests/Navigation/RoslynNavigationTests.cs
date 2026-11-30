@@ -72,7 +72,9 @@ internal sealed class RoslynNavigationTests
             var path = Path.Combine(root.FullName, "Code.cs");
             const string text = "class Code { void Method() {} }";
             await File.WriteAllTextAsync(path, text);
-            var roslyn = new RoslynNavigation(root.FullName, project);
+            // A Windows build host can keep its inherited working directory open after Roslyn exits.
+            // Keep that directory outside the disposable fixture, while opening only the test project.
+            var roslyn = new RoslynNavigation(root.Parent!.FullName, project);
             await using var session = roslyn.CreateSession(executable);
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
             var result = await roslyn.SearchAsync(session, SemanticOperation.Definition, new Uri(path).AbsoluteUri,
