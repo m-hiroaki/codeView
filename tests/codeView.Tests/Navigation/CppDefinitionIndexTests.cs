@@ -23,24 +23,30 @@ internal sealed class CppDefinitionIndexTests
             Assert.That(index.TryGet("hidden", out _, out _, out _), Is.False);
         }
         var saved = File.ReadAllBytes(fixture.Snapshot);
-        using var reopened = fixture.Open();
-        await reopened.RestoreAsync();
-        Assert.That(reopened.TryGet("member", out var hits, out var complete, out var generation), Is.True);
-        Assert.That(hits.Single().Definition.Qualifier, Is.EqualTo("B"));
-        Assert.That(complete && reopened.IsCurrent(generation), Is.True);
-        Assert.That(File.ReadAllBytes(fixture.Snapshot), Is.EqualTo(saved));
+        using (var reopened = fixture.Open())
+        {
+            await reopened.RestoreAsync();
+            Assert.That(reopened.TryGet("member", out var hits, out var complete, out var generation), Is.True);
+            Assert.That(hits.Single().Definition.Qualifier, Is.EqualTo("B"));
+            Assert.That(complete && reopened.IsCurrent(generation), Is.True);
+            Assert.That(File.ReadAllBytes(fixture.Snapshot), Is.EqualTo(saved));
 
-        fixture.Write("a.c", "int replaced_name() {}");
-        File.Move(fixture.Source("b.hpp"), fixture.Source("renamed.hpp"));
-        fixture.Write("added.cpp", "void added() {}");
-        await WaitFor(() => !reopened.IsCurrent(generation), fixture.Token);
-        Assert.That(await reopened.UpdateAsync(false, null, fixture.Token), Is.EqualTo(new CppIndexUpdate(3, 3, 4, true)));
+            fixture.Write("a.c", "int replaced_name() {}");
+            File.Move(fixture.Source("b.hpp"), fixture.Source("renamed.hpp"));
+            fixture.Write("added.cpp", "void added() {}");
+            await WaitFor(() => !reopened.IsCurrent(generation), fixture.Token);
+        }
+
+        // A new watcher only observes changes made after the fixtures are ready.
+        using (var updated = fixture.Open())
+            Assert.That(await updated.UpdateAsync(false, null, fixture.Token), Is.EqualTo(new CppIndexUpdate(3, 3, 4, true)));
         fixture.Write("added.cpp", "void updated() {}");
         File.Delete(fixture.Source("a.c"));
-        Assert.That(await reopened.UpdateAsync(false, null, fixture.Token), Is.EqualTo(new CppIndexUpdate(2, 1, 3, true)));
-        Assert.That(reopened.TryGet("updated", out _, out _, out _), Is.True);
-        Assert.That(reopened.TryGet("replaced_name", out _, out _, out _), Is.False);
-        Assert.That(await reopened.UpdateAsync(true, null, fixture.Token), Is.EqualTo(new CppIndexUpdate(2, 2, 3, true)));
+        using var final = fixture.Open();
+        Assert.That(await final.UpdateAsync(false, null, fixture.Token), Is.EqualTo(new CppIndexUpdate(2, 1, 3, true)));
+        Assert.That(final.TryGet("updated", out _, out _, out _), Is.True);
+        Assert.That(final.TryGet("replaced_name", out _, out _, out _), Is.False);
+        Assert.That(await final.UpdateAsync(true, null, fixture.Token), Is.EqualTo(new CppIndexUpdate(2, 2, 3, true)));
     }
 
     [Test]
