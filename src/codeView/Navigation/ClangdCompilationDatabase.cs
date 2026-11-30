@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using CodeView.Resources;
 
 namespace CodeView.Navigation;
 
@@ -13,7 +14,7 @@ internal sealed class ClangdCompilationDatabase(string root, string? selected, s
     private readonly string _cacheNamespace = Path.Combine(cacheRoot,
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(root + "\n" + selected))));
     public string CacheDirectory { get; private set; } = "";
-    public string Description => _snapshot?.Path is { } path ? Path.GetRelativePath(root, path) : "コンパイル条件未設定";
+    public string Description => _snapshot?.Path is { } path ? Path.GetRelativePath(root, path) : UiStrings.CompilationDatabaseUnset;
     public bool IsComplete { get; private set; }
     internal bool HasCommands => _sources.Count != 0;
     public bool HasCommand(string path) => _sources.Contains(path);

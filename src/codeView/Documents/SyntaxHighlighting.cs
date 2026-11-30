@@ -1,6 +1,7 @@
 using System.Text;
 using TextMateSharp.Grammars;
 using TextMateSharp.Registry;
+using CodeView.Resources;
 
 namespace CodeView.Documents;
 
@@ -20,7 +21,7 @@ internal sealed record SyntaxHighlighting(IReadOnlyList<SyntaxSpan> Spans, IRead
         DocumentReadLease source, string scope, IRegistryOptions options, CancellationToken ct, TimeProvider? timeProvider = null)
     {
         ct.ThrowIfCancellationRequested();
-        if (source.Length > MaximumChars) return (null, "構文色なし（本文上限）");
+        if (source.Length > MaximumChars) return (null, UiStrings.SyntaxSourceLimit);
 
         try
         {
@@ -30,8 +31,8 @@ internal sealed record SyntaxHighlighting(IReadOnlyList<SyntaxSpan> Spans, IRead
             var grammar = registry.LoadGrammar(scope);
             ct.ThrowIfCancellationRequested();
             if (clock.GetElapsedTime(started) >= TotalTimeout)
-                return (null, "構文色なし（処理時間上限）");
-            if (grammar is null) return (null, "構文色なし（文法なし）");
+                return (null, UiStrings.SyntaxTimeLimit);
+            if (grammar is null) return (null, UiStrings.SyntaxNoGrammar);
 
             var theme = registry.GetTheme();
             var palette = theme.GetColorMap().ToDictionary(color => theme.GetColorId(color));
@@ -51,7 +52,7 @@ internal sealed record SyntaxHighlighting(IReadOnlyList<SyntaxSpan> Spans, IRead
                 var remaining = TotalTimeout - clock.GetElapsedTime(started);
                 if (remaining <= TimeSpan.Zero)
                 {
-                    failure = "構文色なし（処理時間上限）";
+                    failure = UiStrings.SyntaxTimeLimit;
                     return false;
                 }
 
@@ -64,7 +65,7 @@ internal sealed record SyntaxHighlighting(IReadOnlyList<SyntaxSpan> Spans, IRead
                 // This TextMateSharp interface does not expose its early-stop flag.
                 if (clock.GetElapsedTime(lineStarted) >= lineBudget || clock.GetElapsedTime(started) >= TotalTimeout)
                 {
-                    failure = "構文色なし（処理時間上限）";
+                    failure = UiStrings.SyntaxTimeLimit;
                     return false;
                 }
 
@@ -92,7 +93,7 @@ internal sealed record SyntaxHighlighting(IReadOnlyList<SyntaxSpan> Spans, IRead
                     if (foreground == 0) continue;
                     if (spans.Count == MaximumSpans)
                     {
-                        failure = "構文色なし（色範囲の上限）";
+                        failure = UiStrings.SyntaxSpanLimit;
                         return false;
                     }
 
@@ -123,7 +124,7 @@ internal sealed record SyntaxHighlighting(IReadOnlyList<SyntaxSpan> Spans, IRead
                     {
                         if (line.Length == MaximumLineChars)
                         {
-                            failure = "構文色なし（長行）";
+                            failure = UiStrings.SyntaxLongLine;
                             return false;
                         }
 
@@ -136,17 +137,17 @@ internal sealed record SyntaxHighlighting(IReadOnlyList<SyntaxSpan> Spans, IRead
             ct.ThrowIfCancellationRequested();
             if (failure is not null) return (null, failure);
             if (clock.GetElapsedTime(started) >= TotalTimeout)
-                return (null, "構文色なし（処理時間上限）");
+                return (null, UiStrings.SyntaxTimeLimit);
             brackets.Complete();
             ct.ThrowIfCancellationRequested();
             if (clock.GetElapsedTime(started) >= TotalTimeout)
-                return (null, "構文色なし（処理時間上限）");
+                return (null, UiStrings.SyntaxTimeLimit);
             return (new(spans, palette) { Brackets = brackets }, "");
         }
         catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException))
         {
             ct.ThrowIfCancellationRequested();
-            return (null, "構文色なし（文法読込・解析失敗）");
+            return (null, UiStrings.SyntaxParseFailed);
         }
     }
 }

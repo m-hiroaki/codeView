@@ -22,6 +22,7 @@ using CodeView.Files;
 using CodeView.Navigation;
 using CodeView.Operations;
 using CodeView.Settings;
+using CodeView.Resources;
 
 namespace CodeView.Presentation;
 
@@ -59,7 +60,7 @@ internal sealed partial class MainWindow : Window
         var hideSearchGesture = new KeyGesture(Key.J, modifier);
         this.FindControl<MenuItem>("HideSearchMenu")!.InputGesture = hideSearchGesture;
         ToolTip.SetTip(this.FindControl<Button>("HideSearchButton")!,
-            $"パネルを閉じる（{(OperatingSystem.IsMacOS() ? "Cmd" : "Ctrl")}+J）。検索は継続します。");
+            string.Format(UiStrings.HideSearchTooltip, OperatingSystem.IsMacOS() ? "Cmd+J" : "Ctrl+J"));
         this.FindControl<ListBox>("SearchResultsList")!.AddHandler(KeyDownEvent, SearchResultKeyDown,
             RoutingStrategies.Tunnel, handledEventsToo: true);
         // The list's directional navigation may consume arrows before they bubble.
@@ -386,7 +387,7 @@ internal sealed partial class MainWindow : Window
 
         var result = await request.Completion;
         if (result.Status == ClipboardCopyStatus.Unavailable && !_closing && _copies.CanAdopt(request))
-            _viewModel.SetStatus("クリップボードを利用できません。再試行してください。");
+            _viewModel.SetStatus(UiStrings.ClipboardUnavailable);
     }
 
     private async Task WriteSourceClipboardAsync(string text)
@@ -405,7 +406,7 @@ internal sealed partial class MainWindow : Window
     {
         var selected = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "ファイルを開く", AllowMultiple = true
+            Title = UiStrings.OpenFile, AllowMultiple = true
         });
         await OpenPickerSelectionAsync(selected);
     }
@@ -802,7 +803,7 @@ internal sealed partial class MainWindow : Window
 #endif
         if (!ReferenceEquals(editor.Document, _viewModel.Document))
         {
-            _viewModel.SetStatus("定義・参照探索は通常の本文表示で利用してください。表示投影の専用試作では未接続です。");
+            _viewModel.SetStatus(UiStrings.NavigationUnavailableInProjection);
             return Task.CompletedTask;
         }
         return Find(editor.CaretOffset, editor.SelectionStart, editor.SelectionLength);
@@ -865,7 +866,7 @@ internal sealed partial class MainWindow : Window
     {
         var selected = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
         {
-            Title = "フォルダを開く", AllowMultiple = false
+            Title = UiStrings.OpenFolder, AllowMultiple = false
         });
         await OpenPickerSelectionAsync(selected);
     }
@@ -881,8 +882,8 @@ internal sealed partial class MainWindow : Window
                 paths = result.Value;
             else
                 _viewModel.SetStatus(result.Error!.Code == ErrorCode.QueueFull
-                    ? "選択した項目数またはパス文字数が上限を超えています。"
-                    : "ローカルのファイルまたはフォルダを選択してください。");
+                    ? UiStrings.PickerSelectionLimit
+                    : UiStrings.PickerLocalItemsRequired);
         }
         finally
         {
@@ -910,7 +911,7 @@ internal sealed partial class MainWindow : Window
     }
 
     private void FailAndClose() => ReportUiFailure(Program.MarkFailed,
-        () => _viewModel.SetStatus("予期しないエラーのため終了します。"), Close);
+        () => _viewModel.SetStatus(UiStrings.UnexpectedFailure), Close);
 
     internal static void ReportUiFailure(Action markFailed, Action notify, Action close)
     {
@@ -975,15 +976,15 @@ internal sealed partial class MainWindow : Window
             if (!_viewModel.CanSearchWorkspace) return;
             var epoch = _viewModel.WorkspaceEpoch;
             var current = _viewModel.SemanticOptions;
-            var project = new TextBox { Name = "RoslynProject", Text = current?.CSharpProject, PlaceholderText = "空欄の場合は作業フォルダ直下から選択" };
-            var database = new TextBox { Name = "ClangdDatabase", Text = current?.CompilationDatabase, PlaceholderText = "空欄の場合は作業フォルダと build から検出" };
-            var apply = new Button { Name = "EnableSemanticNavigation", Content = "有効にする", Classes = { "ink", "primary" } };
-            var disable = new Button { Name = "DisableSemanticNavigation", Content = "簡易検索に戻す", Classes = { "ink" } };
-            var cancel = new Button { Content = "キャンセル", IsCancel = true, Classes = { "ink" } };
+            var project = new TextBox { Name = "RoslynProject", Text = current?.CSharpProject, PlaceholderText = UiStrings.RoslynProjectPlaceholder };
+            var database = new TextBox { Name = "ClangdDatabase", Text = current?.CompilationDatabase, PlaceholderText = UiStrings.CompilationDatabasePlaceholder };
+            var apply = new Button { Name = "EnableSemanticNavigation", Content = UiStrings.EnableSemantic, Classes = { "ink", "primary" } };
+            var disable = new Button { Name = "DisableSemanticNavigation", Content = UiStrings.UseSimpleSearch, Classes = { "ink" } };
+            var cancel = new Button { Content = UiStrings.Cancel, IsCancel = true, Classes = { "ink" } };
             var error = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
             var dialog = new Window
             {
-                Title = "意味解析の設定",
+                Title = UiStrings.SemanticSettingsTitle,
                 Width = 560,
                 MaxHeight = 680,
                 SizeToContent = SizeToContent.Height,
@@ -997,11 +998,11 @@ internal sealed partial class MainWindow : Window
                     {
                         new TextBlock
                         {
-                            Text = "信頼できる作業フォルダで有効にしてください。Roslyn のプロジェクト読込では、プロジェクト由来の処理が実行される場合があります。",
+                            Text = UiStrings.SemanticSettingsTrustNote,
                             TextWrapping = Avalonia.Media.TextWrapping.Wrap
                         },
-                        PathField("C# のソリューションまたはプロジェクト", project),
-                        PathField("C/C++ の compile_commands.json", database),
+                        PathField(UiStrings.RoslynProjectLabel, project),
+                        PathField(UiStrings.CompilationDatabaseLabel, database),
                         error,
                         new StackPanel
                         {
@@ -1028,8 +1029,8 @@ internal sealed partial class MainWindow : Window
             {
                 Avalonia.Automation.AutomationProperties.SetName(input, label);
                 var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 8 };
-                var browse = new Button { Content = "参照…", Classes = { "ink" } };
-                Avalonia.Automation.AutomationProperties.SetName(browse, label + "を選ぶ");
+                var browse = new Button { Content = UiStrings.Browse, Classes = { "ink" } };
+                Avalonia.Automation.AutomationProperties.SetName(browse, string.Format(UiStrings.BrowseField, label));
                 Grid.SetColumn(browse, 1);
                 row.Children.Add(input);
                 row.Children.Add(browse);
@@ -1056,12 +1057,12 @@ internal sealed partial class MainWindow : Window
                 MaxLength = 128 * 1024,
                 Text = string.Join(Environment.NewLine, settings.ExcludedDirectoryNames)
             };
-            Avalonia.Automation.AutomationProperties.SetName(names, "除外フォルダ名");
-            var cancel = new Button { Name = "CancelExcludedFolders", Content = "キャンセル", IsCancel = true, Classes = { "ink" } };
-            var save = new Button { Name = "SaveExcludedFolders", Content = "保存", Classes = { "ink", "primary" } };
+            Avalonia.Automation.AutomationProperties.SetName(names, UiStrings.ExcludedFolderNames);
+            var cancel = new Button { Name = "CancelExcludedFolders", Content = UiStrings.Cancel, IsCancel = true, Classes = { "ink" } };
+            var save = new Button { Name = "SaveExcludedFolders", Content = UiStrings.Save, Classes = { "ink", "primary" } };
             var dialog = new Window
             {
-                Title = "除外フォルダの設定",
+                Title = UiStrings.ExcludedFoldersTitle,
                 Width = 450,
                 SizeToContent = SizeToContent.Height,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner,
@@ -1070,7 +1071,7 @@ internal sealed partial class MainWindow : Window
                     Margin = new Thickness(16), Spacing = 12,
                     Children =
                     {
-                        new TextBlock { Text = "除外するフォルダ名を1行に1つ入力します。保存した設定は再起動後に適用されます。",
+                        new TextBlock { Text = UiStrings.ExcludedFoldersInstructions,
                             TextWrapping = Avalonia.Media.TextWrapping.Wrap },
                         names,
                         new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8,

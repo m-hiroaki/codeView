@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Text;
 using Avalonia;
 using Avalonia.Collections;
 using Avalonia.Threading;
@@ -7,11 +8,18 @@ using CodeView.Contracts;
 using CodeView.Documents;
 using CodeView.Files;
 using CodeView.Operations;
+using CodeView.Resources;
 
 namespace CodeView.Presentation;
 
 internal sealed class FileTreeRow(TreeNodeState node, FileTreeRow? parent) : INotifyPropertyChanged
 {
+    private static readonly CompositeFormat FolderNameFormat = CompositeFormat.Parse(UiStrings.TreeFolderAccessibleName);
+    private static readonly string LinkDetail = UiStrings.TreeLink;
+    private static readonly string LoadingDetail = UiStrings.TreeLoading;
+    private static readonly string PartialDetail = UiStrings.TreePartialRetry;
+    private static readonly string FailedDetail = UiStrings.TreeLoadFailedRetry;
+    private static readonly string EmptyDetail = UiStrings.TreeEmpty;
     public TreeNodeState Node { get; } = node;
     public FileTreeRow? Parent { get; } = parent;
     public int Depth { get; } = parent is null ? 0 : checked(parent.Depth + 1);
@@ -31,14 +39,15 @@ internal sealed class FileTreeRow(TreeNodeState node, FileTreeRow? parent) : INo
         _ => "▤"
     };
     public string Disclosure => CanExpand ? Node.IsExpanded ? "⌄" : "›" : Node.Entry.IsLink ? "↗" : "·";
-    public string Detail => Node.Entry.IsLink ? "リンク" : !CanExpand ? "" : Node.Status switch
+    public string Detail => Node.Entry.IsLink ? LinkDetail : !CanExpand ? "" : Node.Status switch
     {
-        TreeLoadStatus.Loading => "読込中…",
-        TreeLoadStatus.Failed => Node.Children.Count > 0 ? "部分一覧・再試行可" : "読込失敗・再試行可",
-        TreeLoadStatus.Loaded when Node.Children.Count == 0 => "空",
+        TreeLoadStatus.Loading => LoadingDetail,
+        TreeLoadStatus.Failed => Node.Children.Count > 0 ? PartialDetail : FailedDetail,
+        TreeLoadStatus.Loaded when Node.Children.Count == 0 => EmptyDetail,
         _ => ""
     };
-    public string AccessibleName => Name + (CanExpand ? " フォルダ " : " ") + Detail;
+    public string AccessibleName => CanExpand
+        ? string.Format(null, FolderNameFormat, Name, Detail) : Name + " " + Detail;
     internal long ProjectionVersion { get; set; }
     public event PropertyChangedEventHandler? PropertyChanged;
     internal void Refresh()
@@ -106,7 +115,7 @@ internal sealed class FileTreeViewModel(Func<Task>? yieldToUi = null) : INotifyP
         var operation = tree.ExpandAsync(row.Node, reload);
         if (operation.IsCompletedSuccessfully && operation.Result.Status == OperationStatus.Failure && row.Node.Generation == before)
         {
-            Notice = operation.Result.Error!.Code == ErrorCode.QueueFull ? "展開待ちが上限に達しました。後でもう一度お試しください。" : "展開できません。";
+            Notice = operation.Result.Error!.Code == ErrorCode.QueueFull ? UiStrings.TreeQueueFull : UiStrings.TreeExpandFailed;
             return;
         }
         var version = row.ProjectionVersion = checked(row.ProjectionVersion + 1);

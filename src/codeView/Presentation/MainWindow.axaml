@@ -1,6 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:CodeView.Presentation"
+        xmlns:resources="using:CodeView.Resources"
         xmlns:settings="using:CodeView.Settings"
         xmlns:editor="clr-namespace:AvaloniaEdit;assembly=AvaloniaEdit"
         xmlns:rendering="clr-namespace:AvaloniaEdit.Rendering;assembly=AvaloniaEdit"
@@ -57,29 +58,29 @@
         <StackPanel x:Name="ChromeStack">
         <Grid x:Name="ChromeHeader" Height="40" ColumnDefinitions="Auto,*,Auto,Auto" Background="{StaticResource ReadingBackground}"
               WindowDecorationProperties.ElementRole="TitleBar">
-            <Button Classes="ink quiet icon" x:Name="ChromeMenuButton" Content="☰" AutomationProperties.Name="メニュー" ToolTip.Tip="メニュー"
+            <Button Classes="ink quiet icon" x:Name="ChromeMenuButton" Content="☰" AutomationProperties.Name="{resources:UiText Menu}" ToolTip.Tip="{resources:UiText Menu}"
                     Width="32" Height="28" Margin="4,0" WindowDecorationProperties.ElementRole="User" />
             <TextBlock x:Name="BreadcrumbText" Grid.Column="1" Text="{Binding Breadcrumb}" ToolTip.Tip="{Binding BreadcrumbPath}"
                        HorizontalAlignment="Left" VerticalAlignment="Center" Margin="4,0,8,0" TextTrimming="LeadingCharacterEllipsis"
                        WindowDecorationProperties.ElementRole="User"
                        FontSize="12" FontWeight="Medium" />
-            <Button Classes="ink quiet" x:Name="ChromeSearch" Grid.Column="2" Content="検索" Click="ToggleChromeSearchClicked"
+            <Button Classes="ink quiet" x:Name="ChromeSearch" Grid.Column="2" Content="{resources:UiText Search}" Click="ToggleChromeSearchClicked"
                     IsEnabled="{Binding CanSearchWorkspace}" WindowDecorationProperties.ElementRole="User"
                     Margin="0,0,6,0" />
-            <Button Classes="ink quiet" x:Name="MarkdownContentsButton" Grid.Column="3" Content="目次"
+            <Button Classes="ink quiet" x:Name="MarkdownContentsButton" Grid.Column="3" Content="{resources:UiText Contents}"
                     IsVisible="False" WindowDecorationProperties.ElementRole="User" Margin="0,0,6,0" />
         </Grid>
-        <Menu x:Name="MainMenu" Background="{StaticResource PanelBackground}" IsVisible="False" AutomationProperties.Name="メインメニュー">
-            <MenuItem Header="ファイル">
-                <MenuItem x:Name="OpenMenu" Header="ファイルを開く…" Click="OpenClicked" />
-                <MenuItem Header="フォルダを開く…" Click="OpenFolderClicked" />
-                <MenuItem Header="フォルダを再読み込み" IsEnabled="{Binding HasWorkspace}" Click="RefreshWorkspaceClicked" />
-                <MenuItem Header="フォルダを閉じる" IsEnabled="{Binding HasWorkspace}" Click="CloseWorkspaceClicked" />
-                <MenuItem x:Name="SettingsMenu" Header="除外フォルダの設定…" IsEnabled="{Binding CanSaveSettings}" Click="EditExcludedFoldersClicked" />
+        <Menu x:Name="MainMenu" Background="{StaticResource PanelBackground}" IsVisible="False" AutomationProperties.Name="{resources:UiText MainMenu}">
+            <MenuItem Header="{resources:UiText File}">
+                <MenuItem x:Name="OpenMenu" Header="{resources:UiText OpenFileMenu}" Click="OpenClicked" />
+                <MenuItem Header="{resources:UiText OpenFolderMenu}" Click="OpenFolderClicked" />
+                <MenuItem Header="{resources:UiText ReloadWorkspace}" IsEnabled="{Binding HasWorkspace}" Click="RefreshWorkspaceClicked" />
+                <MenuItem Header="{resources:UiText CloseWorkspace}" IsEnabled="{Binding HasWorkspace}" Click="CloseWorkspaceClicked" />
+                <MenuItem x:Name="SettingsMenu" Header="{resources:UiText ExcludedFoldersMenu}" IsEnabled="{Binding CanSaveSettings}" Click="EditExcludedFoldersClicked" />
                 <Separator />
-                <MenuItem x:Name="ReloadMenu" Header="再読み込み" IsEnabled="{Binding CanReload}" Click="ReloadClicked" />
-                <MenuItem Header="文字コードを指定して開き直す" IsEnabled="{Binding CanReopenEncoding}">
-                    <MenuItem Header="自動判定" Tag="Auto" Click="EncodingClicked" />
+                <MenuItem x:Name="ReloadMenu" Header="{resources:UiText ReloadFile}" IsEnabled="{Binding CanReload}" Click="ReloadClicked" />
+                <MenuItem Header="{resources:UiText ReopenEncoding}" IsEnabled="{Binding CanReopenEncoding}">
+                    <MenuItem Header="{resources:UiText AutoEncoding}" Tag="Auto" Click="EncodingClicked" />
                     <MenuItem x:Name="ReopenUtf8Menu" Header="UTF-8" Tag="Utf8" Click="EncodingClicked" />
                     <MenuItem x:Name="ReopenCp932Menu" Header="Shift_JIS（CP932）" Tag="Cp932" Click="EncodingClicked" />
                     <MenuItem Header="UTF-16 LE" Tag="Utf16Le" Click="EncodingClicked" />
@@ -87,34 +88,34 @@
                     <MenuItem Header="UTF-32 LE" Tag="Utf32Le" Click="EncodingClicked" />
                     <MenuItem Header="UTF-32 BE" Tag="Utf32Be" Click="EncodingClicked" />
                 </MenuItem>
-                <MenuItem x:Name="CloseMenu" Header="タブを閉じる" IsEnabled="{Binding HasTabs}" Click="CloseFileClicked" />
+                <MenuItem x:Name="CloseMenu" Header="{resources:UiText CloseTab}" IsEnabled="{Binding HasTabs}" Click="CloseFileClicked" />
                 <Separator />
-                <MenuItem Header="終了" Click="ExitClicked" />
+                <MenuItem Header="{resources:UiText Exit}" Click="ExitClicked" />
             </MenuItem>
-            <MenuItem Header="表示">
-                <MenuItem x:Name="MarkdownViewMenu" Header="Markdownを表示" IsEnabled="False" Click="ToggleMarkdownViewClicked" />
-                <MenuItem Header="ファイルツリー" ToggleType="CheckBox" IsChecked="{Binding IsTreeVisible, Mode=TwoWay}" IsEnabled="{Binding HasWorkspace}" />
-                <MenuItem x:Name="StickyScrollMenu" Header="Sticky Scroll" ToggleType="CheckBox"
+            <MenuItem Header="{resources:UiText View}">
+                <MenuItem x:Name="MarkdownViewMenu" Header="{resources:UiText ShowMarkdown}" IsEnabled="False" Click="ToggleMarkdownViewClicked" />
+                <MenuItem Header="{resources:UiText FileTree}" ToggleType="CheckBox" IsChecked="{Binding IsTreeVisible, Mode=TwoWay}" IsEnabled="{Binding HasWorkspace}" />
+                <MenuItem x:Name="StickyScrollMenu" Header="{resources:UiText StickyScroll}" ToggleType="CheckBox"
                           IsChecked="{Binding StickyScrollEnabled, Mode=OneWay}" Click="ToggleStickyScrollClicked" />
-                <MenuItem Header="検索結果パネル" ToggleType="CheckBox" IsChecked="{Binding SearchPanel.IsVisible, Mode=TwoWay}" />
-                <MenuItem x:Name="HideSearchMenu" Header="検索結果パネルを閉じる" IsEnabled="{Binding SearchPanel.IsVisible}" Click="HideSearchClicked" />
+                <MenuItem Header="{resources:UiText SearchResultsPanel}" ToggleType="CheckBox" IsChecked="{Binding SearchPanel.IsVisible, Mode=TwoWay}" />
+                <MenuItem x:Name="HideSearchMenu" Header="{resources:UiText CloseSearchResultsPanel}" IsEnabled="{Binding SearchPanel.IsVisible}" Click="HideSearchClicked" />
             </MenuItem>
-            <MenuItem Header="検索">
-                <MenuItem x:Name="InFileSearchMenu" Header="ファイル内を検索" IsEnabled="{Binding InFileSearch.CanOpen}" Click="ShowInFileSearchClicked" />
-                <MenuItem x:Name="WorkspaceSearchMenu" Header="フォルダを検索…" IsEnabled="{Binding CanSearchWorkspace}" Click="ShowSearchClicked" />
+            <MenuItem Header="{resources:UiText Search}">
+                <MenuItem x:Name="InFileSearchMenu" Header="{resources:UiText SearchInFile}" IsEnabled="{Binding InFileSearch.CanOpen}" Click="ShowInFileSearchClicked" />
+                <MenuItem x:Name="WorkspaceSearchMenu" Header="{resources:UiText SearchWorkspaceMenu}" IsEnabled="{Binding CanSearchWorkspace}" Click="ShowSearchClicked" />
                 <MenuItem x:Name="FindDefinitionsMenu" Header="{Binding DefinitionMenuLabel}" IsEnabled="{Binding HasDocument}" Click="FindDefinitionsClicked" />
                 <MenuItem x:Name="FindReferencesMenu" Header="{Binding ReferencesMenuLabel}" IsEnabled="{Binding HasDocument}" Click="FindReferencesClicked" />
-                <MenuItem Header="C/C++のタグ">
-                    <MenuItem x:Name="UpdateCppTagsMenu" Header="C/C++のタグを作成・更新" IsEnabled="{Binding CanUpdateCppIndex}" Click="UpdateCppTagsClicked" />
-                    <MenuItem x:Name="RebuildCppTagsMenu" Header="タグを全件再作成" IsEnabled="{Binding CanUpdateCppIndex}" Click="RebuildCppTagsClicked" />
-                    <MenuItem x:Name="CancelCppTagsMenu" Header="タグ作成を取り消す" IsEnabled="{Binding IsUpdatingCppIndex}" Click="CancelCppTagsClicked" />
+                <MenuItem Header="{resources:UiText CppTags}">
+                    <MenuItem x:Name="UpdateCppTagsMenu" Header="{resources:UiText UpdateCppTags}" IsEnabled="{Binding CanUpdateCppIndex}" Click="UpdateCppTagsClicked" />
+                    <MenuItem x:Name="RebuildCppTagsMenu" Header="{resources:UiText RebuildCppTags}" IsEnabled="{Binding CanUpdateCppIndex}" Click="RebuildCppTagsClicked" />
+                    <MenuItem x:Name="CancelCppTagsMenu" Header="{resources:UiText CancelCppTags}" IsEnabled="{Binding IsUpdatingCppIndex}" Click="CancelCppTagsClicked" />
                 </MenuItem>
-                <MenuItem x:Name="SemanticSettingsMenu" Header="意味解析の設定…" IsEnabled="{Binding CanSearchWorkspace}" Click="EditSemanticNavigationClicked" />
-                <MenuItem Header="検索を取り消す" IsEnabled="{Binding SearchPanel.IsRunning}" Click="CancelSearchClicked" />
+                <MenuItem x:Name="SemanticSettingsMenu" Header="{resources:UiText SemanticSettingsMenu}" IsEnabled="{Binding CanSearchWorkspace}" Click="EditSemanticNavigationClicked" />
+                <MenuItem Header="{resources:UiText CancelSearch}" IsEnabled="{Binding SearchPanel.IsRunning}" Click="CancelSearchClicked" />
             </MenuItem>
-            <MenuItem Header="移動">
-                <MenuItem x:Name="JumpBackMenu" Header="戻る" IsEnabled="{Binding CanJumpBack}" Click="JumpBackClicked" />
-                <MenuItem x:Name="JumpForwardMenu" Header="進む" IsEnabled="{Binding CanJumpForward}" Click="JumpForwardClicked" />
+            <MenuItem Header="{resources:UiText Navigate}">
+                <MenuItem x:Name="JumpBackMenu" Header="{resources:UiText GoBack}" IsEnabled="{Binding CanJumpBack}" Click="JumpBackClicked" />
+                <MenuItem x:Name="JumpForwardMenu" Header="{resources:UiText GoForward}" IsEnabled="{Binding CanJumpForward}" Click="JumpForwardClicked" />
             </MenuItem>
         </Menu>
         </StackPanel>
@@ -122,15 +123,15 @@
             <Border x:Name="FileTreePane" Margin="0,0,6,0" Background="{StaticResource PanelBackground}" IsVisible="{Binding IsTreeVisible}">
                 <Grid RowDefinitions="Auto,Auto,*">
                     <Grid Margin="12,8" ColumnDefinitions="*,Auto">
-                        <TextBlock Text="ファイル" FontSize="12" Foreground="{StaticResource MutedForeground}" VerticalAlignment="Center" />
-                        <Button Classes="ink" Grid.Column="1" Content="再読込" FontSize="11" Padding="7,3" Click="RefreshTreeClicked" ToolTip.Tip="選択フォルダを再読込（F5）。未選択ならルートを再読込" />
+                        <TextBlock Text="{resources:UiText File}" FontSize="12" Foreground="{StaticResource MutedForeground}" VerticalAlignment="Center" />
+                        <Button Classes="ink" Grid.Column="1" Content="{resources:UiText ReloadTree}" FontSize="11" Padding="7,3" Click="RefreshTreeClicked" ToolTip.Tip="{resources:UiText ReloadTreeTooltip}" />
                     </Grid>
                     <TextBlock Grid.Row="1" Text="{Binding FileTree.Notice}" TextWrapping="Wrap" Margin="10,0,10,3" FontSize="11" Foreground="{StaticResource WarningForeground}" />
                     <ListBox Grid.Row="2" x:Name="FileTreeList" ItemsSource="{Binding FileTree.Rows}"
                              SelectedItem="{Binding FileTree.SelectedRow, Mode=TwoWay}" SelectionMode="Single"
                              Background="Transparent" BorderThickness="0" Padding="0"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
-                             DoubleTapped="TreeDoubleTapped" AutomationProperties.Name="ファイルツリー">
+                             DoubleTapped="TreeDoubleTapped" AutomationProperties.Name="{resources:UiText FileTree}">
                         <ListBox.ItemsPanel>
                             <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
                         </ListBox.ItemsPanel>
@@ -148,7 +149,7 @@
                                             Focusable="False"
                                             HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                                             HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                                            AutomationProperties.Name="展開または折りたたみ" />
+                                            AutomationProperties.Name="{resources:UiText ToggleTreeNode}" />
                                     <TextBlock x:Name="TreeFileIcon" Text="{Binding FileIcon}" IsVisible="{Binding IsFile}"
                                                HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"
                                                FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource MutedForeground}" />
@@ -162,7 +163,7 @@
             </Border>
             <GridSplitter x:Name="FileTreeSplitter" Classes="reading-splitter" Width="6" HorizontalAlignment="Right" VerticalAlignment="Stretch"
                           ResizeDirection="Columns" ResizeBehavior="CurrentAndNext" Focusable="True"
-                          IsVisible="{Binding IsTreeVisible}" AutomationProperties.Name="ファイルツリーの幅を調整" />
+                          IsVisible="{Binding IsTreeVisible}" AutomationProperties.Name="{resources:UiText ResizeFileTree}" />
             <Grid Grid.Column="1" RowDefinitions="Auto,Auto,*">
                 <ListBox x:Name="TabList" Foreground="{StaticResource MutedForeground}" MinHeight="28" IsVisible="{Binding HasTabs}" ItemsSource="{Binding Tabs}"
                          SelectedItem="{Binding SelectedTab, Mode=TwoWay}" SelectionMode="Single"
@@ -170,7 +171,7 @@
                          Background="Transparent" BorderThickness="0" Padding="0"
                          ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Disabled"
                          ScrollViewer.AllowAutoHide="False"
-                         AutomationProperties.Name="開いているファイル">
+                         AutomationProperties.Name="{resources:UiText OpenTabs}">
                     <ListBox.Resources>
                         <SolidColorBrush x:Key="SystemControlHighlightListAccentLowBrush" Color="Transparent" />
                         <x:Double x:Key="ScrollBarSize">8</x:Double>
@@ -196,7 +197,7 @@
                                 <TextBlock Grid.Column="1" Text="{Binding StatusText}" Margin="6,0" Foreground="{StaticResource WarningForeground}" FontSize="10" VerticalAlignment="Center" />
                                 <Button Classes="ink quiet icon" Grid.Column="2" Content="×" Click="CloseTabClicked" Focusable="False"
                                         Width="24" Height="24"
-                                        AutomationProperties.Name="タブを閉じる" />
+                                        AutomationProperties.Name="{resources:UiText CloseTab}" />
                                 <Border Classes="tab-indicator" Grid.ColumnSpan="3" Height="2" VerticalAlignment="Bottom"
                                         IsHitTestVisible="False" Background="{StaticResource ReadingAccent}" />
                             </Grid>
@@ -207,15 +208,15 @@
                     <StackPanel Spacing="4">
                         <Grid ColumnDefinitions="*,Auto,Auto,Auto">
                             <TextBox x:Name="InFileQuery" Text="{Binding InFileSearch.Query, Mode=TwoWay}"
-                                     PlaceholderText="ファイル内を検索" AutomationProperties.Name="ファイル内検索語" />
-                            <Button Classes="ink" Grid.Column="1" Content="前へ" Click="InFilePreviousClicked" Margin="6,0,0,0" />
-                            <Button Classes="ink" x:Name="InFileNext" Grid.Column="2" Content="次へ" Click="InFileNextClicked" Margin="6,0,0,0" />
-                            <Button Classes="ink" Grid.Column="3" Content="閉じる" Click="HideInFileSearchClicked" Margin="6,0,0,0" />
+                                     PlaceholderText="{resources:UiText SearchInFile}" AutomationProperties.Name="{resources:UiText InFileQueryName}" />
+                            <Button Classes="ink" Grid.Column="1" Content="{resources:UiText Previous}" Click="InFilePreviousClicked" Margin="6,0,0,0" />
+                            <Button Classes="ink" x:Name="InFileNext" Grid.Column="2" Content="{resources:UiText Next}" Click="InFileNextClicked" Margin="6,0,0,0" />
+                            <Button Classes="ink" Grid.Column="3" Content="{resources:UiText Close}" Click="HideInFileSearchClicked" Margin="6,0,0,0" />
                         </Grid>
                         <StackPanel Orientation="Horizontal" Spacing="8">
-                            <CheckBox Content="大小文字を区別" IsChecked="{Binding InFileSearch.MatchCase, Mode=TwoWay}" />
-                            <CheckBox Content="単語単位" IsChecked="{Binding InFileSearch.WholeWord, Mode=TwoWay}" />
-                            <CheckBox Content="正規表現" IsVisible="{Binding InFileSearch.CanUseRegex}"
+                            <CheckBox Content="{resources:UiText MatchCase}" IsChecked="{Binding InFileSearch.MatchCase, Mode=TwoWay}" />
+                            <CheckBox Content="{resources:UiText WholeWord}" IsChecked="{Binding InFileSearch.WholeWord, Mode=TwoWay}" />
+                            <CheckBox Content="{resources:UiText Regex}" IsVisible="{Binding InFileSearch.CanUseRegex}"
                                       IsChecked="{Binding InFileSearch.UseRegex, Mode=TwoWay}" />
                         </StackPanel>
                         <TextBlock Text="{x:Static vm:SearchMessages.RegexLimits}" IsVisible="{Binding InFileSearch.ShowRegexLimits}"
@@ -263,16 +264,16 @@
                        Foreground="{StaticResource MutedForeground}" HorizontalAlignment="Center" />
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8">
                 <Button Classes="ink" Classes.primary="{Binding !SearchPanel.IsVisible}" Classes.welcome-action="{Binding IsWelcomeVisible}"
-                        x:Name="EmptyOpenFileButton" Content="ファイルを開く" Click="OpenClicked" />
+                        x:Name="EmptyOpenFileButton" Content="{resources:UiText OpenFile}" Click="OpenClicked" />
                 <Button Classes="ink" Classes.welcome-action="{Binding IsWelcomeVisible}" x:Name="EmptyOpenFolderButton"
-                        Content="フォルダを開く" Click="OpenFolderClicked" />
+                        Content="{resources:UiText OpenFolder}" Click="OpenFolderClicked" />
             </StackPanel>
             <Grid x:Name="RecentHistoryHost" IsVisible="False">
               <Grid IsVisible="{Binding IsWelcomeVisible}">
                 <StackPanel x:Name="RecentHistoryPanel" IsVisible="{Binding HasRecentItems}" MinWidth="280" MaxWidth="460" Margin="0,12,0,0">
                     <Grid ColumnDefinitions="*,Auto" Margin="8,0,0,4">
-                        <TextBlock Text="最近開いたもの" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource MutedForeground}" />
-                        <Button Classes="ink quiet" Grid.Column="1" Content="履歴を消去" FontSize="11" Padding="6,3" Click="ClearRecentClicked" />
+                        <TextBlock Text="{resources:UiText RecentItems}" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource MutedForeground}" />
+                        <Button Classes="ink quiet" Grid.Column="1" Content="{resources:UiText ClearRecent}" FontSize="11" Padding="6,3" Click="ClearRecentClicked" />
                     </Grid>
                     <ItemsControl x:Name="RecentItemsList" ItemsSource="{Binding RecentItems}">
                         <ItemsControl.ItemTemplate>
@@ -293,7 +294,7 @@
                                         </Grid>
                                     </Button>
                                     <Button Grid.Column="1" Classes="ink quiet icon" Content="×" Width="28" Height="28"
-                                            ToolTip.Tip="履歴から削除" AutomationProperties.Name="履歴から削除" Click="RemoveRecentClicked" />
+                                            ToolTip.Tip="{resources:UiText RemoveRecent}" AutomationProperties.Name="{resources:UiText RemoveRecent}" Click="RemoveRecentClicked" />
                                 </Grid>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
@@ -307,8 +308,8 @@
                 <Border x:Name="MarkdownContentsPane" IsVisible="False" Padding="10,8"
                         Background="{StaticResource PanelBackground}" ClipToBounds="True">
                     <Grid RowDefinitions="Auto,*,Auto" RowSpacing="6">
-                        <TextBlock Text="目次" FontWeight="SemiBold" Foreground="{StaticResource ReadingForeground}" />
-                        <ListBox Grid.Row="1" x:Name="MarkdownContentsList" Focusable="True" AutomationProperties.Name="Markdownの目次"
+                        <TextBlock Text="{resources:UiText Contents}" FontWeight="SemiBold" Foreground="{StaticResource ReadingForeground}" />
+                        <ListBox Grid.Row="1" x:Name="MarkdownContentsList" Focusable="True" AutomationProperties.Name="{resources:UiText MarkdownContentsName}"
                                  Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                             <ListBox.Styles>
                                 <Style Selector="ListBoxItem">
@@ -324,7 +325,7 @@
                                 </DataTemplate>
                             </ListBox.ItemTemplate>
                         </ListBox>
-                        <TextBlock Grid.Row="2" Text="↑↓ 選択　Enter 移動　Esc 閉じる"
+                        <TextBlock Grid.Row="2" Text="{resources:UiText MarkdownContentsKeys}"
                                    Foreground="{StaticResource MutedForeground}" FontSize="10" TextWrapping="Wrap" />
                     </Grid>
                 </Border>
@@ -339,24 +340,24 @@
                         IsVisible="{Binding SearchPanel.IsVisible}" Padding="10,8" ClipToBounds="True">
                 <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,*">
                     <Grid ColumnDefinitions="*,Auto">
-                        <TextBlock Text="検索結果" FontSize="12" Foreground="{StaticResource MutedForeground}" VerticalAlignment="Center" />
+                        <TextBlock Text="{resources:UiText SearchResults}" FontSize="12" Foreground="{StaticResource MutedForeground}" VerticalAlignment="Center" />
                         <Button x:Name="HideSearchButton" Classes="ink quiet icon" Grid.Column="1" Content="×" Width="28" Height="28"
-                                Click="HideSearchClicked" AutomationProperties.Name="検索パネルを隠す" />
+                                Click="HideSearchClicked" AutomationProperties.Name="{resources:UiText HideSearch}" />
                     </Grid>
                     <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="6" Margin="0,4,0,0">
-                        <TextBox x:Name="SearchQuery" Text="{Binding SearchPanel.Query, Mode=TwoWay}" PlaceholderText="フォルダ内を検索"
-                                 AutomationProperties.Name="フォルダ検索の検索語"
-                                 ToolTip.Tip="検索語の前後の空白も検索します。Unicode結合文字の正規化や文字幅の同一視は行いません。" />
-                        <Button Classes="ink primary" Grid.Column="1" Content="検索" Click="StartSearchClicked" IsEnabled="{Binding SearchPanel.CanStart}" />
+                        <TextBox x:Name="SearchQuery" Text="{Binding SearchPanel.Query, Mode=TwoWay}" PlaceholderText="{resources:UiText WorkspaceSearchPlaceholder}"
+                                 AutomationProperties.Name="{resources:UiText WorkspaceQueryName}"
+                                 ToolTip.Tip="{resources:UiText WorkspaceQueryTooltip}" />
+                        <Button Classes="ink primary" Grid.Column="1" Content="{resources:UiText Search}" Click="StartSearchClicked" IsEnabled="{Binding SearchPanel.CanStart}" />
                     </Grid>
                     <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="6" Margin="0,4,0,0">
-                        <Button Classes="ink" Content="取消" Click="CancelSearchClicked" IsEnabled="{Binding SearchPanel.IsRunning}" />
-                        <Button Classes="ink" Content="クリア" Click="ClearSearchClicked" />
+                        <Button Classes="ink" Content="{resources:UiText CancelSearchButton}" Click="CancelSearchClicked" IsEnabled="{Binding SearchPanel.IsRunning}" />
+                        <Button Classes="ink" Content="{resources:UiText ClearSearch}" Click="ClearSearchClicked" />
                     </StackPanel>
                     <WrapPanel Grid.Row="3" Margin="0,4,0,0" ItemSpacing="8">
-                        <CheckBox FontSize="11" Content="大小文字を区別" IsChecked="{Binding SearchPanel.MatchCase, Mode=TwoWay}" />
-                        <CheckBox FontSize="11" Content="単語単位" IsChecked="{Binding SearchPanel.WholeWord, Mode=TwoWay}" />
-                        <CheckBox FontSize="11" Content="正規表現" IsChecked="{Binding SearchPanel.UseRegex, Mode=TwoWay}" />
+                        <CheckBox FontSize="11" Content="{resources:UiText MatchCase}" IsChecked="{Binding SearchPanel.MatchCase, Mode=TwoWay}" />
+                        <CheckBox FontSize="11" Content="{resources:UiText WholeWord}" IsChecked="{Binding SearchPanel.WholeWord, Mode=TwoWay}" />
+                        <CheckBox FontSize="11" Content="{resources:UiText Regex}" IsChecked="{Binding SearchPanel.UseRegex, Mode=TwoWay}" />
                     </WrapPanel>
                     <StackPanel Grid.Row="4" Spacing="2" Margin="0,3,0,5">
                         <TextBlock Text="{x:Static vm:SearchMessages.RegexLimits}" IsVisible="{Binding SearchPanel.UseRegex}" Foreground="{StaticResource WarningForeground}"
@@ -366,7 +367,7 @@
                         <TextBlock x:Name="AppliedSearchConditions" Text="{Binding SearchPanel.AppliedConditions}" IsVisible="{Binding SearchPanel.HasAppliedConditions}"
                                    TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding SearchPanel.AppliedConditions}"
                                    Foreground="{StaticResource MutedForeground}" FontSize="10" />
-                        <TextBlock x:Name="UnappliedSearchConditions" Text="入力が変わりました。Enterまたは検索ボタンで反映します。"
+                        <TextBlock x:Name="UnappliedSearchConditions" Text="{resources:UiText SearchConditionsChanged}"
                                    IsVisible="{Binding SearchPanel.HasUnappliedConditions}" TextWrapping="Wrap" Foreground="{StaticResource WarningForeground}" FontSize="10" />
                         <TextBlock Text="{Binding SearchPanel.Summary}" Foreground="{StaticResource ReadingForeground}" FontSize="11"
                                    TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding SearchPanel.Summary}" />
@@ -378,7 +379,7 @@
                              DoubleTapped="SearchResultDoubleTapped"
                              Background="Transparent" BorderThickness="0" Padding="0" SelectionMode="Single"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
-                             AutomationProperties.Name="フォルダ検索結果">
+                             AutomationProperties.Name="{resources:UiText WorkspaceSearchResultsName}">
                         <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
                         <ListBox.Styles><Style Selector="ListBoxItem"><Setter Property="Padding" Value="6,4" /><Setter Property="HorizontalContentAlignment" Value="Stretch" /></Style></ListBox.Styles>
                         <ListBox.ItemTemplate>
@@ -412,11 +413,11 @@
             </Grid>
             <GridSplitter x:Name="SearchResultsSplitter" Classes="reading-splitter" Grid.Column="2" Width="6" HorizontalAlignment="Left" VerticalAlignment="Stretch"
                           ResizeDirection="Columns" ResizeBehavior="PreviousAndCurrent" Focusable="True"
-                          IsVisible="False" AutomationProperties.Name="右サイドバーの幅を調整" />
+                          IsVisible="False" AutomationProperties.Name="{resources:UiText ResizeRightSidebar}" />
         </Grid>
         <Border Grid.Row="2" x:Name="StatusBar" Background="{StaticResource ReadingBackground}" Padding="12,6">
             <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto">
-                <TextBlock x:Name="ReadOnlyStatus" Text="読み取り専用" FontSize="11" Margin="0,0,12,0"
+                <TextBlock x:Name="ReadOnlyStatus" Text="{resources:UiText ReadOnly}" FontSize="11" Margin="0,0,12,0"
                            VerticalAlignment="Center" Foreground="{StaticResource MutedForeground}" />
                 <TextBlock x:Name="DocumentStatus" Grid.Column="1" Text="{Binding Status}" MaxLines="1" TextTrimming="CharacterEllipsis"
                            IsVisible="{Binding Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
@@ -428,15 +429,15 @@
                 <TextBlock Grid.Column="2" Text="{Binding SyntaxStatus}" MaxLines="1" TextTrimming="CharacterEllipsis" MaxWidth="180" Margin="12,0,0,0"
                            IsVisible="{Binding SyntaxStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                            ToolTip.Tip="{Binding SyntaxStatus}" VerticalAlignment="Center" FontSize="11" Foreground="{StaticResource WarningForeground}" />
-                <TextBlock x:Name="IdentifierStatus" Grid.Column="3" IsVisible="False" Text="同じ識別子: 少なくとも10,000件"
+                <TextBlock x:Name="IdentifierStatus" Grid.Column="3" IsVisible="False" Text="{resources:UiText IdentifierLimit}"
                            Margin="12,0,0,0" VerticalAlignment="Center" FontSize="11" Foreground="{StaticResource MutedForeground}" />
                 <TextBlock x:Name="CaretPositionStatus" Foreground="{StaticResource MutedForeground}" Grid.Column="4"
                            Text="{Binding Position}" FontSize="11" Margin="12,0" VerticalAlignment="Center" />
                 <Button Classes="ink quiet" x:Name="ActiveEncoding" MinHeight="20" Grid.Column="5" Content="{Binding EncodingLabel}" FontSize="11" Padding="6,1"
-                        IsEnabled="{Binding CanReopenEncoding}" ToolTip.Tip="文字コードを指定して開き直す">
+                        IsEnabled="{Binding CanReopenEncoding}" ToolTip.Tip="{resources:UiText ReopenEncoding}">
                     <Button.Flyout>
                         <MenuFlyout Placement="TopEdgeAlignedRight">
-                            <MenuItem Header="自動判定" Tag="Auto" Click="EncodingClicked" />
+                            <MenuItem Header="{resources:UiText AutoEncoding}" Tag="Auto" Click="EncodingClicked" />
                             <MenuItem Header="UTF-8" Tag="Utf8" Click="EncodingClicked" />
                             <MenuItem Header="Shift_JIS（CP932）" Tag="Cp932" Click="EncodingClicked" />
                             <MenuItem Header="UTF-16 LE" Tag="Utf16Le" Click="EncodingClicked" />

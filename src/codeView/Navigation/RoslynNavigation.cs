@@ -1,4 +1,5 @@
 using System.Text.Json;
+using CodeView.Resources;
 
 namespace CodeView.Navigation;
 
@@ -32,10 +33,10 @@ internal sealed class RoslynNavigation(string root, string project)
             { }
             var status = (!loaded, _projectScopePartial, Volatile.Read(ref _loadIssue) != 0, contextIsPartial) switch
             {
-                (true, _, _, _) => "C#プロジェクトの読み込みが完了していません。",
-                (_, true, _, _) => "C#プロジェクトの参照関係を確認できませんでした。",
-                (_, _, true, _) => "C#プロジェクトの読み込みで問題が報告されました。",
-                (_, _, _, true) => "C#ファイルの解析構成を一つに確定できませんでした。",
+                (true, _, _, _) => UiStrings.RoslynProjectNotReady,
+                (_, true, _, _) => UiStrings.RoslynReferencesUnverified,
+                (_, _, true, _) => UiStrings.RoslynProjectLoadIssue,
+                (_, _, _, true) => UiStrings.RoslynConfigurationAmbiguous,
                 _ => null
             };
             return new SemanticReply(locations, session.PositionEncoding, label ?? Path.GetFileName(project), status is not null, status);

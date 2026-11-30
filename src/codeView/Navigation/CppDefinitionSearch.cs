@@ -1,6 +1,7 @@
 using CodeView.Contracts;
 using CodeView.Files;
 using CodeView.Search;
+using CodeView.Resources;
 
 namespace CodeView.Navigation;
 
@@ -51,10 +52,10 @@ internal static class CppDefinitionSearch
             {
                 result = await RelayAsync(semantic(), output, ct).ConfigureAwait(false);
                 if (result.Reason != SearchEndReason.Failed || result.ReturnedHits != 0) return Finish(result);
-                notice = "clangdでの定義検索に失敗しました。検索方法を切り替えました。";
+                notice = UiStrings.ClangdDefinitionFallback;
             }
             else if (semantic is not null)
-                notice = "コンパイルデータベースを確認できなかったため、検索方法を切り替えました。";
+                notice = UiStrings.CompilationDatabaseFallback;
             if (index is not null && origin is not null && request.Query is { } name
                 && index.TryGet(name, out var matches, out var complete, out var generation))
             {
@@ -65,7 +66,7 @@ internal static class CppDefinitionSearch
                     return Finish(await PublishAsync(output, hits, complete, limited, notice, ct).ConfigureAwait(false));
                 }
                 index.Invalidate();
-                notice = "タグ作成後にファイルが変更されました。タグを更新できます。";
+                notice = UiStrings.CppTagsStale;
             }
             result = await RelayAsync(simple(), output, ct).ConfigureAwait(false);
             return Finish(result with { DefinitionNotice = notice });
@@ -160,7 +161,7 @@ internal static class CppDefinitionSearch
         }
         return Completion(reason, hits.Count, !complete) with
         {
-            DefinitionSource = "C/C++の定義タグ",
+            DefinitionSource = UiStrings.CppTagDefinitions,
             DefinitionNotice = notice
         };
     }

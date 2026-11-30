@@ -6,6 +6,7 @@ using CodeView.Navigation;
 using CodeView.Operations;
 using CodeView.Search;
 using AvaloniaEdit.Document;
+using CodeView.Resources;
 
 namespace CodeView.Presentation;
 
@@ -214,22 +215,22 @@ internal sealed class InFileSearchViewModel(AppOperations operations) : INotifyP
     {
         get
         {
-            if (_active is not { Query.Length: > 0 } state) return "検索語を入力してください。";
+            if (_active is not { Query.Length: > 0 } state) return UiStrings.SearchQueryRequired;
             if (_renderedMarkdown)
-                return _markdownMatchCount == 0 ? "見つかりません。"
-                    : _markdownMatchIndex < 0 ? $"{_markdownMatchCount:N0} 件。"
-                    : $"{_markdownMatchIndex + 1:N0} / {_markdownMatchCount:N0} 件。";
+                return _markdownMatchCount == 0 ? UiStrings.InFileNoMatch
+                    : _markdownMatchIndex < 0 ? string.Format(UiStrings.InFileCount, _markdownMatchCount)
+                    : string.Format(UiStrings.InFileMatchIndex, _markdownMatchIndex + 1, _markdownMatchCount);
             if (_navigationNotice is { } notice) return notice;
             var count = state.Matches.Count;
             return state.Scan switch
             {
                 { Error.Code: ErrorCode.InvalidPattern } => SearchMessages.InvalidQuery(state.Query, state.Options),
-                { Error.Code: ErrorCode.RegexTimedOut } timeout => $"正規表現がタイムアウトしました。少なくとも {count:N0} 件。" + SkippedDetails(timeout),
-                { IsPartial: true } partial => $"少なくとも {count:N0} 件。未評価あり。" + SkippedDetails(partial),
-                { ReachedEnd: true } => count == 0 ? "見つかりません。" : $"{count:N0} 件。",
-                _ when count == SearchLimits.ResultLimit => $"少なくとも {count:N0} 件。",
-                _ when _running => $"検索中… {count:N0} 件。",
-                _ => $"件数未確定。少なくとも {count:N0} 件。"
+                { Error.Code: ErrorCode.RegexTimedOut } timeout => string.Format(UiStrings.InFileTimeoutCount, count) + SkippedDetails(timeout),
+                { IsPartial: true } partial => string.Format(UiStrings.InFilePartialCount, count) + SkippedDetails(partial),
+                { ReachedEnd: true } => count == 0 ? UiStrings.InFileNoMatch : string.Format(UiStrings.InFileCount, count),
+                _ when count == SearchLimits.ResultLimit => string.Format(UiStrings.InFileMinimumCount, count),
+                _ when _running => string.Format(UiStrings.InFileSearchingCount, count),
+                _ => string.Format(UiStrings.InFileUnconfirmedCount, count)
             };
         }
     }
@@ -432,10 +433,10 @@ internal sealed class InFileSearchViewModel(AppOperations operations) : INotifyP
         _navigationNotice = (scan?.Error?.Code, match, wrapped) switch
         {
             (ErrorCode.InvalidPattern, _, _) => SearchMessages.InvalidQuery(state.Query, state.Options),
-            (ErrorCode.RegexTimedOut, _, _) => "正規表現がタイムアウトしました。未評価あり。",
-            (_, null, _) => scan?.IsPartial == true ? "見つかりませんでした。未評価あり。" : "見つかりません。",
-            (_, _, true) => scan?.IsPartial == true ? "折り返しました。未評価あり。" : "折り返しました。",
-            _ when scan?.IsPartial == true => "一致に移動しました。未評価あり。",
+            (ErrorCode.RegexTimedOut, _, _) => UiStrings.InFileTimeout,
+            (_, null, _) => scan?.IsPartial == true ? UiStrings.InFilePartialNoMatch : UiStrings.InFileNoMatch,
+            (_, _, true) => scan?.IsPartial == true ? UiStrings.InFilePartialWrapped : UiStrings.InFileWrapped,
+            _ when scan?.IsPartial == true => UiStrings.InFilePartialMoved,
             _ => null
         };
         if (_navigationNotice is not null && scan is { } result)
@@ -447,8 +448,8 @@ internal sealed class InFileSearchViewModel(AppOperations operations) : INotifyP
     private static string SkippedDetails(InFileScanResult scan)
     {
         var details = "";
-        if (scan.SkippedLongLines > 0) details += $" 長行未評価 {scan.SkippedLongLines:N0}行。";
-        if (scan.SkippedScalarMatches > 0) details += $" 文字の途中での一致を除外 {scan.SkippedScalarMatches:N0}件。";
+        if (scan.SkippedLongLines > 0) details += string.Format(UiStrings.InFileSkippedLongLines, scan.SkippedLongLines);
+        if (scan.SkippedScalarMatches > 0) details += string.Format(UiStrings.InFileSkippedScalarMatches, scan.SkippedScalarMatches);
         return details;
     }
 

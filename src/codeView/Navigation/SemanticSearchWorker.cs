@@ -4,6 +4,7 @@ using CodeView.Contracts;
 using CodeView.Documents;
 using CodeView.Files;
 using CodeView.Search;
+using CodeView.Resources;
 
 namespace CodeView.Navigation;
 
@@ -45,7 +46,7 @@ internal sealed class SemanticSearchWorker(FileReader files, IDocumentAdapter do
             await VerifyOriginalAsync(origin, ct).ConfigureAwait(false);
             total = results.Hits.Count;
             partial = results.IsPartial;
-            notice = reply.Status ?? (partial ? "移動先を確認できない結果があります。" : null);
+            notice = reply.Status ?? (partial ? UiStrings.SemanticTargetsUnverified : null);
             reason = results.LimitReached ? SearchEndReason.LimitReached : SearchEndReason.Completed;
             foreach (var group in results.Hits.GroupBy(hit => hit.FileScanId))
             {
@@ -65,12 +66,12 @@ internal sealed class SemanticSearchWorker(FileReader files, IDocumentAdapter do
             reason = SearchEndReason.Failed;
             var message = error switch
             {
-                TimeoutException => "言語サーバーの応答がタイムアウトしました。",
-                Win32Exception => "言語サーバーを起動できませんでした。",
-                StaleSource or ObjectDisposedException => "探索元の本文が更新されました。読み直して再検索してください。",
-                LspRequestException => "言語サーバーが解析要求を完了できませんでした。",
-                ArgumentOutOfRangeException => "カーソル位置を原文に対応づけられませんでした。",
-                _ => "言語サーバーまたは解析ファイルを確認できませんでした。設定と依存関係を確認してください。"
+                TimeoutException => UiStrings.LanguageServerTimedOut,
+                Win32Exception => UiStrings.LanguageServerStartFailed,
+                StaleSource or ObjectDisposedException => UiStrings.SemanticSourceChanged,
+                LspRequestException => UiStrings.SemanticRequestFailed,
+                ArgumentOutOfRangeException => UiStrings.SemanticPositionUnavailable,
+                _ => UiStrings.SemanticSearchUnavailable
             };
             notice = message;
         }

@@ -5,6 +5,7 @@ using Avalonia.Threading;
 using CodeView.Contracts;
 using CodeView.Operations;
 using CodeView.Search;
+using CodeView.Resources;
 
 namespace CodeView.Presentation;
 
@@ -19,7 +20,7 @@ internal sealed class SearchPanelViewModel(Func<SearchCoordinator> coordinator, 
     private SearchProgress? _lastProgress;
     private Task _pump = Task.CompletedTask;
     private bool _pumping, _stopping, _visible, _running;
-    private string _query = "", _notice = "フォルダを開いて検索してください。", _progress = "";
+    private string _query = "", _notice = UiStrings.SearchWorkspaceRequired, _progress = "";
     private bool _matchCase, _wholeWord, _regex;
     public AvaloniaList<SearchResultRow> Rows => _results.Rows;
     public SearchResultRow? SelectedRow { get; set; }
@@ -34,9 +35,9 @@ internal sealed class SearchPanelViewModel(Func<SearchCoordinator> coordinator, 
     public bool IsVisible { get => _visible; set { _visible = value; Changed(nameof(IsVisible)); } }
     public bool IsRunning => _running;
     public bool CanStart => !_stopping && workspace()?.CanSearch == true && (_coordinator?.CanStart ?? true) && !string.IsNullOrEmpty(Query);
-    public string Summary => $"{_notice} 確定 {_results.CommittedCount:N0}件 / 未確定 {_results.Count - _results.CommittedCount:N0}件";
+    public string Summary => string.Format(UiStrings.SearchSummary, _notice, _results.CommittedCount, _results.Count - _results.CommittedCount);
     public string Progress => _progress;
-    public string Description { get; private set; } = "フォルダ内のテキスト検索";
+    public string Description { get; private set; } = UiStrings.WorkspaceSearchDescription;
     public Task PendingWork => _pump;
     internal WorkspaceSearchOperation? CurrentOperation => _operation;
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -56,9 +57,9 @@ internal sealed class SearchPanelViewModel(Func<SearchCoordinator> coordinator, 
             _running = false;
             _progress = "";
             _lastProgress = null;
-            Description = "フォルダ内のテキスト検索";
+            Description = UiStrings.WorkspaceSearchDescription;
             Changed(nameof(Description));
-            _notice = current is null ? "フォルダを開いて検索してください。" : "検索語を入力してください。";
+            _notice = current is null ? UiStrings.SearchWorkspaceRequired : UiStrings.SearchQueryRequired;
             Changed(nameof(Summary), nameof(Progress), nameof(IsRunning), nameof(SelectedRow));
         }
         Changed(nameof(CanStart));
@@ -77,19 +78,19 @@ internal sealed class SearchPanelViewModel(Func<SearchCoordinator> coordinator, 
         MatchCase = true;
         WholeWord = true;
         UseRegex = false;
-        var description = definitions ? "定義へジャンプ（簡易・名前一致）"
-            : "参照検索（名前一致）：宣言・コメント・文字列も含みます。意味解析は行いません。";
+        var description = definitions ? UiStrings.SimpleDefinitionDescription
+            : UiStrings.LiteralReferencesDescription;
         return StartCoreAsync(description, definitions, references: !definitions, cpp: cpp, worker: worker);
     }
 
-    public Task StartAsync() => StartCoreAsync("フォルダ内のテキスト検索", definitions: false);
+    public Task StartAsync() => StartCoreAsync(UiStrings.WorkspaceSearchDescription, definitions: false);
 
     internal Task StartSemanticAsync(bool definitions, Func<WorkspaceSearchRequest, CancellationToken, WorkspaceSearchSession> worker)
     {
         if (_stopping || workspace()?.CanSearch != true) return Task.CompletedTask;
         _coordinator ??= coordinator();
         return Adopt(_coordinator.StartSemantic(definitions, worker),
-            definitions ? "定義へジャンプ（意味解析）" : "参照検索（意味解析）", definitions);
+            definitions ? UiStrings.SemanticDefinition : UiStrings.SemanticReferencesDescription, definitions);
     }
 
     internal SearchResultRow? SingleCompleteDefinition(WorkspaceSearchOperation? operation)
@@ -124,7 +125,7 @@ internal sealed class SearchPanelViewModel(Func<SearchCoordinator> coordinator, 
         _results.Clear();
         SelectedRow = null;
         _running = true;
-        _notice = "検索を開始しています…";
+        _notice = UiStrings.SearchStarting;
         _progress = "";
         _lastProgress = null;
         if (!definitions) IsVisible = true;
@@ -147,10 +148,10 @@ internal sealed class SearchPanelViewModel(Func<SearchCoordinator> coordinator, 
 
             var preview = query.Replace("\r", "␍", StringComparison.Ordinal)
                 .Replace("\n", "␊", StringComparison.Ordinal).Replace("\t", "⇥", StringComparison.Ordinal);
-            var comparison = options.MatchCase ? "大小文字を区別" : "大小文字を無視";
-            var boundary = options.WholeWord ? "単語単位" : "部分一致";
-            var mode = options.UseRegex ? "正規表現" : "通常";
-            AppliedConditions = $"実行した条件 「{preview}」・{mode}・{comparison}・{boundary}";
+            var comparison = options.MatchCase ? UiStrings.MatchCase : UiStrings.IgnoreCase;
+            var boundary = options.WholeWord ? UiStrings.WholeWord : UiStrings.SubstringMatch;
+            var mode = options.UseRegex ? UiStrings.Regex : UiStrings.LiteralSearch;
+            AppliedConditions = string.Format(UiStrings.AppliedSearchConditions, preview, mode, comparison, boundary);
         }
         Changed(nameof(AppliedConditions), nameof(HasAppliedConditions), nameof(HasUnappliedConditions));
     }
@@ -161,7 +162,7 @@ internal sealed class SearchPanelViewModel(Func<SearchCoordinator> coordinator, 
         _coordinator?.Cancel();
         _results.RemoveProvisional();
         if (SelectedRow is { } selected && !_results.CanActivate(selected)) SelectedRow = null;
-        _notice = "取消処理中… 採用済みの確定結果を保持します。";
+        _notice = UiStrings.SearchCancelling;
         Changed(nameof(Summary), nameof(SelectedRow));
     }
 
@@ -174,7 +175,7 @@ internal sealed class SearchPanelViewModel(Func<SearchCoordinator> coordinator, 
         _results.Clear();
         SelectedRow = null;
         _running = false;
-        _notice = "結果をクリアしました。";
+        _notice = UiStrings.SearchResultsCleared;
         _progress = "";
         _lastProgress = null;
         Changed(nameof(Summary), nameof(Progress), nameof(IsRunning), nameof(SelectedRow));
@@ -225,7 +226,7 @@ internal sealed class SearchPanelViewModel(Func<SearchCoordinator> coordinator, 
                                 else break;
                             }
                             _results.Publish();
-                            _notice = "検索中… 検証中の結果には移動できません。";
+                            _notice = UiStrings.SearchVerifying;
                             UpdateProgress(operation);
                             Changed(nameof(Summary));
                             await _yieldToUi();
@@ -238,7 +239,7 @@ internal sealed class SearchPanelViewModel(Func<SearchCoordinator> coordinator, 
                 {
                     // A partially consumed UI batch is not part of the channel. Cancellation drops it as well.
                     if (operation.CancellationCause == SearchCancellationCause.User || result.Status == OperationStatus.Cancelled)
-                    { _results.RemoveProvisional(); _notice = "検索を取り消しました。部分結果です。"; }
+                    { _results.RemoveProvisional(); _notice = UiStrings.SearchCancelled; }
                     else if (_coordinator.TryFinalize(operation, out _)) ApplyCompletion(result.Value, operation.Request);
                     else throw new InvalidOperationException("検索の排出が終端より先に中断されました。");
                     _running = false;
@@ -252,7 +253,7 @@ internal sealed class SearchPanelViewModel(Func<SearchCoordinator> coordinator, 
         {
             _results.RemoveProvisional();
             _running = false;
-            _notice = "予期しない検索エラーのため終了します。";
+            _notice = UiStrings.UnexpectedSearchFailure;
             Changed(nameof(Summary), nameof(IsRunning), nameof(CanStart));
             throw;
         }
@@ -294,32 +295,32 @@ internal sealed class SearchPanelViewModel(Func<SearchCoordinator> coordinator, 
         if (SelectedRow?.File.IsInvalidated == true) { SelectedRow = null; Changed(nameof(SelectedRow)); }
         _notice = end.Semantic is { } semantic ? SemanticNotice(end, semantic, request.Definitions) : end.Reason switch
         {
-            SearchEndReason.LimitReached => "結果は10,000件で打ち切りました。未完了の結果には移動できません。",
-            SearchEndReason.Cancelled => "検索を取り消しました。部分結果です。",
+            SearchEndReason.LimitReached => UiStrings.SearchLimit,
+            SearchEndReason.Cancelled => UiStrings.SearchCancelled,
             SearchEndReason.Failed => end.Error?.Code switch
             {
                 ErrorCode.InvalidPattern => SearchMessages.InvalidQuery(request.Query, request.Options),
-                ErrorCode.RegexTimedOut => "正規表現がタイムアウトしました。部分結果です。",
-                _ => "検索を完了できませんでした。部分結果です。"
+                ErrorCode.RegexTimedOut => UiStrings.SearchRegexTimeout,
+                _ => UiStrings.SearchFailed
             },
             _ when request.Definitions && _results.CommittedCount == 0 => end.IsPartial
-                ? "定義は見つかりませんでした。未評価あり。" : "定義が見つかりません。",
-            _ when request.Definitions && end.IsPartial => "名前一致による宣言候補の部分結果です。",
-            _ when request.Definitions => "名前一致による宣言候補です。",
-            _ => end.IsPartial ? "検索終了・部分結果です。" : "検索完了。"
+                ? UiStrings.PartialDefinitionNotFound : UiStrings.DefinitionNotFound,
+            _ when request.Definitions && end.IsPartial => UiStrings.SimpleDefinitionPartial,
+            _ when request.Definitions => UiStrings.SimpleDefinitionResults,
+            _ => end.IsPartial ? UiStrings.SearchPartial : UiStrings.SearchComplete
         };
         if (end.Progress.FailedEntries > 0 || end.Progress.SkippedLongLines > 0 || end.Progress.SkippedScalarMatches > 0)
-            _notice += $" 読取等の失敗 {end.Progress.FailedEntries:N0}件、長行未評価 {end.Progress.SkippedLongLines:N0}行、スカラー境界での除外 {end.Progress.SkippedScalarMatches:N0}件。";
+            _notice += string.Format(UiStrings.SearchSkippedDetails, end.Progress.FailedEntries, end.Progress.SkippedLongLines, end.Progress.SkippedScalarMatches);
         if (end.DefinitionSource is { } source)
         {
-            Description = $"定義へジャンプ（{source}）";
+            Description = string.Format(UiStrings.DefinitionSourceDescription, source);
             Changed(nameof(Description));
-            _notice = end.Reason == SearchEndReason.LimitReached ? "タグ候補は10,000件で打ち切りました。"
-                : end.IsPartial ? "タグが未評価のファイルがあります。定義候補の部分結果です。" : "タグから取得した定義候補です。";
+            _notice = end.Reason == SearchEndReason.LimitReached ? UiStrings.CppTagSearchLimit
+                : end.IsPartial ? UiStrings.CppTagSearchPartial : UiStrings.CppTagSearchResults;
         }
         else if (request.Definitions && !request.Semantic && end.Semantic is not null)
         {
-            Description = "定義へジャンプ（意味解析）";
+            Description = UiStrings.SemanticDefinition;
             Changed(nameof(Description));
         }
         if (end.DefinitionNotice is { } notice) _notice += " " + notice;
@@ -329,15 +330,15 @@ internal sealed class SearchPanelViewModel(Func<SearchCoordinator> coordinator, 
     {
         var notice = end.Reason switch
         {
-            SearchEndReason.Cancelled => "意味解析を取り消しました。部分結果です。",
-            SearchEndReason.LimitReached => "意味解析の結果は10,000件で打ち切りました。",
-            SearchEndReason.Failed => "意味解析を完了できませんでした。",
-            _ when end.IsPartial => "意味解析の部分結果です。",
-            _ when _results.CommittedCount == 0 => definitions ? "定義が見つかりません。" : "参照が見つかりません。",
-            _ => definitions ? "意味解析による定義候補です。" : "意味解析による参照です。"
+            SearchEndReason.Cancelled => UiStrings.SemanticCancelled,
+            SearchEndReason.LimitReached => UiStrings.SemanticSearchLimit,
+            SearchEndReason.Failed => UiStrings.SemanticFailed,
+            _ when end.IsPartial => UiStrings.SemanticPartial,
+            _ when _results.CommittedCount == 0 => definitions ? UiStrings.DefinitionNotFound : UiStrings.ReferencesNotFound,
+            _ => definitions ? UiStrings.SemanticDefinitionResults : UiStrings.SemanticReferenceResults
         };
         if (semantic.Status is not null) notice += " " + semantic.Status;
-        if (semantic.Configuration.Length > 0) notice += $" 解析構成 {semantic.Configuration}";
+        if (semantic.Configuration.Length > 0) notice += string.Format(UiStrings.SemanticConfiguration, semantic.Configuration);
         return notice;
     }
 
@@ -346,7 +347,7 @@ internal sealed class SearchPanelViewModel(Func<SearchCoordinator> coordinator, 
     {
         if (operation.LatestProgress is not { } progress || ReferenceEquals(progress, _lastProgress)) return;
         _lastProgress = progress;
-        _progress = $"走査 {progress.VisitedFiles:N0}ファイル / 読取完了 {progress.ReadSourceBytes / (1024d * 1024):N1} MiB / 対象外 {progress.ExcludedEntries:N0}項目";
+        _progress = string.Format(UiStrings.SearchProgress, progress.VisitedFiles, progress.ReadSourceBytes / (1024d * 1024), progress.ExcludedEntries);
         Changed(nameof(Progress));
     }
 

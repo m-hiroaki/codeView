@@ -1,4 +1,5 @@
 using System.Text.Json;
+using CodeView.Resources;
 
 namespace CodeView.Navigation;
 
@@ -39,10 +40,10 @@ internal sealed class ClangdNavigation(string root, string? database, string cac
             var documentWasReady = HasCurrentDiagnostics(uri, session.DocumentVersion);
             var result = await SemanticServerQuery.RequestAsync(transport, operation, uri,
                 position(session.PositionEncoding), null, token).ConfigureAwait(false);
-            var reason = !_compilation.HasCommand(source) ? "このファイルのコンパイル条件を確認できませんでした。"
-                : !_compilation.IsComplete ? "コンパイルデータベースに未確認の構成があります。"
-                : !indexWasReady || Volatile.Read(ref _indexState) != 2 ? "clangdの索引は準備中、または状態が不明です。"
-                : !documentWasReady || !HasCurrentDiagnostics(uri, session.DocumentVersion) ? "現在の本文の解析状態を確認できませんでした。"
+            var reason = !_compilation.HasCommand(source) ? UiStrings.CompileCommandUnverified
+                : !_compilation.IsComplete ? UiStrings.CompilationDatabaseIncomplete
+                : !indexWasReady || Volatile.Read(ref _indexState) != 2 ? UiStrings.ClangdIndexNotReady
+                : !documentWasReady || !HasCurrentDiagnostics(uri, session.DocumentVersion) ? UiStrings.ClangdDocumentNotReady
                 : null;
             return new SemanticReply(result, session.PositionEncoding, _compilation.Description, reason is not null, reason);
         }, ct).ConfigureAwait(false);

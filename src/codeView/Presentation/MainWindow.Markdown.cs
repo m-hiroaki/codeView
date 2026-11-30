@@ -8,6 +8,7 @@ using CodeView.Operations;
 using MarkView.Avalonia;
 using MarkView.Avalonia.Mermaid;
 using MarkView.Avalonia.SyntaxHighlighting;
+using CodeView.Resources;
 
 namespace CodeView.Presentation;
 
@@ -131,7 +132,7 @@ internal sealed partial class MainWindow
             _markdownLifetime?.Cancel();
             _markdownLifetime?.Dispose();
             _markdownLifetime = null;
-            _markdownViewMenu.Header = "Markdownを表示";
+            _markdownViewMenu.Header = UiStrings.ShowMarkdown;
             return;
         }
 
@@ -178,7 +179,7 @@ internal sealed partial class MainWindow
             StartMarkdownContents(viewer);
             _viewModel.InFileSearch.SetRenderedMarkdown(true);
             RefreshMarkdownFind();
-            _markdownViewMenu.Header = "ソースを表示";
+            _markdownViewMenu.Header = UiStrings.ShowSource;
             if (focusPreview) viewer.Focus();
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or NotSupportedException
