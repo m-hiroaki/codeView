@@ -34,6 +34,7 @@ internal sealed partial class MainWindow
             if (pointer.InitialPressMouseButton != MouseButton.Left || pointer.Source is not Visual hit
                 || (hit as ListBoxItem ?? hit.FindAncestorOfType<ListBoxItem>())?.DataContext is not TocEntry entry) return;
             pointer.Handled = true;
+            _markdownContentsList.SelectedItem = entry;
             Run(() => OpenMarkdownHeading(entry));
         }, RoutingStrategies.Bubble, handledEventsToo: true);
         AddHandler(KeyDownEvent, (_, key) =>
@@ -135,8 +136,6 @@ internal sealed partial class MainWindow
     private void OpenMarkdownHeading(TocEntry entry)
     {
         if (VisibleMarkdownViewer is not { } viewer) return;
-        SetMarkdownContents(false, moveFocus: true);
-        // The sidebar can change the line wrapping, so scroll after the new layout.
         Dispatcher.UIThread.Post(() =>
         {
             if (!_closing && ReferenceEquals(VisibleMarkdownViewer, viewer)) viewer.ScrollToAnchor(entry.Slug);

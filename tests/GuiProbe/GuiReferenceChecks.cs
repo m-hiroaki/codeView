@@ -1513,10 +1513,25 @@ internal sealed partial class GuiPerformanceProbe
         require(first == 0 && list.SelectedIndex == 1, "markdown-contents-arrow-selects-heading");
         Press(list, Key.Enter);
         var scroll = viewer.GetVisualDescendants().OfType<ScrollViewer>().First();
-        while (scroll.Offset.Y == 0) await Frame(ct);
-        require(!pane.IsVisible && surface.IsVisible && viewer.IsFocused, "markdown-contents-enter-scrolls-to-heading");
-        Press(viewer, Key.T, modifier);
-        await Frame(ct);
+        while (scroll.Offset.Y < 100) await Frame(ct);
+        require(pane.IsVisible && surface.IsVisible && surface.Bounds.Width == width
+            && list.IsKeyboardFocusWithin && list.SelectedIndex == 1, "markdown-contents-enter-jumps-and-keeps-sidebar");
+        var firstHeading = (ListBoxItem)list.ContainerFromIndex(0)!;
+        var point = firstHeading.TranslatePoint(new Rect(firstHeading.Bounds.Size).Center, _window)!.Value;
+        using var pointer = new Pointer(100011, PointerType.Mouse, true);
+        RaisePointer(new PointerPressedEventArgs(firstHeading, pointer, _window, point, 0,
+            new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed),
+            KeyModifiers.None));
+        var click = new PointerReleasedEventArgs(firstHeading, pointer, _window, point, 0,
+            new PointerPointProperties(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased),
+            KeyModifiers.None, MouseButton.Left);
+        RaisePointer(click);
+        for (var tick = 0; tick < 100 && scroll.Offset.Y > 48; tick++) await Task.Delay(16, ct);
+        if (scroll.Offset.Y > 48 || list.SelectedIndex != 0)
+            throw new InvalidOperationException($"markdown-contents-click: handled={click.Handled}, offset={scroll.Offset.Y}, selected={list.SelectedIndex}");
+        require(scroll.Offset.Y <= 48 && pane.IsVisible && surface.IsVisible
+            && surface.Bounds.Width == width && list.SelectedIndex == 0,
+            "markdown-contents-click-jumps-and-keeps-sidebar");
         Press(list, Key.Escape);
         require(!pane.IsVisible && viewer.IsFocused, "markdown-contents-escape-hides");
         Press(viewer, Key.T, modifier);
@@ -1533,6 +1548,13 @@ internal sealed partial class GuiPerformanceProbe
             RaiseSearchKey(target, new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = key, KeyModifiers = modifiers });
 
         Point Origin(Control control) => control.TranslatePoint(new Point(), _window)!.Value;
+
+        void RaisePointer(PointerEventArgs args)
+        {
+            _scriptedRowPointer = args;
+            try { firstHeading.RaiseEvent(args); }
+            finally { _scriptedRowPointer = null; }
+        }
     }
 
     private async Task CheckOriginalCopyAsync(string root, Dictionary<string, string> inputs,
