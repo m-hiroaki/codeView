@@ -436,6 +436,7 @@ internal sealed partial class GuiPerformanceProbe
             await CheckCppNavigationAsync(root, before, Hash, Require, ct);
             await CheckOriginalCopyAsync(root, before, Hash, Require, ct);
             await CheckMarkdownSearchAsync(root, before, Hash, Require, ct);
+            await CheckMarkdownContentsAsync(root, before, Hash, Require, ct);
             Require(before.All(pair => Hash(pair.Key) == pair.Value), "all-input-sha256-unchanged");
             if (Environment.GetEnvironmentVariable("CODEVIEW_CHROME_CAPTURE") == "1")
             {
@@ -1458,6 +1459,60 @@ internal sealed partial class GuiPerformanceProbe
             RaiseSearchKey(target, args);
             return args;
         }
+    }
+
+    private async Task CheckMarkdownContentsAsync(string root, Dictionary<string, string> inputs,
+        Func<string, string> hash, Action<bool, string> require, CancellationToken ct)
+    {
+        var path = Path.Combine(root, "contents-preview.md");
+        var empty = Path.Combine(root, "contents-empty.md");
+        await File.WriteAllTextAsync(path, "# はじめに\n\n" + string.Concat(Enumerable.Repeat("本文です。\n\n", 80))
+            + "## ファイル内検索\n\n" + string.Concat(Enumerable.Repeat("検索の説明です。\n\n", 40)), ct);
+        await File.WriteAllTextAsync(empty, "見出しのないMarkdownです。", ct);
+        inputs.Add(path, hash(path));
+        inputs.Add(empty, hash(empty));
+        await _viewModel.OpenFilesAsync([path], OpenOrigin.Menu);
+        var surface = _window.FindControl<Border>("MarkdownSurface")!;
+        while (surface.Child is not MarkdownPreview { Child: MarkdownViewer }) await Frame(ct);
+        var viewer = (MarkdownViewer)((MarkdownPreview)surface.Child).Child!;
+        var pane = _window.FindControl<Border>("MarkdownContentsPane")!;
+        var button = _window.FindControl<Button>("MarkdownContentsButton")!;
+        var list = _window.FindControl<ListBox>("MarkdownContentsList")!;
+        while (list.ItemCount < 2) await Frame(ct);
+        var width = surface.Bounds.Width;
+        require(pane.IsVisible && button.IsVisible && !list.IsKeyboardFocusWithin, "markdown-contents-visible-by-default");
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Frame(ct);
+        require(!pane.IsVisible && viewer.IsFocused && surface.Bounds.Width == width,
+            "markdown-contents-button-hides-without-resizing");
+        var modifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+        Press(viewer, Key.T, modifier);
+        await Frame(ct);
+        require(pane.IsVisible && list.IsKeyboardFocusWithin, "markdown-contents-shortcut-opens-and-focuses");
+        var first = list.SelectedIndex;
+        Press(list, Key.Down);
+        await Frame(ct);
+        require(first == 0 && list.SelectedIndex == 1, "markdown-contents-arrow-selects-heading");
+        Press(list, Key.Enter);
+        var scroll = viewer.GetVisualDescendants().OfType<ScrollViewer>().First();
+        while (scroll.Offset.Y == 0) await Frame(ct);
+        require(!pane.IsVisible && surface.IsVisible && viewer.IsFocused, "markdown-contents-enter-scrolls-to-heading");
+        Press(viewer, Key.T, modifier);
+        await Frame(ct);
+        Press(list, Key.Escape);
+        require(!pane.IsVisible && viewer.IsFocused, "markdown-contents-escape-hides");
+        Press(viewer, Key.T, modifier);
+        await Frame(ct);
+        Press(list, Key.T, modifier);
+        require(!pane.IsVisible, "markdown-contents-shortcut-also-hides");
+        await _viewModel.OpenFilesAsync([empty], OpenOrigin.Menu);
+        await Frame(ct);
+        await Frame(ct);
+        require(surface.IsVisible && !button.IsVisible && !pane.IsVisible && list.ItemCount == 0,
+            "markdown-contents-hidden-without-headings");
+
+        void Press(Control target, Key key, KeyModifiers modifiers = KeyModifiers.None) =>
+            RaiseSearchKey(target, new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = key, KeyModifiers = modifiers });
     }
 
     private async Task CheckOriginalCopyAsync(string root, Dictionary<string, string> inputs,

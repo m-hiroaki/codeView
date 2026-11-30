@@ -29,6 +29,7 @@ internal sealed partial class MainWindow
         _sourceSurface = this.FindControl<Control>("SourceSurface")!;
         _markdownSurface = this.FindControl<Border>("MarkdownSurface")!;
         _markdownViewMenu = this.FindControl<MenuItem>("MarkdownViewMenu")!;
+        ConfigureMarkdownContents(modifier);
         var gesture = CreateMarkdownViewGesture(modifier);
         _markdownViewMenu.InputGesture = gesture;
         // Route at the window so the shortcut works with the menu closed and from either view.
@@ -120,6 +121,7 @@ internal sealed partial class MainWindow
         _markdownPreviewRequested = false;
         if (!show)
         {
+            ResetMarkdownContents();
             if (VisibleMarkdownViewer is { } previous) previous.ClearFind();
             _markdownSurface.IsVisible = false;
             _sourceSurface.IsVisible = true;
@@ -173,6 +175,7 @@ internal sealed partial class MainWindow
             _markdownSurface.Child = new MarkdownPreview { Child = viewer };
             _sourceSurface.IsVisible = false;
             _markdownSurface.IsVisible = true;
+            StartMarkdownContents(viewer);
             _viewModel.InFileSearch.SetRenderedMarkdown(true);
             RefreshMarkdownFind();
             _markdownViewMenu.Header = "ソースを表示";

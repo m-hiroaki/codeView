@@ -895,3 +895,4 @@ Windows実機・配布ビルドの受け入れは既存の全体ゲートで扱�
 macOSとWindows 11 ARM VMでの確認結果は[検証記録](validation-results/2026-11-27-markdown/README.md)に記載する。
 
 - [x] **Markdownの整形表示でファイル内検索する**（2026-11-30）。検索欄を共用して表示テキストをハイライトし、前後移動と解除を行う。原文検索とそのオプションを維持する。[Issue #3](https://github.com/m-hiroaki/codeView/issues/3)の対象試験57件とmacOS実画面210項目が通過した。
+- [x] **Markdownの整形表示に目次を自動表示する**。上部のボタン、Windowsの `Ctrl+T`、macOSの `Cmd+T` で開閉し、見出しを選ぶと本文へ移動する。対象単体試験60件とmacOSのGUI検証218項目が通過した。

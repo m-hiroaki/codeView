@@ -94,6 +94,10 @@ CHECKS = [
     'markdown-find-highlights-rendered-text', 'markdown-find-next-navigates-matches',
     'markdown-find-previous-navigates-matches', 'markdown-find-omits-hidden-link-target',
     'markdown-find-escape-preserves-preview', 'markdown-source-find-retains-original-search',
+    'markdown-contents-visible-by-default', 'markdown-contents-button-hides-without-resizing',
+    'markdown-contents-shortcut-opens-and-focuses', 'markdown-contents-arrow-selects-heading',
+    'markdown-contents-enter-scrolls-to-heading', 'markdown-contents-escape-hides',
+    'markdown-contents-shortcut-also-hides', 'markdown-contents-hidden-without-headings',
     'all-input-sha256-unchanged',
 ]
 
