@@ -1445,6 +1445,17 @@ internal sealed partial class GuiPerformanceProbe
         Click("DecreaseDocumentFontMenu");
         require(_editor.FontSize == initial + 1, "reading-font-view-menu-adjusts-source");
         Click("ResetDocumentFontMenu");
+        var modifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+        var increase = Press(_editor.TextArea, Key.OemCloseBrackets, modifier);
+        var decreaseMenu = _window.FindControl<MenuItem>("DecreaseDocumentFontMenu")!;
+        var increaseMenu = _window.FindControl<MenuItem>("IncreaseDocumentFontMenu")!;
+        require(increase.Handled && _editor.FontSize == initial + 1 && increaseMenu.InputGesture is { } increaseHint
+            && increaseHint.Matches(increase) && increaseHint.ToString("p", null).EndsWith(']'),
+            "reading-font-shortcut-enlarges-source-and-is-listed");
+        var decrease = Press(_editor.TextArea, Key.OemOpenBrackets, modifier);
+        require(decrease.Handled && _editor.FontSize == initial && decreaseMenu.InputGesture is { } decreaseHint
+            && decreaseHint.Matches(decrease) && decreaseHint.ToString("p", null).EndsWith('['),
+            "reading-font-shortcut-reduces-source-and-is-listed");
         await _viewModel.OpenFilesAsync([markdown], OpenOrigin.Menu);
         var surface = _window.FindControl<Border>("MarkdownSurface")!;
         while (surface.Child is not MarkdownPreview { Child: MarkdownViewer }) await Frame(ct);
@@ -1464,8 +1475,22 @@ internal sealed partial class GuiPerformanceProbe
         await Frame(ct);
         require(surface.IsVisible && (heading.FontSize, paragraph.FontSize, code.FontSize) == sizes
             && _editor.FontSize == initial, "reading-font-reset-restores-markdown-and-source");
+        var markdownIncrease = Press(viewer, Key.OemCloseBrackets, modifier);
+        await Frame(ct);
+        var changed = surface.IsVisible && heading.FontSize > sizes.Heading && paragraph.FontSize > sizes.Paragraph;
+        var markdownDecrease = Press(viewer, Key.OemOpenBrackets, modifier);
+        await Frame(ct);
+        require(markdownIncrease.Handled && changed && markdownDecrease.Handled && surface.IsVisible
+            && (heading.FontSize, paragraph.FontSize, code.FontSize) == sizes, "reading-font-shortcuts-adjust-rendered-markdown");
 
         void Click(string name) => _window.FindControl<MenuItem>(name)!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+
+        static KeyEventArgs Press(Control target, Key key, KeyModifiers modifiers)
+        {
+            var args = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = key, KeyModifiers = modifiers };
+            RaiseSearchKey(target, args);
+            return args;
+        }
 
         PointerWheelEventArgs Wheel(Control target, KeyModifiers modifiers, Vector delta)
         {

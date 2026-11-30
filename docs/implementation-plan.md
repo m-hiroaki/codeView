@@ -901,3 +901,4 @@ macOSとWindows 11 ARM VMでの確認結果は[検証記録](validation-results/
 - [x] **右サイドバーの上下の表示領域を調整する**。[Issue #7](https://github.com/m-hiroaki/codeView/issues/7)。目次と検索結果の境界をドラッグし、開き直しても同じ起動中は比率を復元する。対象単体試験46件とmacOSのGUI検証225項目が通過した。
 - [x] **本文の文字サイズを調整する**。[Issue #11](https://github.com/m-hiroaki/codeView/issues/11)。表示メニューとCtrl＋ホイールでソース・Markdownの文字サイズを変更し、既定のサイズに戻せる。対象単体試験48件とmacOSのGUI検証231項目が通過した。
 - [x] **メニューバーをコンパクトにする**。[Issue #13](https://github.com/m-hiroaki/codeView/issues/13)。メニューバーを26 DIP、最上位項目の文字を12 DIPに調整した。macOSのGUI検証で見出しが行内に収まることと、既存のキーボード操作を確認した。
+- [x] **本文の文字サイズを2キーで拡大・縮小する**。[Issue #15](https://github.com/m-hiroaki/codeView/issues/15)。WindowsではCtrl、macOSではCmdと `]`／`[` で拡大・縮小できる。「表示」メニューにキーを表示し、単体テストとmacOSのGUI検証で動作を確認した。

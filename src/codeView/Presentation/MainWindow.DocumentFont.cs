@@ -19,14 +19,29 @@ internal sealed partial class MainWindow
     private double _fontWheelRemainder;
     private (TextDocument Document, long View, long Interaction, int Line, double HorizontalUnits)? _fontViewport;
 
-    private void ConfigureDocumentFontSize(TextEditor editor)
+    private void ConfigureDocumentFontSize(TextEditor editor, KeyModifiers modifier)
     {
-        this.FindControl<MenuItem>("IncreaseDocumentFontMenu")!.Click += (_, _) =>
+        var (increase, decrease) = CreateDocumentFontGestures(modifier);
+        var increaseMenu = this.FindControl<MenuItem>("IncreaseDocumentFontMenu")!;
+        var decreaseMenu = this.FindControl<MenuItem>("DecreaseDocumentFontMenu")!;
+        increaseMenu.InputGesture = increase;
+        decreaseMenu.InputGesture = decrease;
+        increaseMenu.Click += (_, _) =>
             Run(() => SetDocumentFontSize(editor, _documentFontSize + 1));
-        this.FindControl<MenuItem>("DecreaseDocumentFontMenu")!.Click += (_, _) =>
+        decreaseMenu.Click += (_, _) =>
             Run(() => SetDocumentFontSize(editor, _documentFontSize - 1));
         this.FindControl<MenuItem>("ResetDocumentFontMenu")!.Click += (_, _) =>
             Run(() => SetDocumentFontSize(editor, DefaultDocumentFontSize));
+        AddHandler(KeyDownEvent, (_, key) =>
+        {
+            if (_closing || !_viewModel.HasDocument) return;
+            if (increase.Matches(key))
+                Run(() => SetDocumentFontSize(editor, _documentFontSize + 1));
+            else if (decrease.Matches(key))
+                Run(() => SetDocumentFontSize(editor, _documentFontSize - 1));
+            else return;
+            key.Handled = true;
+        }, RoutingStrategies.Tunnel);
         _sourceSurface.AddHandler(PointerWheelChangedEvent, AdjustByWheel, RoutingStrategies.Tunnel);
         _markdownSurface.AddHandler(PointerWheelChangedEvent, AdjustByWheel, RoutingStrategies.Tunnel);
         return;
@@ -45,6 +60,9 @@ internal sealed partial class MainWindow
             _fontWheelRemainder = remainder;
         }
     }
+
+    internal static (KeyGesture Increase, KeyGesture Decrease) CreateDocumentFontGestures(KeyModifiers modifier) =>
+        (new(Key.OemCloseBrackets, modifier), new(Key.OemOpenBrackets, modifier));
 
     internal static (int Steps, double Remainder) AccumulateDocumentFontWheel(double remainder, double delta)
     {
