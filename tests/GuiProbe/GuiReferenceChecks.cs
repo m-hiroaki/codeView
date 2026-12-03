@@ -1531,6 +1531,7 @@ internal sealed partial class GuiPerformanceProbe
         var input = _window.FindControl<TextBox>("InFileQuery")!;
         var modifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
         var find = Press(viewer, Key.F, modifier);
+        await WaitUntilAsync(() => _viewModel.InFileSearch.IsVisible && input.IsFocused);
         input.Text = "Match me";
         await WaitUntilAsync(() => input.IsFocused && viewer.FindMatchCount == 2);
         require(find.Handled && surface.IsVisible && ReferenceEquals(((MarkdownPreview)surface.Child).Child, viewer)
@@ -1569,7 +1570,7 @@ internal sealed partial class GuiPerformanceProbe
         {
             for (var tick = 0; tick < 100 && !ready(); tick++)
             {
-                await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+                await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background, ct);
                 await Frame(ct);
             }
         }

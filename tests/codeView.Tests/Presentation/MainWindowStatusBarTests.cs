@@ -38,6 +38,22 @@ internal sealed class MainWindowStatusBarTests
         });
     }
 
+    [Test]
+    public void ValidatorRejectsMissingFontSizeOnBothStatusLabels()
+    {
+        var missingFontSize = XDocument.Parse("""
+            <Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+                <Border x:Name="StatusBar">
+                    <Grid MinHeight="24">
+                        <TextBlock x:Name="ReadOnlyStatus" />
+                        <TextBlock x:Name="DocumentStatus" MaxLines="1" />
+                    </Grid>
+                </Border>
+            </Window>
+            """);
+        Assert.That(ValidateStatusBarLayout(missingFontSize), Has.Some.Contains("FontSize"));
+    }
+
     [TestCase(23.9, false)]
     [TestCase(24.0, true)]
     public void ValidatorEnforcesMinimumRowHeightBoundary(double minHeight, bool expectedValid)
@@ -78,12 +94,17 @@ internal sealed class MainWindowStatusBarTests
             errors.Add("Missing ReadOnlyStatus or DocumentStatus.");
             return errors;
         }
-        if (readOnly.Attribute("FontSize")?.Value != documentStatus.Attribute("FontSize")?.Value)
-            errors.Add("ReadOnlyStatus and DocumentStatus must share the same FontSize.");
+        if (!TryParsePositiveDouble(readOnly.Attribute("FontSize")?.Value, out var readOnlyFontSize)
+            || !TryParsePositiveDouble(documentStatus.Attribute("FontSize")?.Value, out var documentStatusFontSize)
+            || readOnlyFontSize != documentStatusFontSize)
+            errors.Add("ReadOnlyStatus and DocumentStatus must specify the same positive FontSize.");
         if (documentStatus.Attribute("MaxLines")?.Value != "1")
             errors.Add("DocumentStatus must keep MaxLines=1.");
         return errors;
     }
+
+    private static bool TryParsePositiveDouble(string? value, out double parsed) =>
+        double.TryParse(value, CultureInfo.InvariantCulture, out parsed) && parsed > 0;
 
     private static string FindMainWindowXaml()
     {
