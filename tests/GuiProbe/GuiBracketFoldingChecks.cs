@@ -40,9 +40,8 @@ internal sealed partial class GuiPerformanceProbe
         var view = _editor.TextArea.TextView;
         var sections = Manager()!.AllFoldings.ToArray();
         require(sections.Length == 3 && sections.All(section => !section.IsFolded), "bracket-folds-default-expanded");
-        var margin = _editor.TextArea.LeftMargins.OfType<FoldingMargin>().Single();
-        require(margin.FoldingMarkerBackgroundBrush is ISolidColorBrush { Color.A: 0 }
-            && margin.FoldingMarkerBrush is ISolidColorBrush outline && outline.Color == Color.Parse("#525F70")
+        var margin = _editor.TextArea.LeftMargins.OfType<BracketFoldingMargin>().Single();
+        require(margin.FoldingMarkerBrush is ISolidColorBrush normal && normal.Color == Color.Parse("#8893A2")
             && margin.SelectedFoldingMarkerBackgroundBrush is ISolidColorBrush hover && hover.Color == Color.Parse("#262C36")
             && margin.SelectedFoldingMarkerBrush is ISolidColorBrush symbol && symbol.Color == Color.Parse("#AAB4C2"),
             "bracket-fold-marker-uses-reading-palette");
@@ -117,15 +116,18 @@ internal sealed partial class GuiPerformanceProbe
 
         void ClickMarker(int index, PointerUpdateKind button = PointerUpdateKind.LeftButtonPressed)
         {
-            var marker = (Control)margin.GetVisualChildren().ElementAt(index);
-            var point = marker.TranslatePoint(new Rect(marker.Bounds.Size).Center, _window)!.Value;
+            view.EnsureVisualLines();
+            var line = view.VisualLines.Single(candidate => candidate.FirstDocumentLine
+                == _editor.Document.GetLineByOffset(sections[index].StartOffset));
+            var center = new Point(margin.Bounds.Width / 2, line.VisualTop - view.VerticalOffset + line.Height / 2);
+            var point = margin.TranslatePoint(center, _window)!.Value;
             var mouseButton = button == PointerUpdateKind.LeftButtonPressed
                 ? RawInputModifiers.LeftMouseButton : RawInputModifiers.RightMouseButton;
-            var args = new PointerPressedEventArgs(marker, pointer, _window, point, 0,
+            var args = new PointerPressedEventArgs(margin, pointer, _window, point, 0,
                 new PointerPointProperties(mouseButton, button),
                 KeyModifiers.None);
             _scriptedRowPointer = args;
-            try { marker.RaiseEvent(args); }
+            try { margin.RaiseEvent(args); }
             finally { _scriptedRowPointer = null; }
         }
     }

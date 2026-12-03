@@ -1,3 +1,4 @@
+using Avalonia;
 using AvaloniaEdit.Document;
 using CodeView.Documents;
 using CodeView.Presentation;
@@ -6,6 +7,19 @@ namespace CodeView.Tests.Presentation;
 
 internal sealed class BracketFoldingTests
 {
+    [Test]
+    public void ChevronPointsDownWhenExpandedAndRightWhenFolded()
+    {
+        var center = new Point(25, 40);
+        Assert.Multiple(() =>
+        {
+            Assert.That(BracketFoldingMargin.Chevron(center, folded: false),
+                Is.EqualTo((new Point(21, 38), new Point(25, 42), new Point(29, 38))));
+            Assert.That(BracketFoldingMargin.Chevron(center, folded: true),
+                Is.EqualTo((new Point(23, 36), new Point(27, 40), new Point(23, 44))));
+        });
+    }
+
     [TestCase("\n")]
     [TestCase("\r\n")]
     public void FoldsOnlyPairedMultilineBracesAndKeepsTheDelimiters(string newline)
