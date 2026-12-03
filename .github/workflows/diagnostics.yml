@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: diagnostics-${{ github.ref }}
+  group: diagnostics-${{ github.ref }}-${{ github.event.label.name || github.event_name }}
   cancel-in-progress: false
 
 jobs:

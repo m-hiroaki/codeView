@@ -20,7 +20,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: gui-validation-${{ github.ref }}
+  group: gui-validation-${{ github.ref }}-${{ github.event.label.name || github.event_name }}
   cancel-in-progress: false
 
 jobs:
