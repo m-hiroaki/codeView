@@ -2,7 +2,8 @@ name: Row projection core validation
 
 on:
   workflow_dispatch:
-  push:
+  pull_request:
+    types: [labeled]
     branches: [main]
     paths:
       - .github/workflows/row-projection-validation.yml
@@ -20,6 +21,7 @@ permissions:
 jobs:
   core:
     name: Row core (${{ matrix.os }})
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-actions'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:

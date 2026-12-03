@@ -2,7 +2,8 @@ name: Diagnostic acquisition
 
 on:
   workflow_dispatch:
-  push:
+  pull_request:
+    types: [labeled]
     branches: [main]
     paths:
       - .github/workflows/diagnostics.yml
@@ -14,12 +15,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: diagnostics-${{ github.ref }}
+  group: diagnostics-${{ github.ref }}-${{ github.event.label.name || github.event_name }}
   cancel-in-progress: false
 
 jobs:
   acquire:
     name: EventPipe (Windows)
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-actions'
     runs-on: windows-2025
     timeout-minutes: 20
     env:

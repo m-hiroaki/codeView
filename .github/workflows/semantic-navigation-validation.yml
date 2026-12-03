@@ -2,7 +2,8 @@ name: Semantic navigation validation
 
 on:
   workflow_dispatch:
-  push:
+  pull_request:
+    types: [labeled]
     branches: [main]
     paths:
       - .github/workflows/semantic-navigation-validation.yml
@@ -30,6 +31,7 @@ permissions:
 jobs:
   semantic-navigation:
     name: Semantic navigation (${{ matrix.os }})
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-actions'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     strategy:

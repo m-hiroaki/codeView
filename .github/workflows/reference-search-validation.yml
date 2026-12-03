@@ -19,7 +19,8 @@ on:
         description: Measure C/C++ tag creation, reuse and search on moderate and L1 fixtures
         type: boolean
         default: false
-  push:
+  pull_request:
+    types: [labeled]
     branches: [main]
     paths:
       - .github/workflows/reference-search-validation.yml
@@ -38,6 +39,7 @@ permissions:
 jobs:
   references:
     name: Reference search (${{ matrix.os }})
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-actions'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     strategy:
