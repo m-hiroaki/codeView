@@ -19,6 +19,7 @@ internal sealed class ReadingTrail
     internal int Current { get; private set; } = -1;
     internal bool IsRecording { get; private set; }
     internal bool AtLimit { get; private set; }
+    internal long Version { get; private set; }
 
     internal void Load(IEnumerable<TrailNode> nodes)
     {
@@ -27,6 +28,7 @@ internal sealed class ReadingTrail
         Current = -1;
         IsRecording = false;
         AtLimit = false;
+        Version = checked(Version + 1);
     }
 
     internal void Start(TrailLocation location)
@@ -62,6 +64,48 @@ internal sealed class ReadingTrail
         return target < 0 ? null : new(parent, target);
     }
 
+    internal int[]? RemoveSubtree(int id)
+    {
+        if ((uint)id >= (uint)_nodes.Count) return null;
+        var count = _nodes.Count;
+        var removed = new bool[count];
+        removed[id] = true;
+        for (var i = id + 1; i < count; i++)
+        {
+            var parent = _nodes[i].Parent;
+            if (parent >= 0 && removed[parent]) removed[i] = true;
+        }
+        var remap = new int[count];
+        var write = 0;
+        for (var i = 0; i < count; i++)
+        {
+            if (removed[i])
+            {
+                remap[i] = -1;
+                continue;
+            }
+            remap[i] = write;
+            var node = _nodes[i];
+            var parent = node.Parent < 0 ? -1 : remap[node.Parent];
+            _nodes[write++] = node with { Parent = parent };
+        }
+        _nodes.RemoveRange(write, count - write);
+        if (Current >= 0) Current = remap[Current];
+        if (_nodes.Count < NodeLimit) AtLimit = false;
+        Version = checked(Version + 1);
+        return remap;
+    }
+
+    internal bool Clear()
+    {
+        if (_nodes.Count == 0) return false;
+        _nodes.Clear();
+        Current = -1;
+        AtLimit = false;
+        Version = checked(Version + 1);
+        return true;
+    }
+
     private int Append(int parent, TrailKind kind, TrailLocation location)
     {
         if (_nodes.Count == NodeLimit)
@@ -71,6 +115,7 @@ internal sealed class ReadingTrail
             return -1;
         }
         _nodes.Add(new(parent, kind, location));
+        Version = checked(Version + 1);
         return Current = _nodes.Count - 1;
     }
 

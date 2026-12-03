@@ -888,6 +888,12 @@
   <data name="TrailSave" xml:space="preserve">
     <value>経路を保存</value>
   </data>
+  <data name="TrailClear" xml:space="preserve">
+    <value>すべてクリア</value>
+  </data>
+  <data name="TrailDeleteNode" xml:space="preserve">
+    <value>このノードと子孫を削除</value>
+  </data>
   <data name="TrailHide" xml:space="preserve">
     <value>Reading Trailを閉じる</value>
   </data>

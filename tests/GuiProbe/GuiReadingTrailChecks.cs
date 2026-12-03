@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using CodeView.Resources;
 
 namespace CodeView.Presentation;
@@ -103,6 +104,32 @@ internal sealed partial class GuiPerformanceProbe
             await Frame(ct);
             require(_viewModel.FilePath == Path.Combine(path, "d.cs")
                 && _viewModel.TrailRows.Single(row => row.IsCurrent).FileName == "d.cs", "trail-revisits-second-branch");
+
+            var charlieItem = (ListBoxItem)list.ContainerFromIndex(2)!;
+            var deleteButton = charlieItem.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("trail-delete"));
+            ClickTrailControl(deleteButton, MouseButton.Left);
+            deleteButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await _viewModel.PendingWork.WaitAsync(ct);
+            await Frame(ct);
+            require(list.ItemCount == 3 && !_viewModel.TrailRows.Any(row => row.FileName == "c.cs")
+                && _viewModel.FilePath == Path.Combine(path, "d.cs") && save.IsEnabled,
+                "trail-delete-button-removes-node-without-revisit");
+
+            var betaItem = (ListBoxItem)list.ContainerFromIndex(1)!;
+            var betaBorder = betaItem.GetVisualDescendants().OfType<Border>().First(b => b.ContextMenu is not null);
+            var deleteMenuItem = betaBorder.ContextMenu!.Items.OfType<MenuItem>().First();
+            deleteMenuItem.DataContext = betaBorder.DataContext;
+            deleteMenuItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await _viewModel.PendingWork.WaitAsync(ct);
+            await Frame(ct);
+            require(list.ItemCount == 1 && _viewModel.TrailRows.Single().FileName == "a.cs" && save.IsEnabled,
+                "trail-context-menu-deletes-subtree");
+
+            var clear = _window.FindControl<Button>("TrailClearButton")!;
+            clear.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await _viewModel.PendingWork.WaitAsync(ct);
+            await Frame(ct);
+            require(list.ItemCount == 0 && !clear.IsEnabled && save.IsEnabled, "trail-clear-button-clears-unsaved");
             return;
         }
 
@@ -161,7 +188,10 @@ internal sealed partial class GuiPerformanceProbe
 
         void Click(string name) => _window.FindControl<Button>(name)!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
-        void ClickTrailItem(ListBoxItem item, MouseButton button, Point? releaseOffset = null, ListBoxItem? releaseTarget = null)
+        void ClickTrailItem(ListBoxItem item, MouseButton button, Point? releaseOffset = null, ListBoxItem? releaseTarget = null) =>
+            ClickTrailControl(item, button, releaseOffset, releaseTarget);
+
+        void ClickTrailControl(Control item, MouseButton button, Point? releaseOffset = null, Control? releaseTarget = null)
         {
             var releaseItem = releaseTarget ?? item;
             var pressPoint = item.TranslatePoint(new Rect(item.Bounds.Size).Center, _window)!.Value;
