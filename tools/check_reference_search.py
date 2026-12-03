@@ -331,9 +331,11 @@ def collect(app, output, commit, rounds=3, semantic=False, measure=False, native
 TRAIL_CHECKS = {
     'record': ['trail-default-hidden', 'trail-unused-does-not-create-storage',
                'trail-shortcut-starts-and-ignores-repeat', 'trail-back-selects-parent',
-               'trail-records-both-branches', 'trail-coexists-with-search-results', 'trail-sidebar-width-is-resizable',
+               'trail-records-both-branches', 'trail-displays-symbol-titles-with-paths',
+               'trail-coexists-with-search-results', 'trail-sidebar-width-is-resizable',
                'trail-shortcut-stops-from-search-focus', 'trail-saves-explicitly'],
-    'revisit': ['trail-default-hidden', 'trail-loads-after-restart', 'trail-right-click-does-not-revisit',
+    'revisit': ['trail-default-hidden', 'trail-loads-after-restart', 'trail-restores-symbol-titles-after-restart',
+                'trail-right-click-does-not-revisit',
                 'trail-drag-outside-does-not-revisit', 'trail-drag-to-other-node-does-not-revisit',
                 'trail-click-revisits-node',
                 'trail-click-revisits-already-selected-node', 'trail-keyboard-selection',

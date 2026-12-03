@@ -3,7 +3,7 @@ using CodeView.Documents;
 namespace CodeView.Navigation;
 
 internal readonly record struct StickyScopeRange(DeclarationKind Kind, string Name,
-    long StartLine, long HeaderEndLine, long EndLine, int Parent);
+    long StartLine, long HeaderEndLine, long EndLine, int Parent, string? Qualifier = null);
 
 internal sealed class StickyScopeRanges
 {
@@ -44,6 +44,43 @@ internal sealed class StickyScopeRanges
         return -1;
     }
 
+    // Finds the innermost declaration whose full [StartLine, EndLine] range contains the line.
+    internal int FindContaining(long line)
+    {
+        if (line < 1 || _ranges.Length == 0) return -1;
+        var left = 0;
+        var right = _ranges.Length;
+        while (left < right)
+        {
+            var middle = left + (right - left) / 2;
+            if (_ranges[middle].StartLine <= line) left = middle + 1;
+            else right = middle;
+        }
+        for (var index = left - 1; index >= 0; index = _ranges[index].Parent)
+            if (line <= _ranges[index].EndLine) return index;
+        return -1;
+    }
+
+    internal string? FormatSymbol(long line, string separator)
+    {
+        var index = FindContaining(line);
+        if (index < 0) return null;
+        var parts = new List<string>();
+        for (var current = index; current >= 0; current = _ranges[current].Parent)
+        {
+            var range = _ranges[current];
+            if (!string.IsNullOrEmpty(range.Name)) parts.Add(range.Name);
+            if (!string.IsNullOrEmpty(range.Qualifier))
+            {
+                parts.Add(range.Qualifier);
+                break;
+            }
+        }
+        if (parts.Count == 0) return null;
+        parts.Reverse();
+        return ReadingTrail.NormalizeSymbol(string.Join(separator, parts));
+    }
+
 }
 
 internal sealed class StickyScopeBuilder
@@ -59,10 +96,10 @@ internal sealed class StickyScopeBuilder
     internal bool Begin(DeclarationKind kind, CSharpToken name, CSharpToken start, CSharpToken headerEnd)
         => Begin(kind, name.Text, start.Range.Start.Line, headerEnd.Range.Start.Line);
 
-    internal bool Begin(DeclarationKind kind, string name, long start, long headerEnd)
+    internal bool Begin(DeclarationKind kind, string name, long start, long headerEnd, string? qualifier = null)
     {
         if (_ranges.Count == StickyScopeRanges.MaximumRanges) return false;
-        _ranges.Add(new(kind, name, start, headerEnd, 0, _current));
+        _ranges.Add(new(kind, name, start, headerEnd, 0, _current, qualifier));
         _current = _ranges.Count - 1;
         return true;
     }

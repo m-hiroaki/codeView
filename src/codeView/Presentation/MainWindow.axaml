@@ -361,7 +361,7 @@
                                                                   ContinuingBranches="{Binding ContinuingBranches}" IsCurrent="{Binding IsCurrent}"
                                                                   HasChildren="{Binding HasChildren}" HasNextSibling="{Binding HasNextSibling}" />
                                             <StackPanel Grid.Column="1" Margin="0,4,6,4" Spacing="2">
-                                                <TextBlock Text="{Binding FileName}" TextTrimming="CharacterEllipsis" FontWeight="Medium" />
+                                                <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" FontWeight="Medium" />
                                                 <TextBlock Text="{Binding Path}" TextTrimming="LeadingCharacterEllipsis"
                                                            Foreground="{StaticResource MutedForeground}" FontSize="10" />
                                                 <TextBlock TextTrimming="CharacterEllipsis" Foreground="{StaticResource MutedForeground}" FontSize="11">

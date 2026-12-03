@@ -1,4 +1,5 @@
 using CodeView.Contracts;
+using CodeView.Documents;
 using CodeView.Files;
 using CodeView.Navigation;
 using CodeView.Operations;
@@ -8,7 +9,7 @@ using CodeView.Settings;
 namespace CodeView.Presentation;
 
 internal enum UnsavedTrailChoice { Cancel, Discard, Save }
-internal sealed record TrailRow(int Id, string FileName, string Path, string Details, string CurrentLabel,
+internal sealed record TrailRow(int Id, string Title, string FileName, string Path, string Details, string CurrentLabel,
     int Depth, int ContinuingBranches, bool IsCurrent, int Children, bool HasNextSibling, string? Unavailable)
 {
     public bool HasChildren => Children > 0;
@@ -26,6 +27,7 @@ internal sealed partial class MainWindowViewModel
     private int _trailSavedCount;
     private string? _trailError;
     private readonly Dictionary<int, string> _unavailableTrailNodes = [];
+    private (WeakReference<DocumentHandle> Handle, StickyScopeRanges? Scopes)? _trailScopeCache;
     private bool _confirmingTrailLeave;
 
     public IReadOnlyList<TrailRow> TrailRows { get; private set; } = [];
@@ -64,7 +66,7 @@ internal sealed partial class MainWindowViewModel
             UpdateTrail();
             return;
         }
-        if (CaptureJumpLocation()?.TrailLocation is not { } start)
+        if (CaptureJumpLocation(resolveTrailSymbol: true)?.TrailLocation is not { } start)
         {
             SetStatus(UiStrings.TrailNeedsSource);
             return;
@@ -74,7 +76,7 @@ internal sealed partial class MainWindowViewModel
         Changed(nameof(IsTrailVisible));
         await EnsureTrailLoadedAsync();
         if (_stopping || !_trailLoaded || _trailError is not null || workspace != WorkspaceEpoch) return;
-        if (CaptureJumpLocation()?.TrailLocation != start) return;
+        if (CaptureJumpLocation(resolveTrailSymbol: true)?.TrailLocation != start) return;
         _trail.Start(start);
         UpdateTrail();
     }
@@ -172,16 +174,42 @@ internal sealed partial class MainWindowViewModel
         _trailSavedCount = 0;
         _trailHash = _trailError = null;
         _unavailableTrailNodes.Clear();
+        _trailScopeCache = null;
         SelectedTrailRow = null;
         UpdateTrail();
         if (_trailVisible) _ = TrackManualAsync(EnsureTrailLoadedAsync());
     }
 
-    private TrailLocation? CaptureTrailLocation(TabState tab)
+    private TrailLocation? CaptureTrailLocation(TabState tab, bool resolveSymbol)
     {
         if (_trailRoot is not { } root || tab.File is not { } file
             || ReadingTrail.RelativePath(root, file.Path.FullPath) is not { } path) return null;
-        return new(path, tab.Position, tab.EncodingChoice, file.Stamp);
+        var symbol = resolveSymbol ? ResolveTrailSymbol(file, tab.Position.Line) : null;
+        return new(path, tab.Position, tab.EncodingChoice, file.Stamp, symbol);
+    }
+
+    private string? ResolveTrailSymbol(LoadedFile file, long line)
+    {
+        if (_stopping || line < 1 || file.Document.Length > StickyScopeRanges.MaximumChars) return null;
+        var isCSharp = string.Equals(Path.GetExtension(file.Path.FullPath), ".cs", StringComparison.OrdinalIgnoreCase);
+        var isCpp = !isCSharp && CppDeclarationScanner.IncludesPath(file.Path.FullPath);
+        if (!isCSharp && !isCpp) return null;
+        StickyScopeRanges? scopes;
+        if (_trailScopeCache is { } cached && cached.Handle.TryGetTarget(out var handle) && ReferenceEquals(handle, file.Document))
+            scopes = cached.Scopes;
+        else
+        {
+            try
+            {
+                using var lease = file.Document.AcquireReadView();
+                scopes = isCSharp
+                    ? StickyScopeRanges.ReadCSharp(lease, _lifetime.Token)
+                    : CppDeclarationScanner.ReadScopes(lease, _lifetime.Token);
+            }
+            catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { return null; }
+            _trailScopeCache = (new WeakReference<DocumentHandle>(file.Document), scopes);
+        }
+        return scopes?.FormatSymbol(line, isCSharp ? "." : "::");
     }
 
     private void ShowTrailCurrent(TrailJump? jump, bool back)
@@ -336,7 +364,9 @@ internal sealed partial class MainWindowViewModel
                 if (children[row] > 1) details += " · " + string.Format(UiStrings.TrailBranch, children[row]);
                 var unavailable = _unavailableTrailNodes.GetValueOrDefault(row);
                 if (unavailable is not null) details += " · " + unavailable;
-                rows.Add(new(row, Path.GetFileName(node.Location.Path), node.Location.Path, details,
+                var fileName = Path.GetFileName(node.Location.Path);
+                var title = node.Location.Symbol ?? fileName;
+                rows.Add(new(row, title, fileName, node.Location.Path, details,
                     row == _trail.Current ? UiStrings.TrailCurrent : "", depth, continuing[row], row == _trail.Current,
                     children[row], nextSibling[row], unavailable));
                 if (firstChild[row + 1] is >= 0 and var child) row = child;
