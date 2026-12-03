@@ -442,6 +442,7 @@ internal sealed partial class GuiPerformanceProbe
             await CheckMethodNavigationAsync(root, before, Hash, Require, ct);
             await CheckCppNavigationAsync(root, before, Hash, Require, ct);
             await CheckOriginalCopyAsync(root, before, Hash, Require, ct);
+            await CheckBracketFoldingAsync(root, before, Hash, Require, ct);
             await CheckDocumentFontAsync(root, before, Hash, Require, ct);
             await CheckMarkdownSearchAsync(root, before, Hash, Require, ct);
             await CheckMarkdownContentsAsync(root, before, Hash, Require, ct);

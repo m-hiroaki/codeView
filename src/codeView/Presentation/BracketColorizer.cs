@@ -53,8 +53,8 @@ internal sealed class BracketColorizer(TextDocument document, BracketHighlightin
         });
         double Y(int number, bool below)
         {
-            var line = view.VisualLines.First(line => line.FirstDocumentLine.LineNumber == number);
-            return line.VisualTop - view.VerticalOffset + (below ? line.Height : 0);
+            var line = view.VisualLines.FirstOrDefault(line => line.FirstDocumentLine.LineNumber == number);
+            return line is null ? double.NaN : line.VisualTop - view.VerticalOffset + (below ? line.Height : 0);
         }
     }
 

@@ -924,6 +924,8 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
         {
             if (changedDocument)
             {
+                CancelSyntax();
+                SetSyntax(null, "");
                 ViewEpoch = checked(ViewEpoch + 1);
 #if CODEVIEW_PERFORMANCE_PROBE
                 if (file is not null) GuiPerformanceProbe.BeginDocumentAttachment();
@@ -1047,8 +1049,6 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
 
     private void RefreshSyntax(LoadedFile? file)
     {
-        CancelSyntax();
-        SetSyntax(null, "");
         var canColorize = _originalSourceOffsetsAvailable;
 #if CODEVIEW_PERFORMANCE_PROBE
         canColorize |= GuiPerformanceProbe.HasContextualRows;
