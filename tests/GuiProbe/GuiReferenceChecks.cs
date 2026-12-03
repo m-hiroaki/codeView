@@ -1692,7 +1692,12 @@ internal sealed partial class GuiPerformanceProbe
         Press(list, Key.T, modifier);
         require(!pane.IsVisible, "markdown-contents-shortcut-also-hides");
         await _viewModel.OpenFilesAsync([empty], OpenOrigin.Menu);
-        await Frame(ct);
+        for (var tick = 0; tick < 100 && (!surface.IsVisible || surface.Child is not MarkdownPreview { Child: MarkdownViewer }); tick++)
+        {
+            await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background, ct);
+            await Frame(ct);
+        }
+        await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background, ct);
         await Frame(ct);
         require(surface.IsVisible && !button.IsVisible && !pane.IsVisible && list.ItemCount == 0,
             "markdown-contents-hidden-without-headings");
