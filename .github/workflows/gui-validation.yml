@@ -2,7 +2,8 @@ name: Native GUI validation
 
 on:
   workflow_dispatch:
-  push:
+  pull_request:
+    types: [labeled]
     branches: [main]
     paths:
       - .github/workflows/gui-validation.yml
@@ -25,6 +26,7 @@ concurrency:
 jobs:
   macos:
     name: Native window (macOS)
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-actions'
     runs-on: macos-15
     timeout-minutes: 20
     env:
@@ -83,6 +85,7 @@ jobs:
             artifacts/gui-validation/readonly/
   windows:
     name: Native window (Windows)
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-actions'
     runs-on: windows-2025
     timeout-minutes: 20
     env:

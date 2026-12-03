@@ -2,7 +2,8 @@ name: Windows Native AOT publish validation
 
 on:
   workflow_dispatch:
-  push:
+  pull_request:
+    types: [labeled]
     branches: [main]
     paths:
       - .github/workflows/publish-validation.yml
@@ -37,6 +38,7 @@ concurrency:
 
 jobs:
   windows:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-actions'
     runs-on: windows-2025
     timeout-minutes: 25
     defaults:
