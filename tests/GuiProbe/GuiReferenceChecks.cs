@@ -9,6 +9,7 @@ using Avalonia.Input.Platform;
 using Avalonia.Input.TextInput;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
+using Avalonia.Rendering.Composition;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using AvaloniaEdit.Editing;
@@ -614,13 +615,23 @@ internal sealed partial class GuiPerformanceProbe
 
         // The render thread can still have the old hit-test geometry for a recycled row.
         var disclosureHit = false;
-        for (var frame = 0; frame < 8 && !disclosureHit; frame++)
+        Visual? lastTarget = null;
+        Point? lastEdge = null;
+        for (var frame = 0; frame < 30 && !disclosureHit; frame++)
         {
+            if (frame > 0) disclosure.InvalidateVisual();
             await Frame(ct);
-            var edge = disclosure.TranslatePoint(new Point(30, 2), _window);
-            var target = edge is { } point ? _window.InputHitTest(point) as Visual : null;
-            disclosureHit = ReferenceEquals(target, disclosure) || target?.GetVisualAncestors().Contains(disclosure) == true;
+            if (ElementComposition.GetElementVisual(_window)?.Compositor is { } compositor)
+            {
+                await compositor.RequestCompositionBatchCommitAsync().Rendered.WaitAsync(TimeSpan.FromSeconds(5), ct);
+                await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background, ct);
+            }
+            lastEdge = disclosure.TranslatePoint(new Point(30, 2), _window);
+            lastTarget = lastEdge is { } point ? _window.InputHitTest(point) as Visual : null;
+            disclosureHit = ReferenceEquals(lastTarget, disclosure) || lastTarget?.GetVisualAncestors().Contains(disclosure) == true;
         }
+        if (disclosure.Bounds.Height < 21 || !disclosureHit)
+            Console.WriteLine($"GUI-PROBE disclosure-hit-failed bounds={disclosure.Bounds} visible={disclosure.IsEffectivelyVisible} edge={lastEdge} target={lastTarget?.GetType().Name}({lastTarget?.Name})");
         require(disclosure.Bounds.Height >= 21 && disclosureHit, "tree-disclosure-edge-hits-button");
 
         await DoubleTapAsync(container, ct);
