@@ -1,0 +1,99 @@
+using System.Globalization;
+using System.Xml.Linq;
+
+namespace CodeView.Tests.Presentation;
+
+internal sealed class MainWindowStatusBarTests
+{
+    private static readonly XNamespace AvaloniaNs = "https://github.com/avaloniaui";
+    private static readonly XNamespace XamlNs = "http://schemas.microsoft.com/winfx/2006/xaml";
+
+    [Test]
+    public void MainWindowStatusBarKeepsUniformSingleRowMetrics()
+    {
+        var xamlPath = FindMainWindowXaml();
+        var document = XDocument.Load(xamlPath);
+        Assert.That(ValidateStatusBarLayout(document), Is.Empty);
+    }
+
+    [Test]
+    public void ValidatorRejectsMissingMinHeightMismatchedFontSizeAndMissingMaxLines()
+    {
+        var invalid = XDocument.Parse("""
+            <Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+                <Border x:Name="StatusBar">
+                    <Grid>
+                        <TextBlock x:Name="ReadOnlyStatus" FontSize="11" />
+                        <TextBlock x:Name="DocumentStatus" FontSize="12" />
+                    </Grid>
+                </Border>
+            </Window>
+            """);
+        var errors = ValidateStatusBarLayout(invalid);
+        Assert.Multiple(() =>
+        {
+            Assert.That(errors, Has.Some.Contains("MinHeight"));
+            Assert.That(errors, Has.Some.Contains("FontSize"));
+            Assert.That(errors, Has.Some.Contains("MaxLines"));
+        });
+    }
+
+    [TestCase(23.9, false)]
+    [TestCase(24.0, true)]
+    public void ValidatorEnforcesMinimumRowHeightBoundary(double minHeight, bool expectedValid)
+    {
+        var document = XDocument.Parse($"""
+            <Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+                <Border x:Name="StatusBar">
+                    <Grid MinHeight="{minHeight.ToString(CultureInfo.InvariantCulture)}">
+                        <TextBlock x:Name="ReadOnlyStatus" FontSize="11" />
+                        <TextBlock x:Name="DocumentStatus" FontSize="11" MaxLines="1" />
+                    </Grid>
+                </Border>
+            </Window>
+            """);
+        Assert.That(ValidateStatusBarLayout(document).Count == 0, Is.EqualTo(expectedValid));
+    }
+
+    private static List<string> ValidateStatusBarLayout(XDocument document)
+    {
+        var errors = new List<string>();
+        var statusBar = document.Descendants(AvaloniaNs + "Border")
+            .FirstOrDefault(e => e.Attribute(XamlNs + "Name")?.Value == "StatusBar");
+        if (statusBar is null)
+        {
+            errors.Add("Missing StatusBar border.");
+            return errors;
+        }
+        var grid = statusBar.Element(AvaloniaNs + "Grid");
+        if (grid is null || !double.TryParse(grid.Attribute("MinHeight")?.Value, CultureInfo.InvariantCulture, out var minHeight) || minHeight < 24)
+            errors.Add("StatusBar Grid must specify MinHeight >= 24.");
+
+        var readOnly = grid?.Elements(AvaloniaNs + "TextBlock")
+            .FirstOrDefault(e => e.Attribute(XamlNs + "Name")?.Value == "ReadOnlyStatus");
+        var documentStatus = grid?.Elements(AvaloniaNs + "TextBlock")
+            .FirstOrDefault(e => e.Attribute(XamlNs + "Name")?.Value == "DocumentStatus");
+        if (readOnly is null || documentStatus is null)
+        {
+            errors.Add("Missing ReadOnlyStatus or DocumentStatus.");
+            return errors;
+        }
+        if (readOnly.Attribute("FontSize")?.Value != documentStatus.Attribute("FontSize")?.Value)
+            errors.Add("ReadOnlyStatus and DocumentStatus must share the same FontSize.");
+        if (documentStatus.Attribute("MaxLines")?.Value != "1")
+            errors.Add("DocumentStatus must keep MaxLines=1.");
+        return errors;
+    }
+
+    private static string FindMainWindowXaml()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            var candidate = Path.Combine(dir.FullName, "src", "codeView", "Presentation", "MainWindow.axaml");
+            if (File.Exists(candidate)) return candidate;
+            dir = dir.Parent;
+        }
+        throw new FileNotFoundException("Could not locate src/codeView/Presentation/MainWindow.axaml");
+    }
+}

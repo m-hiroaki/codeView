@@ -9,6 +9,7 @@ using Avalonia.Input.Platform;
 using Avalonia.Input.TextInput;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using AvaloniaEdit.Editing;
 using CodeView.Operations;
@@ -1531,8 +1532,7 @@ internal sealed partial class GuiPerformanceProbe
         var modifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
         var find = Press(viewer, Key.F, modifier);
         input.Text = "Match me";
-        await Frame(ct);
-        await Frame(ct);
+        await WaitUntilAsync(() => input.IsFocused && viewer.FindMatchCount == 2);
         require(find.Handled && surface.IsVisible && ReferenceEquals(((MarkdownPreview)surface.Child).Child, viewer)
             && _viewModel.InFileSearch.IsVisible && input.IsFocused && viewer.FindMatchCount == 2,
             "markdown-find-highlights-rendered-text");
@@ -1546,14 +1546,13 @@ internal sealed partial class GuiPerformanceProbe
         await Frame(ct);
         require(viewer.CurrentFindMatchIndex == 0, "markdown-find-previous-navigates-matches");
         input.Text = "hidden-target";
-        await Frame(ct);
-        await Frame(ct);
+        await WaitUntilAsync(() => viewer.FindMatchCount == 0);
         require(viewer.FindMatchCount == 0 && surface.IsVisible, "markdown-find-omits-hidden-link-target");
         input.Text = "Match me";
-        await Frame(ct);
-        await Frame(ct);
+        await WaitUntilAsync(() => viewer.FindMatchCount == 2);
         if (viewer.FindMatchCount != 2) throw new InvalidOperationException("Markdown matches were not restored before closing.");
         Press(input, Key.Escape);
+        await WaitUntilAsync(() => !_viewModel.InFileSearch.IsVisible && viewer.FindMatchCount == 0 && viewer.IsFocused);
         require(!_viewModel.InFileSearch.IsVisible && viewer.FindMatchCount == 0 && surface.IsVisible && viewer.IsFocused,
             "markdown-find-escape-preserves-preview");
 
@@ -1565,6 +1564,15 @@ internal sealed partial class GuiPerformanceProbe
         require(!surface.IsVisible && _viewModel.InFileSearch.IsVisible
             && _viewModel.InFileSearch.Matches.Count == 1, "markdown-source-find-retains-original-search");
         Press(input, Key.Escape);
+
+        async Task WaitUntilAsync(Func<bool> ready)
+        {
+            for (var tick = 0; tick < 100 && !ready(); tick++)
+            {
+                await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background);
+                await Frame(ct);
+            }
+        }
 
         KeyEventArgs Press(Control target, Key key, KeyModifiers modifiers = KeyModifiers.None)
         {
