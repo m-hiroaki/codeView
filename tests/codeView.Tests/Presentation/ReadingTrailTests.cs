@@ -160,6 +160,14 @@ internal sealed class ReadingTrailTests
             Assert.That(view.FilePath, Is.Not.EqualTo(d));
             await view.RevisitTrailAsync(view.TrailRows.Single(row => row.FileName == "d.cs").Id);
             Assert.That(view.FilePath, Is.EqualTo(d));
+            view.CloseFile();
+            view.ConfirmChangedTrailLocation = async _ =>
+            {
+                await File.WriteAllTextAsync(d, "class ChangedAgainWhileConfirming {}");
+                return true;
+            };
+            await view.RevisitTrailAsync(view.TrailRows.Single(row => row.FileName == "d.cs").Id);
+            Assert.That(view.FilePath, Is.Not.EqualTo(d));
         });
         Assert.That(await File.ReadAllBytesAsync(a), Is.EqualTo(original));
     });
@@ -170,6 +178,52 @@ internal sealed class ReadingTrailTests
         await view.SearchPanel.StartAsync();
         await view.ActivateSearchResultAsync(view.SearchPanel.Rows.Single());
     }
+
+    [Test]
+    public void CancellingOrFailingToOpenAnotherWorkspaceKeepsTheCorrectTrail() => WithFolder(async (workspace, store) =>
+    {
+        var file = Path.Combine(workspace, "a.cs");
+        await File.WriteAllTextAsync(file, "class A {}");
+        await WithView(workspace, store, file, async view =>
+        {
+            await view.ToggleTrailRecordingAsync();
+            var other = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(workspace)!, "other")).FullName;
+            view.ConfirmUnsavedTrail = () => Task.FromResult(UnsavedTrailChoice.Cancel);
+            await view.OpenFilesAsync([other], OpenOrigin.Menu);
+            Assert.That(view.WorkspacePath, Is.EqualTo(workspace));
+            Assert.That(view.TrailRows, Has.Count.EqualTo(1));
+            view.ConfirmUnsavedTrail = () =>
+            {
+                Directory.Delete(other);
+                return Task.FromResult(UnsavedTrailChoice.Discard);
+            };
+            await view.OpenFilesAsync([other], OpenOrigin.Menu);
+            Assert.That(view.WorkspacePath, Is.EqualTo(other));
+            Assert.That(view.TrailRows, Is.Empty);
+            Assert.That(view.IsTrailRecording, Is.False);
+        });
+    });
+
+    [Test]
+    public void TimelineContinuesTheParentGuideThroughDescendantRows() => WithFolder(async (workspace, store) =>
+    {
+        var files = new[] { "Alpha", "Bravo", "Charlie", "Delta", "Echo" };
+        foreach (var name in files) await File.WriteAllTextAsync(Path.Combine(workspace, name + ".cs"), $"class {name} {{}}");
+        await WithView(workspace, store, Path.Combine(workspace, "Alpha.cs"), async view =>
+        {
+            await view.ToggleTrailRecordingAsync();
+            await SearchAndOpen(view, "Bravo");
+            await SearchAndOpen(view, "Charlie");
+            await SearchAndOpen(view, "Delta");
+            await view.JumpBackAsync();
+            await view.JumpBackAsync();
+            await SearchAndOpen(view, "Echo");
+            Assert.That(view.TrailRows.Select(row => (row.FileName, row.Depth, row.ContinuingBranches)), Is.EqualTo(new[]
+            {
+                ("Alpha.cs", 0, 0), ("Bravo.cs", 1, 0), ("Charlie.cs", 2, 0), ("Delta.cs", 3, 2), ("Echo.cs", 2, 0)
+            }));
+        });
+    });
 
     private static TrailLocation Location(string path) => new(path, new(1, 1), EncodingChoice.Auto,
         new SourceStamp(1, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)));

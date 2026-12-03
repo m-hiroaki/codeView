@@ -351,8 +351,9 @@
                             <ListBox.ItemTemplate>
                                 <DataTemplate x:DataType="vm:TrailRow">
                                     <Border Classes.trail-current="{Binding IsCurrent}" CornerRadius="6" ToolTip.Tip="{Binding Tooltip}">
-                                        <Grid ColumnDefinitions="20,*" Margin="{Binding Depth, Converter={x:Static vm:MainWindow.TrailIndent}}">
-                                            <vm:TrailTimelineGlyph Depth="{Binding Depth}" IsCurrent="{Binding IsCurrent}"
+                                        <Grid ColumnDefinitions="Auto,*">
+                                            <vm:TrailTimelineGlyph Width="{Binding GlyphWidth}" Depth="{Binding Depth}"
+                                                                  ContinuingBranches="{Binding ContinuingBranches}" IsCurrent="{Binding IsCurrent}"
                                                                   HasChildren="{Binding HasChildren}" HasNextSibling="{Binding HasNextSibling}" />
                                             <StackPanel Grid.Column="1" Margin="0,4,6,4" Spacing="2">
                                                 <TextBlock Text="{Binding FileName}" TextTrimming="CharacterEllipsis" FontWeight="Medium" />

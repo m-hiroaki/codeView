@@ -1,6 +1,5 @@
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Data.Converters;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
@@ -11,9 +10,6 @@ namespace CodeView.Presentation;
 
 internal sealed partial class MainWindow
 {
-    public static FuncValueConverter<int, Thickness> TrailIndent { get; } =
-        new(depth => new Thickness(Math.Min(depth, 8) * 12, 0, 0, 0));
-
     private void ConfigureReadingTrail(KeyModifiers modifier)
     {
         var gesture = new KeyGesture(Key.R, modifier);

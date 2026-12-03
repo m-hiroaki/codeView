@@ -331,10 +331,11 @@ def collect(app, output, commit, rounds=3, semantic=False, measure=False, native
 TRAIL_CHECKS = {
     'record': ['trail-default-hidden', 'trail-unused-does-not-create-storage',
                'trail-shortcut-starts-and-ignores-repeat', 'trail-back-selects-parent',
-               'trail-records-both-branches', 'trail-coexists-with-search-results',
+               'trail-records-both-branches', 'trail-coexists-with-search-results', 'trail-sidebar-width-is-resizable',
                'trail-shortcut-stops-from-search-focus', 'trail-saves-explicitly'],
     'revisit': ['trail-default-hidden', 'trail-loads-after-restart', 'trail-keyboard-selection',
                 'trail-revisits-first-branch', 'trail-revisits-second-branch'],
+    'limit': ['trail-default-hidden', 'trail-opens-full-timeline', 'trail-full-timeline-scrolls', 'trail-limit-stops-recording'],
 }
 
 
@@ -354,8 +355,16 @@ def collect_trail(app, output, commit, rounds):
         for stage, checks in TRAIL_CHECKS.items():
             target = output / f'trail-{number}-{stage}.json'
             env = {k: v for k, v in os.environ.items() if not k.startswith('CODEVIEW_GUI_')}
+            store = output / f'trail-{number}-store'
+            if stage == 'limit':
+                saved, = store.glob('*.json')
+                snapshot = json.loads(saved.read_text(encoding='utf-8'))
+                snapshot['nodes'] = [snapshot['nodes'][0]] * 2000
+                store = output / f'trail-{number}-full-store'
+                store.mkdir()
+                (store / saved.name).write_text(json.dumps(snapshot), encoding='utf-8')
             env.update(CODEVIEW_GUI_REFERENCE_CHECKS='1', CODEVIEW_GUI_TRAIL_STAGE=stage,
-                       CODEVIEW_GUI_PERF_REPORT=str(target), CODEVIEW_GUI_TRAIL_STORE=str(output / f'trail-{number}-store'))
+                       CODEVIEW_GUI_PERF_REPORT=str(target), CODEVIEW_GUI_TRAIL_STORE=str(store))
             with target.with_suffix('.log').open('wb') as log:
                 completed = subprocess.run([str(app), str(workspace), str(workspace / 'a.cs')],
                                            env=env, stdout=log, stderr=subprocess.STDOUT, timeout=90)

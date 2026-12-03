@@ -9,9 +9,10 @@ namespace CodeView.Presentation;
 
 internal enum UnsavedTrailChoice { Cancel, Discard, Save }
 internal sealed record TrailRow(int Id, string FileName, string Path, string Details, string CurrentLabel,
-    int Depth, bool IsCurrent, int Children, bool HasNextSibling, string? Unavailable)
+    int Depth, int ContinuingBranches, bool IsCurrent, int Children, bool HasNextSibling, string? Unavailable)
 {
     public bool HasChildren => Children > 0;
+    public double GlyphWidth => 20 + Math.Min(Depth, 8) * 12;
     public string Tooltip => Unavailable is null ? Path : $"{Path}\n{Unavailable}";
 }
 
@@ -19,6 +20,7 @@ internal sealed partial class MainWindowViewModel
 {
     private readonly ReadingTrail _trail = new();
     private string? _trailRoot;
+    private string _trailRequestedPath = "";
     private bool _trailVisible, _trailLoaded, _trailBusy;
     private string? _trailHash;
     private int _trailSavedCount;
@@ -159,8 +161,10 @@ internal sealed partial class MainWindowViewModel
     private void TrailWorkspaceChanged()
     {
         // Keep the current session during a refresh of the same requested workspace.
+        var requested = WorkspacePath;
         var root = operations.Workspace?.ResolvedPath?.FullPath;
-        if (root is null && WorkspacePath.Length != 0) return;
+        if (root is null && requested.Length != 0 && requested == _trailRequestedPath) return;
+        _trailRequestedPath = requested;
         if (_trailRoot == root) return;
         _trailRoot = root;
         _trail.Load([]);
@@ -195,13 +199,10 @@ internal sealed partial class MainWindowViewModel
         var entry = _trail.Nodes[id].Location;
         var workspace = WorkspaceEpoch;
         var interaction = _interactionEpoch;
-        SourcePath path;
-        OperationResult<SourceStamp> stat;
+        (SourcePath Path, OperationResult<SourceStamp> Stamp)? inspected;
         try
         {
-            var resolved = await Task.Run(() => ReadingTrail.ResolveTarget(root, entry.Path), _lifetime.Token);
-            path = SourcePath.Create(resolved, root);
-            stat = await operations.CheckTrailStampAsync(path, _lifetime.Token);
+            inspected = await CheckTargetAsync();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { return; }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
@@ -209,7 +210,8 @@ internal sealed partial class MainWindowViewModel
             if (StillCurrent()) ReportUnavailable(error.Message);
             return;
         }
-        if (!StillCurrent()) return;
+        if (!StillCurrent() || inspected is not { } targetSource) return;
+        var (path, stat) = targetSource;
         if (stat.Status != OperationStatus.Success)
         {
             ReportUnavailable(stat.Error is { } error ? FileErrorText(error.Code) : entry.Path);
@@ -217,6 +219,7 @@ internal sealed partial class MainWindowViewModel
         }
         if (stat.Value != entry.Stamp
             && (ConfirmChangedTrailLocation is null || !await ConfirmChangedTrailLocation(entry) || !StillCurrent())) return;
+        if (stat.Value != entry.Stamp && !await TargetMatchesAsync(path, stat.Value)) return;
 
         var previous = _tabManager.ActiveTab;
         operations.ResultNavigator.Clear();
@@ -226,8 +229,9 @@ internal sealed partial class MainWindowViewModel
         SyncTabs();
         DisplayActiveTab();
         var loaded = await work;
+        var validTarget = loaded.Status == OperationStatus.Success && await TargetMatchesAsync(path, stat.Value);
         if (!StillCurrent() || selected != _tabManager.SelectionEpoch || !ReferenceEquals(target, _tabManager.ActiveTab)) return;
-        if (loaded.Status != OperationStatus.Success || target?.File?.Stamp != stat.Value)
+        if (!validTarget || target?.File?.Stamp != stat.Value)
         {
             if (target is { Status: TabStatus.Failed } && !ReferenceEquals(previous, target)) _tabManager.Close(target);
             if (previous is not null) _tabManager.Select(previous);
@@ -253,6 +257,32 @@ internal sealed partial class MainWindowViewModel
 
         bool StillCurrent() => !_stopping && workspace == WorkspaceEpoch && interaction == _interactionEpoch;
 
+        async Task<(SourcePath, OperationResult<SourceStamp>)> CheckTargetAsync()
+        {
+            var resolved = await Task.Run(() => ReadingTrail.ResolveTarget(root, entry.Path), _lifetime.Token);
+            var currentPath = SourcePath.Create(resolved, root);
+            return (currentPath, await operations.CheckTrailStampAsync(currentPath, _lifetime.Token));
+        }
+
+        async Task<bool> TargetMatchesAsync(SourcePath previousPath, SourceStamp previousStamp)
+        {
+            if (!StillCurrent()) return false;
+            try
+            {
+                var (currentPath, currentStamp) = await CheckTargetAsync();
+                if (!StillCurrent()) return false;
+                if (currentPath == previousPath && currentStamp.Status == OperationStatus.Success && currentStamp.Value == previousStamp)
+                    return true;
+                ReportUnavailable(UiStrings.TrailRevisitStale);
+            }
+            catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                if (StillCurrent()) ReportUnavailable(error.Message);
+            }
+            return false;
+        }
+
         void ReportUnavailable(string reason)
         {
             _unavailableTrailNodes[id] = reason;
@@ -270,6 +300,7 @@ internal sealed partial class MainWindowViewModel
             var children = new int[nodes.Count];
             var nextSibling = new bool[nodes.Count];
             var depths = new int[nodes.Count];
+            var continuing = new int[nodes.Count];
             var firstChild = new int[nodes.Count + 1];
             var next = new int[nodes.Count];
             Array.Fill(firstChild, -1);
@@ -287,6 +318,13 @@ internal sealed partial class MainWindowViewModel
                 var node = nodes[row];
                 var depth = node.Parent < 0 ? 0 : depths[node.Parent] + 1;
                 depths[row] = depth;
+                if (node.Parent >= 0)
+                {
+                    var parentDepth = depths[node.Parent];
+                    continuing[row] = continuing[node.Parent];
+                    if (parentDepth is > 0 and <= 8 && nextSibling[node.Parent])
+                        continuing[row] |= 1 << (parentDepth - 1);
+                }
                 var label = node.Kind switch
                 {
                     TrailKind.Entry => UiStrings.TrailEntry,
@@ -299,7 +337,8 @@ internal sealed partial class MainWindowViewModel
                 var unavailable = _unavailableTrailNodes.GetValueOrDefault(row);
                 if (unavailable is not null) details += " · " + unavailable;
                 rows.Add(new(row, Path.GetFileName(node.Location.Path), node.Location.Path, details,
-                    row == _trail.Current ? UiStrings.TrailCurrent : "", depth, row == _trail.Current, children[row], nextSibling[row], unavailable));
+                    row == _trail.Current ? UiStrings.TrailCurrent : "", depth, continuing[row], row == _trail.Current,
+                    children[row], nextSibling[row], unavailable));
                 if (firstChild[row + 1] is >= 0 and var child) row = child;
                 else
                 {

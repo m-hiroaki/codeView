@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -18,6 +19,21 @@ internal sealed partial class GuiPerformanceProbe
         var save = _window.FindControl<Button>("TrailSaveButton")!;
         await Frame(ct);
         require(!pane.IsVisible && sidebar.Bounds.Width < 8, "trail-default-hidden");
+
+        if (stage == "limit")
+        {
+            Click("TrailButton");
+            await _viewModel.PendingWork.WaitAsync(ct);
+            await Frame(ct);
+            require(list.ItemCount == 2000, "trail-opens-full-timeline");
+            list.ScrollIntoView(1999);
+            await Frame(ct);
+            require(list.ContainerFromIndex(1999) is not null, "trail-full-timeline-scrolls");
+            Press(_editor.TextArea, Key.R, modifier);
+            await _viewModel.PendingWork.WaitAsync(ct);
+            require(!_viewModel.IsTrailRecording && _viewModel.TrailStatus == UiStrings.TrailLimit, "trail-limit-stops-recording");
+            return;
+        }
 
         if (stage == "revisit")
         {
@@ -68,6 +84,10 @@ internal sealed partial class GuiPerformanceProbe
         _viewModel.SearchPanel.IsVisible = true;
         await Frame(ct);
         require(pane.Bounds.Height > 80 && results.Bounds.Height > 80, "trail-coexists-with-search-results");
+        var previousWidth = pane.Bounds.Width;
+        DragSplitter(_window.FindControl<GridSplitter>("SearchResultsSplitter")!, new Vector(24, 0));
+        await Frame(ct);
+        require(Math.Abs(pane.Bounds.Width - previousWidth) >= 10, "trail-sidebar-width-is-resizable");
         query.Focus();
         Press(query, Key.R, modifier);
         await _viewModel.PendingWork.WaitAsync(ct);
