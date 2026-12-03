@@ -37,4 +37,91 @@ internal sealed class StickyScrollRenderingTests
         Assert.That(string.Concat(runs.Select(run => run.Text)), Is.EqualTo(new string('a', 511) + "…"));
         Assert.That(runs.All(run => run.Foreground is ISolidColorBrush brush && brush.Color == Colors.Gold), Is.True);
     }
+
+    [Test]
+    public async Task ReadStickyScopesSkipsAcquireReadViewWhenWindowClosesAsDelayCompletes()
+    {
+        var active = true;
+        var acquired = false;
+        var delayGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var cts = new CancellationTokenSource();
+
+        var work = MainWindow.ReadStickyScopesCoreAsync<DisposableStub>(
+            Task.CompletedTask,
+            _ => delayGate.Task,
+            () => active && !cts.IsCancellationRequested,
+            () =>
+            {
+                acquired = true;
+                throw new ObjectDisposedException("DocumentHandle");
+            },
+            (_, _) => null,
+            cts.Token);
+
+        // Simulate Task.Delay completing to RanToCompletion right before the UI continuation runs after Closing.
+        active = false;
+        cts.Cancel();
+        delayGate.SetResult();
+
+        var (completed, ranges) = await work;
+        Assert.Multiple(() =>
+        {
+            Assert.That(completed, Is.False);
+            Assert.That(ranges, Is.Null);
+            Assert.That(acquired, Is.False);
+        });
+    }
+
+    [Test]
+    public async Task ReadStickyScopesDiscardsResultAndDisposesLeaseWhenDeactivatedMidRead()
+    {
+        var active = true;
+        var disposed = false;
+
+        var (completed, ranges) = await MainWindow.ReadStickyScopesCoreAsync(
+            Task.CompletedTask,
+            _ => Task.CompletedTask,
+            () => active,
+            () => new DisposableStub(() => disposed = true),
+            (_, _) =>
+            {
+                active = false;
+                return new StickyScopeRanges([new(DeclarationKind.Type, "Demo", 1, 1, 5, -1)]);
+            },
+            CancellationToken.None);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(completed, Is.False);
+            Assert.That(ranges, Is.Null);
+            Assert.That(disposed, Is.True);
+        });
+    }
+
+    [Test]
+    public async Task ReadStickyScopesReturnsParsedRangesWhenActive()
+    {
+        var disposed = false;
+        var expected = new StickyScopeRanges([new(DeclarationKind.Type, "Demo", 1, 1, 5, -1)]);
+
+        var (completed, ranges) = await MainWindow.ReadStickyScopesCoreAsync(
+            Task.CompletedTask,
+            _ => Task.CompletedTask,
+            () => true,
+            () => new DisposableStub(() => disposed = true),
+            (_, _) => expected,
+            CancellationToken.None);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(completed, Is.True);
+            Assert.That(ranges, Is.SameAs(expected));
+            Assert.That(disposed, Is.True);
+        });
+    }
+
+    private sealed class DisposableStub(Action onDispose) : IDisposable
+    {
+        public void Dispose() => onDispose();
+    }
 }
