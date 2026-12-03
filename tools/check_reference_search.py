@@ -328,6 +328,46 @@ def collect(app, output, commit, rounds=3, semantic=False, measure=False, native
         (output / 'runs.json').write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8')
 
 
+TRAIL_CHECKS = {
+    'record': ['trail-default-hidden', 'trail-unused-does-not-create-storage',
+               'trail-shortcut-starts-and-ignores-repeat', 'trail-back-selects-parent',
+               'trail-records-both-branches', 'trail-coexists-with-search-results',
+               'trail-shortcut-stops-from-search-focus', 'trail-saves-explicitly'],
+    'revisit': ['trail-default-hidden', 'trail-loads-after-restart', 'trail-keyboard-selection',
+                'trail-revisits-first-branch', 'trail-revisits-second-branch'],
+}
+
+
+def collect_trail(app, output, commit, rounds):
+    output.mkdir(parents=True, exist_ok=False)
+    for number in range(1, rounds + 1):
+        workspace = output / f'trail-{number}-workspace'
+        workspace.mkdir()
+        files = {
+            'a.cs': 'class A { void Start() { B.RunBeta(); } }',
+            'b.cs': 'class B { public static void RunBeta() { C.StepCharlie(); D.StepDelta(); } }',
+            'c.cs': 'class C { public static void StepCharlie() {} }',
+            'd.cs': 'class D { public static void StepDelta() {} }',
+        }
+        for name, body in files.items():
+            (workspace / name).write_bytes(body.encode('utf-8'))
+        for stage, checks in TRAIL_CHECKS.items():
+            target = output / f'trail-{number}-{stage}.json'
+            env = {k: v for k, v in os.environ.items() if not k.startswith('CODEVIEW_GUI_')}
+            env.update(CODEVIEW_GUI_REFERENCE_CHECKS='1', CODEVIEW_GUI_TRAIL_STAGE=stage,
+                       CODEVIEW_GUI_PERF_REPORT=str(target), CODEVIEW_GUI_TRAIL_STORE=str(output / f'trail-{number}-store'))
+            with target.with_suffix('.log').open('wb') as log:
+                completed = subprocess.run([str(app), str(workspace), str(workspace / 'a.cs')],
+                                           env=env, stdout=log, stderr=subprocess.STDOUT, timeout=90)
+            report = json.loads(target.read_text(encoding='utf-8-sig')) if target.exists() else {}
+            if completed.returncode != 0:
+                raise RuntimeError(report.get('Failure') or f'Reading Trail {stage} failed')
+            validate(report, commit, checks)
+            if any((workspace / name).read_bytes() != body.encode('utf-8') for name, body in files.items()):
+                raise ValueError('Reading Trail changed the source workspace')
+            print(f'trail-{number}-{stage}: {len(checks)} checks passed', flush=True)
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--app', type=Path, required=True)
@@ -337,9 +377,13 @@ if __name__ == '__main__':
     parser.add_argument('--semantic', action='store_true')
     parser.add_argument('--native-aot', action='store_true')
     parser.add_argument('--measure', action='store_true')
+    parser.add_argument('--trail', action='store_true')
     args = parser.parse_args()
     if args.measure and (not args.semantic or sys.platform != 'darwin'):
         parser.error('--measure requires --semantic on macOS')
     if args.native_aot and (not args.semantic or args.measure):
         parser.error('--native-aot requires --semantic without --measure')
-    collect(args.app.resolve(), args.output.resolve(), args.commit, args.rounds, args.semantic, args.measure, args.native_aot)
+    if args.trail:
+        collect_trail(args.app.resolve(), args.output.resolve(), args.commit, args.rounds)
+    else:
+        collect(args.app.resolve(), args.output.resolve(), args.commit, args.rounds, args.semantic, args.measure, args.native_aot)

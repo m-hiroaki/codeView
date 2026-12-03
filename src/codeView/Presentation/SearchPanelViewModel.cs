@@ -39,6 +39,7 @@ internal sealed class SearchPanelViewModel(Func<SearchCoordinator> coordinator, 
     public string Progress => _progress;
     public string Description { get; private set; } = UiStrings.WorkspaceSearchDescription;
     public Task PendingWork => _pump;
+    internal bool IsReferenceOperation { get; private set; }
     internal WorkspaceSearchOperation? CurrentOperation => _operation;
     public event PropertyChangedEventHandler? PropertyChanged;
     public bool CanActivate(SearchResultRow row) => !_stopping && _operation is { } operation
@@ -90,7 +91,7 @@ internal sealed class SearchPanelViewModel(Func<SearchCoordinator> coordinator, 
         if (_stopping || workspace()?.CanSearch != true) return Task.CompletedTask;
         _coordinator ??= coordinator();
         return Adopt(_coordinator.StartSemantic(definitions, worker),
-            definitions ? UiStrings.SemanticDefinition : UiStrings.SemanticReferencesDescription, definitions);
+            definitions ? UiStrings.SemanticDefinition : UiStrings.SemanticReferencesDescription, definitions, !definitions);
     }
 
     internal SearchResultRow? SingleCompleteDefinition(WorkspaceSearchOperation? operation)
@@ -112,13 +113,14 @@ internal sealed class SearchPanelViewModel(Func<SearchCoordinator> coordinator, 
         var accepted = references ? _coordinator.StartReferences(Query)
             : cpp ? _coordinator.StartCppDefinitions(Query!, worker)
             : _coordinator.Start(Query, new(MatchCase, WholeWord, UseRegex), definitions: definitions);
-        return Adopt(accepted, description, definitions);
+        return Adopt(accepted, description, definitions, references);
     }
 
-    private Task Adopt(OperationResult<WorkspaceSearchOperation> accepted, string description, bool definitions)
+    private Task Adopt(OperationResult<WorkspaceSearchOperation> accepted, string description, bool definitions, bool references)
     {
         if (accepted.Status != OperationStatus.Success) return Task.CompletedTask;
         _operation = accepted.Value;
+        IsReferenceOperation = references;
         SetAppliedConditions();
         Description = description;
         Changed(nameof(Description));

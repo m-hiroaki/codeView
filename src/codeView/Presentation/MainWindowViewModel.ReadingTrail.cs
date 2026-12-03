@@ -1,0 +1,317 @@
+using CodeView.Contracts;
+using CodeView.Files;
+using CodeView.Navigation;
+using CodeView.Operations;
+using CodeView.Resources;
+using CodeView.Settings;
+
+namespace CodeView.Presentation;
+
+internal enum UnsavedTrailChoice { Cancel, Discard, Save }
+internal sealed record TrailRow(int Id, string FileName, string Path, string Details, string CurrentLabel,
+    int Depth, bool IsCurrent, int Children, bool HasNextSibling, string? Unavailable)
+{
+    public bool HasChildren => Children > 0;
+    public string Tooltip => Unavailable is null ? Path : $"{Path}\n{Unavailable}";
+}
+
+internal sealed partial class MainWindowViewModel
+{
+    private readonly ReadingTrail _trail = new();
+    private string? _trailRoot;
+    private bool _trailVisible, _trailLoaded, _trailBusy;
+    private string? _trailHash;
+    private int _trailSavedCount;
+    private string? _trailError;
+    private readonly Dictionary<int, string> _unavailableTrailNodes = [];
+    private bool _confirmingTrailLeave;
+
+    public IReadOnlyList<TrailRow> TrailRows { get; private set; } = [];
+    public TrailRow? SelectedTrailRow { get; set; }
+    public bool IsTrailVisible => _trailVisible;
+    public bool IsTrailRecording => _trail.IsRecording;
+    public bool CanSaveTrail => _trailLoaded && _trailError is null && TrailDirty && !_trailBusy;
+    public string TrailRecordLabel => IsTrailRecording ? UiStrings.TrailStop : UiStrings.TrailStart;
+    public string TrailStatus => _trailError ?? (_trail.AtLimit ? UiStrings.TrailLimit
+        : _trail.Nodes.Count == 0 ? UiStrings.TrailEmpty
+        : string.Format(IsTrailRecording ? UiStrings.TrailRecording : UiStrings.TrailStopped, _trail.Nodes.Count));
+    public string TrailStatusBar => IsTrailRecording ? TrailStatus : "";
+    private bool TrailDirty => _trail.Nodes.Count != _trailSavedCount;
+    internal Func<Task<UnsavedTrailChoice>>? ConfirmUnsavedTrail { get; set; }
+    internal Func<TrailLocation, Task<bool>>? ConfirmChangedTrailLocation { get; set; }
+
+    internal Task ToggleTrailPanelAsync() => TrackManualAsync(ToggleTrailPanelCoreAsync());
+    private async Task ToggleTrailPanelCoreAsync()
+    {
+        _trailVisible = !_trailVisible;
+        Changed(nameof(IsTrailVisible));
+        if (_trailVisible)
+        {
+            await EnsureTrailLoadedAsync();
+            UpdateTrail();
+        }
+    }
+
+    internal Task ToggleTrailRecordingAsync() => TrackManualAsync(ToggleTrailRecordingCoreAsync());
+    private async Task ToggleTrailRecordingCoreAsync()
+    {
+        if (_stopping || _trailBusy) return;
+        if (IsTrailRecording)
+        {
+            _trail.Stop();
+            UpdateTrail();
+            return;
+        }
+        if (CaptureJumpLocation()?.TrailLocation is not { } start)
+        {
+            SetStatus(UiStrings.TrailNeedsSource);
+            return;
+        }
+        var workspace = WorkspaceEpoch;
+        _trailVisible = true;
+        Changed(nameof(IsTrailVisible));
+        await EnsureTrailLoadedAsync();
+        if (_stopping || !_trailLoaded || _trailError is not null || workspace != WorkspaceEpoch) return;
+        if (CaptureJumpLocation()?.TrailLocation != start) return;
+        _trail.Start(start);
+        UpdateTrail();
+    }
+
+    private async Task EnsureTrailLoadedAsync()
+    {
+        if (_trailLoaded || _trailBusy || _trailRoot is not { } root || _readingTrailStore is null) return;
+        _trailBusy = true;
+        try
+        {
+            var loaded = await _readingTrailStore.LoadAsync(root, _lifetime.Token);
+            if (_stopping || root != _trailRoot) return;
+            _trail.Load(loaded.Nodes);
+            _trailSavedCount = loaded.Nodes.Length;
+            _trailHash = loaded.Hash;
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            if (root == _trailRoot) _trailError = string.Format(UiStrings.TrailReadFailed, error.Message);
+        }
+        finally
+        {
+            _trailBusy = false;
+            if (!_stopping && root == _trailRoot)
+            {
+                _trailLoaded = true;
+                UpdateTrail();
+            }
+            else if (!_stopping && _trailVisible) await EnsureTrailLoadedAsync();
+        }
+    }
+
+    internal Task SaveTrailAsync() => TrackManualAsync(SaveTrailCoreAsync());
+    private async Task<bool> SaveTrailCoreAsync()
+    {
+        if (!CanSaveTrail || _trailRoot is not { } root || _readingTrailStore is null) return false;
+        _trailBusy = true;
+        Changed(nameof(CanSaveTrail));
+        var snapshot = _trail.Nodes.ToArray();
+        try
+        {
+            var hash = await _readingTrailStore.SaveAsync(root, snapshot, _trailHash,
+                _tabManager.Tabs.Select(tab => tab.Path.FullPath).ToArray(), _lifetime.Token);
+            if (root != _trailRoot || _stopping) return false;
+            _trailHash = hash;
+            _trailSavedCount = snapshot.Length;
+            SetStatus(UiStrings.TrailSaved);
+            return true;
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { return false; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            SetStatus(string.Format(UiStrings.TrailSaveFailed, error.Message));
+            return false;
+        }
+        finally
+        {
+            _trailBusy = false;
+            Changed(nameof(CanSaveTrail));
+        }
+    }
+
+    internal async Task<bool> CanLeaveTrailAsync()
+    {
+        if (_trailBusy || _confirmingTrailLeave) return false;
+        if (!TrailDirty) return true;
+        if (ConfirmUnsavedTrail is null) return false;
+        _confirmingTrailLeave = true;
+        try
+        {
+            var choice = await ConfirmUnsavedTrail();
+            return choice == UnsavedTrailChoice.Discard
+                || choice == UnsavedTrailChoice.Save && await SaveTrailCoreAsync() && !TrailDirty;
+        }
+        finally { _confirmingTrailLeave = false; }
+    }
+
+    internal async Task CloseWorkspaceWithTrailAsync()
+    {
+        if (await CanLeaveTrailAsync()) CloseWorkspace();
+    }
+
+    private void TrailWorkspaceChanged()
+    {
+        // Keep the current session during a refresh of the same requested workspace.
+        var root = operations.Workspace?.ResolvedPath?.FullPath;
+        if (root is null && WorkspacePath.Length != 0) return;
+        if (_trailRoot == root) return;
+        _trailRoot = root;
+        _trail.Load([]);
+        _trailLoaded = false;
+        _trailSavedCount = 0;
+        _trailHash = _trailError = null;
+        _unavailableTrailNodes.Clear();
+        SelectedTrailRow = null;
+        UpdateTrail();
+        if (_trailVisible) _ = TrackManualAsync(EnsureTrailLoadedAsync());
+    }
+
+    private TrailLocation? CaptureTrailLocation(TabState tab)
+    {
+        if (_trailRoot is not { } root || tab.File is not { } file
+            || ReadingTrail.RelativePath(root, file.Path.FullPath) is not { } path) return null;
+        return new(path, tab.Position, tab.EncodingChoice, file.Stamp);
+    }
+
+    private void ShowTrailCurrent(TrailJump? jump, bool back)
+    {
+        if (_trail.Nodes.Count == 0) return;
+        _trail.SetCurrent(jump is { } trailJump ? back ? trailJump.From : trailJump.To : -1);
+        UpdateTrail();
+    }
+
+    internal Task RevisitTrailAsync(int id) => TrackManualAsync(RevisitTrailCoreAsync(id));
+
+    private async Task RevisitTrailCoreAsync(int id)
+    {
+        if (_stopping || _savingSettings || _trailBusy || _trailRoot is not { } root || (uint)id >= (uint)_trail.Nodes.Count) return;
+        var entry = _trail.Nodes[id].Location;
+        var workspace = WorkspaceEpoch;
+        var interaction = _interactionEpoch;
+        SourcePath path;
+        OperationResult<SourceStamp> stat;
+        try
+        {
+            var resolved = await Task.Run(() => ReadingTrail.ResolveTarget(root, entry.Path), _lifetime.Token);
+            path = SourcePath.Create(resolved, root);
+            stat = await operations.CheckTrailStampAsync(path, _lifetime.Token);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { return; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            if (StillCurrent()) ReportUnavailable(error.Message);
+            return;
+        }
+        if (!StillCurrent()) return;
+        if (stat.Status != OperationStatus.Success)
+        {
+            ReportUnavailable(stat.Error is { } error ? FileErrorText(error.Code) : entry.Path);
+            return;
+        }
+        if (stat.Value != entry.Stamp
+            && (ConfirmChangedTrailLocation is null || !await ConfirmChangedTrailLocation(entry) || !StillCurrent())) return;
+
+        var previous = _tabManager.ActiveTab;
+        operations.ResultNavigator.Clear();
+        var work = _tabManager.OpenAsync(path, entry.Encoding);
+        var target = _tabManager.ActiveTab;
+        var selected = _tabManager.SelectionEpoch;
+        SyncTabs();
+        DisplayActiveTab();
+        var loaded = await work;
+        if (!StillCurrent() || selected != _tabManager.SelectionEpoch || !ReferenceEquals(target, _tabManager.ActiveTab)) return;
+        if (loaded.Status != OperationStatus.Success || target?.File?.Stamp != stat.Value)
+        {
+            if (target is { Status: TabStatus.Failed } && !ReferenceEquals(previous, target)) _tabManager.Close(target);
+            if (previous is not null) _tabManager.Select(previous);
+            SyncTabs();
+            DisplayActiveTab();
+            ReportUnavailable(loaded.Error is { } error ? FileErrorText(error.Code) : UiStrings.TrailRevisitStale);
+            return;
+        }
+
+        SyncTabs();
+        DisplayActiveTab();
+        if (_document is not { } document) return;
+        var line = (int)Math.Min(entry.Position.Line, document.LineCount);
+        var column = (int)Math.Min(entry.Position.Column, document.GetLineByNumber(line).Length + 1L);
+        ViewEpoch = checked(ViewEpoch + 1);
+        ClearSearchSelection?.Invoke();
+        SetPosition(line, column);
+        RevealSource?.Invoke();
+        RestoreCaret?.Invoke(line, column);
+        _trail.SetCurrent(id);
+        _unavailableTrailNodes.Remove(id);
+        UpdateTrail();
+
+        bool StillCurrent() => !_stopping && workspace == WorkspaceEpoch && interaction == _interactionEpoch;
+
+        void ReportUnavailable(string reason)
+        {
+            _unavailableTrailNodes[id] = reason;
+            SetStatus(string.Format(UiStrings.TrailMissing, reason));
+            UpdateTrail();
+        }
+    }
+
+    private void UpdateTrail()
+    {
+        if (_trailVisible)
+        {
+            var selectedId = SelectedTrailRow?.Id;
+            var nodes = _trail.Nodes;
+            var children = new int[nodes.Count];
+            var nextSibling = new bool[nodes.Count];
+            var depths = new int[nodes.Count];
+            var firstChild = new int[nodes.Count + 1];
+            var next = new int[nodes.Count];
+            Array.Fill(firstChild, -1);
+            for (var i = nodes.Count - 1; i >= 0; i--)
+            {
+                var parent = nodes[i].Parent;
+                if (parent >= 0) children[parent]++;
+                next[i] = firstChild[parent + 1];
+                nextSibling[i] = next[i] >= 0;
+                firstChild[parent + 1] = i;
+            }
+            var rows = new List<TrailRow>(nodes.Count);
+            for (var row = firstChild[0]; row >= 0;)
+            {
+                var node = nodes[row];
+                var depth = node.Parent < 0 ? 0 : depths[node.Parent] + 1;
+                depths[row] = depth;
+                var label = node.Kind switch
+                {
+                    TrailKind.Entry => UiStrings.TrailEntry,
+                    TrailKind.Definition => UiStrings.TrailDefinition,
+                    TrailKind.Reference => UiStrings.TrailReference,
+                    _ => UiStrings.TrailSearch
+                };
+                var details = $"{label} · {node.Location.Position.Line}:{node.Location.Position.Column}";
+                if (children[row] > 1) details += " · " + string.Format(UiStrings.TrailBranch, children[row]);
+                var unavailable = _unavailableTrailNodes.GetValueOrDefault(row);
+                if (unavailable is not null) details += " · " + unavailable;
+                rows.Add(new(row, Path.GetFileName(node.Location.Path), node.Location.Path, details,
+                    row == _trail.Current ? UiStrings.TrailCurrent : "", depth, row == _trail.Current, children[row], nextSibling[row], unavailable));
+                if (firstChild[row + 1] is >= 0 and var child) row = child;
+                else
+                {
+                    while (row >= 0 && next[row] < 0) row = nodes[row].Parent;
+                    if (row >= 0) row = next[row];
+                }
+            }
+            TrailRows = rows;
+            Changed(nameof(TrailRows));
+            SelectedTrailRow = rows.FirstOrDefault(row => row.Id == selectedId);
+            Changed(nameof(SelectedTrailRow));
+        }
+        Changed(nameof(IsTrailRecording), nameof(TrailRecordLabel), nameof(TrailStatus), nameof(TrailStatusBar), nameof(CanSaveTrail));
+    }
+}

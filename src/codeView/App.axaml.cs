@@ -65,7 +65,13 @@ internal sealed partial class App : Application
 #else
             var recentHistory = new RecentHistoryStore(Path.Combine(Path.GetDirectoryName(locations.UserFile)!, "codeview.recent.json"));
 #endif
-            desktop.MainWindow = new MainWindow(new MainWindowViewModel(operations, settings, recentHistory: recentHistory), desktop.Args ?? []);
+            var trailDirectory = Path.Combine(Path.GetDirectoryName(locations.UserFile)!, "reading-trails");
+#if CODEVIEW_PERFORMANCE_PROBE
+            if (Environment.GetEnvironmentVariable("CODEVIEW_GUI_PERF_REPORT") is { } trailReport)
+                trailDirectory = Environment.GetEnvironmentVariable("CODEVIEW_GUI_TRAIL_STORE") ?? trailReport + ".trails";
+#endif
+            desktop.MainWindow = new MainWindow(new MainWindowViewModel(operations, settings, recentHistory: recentHistory,
+                readingTrailStore: new ReadingTrailStore(trailDirectory)), desktop.Args ?? []);
         }
 
         base.OnFrameworkInitializationCompleted();
