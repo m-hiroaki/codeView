@@ -80,19 +80,24 @@ internal sealed partial class MainWindow
         CancellationTokenSource cancellation)
     {
         var ct = cancellation.Token;
+        bool IsActive() => !ct.IsCancellationRequested && !_closing && ReferenceEquals(file, _viewModel.StickyFile);
         try
         {
-            await previous;
-            // Give the newly attached document time to paint and coalesce rapid tab changes.
-            await Task.Delay(125, ct);
+            var (completed, ranges) = await ReadStickyScopesCoreAsync(
+                previous,
+                token => Task.Delay(125, token),
+                IsActive,
+                () =>
+                {
 #if CODEVIEW_PERFORMANCE_PROBE
-            GuiPerformanceProbe.StickyAnalysisStarted();
+                    GuiPerformanceProbe.StickyAnalysisStarted();
 #endif
-            using var lease = file.Document.AcquireReadView();
-            var isCpp = CppDeclarationScanner.IncludesPath(file.Path.FullPath);
-            var ranges = await Task.Run(() => isCpp
-                ? CppDeclarationScanner.ReadScopes(lease, ct) : StickyScopeRanges.ReadCSharp(lease, ct), ct);
-            if (ct.IsCancellationRequested || _closing || !ReferenceEquals(file, _viewModel.StickyFile)) return;
+                    return file.Document.AcquireReadView();
+                },
+                (lease, token) => CppDeclarationScanner.IncludesPath(file.Path.FullPath)
+                    ? CppDeclarationScanner.ReadScopes(lease, token) : StickyScopeRanges.ReadCSharp(lease, token),
+                ct);
+            if (!completed) return;
             _stickyRanges = ranges;
 #if CODEVIEW_PERFORMANCE_PROBE
             GuiPerformanceProbe.StickyAnalysisCompleted(ranges is { Ranges.Count: > 0 });
@@ -106,6 +111,22 @@ internal sealed partial class MainWindow
             if (ReferenceEquals(_stickyCancellation, cancellation)) _stickyCancellation = null;
             cancellation.Dispose();
         }
+    }
+
+    internal static async Task<(bool Completed, StickyScopeRanges? Ranges)> ReadStickyScopesCoreAsync<TLease>(
+        Task previous, Func<CancellationToken, Task> delay, Func<bool> isActive,
+        Func<TLease> acquireReadView, Func<TLease, CancellationToken, StickyScopeRanges?> readScopes,
+        CancellationToken ct) where TLease : IDisposable
+    {
+        await previous;
+        if (!isActive()) return (false, null);
+        // Give the newly attached document time to paint and coalesce rapid tab changes.
+        await delay(ct);
+        if (!isActive()) return (false, null);
+        using var lease = acquireReadView();
+        var ranges = await Task.Run(() => readScopes(lease, ct), ct);
+        if (!isActive()) return (false, null);
+        return (true, ranges);
     }
 
     private void UpdateStickyHeader(TextEditor editor)

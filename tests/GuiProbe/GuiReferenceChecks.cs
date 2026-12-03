@@ -9,6 +9,8 @@ using Avalonia.Input.Platform;
 using Avalonia.Input.TextInput;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
+using Avalonia.Rendering.Composition;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using AvaloniaEdit.Editing;
 using CodeView.Operations;
@@ -613,13 +615,23 @@ internal sealed partial class GuiPerformanceProbe
 
         // The render thread can still have the old hit-test geometry for a recycled row.
         var disclosureHit = false;
-        for (var frame = 0; frame < 8 && !disclosureHit; frame++)
+        Visual? lastTarget = null;
+        Point? lastEdge = null;
+        for (var frame = 0; frame < 30 && !disclosureHit; frame++)
         {
+            if (frame > 0) disclosure.InvalidateVisual();
             await Frame(ct);
-            var edge = disclosure.TranslatePoint(new Point(30, 2), _window);
-            var target = edge is { } point ? _window.InputHitTest(point) as Visual : null;
-            disclosureHit = ReferenceEquals(target, disclosure) || target?.GetVisualAncestors().Contains(disclosure) == true;
+            if (ElementComposition.GetElementVisual(_window)?.Compositor is { } compositor)
+            {
+                await compositor.RequestCompositionBatchCommitAsync().Rendered.WaitAsync(TimeSpan.FromSeconds(5), ct);
+                await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background, ct);
+            }
+            lastEdge = disclosure.TranslatePoint(new Point(30, 2), _window);
+            lastTarget = lastEdge is { } point ? _window.InputHitTest(point) as Visual : null;
+            disclosureHit = ReferenceEquals(lastTarget, disclosure) || lastTarget?.GetVisualAncestors().Contains(disclosure) == true;
         }
+        if (disclosure.Bounds.Height < 21 || !disclosureHit)
+            Console.WriteLine($"GUI-PROBE disclosure-hit-failed bounds={disclosure.Bounds} visible={disclosure.IsEffectivelyVisible} edge={lastEdge} target={lastTarget?.GetType().Name}({lastTarget?.Name})");
         require(disclosure.Bounds.Height >= 21 && disclosureHit, "tree-disclosure-edge-hits-button");
 
         await DoubleTapAsync(container, ct);
@@ -1530,9 +1542,9 @@ internal sealed partial class GuiPerformanceProbe
         var input = _window.FindControl<TextBox>("InFileQuery")!;
         var modifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
         var find = Press(viewer, Key.F, modifier);
+        await WaitUntilAsync(() => _viewModel.InFileSearch.IsVisible && input.IsFocused);
         input.Text = "Match me";
-        await Frame(ct);
-        await Frame(ct);
+        await WaitUntilAsync(() => input.IsFocused && viewer.FindMatchCount == 2);
         require(find.Handled && surface.IsVisible && ReferenceEquals(((MarkdownPreview)surface.Child).Child, viewer)
             && _viewModel.InFileSearch.IsVisible && input.IsFocused && viewer.FindMatchCount == 2,
             "markdown-find-highlights-rendered-text");
@@ -1546,14 +1558,13 @@ internal sealed partial class GuiPerformanceProbe
         await Frame(ct);
         require(viewer.CurrentFindMatchIndex == 0, "markdown-find-previous-navigates-matches");
         input.Text = "hidden-target";
-        await Frame(ct);
-        await Frame(ct);
+        await WaitUntilAsync(() => viewer.FindMatchCount == 0);
         require(viewer.FindMatchCount == 0 && surface.IsVisible, "markdown-find-omits-hidden-link-target");
         input.Text = "Match me";
-        await Frame(ct);
-        await Frame(ct);
+        await WaitUntilAsync(() => viewer.FindMatchCount == 2);
         if (viewer.FindMatchCount != 2) throw new InvalidOperationException("Markdown matches were not restored before closing.");
         Press(input, Key.Escape);
+        await WaitUntilAsync(() => !_viewModel.InFileSearch.IsVisible && viewer.FindMatchCount == 0 && viewer.IsFocused);
         require(!_viewModel.InFileSearch.IsVisible && viewer.FindMatchCount == 0 && surface.IsVisible && viewer.IsFocused,
             "markdown-find-escape-preserves-preview");
 
@@ -1565,6 +1576,15 @@ internal sealed partial class GuiPerformanceProbe
         require(!surface.IsVisible && _viewModel.InFileSearch.IsVisible
             && _viewModel.InFileSearch.Matches.Count == 1, "markdown-source-find-retains-original-search");
         Press(input, Key.Escape);
+
+        async Task WaitUntilAsync(Func<bool> ready)
+        {
+            for (var tick = 0; tick < 100 && !ready(); tick++)
+            {
+                await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background, ct);
+                await Frame(ct);
+            }
+        }
 
         KeyEventArgs Press(Control target, Key key, KeyModifiers modifiers = KeyModifiers.None)
         {
@@ -1672,7 +1692,12 @@ internal sealed partial class GuiPerformanceProbe
         Press(list, Key.T, modifier);
         require(!pane.IsVisible, "markdown-contents-shortcut-also-hides");
         await _viewModel.OpenFilesAsync([empty], OpenOrigin.Menu);
-        await Frame(ct);
+        for (var tick = 0; tick < 100 && (!surface.IsVisible || surface.Child is not MarkdownPreview { Child: MarkdownViewer }); tick++)
+        {
+            await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background, ct);
+            await Frame(ct);
+        }
+        await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background, ct);
         await Frame(ct);
         require(surface.IsVisible && !button.IsVisible && !pane.IsVisible && list.ItemCount == 0,
             "markdown-contents-hidden-without-headings");

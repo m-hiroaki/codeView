@@ -487,13 +487,13 @@
                           ResizeDirection="Columns" ResizeBehavior="PreviousAndCurrent" Focusable="True"
                           IsVisible="False" AutomationProperties.Name="{resources:UiText ResizeRightSidebar}" />
         </Grid>
-        <Border Grid.Row="2" x:Name="StatusBar" Background="{StaticResource ReadingBackground}" Padding="12,6">
-            <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto">
+        <Border Grid.Row="2" x:Name="StatusBar" Background="{StaticResource ReadingBackground}" Padding="12,5">
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto" MinHeight="24">
                 <TextBlock x:Name="ReadOnlyStatus" Text="{resources:UiText ReadOnly}" FontSize="11" Margin="0,0,12,0"
                            VerticalAlignment="Center" Foreground="{StaticResource MutedForeground}" />
                 <TextBlock x:Name="DocumentStatus" Grid.Column="1" Text="{Binding Status}" MaxLines="1" TextTrimming="CharacterEllipsis"
                            IsVisible="{Binding Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
-                           VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource MutedForeground}">
+                           VerticalAlignment="Center" FontSize="11" Foreground="{StaticResource MutedForeground}">
                     <ToolTip.Tip>
                         <TextBlock Text="{Binding Status}" TextWrapping="Wrap" MaxWidth="480" />
                     </ToolTip.Tip>
