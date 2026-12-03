@@ -31,7 +31,7 @@ internal sealed partial class MainWindowViewModel
     private string _trailRequestedPath = "";
     private bool _trailVisible, _trailLoaded, _trailBusy;
     private string? _trailHash;
-    private int _trailSavedCount;
+    private long _trailSavedVersion;
     private string? _trailError;
     private readonly Dictionary<int, string> _unavailableTrailNodes = [];
     private (WeakReference<DocumentHandle> Handle, StickyScopeRanges? Scopes)? _trailScopeCache;
@@ -42,12 +42,13 @@ internal sealed partial class MainWindowViewModel
     public bool IsTrailVisible => _trailVisible;
     public bool IsTrailRecording => _trail.IsRecording;
     public bool CanSaveTrail => _trailLoaded && _trailError is null && TrailDirty && !_trailBusy;
+    public bool CanClearTrail => _trailLoaded && _trailError is null && _trail.Nodes.Count > 0 && !_trailBusy;
     public string TrailRecordLabel => IsTrailRecording ? UiStrings.TrailStop : UiStrings.TrailStart;
     public string TrailStatus => _trailError ?? (_trail.AtLimit ? UiStrings.TrailLimit
         : _trail.Nodes.Count == 0 ? UiStrings.TrailEmpty
         : string.Format(IsTrailRecording ? UiStrings.TrailRecording : UiStrings.TrailStopped, _trail.Nodes.Count));
     public string TrailStatusBar => IsTrailRecording ? TrailStatus : "";
-    private bool TrailDirty => _trail.Nodes.Count != _trailSavedCount;
+    private bool TrailDirty => _trail.Version != _trailSavedVersion && (_trailHash is not null || _trail.Nodes.Count > 0);
     internal Func<Task<UnsavedTrailChoice>>? ConfirmUnsavedTrail { get; set; }
     internal Func<TrailLocation, Task<bool>>? ConfirmChangedTrailLocation { get; set; }
 
@@ -97,7 +98,7 @@ internal sealed partial class MainWindowViewModel
             var loaded = await _readingTrailStore.LoadAsync(root, _lifetime.Token);
             if (_stopping || root != _trailRoot) return;
             _trail.Load(loaded.Nodes);
-            _trailSavedCount = loaded.Nodes.Length;
+            _trailSavedVersion = _trail.Version;
             _trailHash = loaded.Hash;
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
@@ -122,7 +123,8 @@ internal sealed partial class MainWindowViewModel
     {
         if (!CanSaveTrail || _trailRoot is not { } root || _readingTrailStore is null) return false;
         _trailBusy = true;
-        Changed(nameof(CanSaveTrail));
+        Changed(nameof(CanSaveTrail), nameof(CanClearTrail));
+        var savedVersion = _trail.Version;
         var snapshot = _trail.Nodes.ToArray();
         try
         {
@@ -130,7 +132,7 @@ internal sealed partial class MainWindowViewModel
                 _tabManager.Tabs.Select(tab => tab.Path.FullPath).ToArray(), _lifetime.Token);
             if (root != _trailRoot || _stopping) return false;
             _trailHash = hash;
-            _trailSavedCount = snapshot.Length;
+            _trailSavedVersion = savedVersion;
             SetStatus(UiStrings.TrailSaved);
             return true;
         }
@@ -143,7 +145,64 @@ internal sealed partial class MainWindowViewModel
         finally
         {
             _trailBusy = false;
-            Changed(nameof(CanSaveTrail));
+            Changed(nameof(CanSaveTrail), nameof(CanClearTrail));
+        }
+    }
+
+    internal bool DeleteTrailNode(int id)
+    {
+        if (_stopping || !_trailLoaded || _trailError is not null || _trailBusy) return false;
+        var remap = _trail.RemoveSubtree(id);
+        if (remap is null) return false;
+        RemapUnavailableTrailNodes(remap);
+        RemapTrailJumps(remap);
+        if (SelectedTrailRow is { } selected)
+        {
+            var nextId = (uint)selected.Id < (uint)remap.Length ? remap[selected.Id] : -1;
+            SelectedTrailRow = nextId >= 0 ? selected with { Id = nextId } : null;
+        }
+        UpdateTrail();
+        return true;
+    }
+
+    internal bool ClearTrail()
+    {
+        if (_stopping || !CanClearTrail || !_trail.Clear()) return false;
+        _unavailableTrailNodes.Clear();
+        RemapTrailJumps(null);
+        SelectedTrailRow = null;
+        UpdateTrail();
+        return true;
+    }
+
+    private void RemapUnavailableTrailNodes(int[] remap)
+    {
+        if (_unavailableTrailNodes.Count == 0) return;
+        var updated = new Dictionary<int, string>(_unavailableTrailNodes.Count);
+        foreach (var (oldId, reason) in _unavailableTrailNodes)
+        {
+            if ((uint)oldId < (uint)remap.Length && remap[oldId] >= 0)
+                updated[remap[oldId]] = reason;
+        }
+        _unavailableTrailNodes.Clear();
+        foreach (var (newId, reason) in updated) _unavailableTrailNodes[newId] = reason;
+    }
+
+    private void RemapTrailJumps(int[]? remap)
+    {
+        if (_jumps is null) return;
+        for (var i = 0; i < _jumps.Count; i++)
+        {
+            var entry = _jumps[i];
+            if (entry.Trail is not { } jump) continue;
+            if (remap is null)
+            {
+                _jumps[i] = (entry.From, entry.To, null);
+                continue;
+            }
+            var from = (uint)jump.From < (uint)remap.Length ? remap[jump.From] : -1;
+            var to = (uint)jump.To < (uint)remap.Length ? remap[jump.To] : -1;
+            _jumps[i] = (entry.From, entry.To, from >= 0 || to >= 0 ? new TrailJump(from, to) : null);
         }
     }
 
@@ -178,7 +237,7 @@ internal sealed partial class MainWindowViewModel
         _trailRoot = root;
         _trail.Load([]);
         _trailLoaded = false;
-        _trailSavedCount = 0;
+        _trailSavedVersion = _trail.Version;
         _trailHash = _trailError = null;
         _unavailableTrailNodes.Clear();
         _trailScopeCache = null;
@@ -234,6 +293,7 @@ internal sealed partial class MainWindowViewModel
         var entry = _trail.Nodes[id].Location;
         var workspace = WorkspaceEpoch;
         var interaction = _interactionEpoch;
+        var trailVersion = _trail.Version;
         (SourcePath Path, OperationResult<SourceStamp> Stamp)? inspected;
         try
         {
@@ -290,7 +350,8 @@ internal sealed partial class MainWindowViewModel
         _unavailableTrailNodes.Remove(id);
         UpdateTrail();
 
-        bool StillCurrent() => !_stopping && workspace == WorkspaceEpoch && interaction == _interactionEpoch;
+        bool StillCurrent() => !_stopping && workspace == WorkspaceEpoch && interaction == _interactionEpoch
+            && trailVersion == _trail.Version;
 
         async Task<(SourcePath, OperationResult<SourceStamp>)> CheckTargetAsync()
         {
@@ -388,6 +449,7 @@ internal sealed partial class MainWindowViewModel
             SelectedTrailRow = rows.FirstOrDefault(row => row.Id == selectedId);
             Changed(nameof(SelectedTrailRow));
         }
-        Changed(nameof(IsTrailRecording), nameof(TrailRecordLabel), nameof(TrailStatus), nameof(TrailStatusBar), nameof(CanSaveTrail));
+        Changed(nameof(IsTrailRecording), nameof(TrailRecordLabel), nameof(TrailStatus), nameof(TrailStatusBar),
+            nameof(CanSaveTrail), nameof(CanClearTrail));
     }
 }

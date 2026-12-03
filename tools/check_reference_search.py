@@ -339,7 +339,10 @@ TRAIL_CHECKS = {
                 'trail-drag-outside-does-not-revisit', 'trail-drag-to-other-node-does-not-revisit',
                 'trail-click-revisits-node',
                 'trail-click-revisits-already-selected-node', 'trail-keyboard-selection',
-                'trail-revisits-first-branch', 'trail-revisits-second-branch'],
+                'trail-revisits-first-branch', 'trail-revisits-second-branch',
+                'trail-delete-button-removes-node-without-revisit',
+                'trail-context-menu-deletes-subtree',
+                'trail-clear-button-clears-unsaved'],
     'limit': ['trail-default-hidden', 'trail-opens-full-timeline', 'trail-full-timeline-scrolls', 'trail-limit-stops-recording'],
 }
 

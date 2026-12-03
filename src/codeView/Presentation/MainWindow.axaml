@@ -340,6 +340,7 @@
                             <WrapPanel ItemSpacing="6">
                                 <Button x:Name="TrailRecordButton" Classes="ink primary" Content="{Binding TrailRecordLabel}" Click="ToggleTrailRecordingClicked" />
                                 <Button x:Name="TrailSaveButton" Classes="ink" Content="{resources:UiText TrailSave}" Click="SaveTrailClicked" IsEnabled="{Binding CanSaveTrail}" />
+                                <Button x:Name="TrailClearButton" Classes="ink quiet" Content="{resources:UiText TrailClear}" Click="ClearTrailClicked" IsEnabled="{Binding CanClearTrail}" />
                             </WrapPanel>
                         </StackPanel>
                         <ListBox x:Name="TrailList" Grid.Row="2" ItemsSource="{Binding TrailRows}" SelectedItem="{Binding SelectedTrailRow, Mode=TwoWay}"
@@ -356,11 +357,17 @@
                             <ListBox.ItemTemplate>
                                 <DataTemplate x:DataType="vm:TrailRow">
                                     <Border Classes="trail-row" Classes.trail-current="{Binding IsCurrent}" CornerRadius="6" ToolTip.Tip="{Binding Tooltip}">
-                                        <Grid ColumnDefinitions="Auto,*">
+                                        <Border.ContextMenu>
+                                            <ContextMenu>
+                                                <MenuItem Header="{resources:UiText TrailDeleteNode}" Click="DeleteTrailNodeClicked" />
+                                                <MenuItem Header="{resources:UiText TrailClear}" Click="ClearTrailClicked" />
+                                            </ContextMenu>
+                                        </Border.ContextMenu>
+                                        <Grid ColumnDefinitions="Auto,*,Auto">
                                             <vm:TrailTimelineGlyph Width="{Binding GlyphWidth}" Depth="{Binding Depth}"
                                                                   ContinuingBranches="{Binding ContinuingBranches}" IsCurrent="{Binding IsCurrent}"
                                                                   HasChildren="{Binding HasChildren}" HasNextSibling="{Binding HasNextSibling}" />
-                                            <StackPanel Grid.Column="1" Margin="0,4,6,4" Spacing="2">
+                                            <StackPanel Grid.Column="1" Margin="0,4,4,4" Spacing="2">
                                                 <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" FontWeight="Medium" />
                                                 <TextBlock Text="{Binding Path}" TextTrimming="LeadingCharacterEllipsis"
                                                            Foreground="{StaticResource MutedForeground}" FontSize="10" />
@@ -368,6 +375,11 @@
                                                     <Run Text="{Binding Details}" /> <Run Text="{Binding CurrentLabel}" Foreground="{StaticResource ReadingAccent}" />
                                                 </TextBlock>
                                             </StackPanel>
+                                            <Button Grid.Column="2" Classes="ink quiet icon trail-delete" Content="×" Width="24" Height="24"
+                                                    VerticalAlignment="Center" Margin="0,0,4,0" Focusable="False"
+                                                    Click="DeleteTrailNodeClicked"
+                                                    ToolTip.Tip="{resources:UiText TrailDeleteNode}"
+                                                    AutomationProperties.Name="{resources:UiText TrailDeleteNode}" />
                                         </Grid>
                                     </Border>
                                 </DataTemplate>

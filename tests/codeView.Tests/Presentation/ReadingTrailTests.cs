@@ -454,6 +454,220 @@ internal sealed class ReadingTrailTests
         });
     });
 
+    [Test]
+    public void RemoveSubtreeAndClearCompactIndicesHandleBoundariesAndRecoverFromLimit()
+    {
+        var trail = new ReadingTrail();
+        Assert.Multiple(() =>
+        {
+            Assert.That(trail.RemoveSubtree(-1), Is.Null);
+            Assert.That(trail.RemoveSubtree(0), Is.Null);
+            Assert.That(trail.Clear(), Is.False);
+            Assert.That(trail.Version, Is.Zero);
+        });
+
+        var a = Location("a.cs");
+        var b = Location("b.cs");
+        var c = Location("c.cs");
+        var d = Location("d.cs");
+        var e = Location("e.cs");
+        trail.Start(a); // 0
+        trail.Jump(a, b, TrailKind.Definition); // 1 -> parent 0
+        trail.Jump(b, c, TrailKind.Reference); // 2 -> parent 1
+        trail.SetCurrent(0);
+        trail.Jump(a, d, TrailKind.Search); // 3 -> parent 0
+        trail.Jump(d, e, TrailKind.Definition); // 4 -> parent 3
+
+        // Out-of-range index does not mutate state or version.
+        var versionBeforeInvalid = trail.Version;
+        Assert.Multiple(() =>
+        {
+            Assert.That(trail.RemoveSubtree(-1), Is.Null);
+            Assert.That(trail.RemoveSubtree(5), Is.Null);
+            Assert.That(trail.Version, Is.EqualTo(versionBeforeInvalid));
+        });
+
+        // Remove branch 1 (b.cs) and its descendant 2 (c.cs); keep 0, 3, 4 remapped to 0, 1, 2.
+        var remap = trail.RemoveSubtree(1);
+        Assert.Multiple(() =>
+        {
+            Assert.That(remap, Is.EqualTo(new[] { 0, -1, -1, 1, 2 }));
+            Assert.That(trail.Nodes.Select(n => (n.Location.Path, n.Parent)), Is.EqualTo(new[]
+            {
+                ("a.cs", -1), ("d.cs", 0), ("e.cs", 1)
+            }));
+            Assert.That(trail.Current, Is.EqualTo(2));
+        });
+
+        // Deleting Current resets Current to -1.
+        var leafRemap = trail.RemoveSubtree(2);
+        Assert.Multiple(() =>
+        {
+            Assert.That(leafRemap, Is.EqualTo(new[] { 0, 1, -1 }));
+            Assert.That(trail.Current, Is.EqualTo(-1));
+            Assert.That(trail.Nodes, Has.Count.EqualTo(2));
+        });
+
+        // Deleting root removes its entire tree.
+        var rootRemap = trail.RemoveSubtree(0);
+        Assert.Multiple(() =>
+        {
+            Assert.That(rootRemap, Is.EqualTo(new[] { -1, -1 }));
+            Assert.That(trail.Nodes, Is.Empty);
+            Assert.That(trail.Current, Is.EqualTo(-1));
+        });
+
+        // Reach NodeLimit, then delete 1 node to clear AtLimit and allow recording again.
+        trail.Stop();
+        trail.Start(Location("start.cs"));
+        for (var i = 1; i <= ReadingTrail.NodeLimit; i++) trail.Open(Location($"file-{i}.cs"));
+        Assert.That(trail.AtLimit, Is.True);
+        Assert.That(trail.RemoveSubtree(ReadingTrail.NodeLimit - 1), Is.Not.Null);
+        Assert.Multiple(() =>
+        {
+            Assert.That(trail.AtLimit, Is.False);
+            Assert.That(trail.Nodes, Has.Count.EqualTo(ReadingTrail.NodeLimit - 1));
+        });
+        trail.Start(Location("after-delete.cs"));
+        Assert.That(trail.Nodes, Has.Count.EqualTo(ReadingTrail.NodeLimit));
+
+        // Clear removes all nodes and resets Current and AtLimit.
+        Assert.That(trail.Clear(), Is.True);
+        Assert.Multiple(() =>
+        {
+            Assert.That(trail.Nodes, Is.Empty);
+            Assert.That(trail.Current, Is.EqualTo(-1));
+            Assert.That(trail.AtLimit, Is.False);
+            Assert.That(trail.Clear(), Is.False);
+        });
+    }
+
+    [Test]
+    public void ModelDeletesSubtreeAndClearsAsUnsavedUntilExplicitSave() => WithFolder(async (workspace, storeDirectory) =>
+    {
+        var a = Path.Combine(workspace, "a.cs");
+        var b = Path.Combine(workspace, "b.cs");
+        var c = Path.Combine(workspace, "c.cs");
+        var d = Path.Combine(workspace, "d.cs");
+        var e = Path.Combine(workspace, "e.cs");
+        await File.WriteAllTextAsync(a, "class A {}");
+        await File.WriteAllTextAsync(b, "class Bravo {}");
+        await File.WriteAllTextAsync(c, "class Charlie {}");
+        await File.WriteAllTextAsync(d, "class Delta {}");
+        await File.WriteAllTextAsync(e, "class Echo {}");
+
+        await WithView(workspace, storeDirectory, a, async view =>
+        {
+            // Unloaded trail rejects delete/clear.
+            Assert.That(view.DeleteTrailNode(0), Is.False);
+            Assert.That(view.ClearTrail(), Is.False);
+
+            await view.ToggleTrailRecordingAsync();
+            Assert.That(view.CanSaveTrail, Is.True);
+            Assert.That(view.CanClearTrail, Is.True);
+
+            // Deleting the only unsaved node when no file exists leaves trail clean (no spurious save).
+            Assert.That(view.DeleteTrailNode(0), Is.True);
+            Assert.Multiple(() =>
+            {
+                Assert.That(view.TrailRows, Is.Empty);
+                Assert.That(view.CanSaveTrail, Is.False);
+                Assert.That(view.CanClearTrail, Is.False);
+                Assert.That(Directory.Exists(storeDirectory), Is.False);
+            });
+
+            // Build A -> B -> C and A -> D, then save.
+            await view.ToggleTrailRecordingAsync(); // stop
+            await view.ToggleTrailRecordingAsync(); // start at a.cs
+            await SearchAndOpen(view, "Bravo");
+            await SearchAndOpen(view, "Charlie");
+            await view.JumpBackAsync();
+            await view.JumpBackAsync();
+            await SearchAndOpen(view, "Delta");
+            await view.ToggleTrailRecordingAsync(); // stop
+            await view.SaveTrailAsync();
+            Assert.Multiple(() =>
+            {
+                Assert.That(view.CanSaveTrail, Is.False);
+                Assert.That(view.CanClearTrail, Is.True);
+                Assert.That(view.TrailRows.Select(r => r.FileName), Is.EqualTo(new[] { "a.cs", "b.cs", "c.cs", "d.cs" }));
+            });
+
+            // Delete B (and its child C) without saving yet; file on disk still has 4 nodes.
+            var bravoId = view.TrailRows.Single(r => r.FileName == "b.cs").Id;
+            var deltaRow = view.TrailRows.Single(r => r.FileName == "d.cs");
+            view.SelectedTrailRow = deltaRow;
+            Assert.That(view.DeleteTrailNode(bravoId), Is.True);
+            Assert.Multiple(() =>
+            {
+                Assert.That(view.TrailRows.Select(r => r.FileName), Is.EqualTo(new[] { "a.cs", "d.cs" }));
+                Assert.That(view.SelectedTrailRow?.FileName, Is.EqualTo("d.cs"));
+                Assert.That(view.TrailRows.Single(r => r.IsCurrent).FileName, Is.EqualTo("d.cs"));
+                Assert.That(view.CanSaveTrail, Is.True);
+            });
+
+            // Jump back should still point to remapped a.cs (id 0).
+            await view.JumpBackAsync();
+            Assert.That(view.TrailRows.Single(r => r.IsCurrent).FileName, Is.EqualTo("a.cs"));
+
+            // Adding two nodes back to count 4 still keeps CanSaveTrail true (version-based dirty tracking).
+            await view.ToggleTrailRecordingAsync();
+            await SearchAndOpen(view, "Echo");
+            await SearchAndOpen(view, "Charlie");
+            await view.ToggleTrailRecordingAsync();
+            Assert.Multiple(() =>
+            {
+                Assert.That(view.TrailRows, Has.Count.EqualTo(4));
+                Assert.That(view.CanSaveTrail, Is.True);
+            });
+
+            // Save persisted state (a, d, e, c).
+            await view.SaveTrailAsync();
+            Assert.That(view.CanSaveTrail, Is.False);
+
+            // Clear all marks dirty without touching disk until Save.
+            Assert.That(view.ClearTrail(), Is.True);
+            Assert.Multiple(() =>
+            {
+                Assert.That(view.TrailRows, Is.Empty);
+                Assert.That(view.CanClearTrail, Is.False);
+                Assert.That(view.CanSaveTrail, Is.True);
+            });
+            view.ConfirmUnsavedTrail = () => Task.FromResult(UnsavedTrailChoice.Discard);
+            Assert.That(await view.CanLeaveTrailAsync(), Is.True);
+        });
+
+        // After discarding ClearTrail, saved 4 nodes (a, d, e, c) reload intact.
+        await WithView(workspace, storeDirectory, a, async view =>
+        {
+            await view.ToggleTrailPanelAsync();
+            Assert.That(view.TrailRows.Select(r => r.FileName), Is.EqualTo(new[] { "a.cs", "d.cs", "e.cs", "c.cs" }));
+
+            // Mark c.cs unavailable, delete d.cs, and verify unavailable marker remaps to c.cs.
+            File.Delete(c);
+            await view.RevisitTrailAsync(view.TrailRows.Single(r => r.FileName == "c.cs").Id);
+            Assert.That(view.TrailRows.Single(r => r.FileName == "c.cs").Unavailable, Is.Not.Null);
+            Assert.That(view.DeleteTrailNode(view.TrailRows.Single(r => r.FileName == "d.cs").Id), Is.True);
+            Assert.That(view.TrailRows.Single(r => r.FileName == "c.cs").Unavailable, Is.Not.Null);
+
+            // Clear all and explicitly save -> persists empty trail.
+            Assert.That(view.ClearTrail(), Is.True);
+            await view.SaveTrailAsync();
+            Assert.That(view.CanSaveTrail, Is.False);
+        });
+
+        await WithView(workspace, storeDirectory, a, async view =>
+        {
+            await view.ToggleTrailPanelAsync();
+            Assert.Multiple(() =>
+            {
+                Assert.That(view.TrailRows, Is.Empty);
+                Assert.That(view.CanSaveTrail, Is.False);
+                Assert.That(view.CanClearTrail, Is.False);
+            });
+        });
+    });
+
     private static TrailLocation Location(string path) => new(path, new(1, 1), EncodingChoice.Auto,
         new SourceStamp(1, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)));
 

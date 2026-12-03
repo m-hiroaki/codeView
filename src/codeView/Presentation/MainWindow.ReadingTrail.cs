@@ -101,6 +101,7 @@ internal sealed partial class MainWindow
         for (var current = source as Visual; current is not null && !ReferenceEquals(current, list);
             current = current.GetVisualParent())
         {
+            if (current is Button) return null;
             if (current is ListBoxItem item && (item.Content ?? item.DataContext) is TrailRow row)
                 return (item, row);
         }
@@ -148,4 +149,15 @@ internal sealed partial class MainWindow
         await RunAsync(_viewModel.ToggleTrailRecordingAsync);
     private async void SaveTrailClicked(object? sender, RoutedEventArgs args) =>
         await RunAsync(_viewModel.SaveTrailAsync);
+    private void DeleteTrailNodeClicked(object? sender, RoutedEventArgs args)
+    {
+        args.Handled = true;
+        if (sender is Control { DataContext: TrailRow row })
+            Run(() => _viewModel.DeleteTrailNode(row.Id));
+    }
+    private void ClearTrailClicked(object? sender, RoutedEventArgs args)
+    {
+        args.Handled = true;
+        Run(() => _viewModel.ClearTrail());
+    }
 }
