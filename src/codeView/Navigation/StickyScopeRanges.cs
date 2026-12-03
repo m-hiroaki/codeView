@@ -14,13 +14,14 @@ internal sealed class StickyScopeRanges
     internal StickyScopeRanges(StickyScopeRange[] ranges) => _ranges = ranges;
     internal IReadOnlyList<StickyScopeRange> Ranges => _ranges;
 
-    internal static StickyScopeRanges? ReadCSharp(DocumentReadLease source, CancellationToken ct)
+    internal static StickyScopeRanges? ReadCSharp(DocumentReadLease source, CancellationToken ct,
+        bool rejectConditionalDirectives = true)
     {
         ct.ThrowIfCancellationRequested();
         if (source.Length > MaximumChars) return null;
         var ranges = new StickyScopeBuilder();
         var declarations = new CSharpDeclarations("", static _ => true, ranges);
-        var lexer = new CSharpLexer(rejectConditionalDirectives: true);
+        var lexer = new CSharpLexer(rejectConditionalDirectives);
         Func<CSharpToken, bool> push = declarations.Push;
         if (source.VisitChunks(chunk => lexer.Push(chunk.Span, push, ct), ct) != source.Length
             || lexer.IsFinished || !lexer.Complete(push, ct)) return null;

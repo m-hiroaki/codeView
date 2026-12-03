@@ -196,13 +196,13 @@ internal sealed class ReadingTrailTests
         var note = Path.Combine(workspace, "notes.txt");
         Directory.CreateDirectory(Path.GetDirectoryName(cs)!);
         Directory.CreateDirectory(Path.GetDirectoryName(cpp)!);
-        await File.WriteAllTextAsync(cs, "class Alpha\n{\n    void Start()\n    {\n        // target\n    }\n}\n");
+        await File.WriteAllTextAsync(cs, "#if DEBUG\n// debug\n#endif\nclass Alpha\n{\n    void Start()\n    {\n        // target\n    }\n}\n");
         await File.WriteAllTextAsync(cpp, "int compute_sum(int n)\n{\n    return n;\n}\n");
         await File.WriteAllTextAsync(note, "plain text line\n");
 
         await WithView(workspace, storeDirectory, cs, async view =>
         {
-            view.SetPosition(3, 10);
+            view.SetPosition(6, 10);
             await view.ToggleTrailRecordingAsync();
             await SearchAndOpen(view, "compute_sum");
             await SearchAndOpen(view, "plain text");
@@ -212,6 +212,11 @@ internal sealed class ReadingTrailTests
                 ("compute_sum", "native/engine.cpp"),
                 ("notes.txt", "notes.txt")
             }));
+            Assert.Multiple(() =>
+            {
+                Assert.That(view.TrailRows[0].Tooltip, Is.EqualTo("Alpha.Start\nsrc/App.cs"));
+                Assert.That(view.TrailRows[2].Tooltip, Is.EqualTo("notes.txt"));
+            });
             await view.SaveTrailAsync();
         });
 

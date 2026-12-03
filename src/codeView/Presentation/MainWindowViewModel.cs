@@ -335,7 +335,8 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             RecordJump(from, to with { Position = move.Position,
                 TrailLocation = to.TrailLocation is { } location
                     ? location with { Position = move.Position,
-                        Symbol = _trail.IsRecording && _displayedTab?.File is { } movedFile
+                        Symbol = _trail.IsRecording && location.Position.Line != move.Position.Line
+                            && _displayedTab?.File is { } movedFile
                             ? ResolveTrailSymbol(movedFile, move.Position.Line) : location.Symbol }
                     : null },
                 source.Request.Definitions ? TrailKind.Definition : SearchPanel.IsReferenceOperation ? TrailKind.Reference : TrailKind.Search);

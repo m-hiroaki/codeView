@@ -14,7 +14,14 @@ internal sealed record TrailRow(int Id, string Title, string FileName, string Pa
 {
     public bool HasChildren => Children > 0;
     public double GlyphWidth => 20 + Math.Min(Depth, 8) * 12;
-    public string Tooltip => Unavailable is null ? Path : $"{Path}\n{Unavailable}";
+    public string Tooltip
+    {
+        get
+        {
+            var location = Title == FileName ? Path : $"{Title}\n{Path}";
+            return Unavailable is null ? location : $"{location}\n{Unavailable}";
+        }
+    }
 }
 
 internal sealed partial class MainWindowViewModel
@@ -203,7 +210,7 @@ internal sealed partial class MainWindowViewModel
             {
                 using var lease = file.Document.AcquireReadView();
                 scopes = isCSharp
-                    ? StickyScopeRanges.ReadCSharp(lease, _lifetime.Token)
+                    ? StickyScopeRanges.ReadCSharp(lease, _lifetime.Token, rejectConditionalDirectives: false)
                     : CppDeclarationScanner.ReadScopes(lease, _lifetime.Token);
             }
             catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { return null; }
