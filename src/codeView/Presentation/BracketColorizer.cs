@@ -37,25 +37,40 @@ internal sealed class BracketColorizer(TextDocument document, BracketHighlightin
     public void Draw(TextView view, DrawingContext context)
     {
         if (!ReferenceEquals(view.Document, document) || !view.VisualLinesValid || view.VisualLines.Count == 0) return;
-        var first = view.VisualLines[0].FirstDocumentLine;
-        var last = view.VisualLines[^1].LastDocumentLine;
+        var lines = view.VisualLines;
         var viewport = view.Bounds.Size;
         using var clip = context.PushClip(new Rect(viewport));
-        brackets.Visit(first.Offset, last.EndOffset, pair =>
+        var start = 0;
+        for (var end = 1; end < lines.Count; end++)
         {
-            if (pair.OpenLine == pair.CloseLine) return;
-            // Word wrapping is disabled by the source viewer. Coordinates use visible visual lines only.
-            var top = pair.OpenLine < first.LineNumber ? 0 : Y(pair.OpenLine, true);
-            var bottom = pair.CloseLine > last.LineNumber ? viewport.Height : Y(pair.CloseLine, false);
-            var x = pair.Indent * view.WideSpaceWidth - view.HorizontalOffset + 1;
-            if (GetVisibleGuide(x, top, bottom, viewport) is { } guide)
-                context.DrawLine(Pens[pair.Depth % Colors.Length], guide.Start, guide.End);
-        });
-        double Y(int number, bool below)
-        {
-            var line = view.VisualLines.First(line => line.FirstDocumentLine.LineNumber == number);
-            return line.VisualTop - view.VerticalOffset + (below ? line.Height : 0);
+            if (lines[end].FirstDocumentLine.LineNumber == lines[end - 1].FirstDocumentLine.LineNumber + 1) continue;
+            DrawRun(start, end - 1);
+            start = end;
         }
+        DrawRun(start, lines.Count - 1);
+
+        // A collapsed visual line can span many document lines. Do not query for hidden brackets.
+        void DrawRun(int runStart, int runEnd)
+        {
+            var first = lines[runStart].FirstDocumentLine;
+            var last = lines[runEnd].FirstDocumentLine;
+            var tail = lines[runEnd].LastDocumentLine.LineNumber;
+            var topEdge = runStart == 0 ? 0 : Y(runStart, false);
+            var bottomEdge = runEnd == lines.Count - 1 ? viewport.Height : Y(runEnd, true);
+            brackets.Visit(first.Offset, last.EndOffset, pair =>
+            {
+                if (pair.OpenLine == pair.CloseLine) return;
+                var top = pair.OpenLine < first.LineNumber ? topEdge : Y(runStart + pair.OpenLine - first.LineNumber, true);
+                var bottom = pair.CloseLine <= last.LineNumber
+                    ? Y(runStart + pair.CloseLine - first.LineNumber, false)
+                    : pair.CloseLine <= tail ? Y(runEnd, true) : bottomEdge;
+                var x = pair.Indent * view.WideSpaceWidth - view.HorizontalOffset + 1;
+                if (GetVisibleGuide(x, top, bottom, viewport) is { } guide)
+                    context.DrawLine(Pens[pair.Depth % Colors.Length], guide.Start, guide.End);
+            });
+        }
+
+        double Y(int index, bool below) => lines[index].VisualTop - view.VerticalOffset + (below ? lines[index].Height : 0);
     }
 
     internal static (Point Start, Point End)? GetVisibleGuide(double x, double top, double bottom, Size viewport)

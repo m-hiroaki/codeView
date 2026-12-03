@@ -902,3 +902,4 @@ macOSとWindows 11 ARM VMでの確認結果は[検証記録](validation-results/
 - [x] **本文の文字サイズを調整する**。[Issue #11](https://github.com/m-hiroaki/codeView/issues/11)。表示メニューとCtrl＋ホイールでソース・Markdownの文字サイズを変更し、既定のサイズに戻せる。対象単体試験48件とmacOSのGUI検証231項目が通過した。
 - [x] **メニューバーをコンパクトにする**。[Issue #13](https://github.com/m-hiroaki/codeView/issues/13)。メニューバーを26 DIP、最上位項目の文字を12 DIPに調整した。macOSのGUI検証で見出しが行内に収まることと、既存のキーボード操作を確認した。
 - [x] **本文の文字サイズを2キーで拡大・縮小する**。[Issue #15](https://github.com/m-hiroaki/codeView/issues/15)。WindowsではCtrl、macOSではCmdと `]`／`[` で拡大・縮小できる。「表示」メニューにキーを表示し、単体テストとmacOSのGUI検証で動作を確認した。
+- [x] **波括弧の折りたたみ・展開を追加する**。[Issue #17](https://github.com/m-hiroaki/codeView/issues/17)。原文位置を維持して、複数行のブロックを行番号脇で操作できる。単体テストとmacOSのGUI検証で検索と定義ジャンプ時の自動展開を確認した。

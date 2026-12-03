@@ -168,6 +168,7 @@ internal sealed partial class MainWindow : Window
             if (GuiPerformanceProbe.TryApplyContextualSyntax(highlighting)) return;
 #endif
             var textView = editor.TextArea.TextView;
+            SetBracketFoldings(editor, highlighting?.Brackets);
             if (syntaxColorizer is null && highlighting is null) return;
             if (syntaxColorizer is not null) textView.LineTransformers.Remove(syntaxColorizer);
             if (bracketColorizer is not null)
@@ -245,6 +246,8 @@ internal sealed partial class MainWindow : Window
 #if CODEVIEW_PERFORMANCE_PROBE
             if (GuiPerformanceProbe.TryRestoreOriginal(line, column)) return;
 #endif
+            RestoreBracketFoldings(editor);
+            ExpandBracketFoldsAt(editor.Document.GetOffset(line, column));
             editor.TextArea.Caret.Location = new TextLocation(line, column);
             editor.ScrollTo(line, column);
         };
@@ -269,6 +272,7 @@ internal sealed partial class MainWindow : Window
                 if (GuiPerformanceProbe.TrySelectOriginal(offset, length)) { editor.TextArea.Focus(); return; }
 #endif
                 ShowMarkdownPreview(false);
+                ExpandBracketFoldsAt(checked((int)offset));
                 editor.Select(checked((int)offset), length);
                 editor.CaretOffset = checked((int)offset);
                 var location = editor.Document.GetLocation(checked((int)offset));
@@ -313,6 +317,7 @@ internal sealed partial class MainWindow : Window
             eventArgs.Cancel = true;
             if (_closing) return;
             _closing = true;
+            SetBracketFoldings(editor, null);
             _stickyCancellation?.Cancel();
             recentStartupGate?.TrySetResult();
             await StopAndWaitAsync(() =>
@@ -781,6 +786,7 @@ internal sealed partial class MainWindow : Window
             || editor.SelectionStart != start || editor.SelectionLength != length) return;
 
         var offset = checked((int)match.Offset);
+        ExpandBracketFoldsAt(offset);
         editor.CaretOffset = offset;
         editor.Select(offset, checked((int)match.Length));
         var location = document.GetLocation(offset);
