@@ -83,8 +83,154 @@ internal sealed class ReadingTrailTests
     [TestCase("{\"version\":2,\"root\":\"id\",\"nodes\":[]}")]
     [TestCase("{\"version\":1,\"root\":\"id\",\"nodes\":[[0,0,\"a.cs\",1,1,0,0,\"2026-01-01T00:00:00Z\"]]}")]
     [TestCase("{\"version\":1,\"root\":\"id\",\"nodes\":[[-1,0,\"../a.cs\",1,1,0,0,\"2026-01-01T00:00:00Z\"]]}")]
+    [TestCase("{\"version\":1,\"root\":\"id\",\"nodes\":[[-1,0,\"a.cs\",1,1,0,0,\"2026-01-01T00:00:00Z\",\"\"]]}")]
+    [TestCase("{\"version\":1,\"root\":\"id\",\"nodes\":[[-1,0,\"a.cs\",1,1,0,0,\"2026-01-01T00:00:00Z\",\"   \"]]}")]
+    [TestCase("{\"version\":1,\"root\":\"id\",\"nodes\":[[-1,0,\"a.cs\",1,1,0,0,\"2026-01-01T00:00:00Z\",\"A\\nB\"]]}")]
+    [TestCase("{\"version\":1,\"root\":\"id\",\"nodes\":[[-1,0,\"a.cs\",1,1,0,0,\"2026-01-01T00:00:00Z\",123]]}")]
+    [TestCase("{\"version\":1,\"root\":\"id\",\"nodes\":[[-1,0,\"a.cs\",1,1,0,0,\"2026-01-01T00:00:00Z\",null]]}")]
+    [TestCase("{\"version\":1,\"root\":\"id\",\"nodes\":[[-1,0,\"a.cs\",1,1,0,0,\"2026-01-01T00:00:00Z\",\"A.Run\",\"extra\"]]}")]
     public void RejectsCorruptUnknownOrUnsafeDocuments(string json) =>
         Assert.Throws<InvalidDataException>(() => ReadingTrailStore.Parse(Encoding.UTF8.GetBytes(json), "id"));
+
+    [Test]
+    public void ParsesLegacyEightFieldNodesAndValidatesSymbolBoundaries()
+    {
+        var legacy = "{\"version\":1,\"root\":\"id\",\"nodes\":[[-1,0,\"a.cs\",1,1,0,10,\"2026-01-01T00:00:00Z\"]]}";
+        var parsedLegacy = ReadingTrailStore.Parse(Encoding.UTF8.GetBytes(legacy), "id");
+        Assert.That(parsedLegacy.Single().Location.Symbol, Is.Null);
+
+        var maxSymbol = new string('A', ReadingTrail.SymbolLimit);
+        var atLimit = $"{{\"version\":1,\"root\":\"id\",\"nodes\":[[-1,0,\"a.cs\",1,1,0,10,\"2026-01-01T00:00:00Z\",\"{maxSymbol}\"]]}}";
+        var parsedMax = ReadingTrailStore.Parse(Encoding.UTF8.GetBytes(atLimit), "id");
+        Assert.That(parsedMax.Single().Location.Symbol, Is.EqualTo(maxSymbol));
+
+        var overLimit = $"{{\"version\":1,\"root\":\"id\",\"nodes\":[[-1,0,\"a.cs\",1,1,0,10,\"2026-01-01T00:00:00Z\",\"{maxSymbol}X\"]]}}";
+        Assert.Throws<InvalidDataException>(() => ReadingTrailStore.Parse(Encoding.UTF8.GetBytes(overLimit), "id"));
+
+        var surrogateBoundary = new string('a', ReadingTrail.SymbolLimit - 1) + "😀";
+        var normalized = ReadingTrail.NormalizeSymbol(surrogateBoundary);
+        Assert.Multiple(() =>
+        {
+            Assert.That(normalized, Has.Length.EqualTo(ReadingTrail.SymbolLimit - 1));
+            Assert.That(ReadingTrail.ValidSymbol(normalized), Is.True);
+            Assert.That(ReadingTrail.NormalizeSymbol("  \t  "), Is.Null);
+            Assert.That(ReadingTrail.NormalizeSymbol("A\rB"), Is.Null);
+        });
+    }
+
+    [Test]
+    public void FormatsCSharpAndCppSymbolsAcrossDeclarationAndBodyLines()
+    {
+        const string csharp = """
+            using System;
+            class Outer
+            {
+                int _field;
+                class Inner
+                {
+                    Inner() {}
+                    void Run()
+                    {
+                        var x = 1;
+                    }
+                    int Compute() => 42;
+                }
+            }
+            """;
+        using var csLease = new DocumentReadLease(new AvaloniaEdit.Document.StringTextSource(csharp), static () => { });
+        var csScopes = StickyScopeRanges.ReadCSharp(csLease, default)!;
+        Assert.Multiple(() =>
+        {
+            Assert.That(csScopes.FormatSymbol(1, "."), Is.Null);
+            Assert.That(csScopes.FormatSymbol(2, "."), Is.EqualTo("Outer"));
+            Assert.That(csScopes.FormatSymbol(4, "."), Is.EqualTo("Outer"));
+            Assert.That(csScopes.FormatSymbol(5, "."), Is.EqualTo("Outer.Inner"));
+            Assert.That(csScopes.FormatSymbol(7, "."), Is.EqualTo("Outer.Inner.Inner"));
+            Assert.That(csScopes.FormatSymbol(8, "."), Is.EqualTo("Outer.Inner.Run"));
+            Assert.That(csScopes.FormatSymbol(10, "."), Is.EqualTo("Outer.Inner.Run"));
+            Assert.That(csScopes.FormatSymbol(12, "."), Is.EqualTo("Outer.Inner.Compute"));
+            Assert.That(csScopes.FormatSymbol(0, "."), Is.Null);
+            Assert.That(csScopes.FormatSymbol(99, "."), Is.Null);
+        });
+
+        const string cpp = """
+            int globalValue = 0;
+            int free_func(int x) {
+                return x + 1;
+            }
+            class Worker {
+                int field;
+                void Execute() {
+                    free_func(1);
+                }
+            };
+            template <typename T>
+            T Reader<T>::read() {
+                return {};
+            }
+            Reader::~Reader() {
+            }
+            """;
+        using var cppLease = new DocumentReadLease(new AvaloniaEdit.Document.StringTextSource(cpp), static () => { });
+        var cppScopes = CppDeclarationScanner.ReadScopes(cppLease, default)!;
+        Assert.Multiple(() =>
+        {
+            Assert.That(cppScopes.FormatSymbol(1, "::"), Is.Null);
+            Assert.That(cppScopes.FormatSymbol(2, "::"), Is.EqualTo("free_func"));
+            Assert.That(cppScopes.FormatSymbol(3, "::"), Is.EqualTo("free_func"));
+            Assert.That(cppScopes.FormatSymbol(5, "::"), Is.EqualTo("Worker"));
+            Assert.That(cppScopes.FormatSymbol(6, "::"), Is.EqualTo("Worker"));
+            Assert.That(cppScopes.FormatSymbol(7, "::"), Is.EqualTo("Worker::Execute"));
+            Assert.That(cppScopes.FormatSymbol(8, "::"), Is.EqualTo("Worker::Execute"));
+            Assert.That(cppScopes.FormatSymbol(12, "::"), Is.EqualTo("Reader::read"));
+            Assert.That(cppScopes.FormatSymbol(13, "::"), Is.EqualTo("Reader::read"));
+            Assert.That(cppScopes.FormatSymbol(15, "::"), Is.EqualTo("Reader::~Reader"));
+        });
+    }
+
+    [Test]
+    public void ModelRecordsAndPersistsSymbolTitlesWithRelativePathsAndFallbacks() => WithFolder(async (workspace, storeDirectory) =>
+    {
+        var cs = Path.Combine(workspace, "src", "App.cs");
+        var cpp = Path.Combine(workspace, "native", "engine.cpp");
+        var note = Path.Combine(workspace, "notes.txt");
+        Directory.CreateDirectory(Path.GetDirectoryName(cs)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(cpp)!);
+        await File.WriteAllTextAsync(cs, "#if DEBUG\n// debug\n#endif\nclass Alpha\n{\n    void Start()\n    {\n        // target\n    }\n}\n");
+        await File.WriteAllTextAsync(cpp, "int compute_sum(int n)\n{\n    return n;\n}\n");
+        await File.WriteAllTextAsync(note, "plain text line\n");
+
+        await WithView(workspace, storeDirectory, cs, async view =>
+        {
+            view.SetPosition(6, 10);
+            await view.ToggleTrailRecordingAsync();
+            await SearchAndOpen(view, "compute_sum");
+            await SearchAndOpen(view, "plain text");
+            Assert.That(view.TrailRows.Select(row => (row.Title, row.Path)), Is.EqualTo(new[]
+            {
+                ("Alpha.Start", "src/App.cs"),
+                ("compute_sum", "native/engine.cpp"),
+                ("notes.txt", "notes.txt")
+            }));
+            Assert.Multiple(() =>
+            {
+                Assert.That(view.TrailRows[0].Tooltip, Is.EqualTo("Alpha.Start\nsrc/App.cs"));
+                Assert.That(view.TrailRows[2].Tooltip, Is.EqualTo("notes.txt"));
+            });
+            await view.SaveTrailAsync();
+        });
+
+        await WithView(workspace, storeDirectory, cs, async view =>
+        {
+            await view.ToggleTrailPanelAsync();
+            Assert.That(view.TrailRows.Select(row => (row.Title, row.Path)), Is.EqualTo(new[]
+            {
+                ("Alpha.Start", "src/App.cs"),
+                ("compute_sum", "native/engine.cpp"),
+                ("notes.txt", "notes.txt")
+            }));
+        });
+    });
 
     [Test]
     public void RefusesToSaveInsideTheReadOnlyWorkspace() => WithFolder((workspace, _) =>
@@ -278,7 +424,7 @@ internal sealed class ReadingTrailTests
         });
     }
 
-    private static TrailRow Row(int id) => new(id, "a.cs", "a.cs", "入口 · 1:1", "", 0, 0, false, 0, false, null);
+    private static TrailRow Row(int id) => new(id, "a.cs", "a.cs", "a.cs", "入口 · 1:1", "", 0, 0, false, 0, false, null);
 
     [Test]
     public void RevisitingSelectedNodeRestoresPositionAndPreservesSelectionWithoutAddingNodes() => WithFolder(async (workspace, store) =>

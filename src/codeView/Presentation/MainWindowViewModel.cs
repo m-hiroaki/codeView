@@ -333,7 +333,12 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         SelectSearchRange?.Invoke(move.Offset, move.SelectionLength);
         if (move.Warning == DocumentMoveWarning.None && origin is { } from && CaptureJumpLocation() is { } to)
             RecordJump(from, to with { Position = move.Position,
-                TrailLocation = to.TrailLocation is { } location ? location with { Position = move.Position } : null },
+                TrailLocation = to.TrailLocation is { } location
+                    ? location with { Position = move.Position,
+                        Symbol = _trail.IsRecording && location.Position.Line != move.Position.Line
+                            && _displayedTab?.File is { } movedFile
+                            ? ResolveTrailSymbol(movedFile, move.Position.Line) : location.Symbol }
+                    : null },
                 source.Request.Definitions ? TrailKind.Definition : SearchPanel.IsReferenceOperation ? TrailKind.Reference : TrailKind.Search);
         SetStatus(move.Warning switch
         {
@@ -350,8 +355,9 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             && Status == moveStatus;
     }
 
-    private JumpLocation? CaptureJumpLocation() => !_originalSourceOffsetsAvailable || _displayedTab is not { Status: TabStatus.Ready } tab
-        ? null : new(tab.Path, tab.EncodingChoice, tab.Position, tab.HorizontalOffset, tab.VerticalOffset, CaptureTrailLocation(tab));
+    private JumpLocation? CaptureJumpLocation(bool resolveTrailSymbol = false) => !_originalSourceOffsetsAvailable || _displayedTab is not { Status: TabStatus.Ready } tab
+        ? null : new(tab.Path, tab.EncodingChoice, tab.Position, tab.HorizontalOffset, tab.VerticalOffset,
+            CaptureTrailLocation(tab, resolveTrailSymbol || _trail.IsRecording));
 
     private void RecordJump(JumpLocation from, JumpLocation to, TrailKind kind)
     {

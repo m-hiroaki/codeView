@@ -323,7 +323,10 @@ internal sealed class CppDeclarationScanner
     {
         tracked = false;
         if (_ranges is null || name < 0) return true;
-        tracked = _ranges.Begin(kind, _header[name].Text, _header[0].Range.Start.Line, _header[^1].Range.Start.Line);
+        var symbolName = kind == DeclarationKind.Function && At(name - 1, "~")
+            ? "~" + _header[name].Text : _header[name].Text;
+        var qualifier = kind == DeclarationKind.Function && DeclarationQualifier(name) is { Length: > 0 } q ? q : null;
+        tracked = _ranges.Begin(kind, symbolName, _header[0].Range.Start.Line, _header[^1].Range.Start.Line, qualifier);
         _tooManyRanges = !tracked;
         if (tracked && (_macros!.Contains(_header[name].Text) || _header.Any(token => _structuralMacros!.Contains(token.Text))))
             _ranges.InvalidateCurrent();

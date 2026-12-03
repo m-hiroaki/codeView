@@ -54,6 +54,7 @@ internal sealed class ReadingTrailStore(string directory)
                 json.WriteNumberValue((int)location.Encoding);
                 json.WriteNumberValue(location.Stamp.LengthBytes);
                 json.WriteStringValue(location.Stamp.LastWriteUtc);
+                if (location.Symbol is { } symbol) json.WriteStringValue(symbol);
                 json.WriteEndArray();
                 if (json.BytesCommitted + json.BytesPending > MaximumBytes) throw new IOException("経路の保存サイズの上限に達しました。");
             }
@@ -122,7 +123,8 @@ internal sealed class ReadingTrailStore(string directory)
             for (var i = 0; i < nodes.Length; i++)
             {
                 var row = entries[i];
-                if (row.GetArrayLength() != 8) throw new FormatException();
+                var count = row.GetArrayLength();
+                if (count is not (8 or 9)) throw new FormatException();
                 var parent = row[0].GetInt32();
                 var kind = (TrailKind)row[1].GetInt32();
                 var path = row[2].GetString();
@@ -131,10 +133,17 @@ internal sealed class ReadingTrailStore(string directory)
                 var encoding = (EncodingChoice)row[5].GetInt32();
                 var length = row[6].GetInt64();
                 var stamp = row[7].GetDateTime();
+                string? symbol = null;
+                if (count == 9)
+                {
+                    if (row[8].ValueKind != JsonValueKind.String) throw new FormatException();
+                    symbol = row[8].GetString();
+                }
                 if (parent < -1 || parent >= i || !Enum.IsDefined(kind) || parent == -1 && kind != TrailKind.Entry
                     || !ReadingTrail.ValidRelativePath(path) || line < 1 || column < 1 || !Enum.IsDefined(encoding)
-                    || length < 0 || stamp.Kind != DateTimeKind.Utc) throw new FormatException();
-                nodes[i] = new(parent, kind, new(path!, new TextPosition(line, column), encoding, new SourceStamp(length, stamp)));
+                    || length < 0 || stamp.Kind != DateTimeKind.Utc || !ReadingTrail.ValidSymbol(symbol))
+                    throw new FormatException();
+                nodes[i] = new(parent, kind, new(path!, new TextPosition(line, column), encoding, new SourceStamp(length, stamp), symbol));
             }
             return nodes;
         }

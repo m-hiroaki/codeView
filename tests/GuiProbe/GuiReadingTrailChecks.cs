@@ -41,6 +41,10 @@ internal sealed partial class GuiPerformanceProbe
             await _viewModel.PendingWork.WaitAsync(ct);
             await Frame(ct);
             require(pane.IsVisible && list.ItemCount == 4 && !_viewModel.IsTrailRecording, "trail-loads-after-restart");
+            require(_viewModel.TrailRows.Select(row => (row.Title, row.Path)).SequenceEqual(new[]
+            {
+                ("A.Start", "a.cs"), ("B.RunBeta", "b.cs"), ("C.StepCharlie", "c.cs"), ("D.StepDelta", "d.cs")
+            }), "trail-restores-symbol-titles-after-restart");
             var secondItem = (ListBoxItem)list.ContainerFromIndex(1)!;
             var thirdItem = (ListBoxItem)list.ContainerFromIndex(2)!;
             ClickTrailItem(secondItem, MouseButton.Right);
@@ -120,6 +124,10 @@ internal sealed partial class GuiPerformanceProbe
         await Jump("StepDelta");
         require(_viewModel.TrailRows.Select(row => (row.FileName, row.Depth)).SequenceEqual(
             new[] { ("a.cs", 0), ("b.cs", 1), ("c.cs", 2), ("d.cs", 2) }), "trail-records-both-branches");
+        require(_viewModel.TrailRows.Select(row => (row.Title, row.Path)).SequenceEqual(new[]
+        {
+            ("A.Start", "a.cs"), ("B.RunBeta", "b.cs"), ("C.StepCharlie", "c.cs"), ("D.StepDelta", "d.cs")
+        }), "trail-displays-symbol-titles-with-paths");
 
         var results = _window.FindControl<Border>("SearchResultsPane")!;
         var query = _window.FindControl<TextBox>("SearchQuery")!;

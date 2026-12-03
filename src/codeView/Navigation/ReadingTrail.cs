@@ -5,13 +5,15 @@ namespace CodeView.Navigation;
 
 internal enum TrailKind { Entry, Definition, Reference, Search }
 
-internal readonly record struct TrailLocation(string Path, TextPosition Position, EncodingChoice Encoding, SourceStamp Stamp);
+internal readonly record struct TrailLocation(string Path, TextPosition Position, EncodingChoice Encoding,
+    SourceStamp Stamp, string? Symbol = null);
 internal readonly record struct TrailNode(int Parent, TrailKind Kind, TrailLocation Location);
 internal readonly record struct TrailJump(int From, int To);
 
 internal sealed class ReadingTrail
 {
     internal const int NodeLimit = 2000;
+    internal const int SymbolLimit = 512;
     private readonly List<TrailNode> _nodes = [];
     internal IReadOnlyList<TrailNode> Nodes => _nodes;
     internal int Current { get; private set; } = -1;
@@ -88,6 +90,23 @@ internal sealed class ReadingTrail
     internal static bool ValidRelativePath(string? path) => path is { Length: > 0 and <= 4096 }
         && !Path.IsPathRooted(path) && !path.Contains(':') && !path.Contains('\\') && !path.Any(char.IsControl)
         && path.Split('/').All(part => part.Length != 0 && part is not "." and not "..");
+
+    internal static bool ValidSymbol(string? symbol) => symbol is null
+        || symbol.Length is > 0 and <= SymbolLimit && !string.IsNullOrWhiteSpace(symbol) && !symbol.Any(char.IsControl);
+
+    internal static string? NormalizeSymbol(string? symbol)
+    {
+        if (string.IsNullOrWhiteSpace(symbol)) return null;
+        var trimmed = symbol.Trim();
+        if (trimmed.Any(char.IsControl)) return null;
+        if (trimmed.Length > SymbolLimit)
+        {
+            var end = SymbolLimit;
+            if (char.IsHighSurrogate(trimmed[end - 1])) end--;
+            trimmed = trimmed[..end];
+        }
+        return ValidSymbol(trimmed) ? trimmed : null;
+    }
 
     internal static string ResolveTarget(string root, string relative)
     {
