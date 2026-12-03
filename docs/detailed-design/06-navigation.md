@@ -267,7 +267,7 @@ Roslynの初回解析と並行して約600行を含む本文をスクロール�
 
 ### 9.1 Reading Trail
 
-記録開始・停止はWindowsの `Ctrl+R`、macOSの `Cmd+R` で切り替える。右パネルで明示保存し、再訪は選択してEnterを押す。戻った地点から別方向へ移動したときに既存の枝を保持する。上限、保存先、データ形式、変更後の再訪は[Reading Trailの設計](../reading-trail-design.md)に従う。
+記録開始・停止はWindowsの `Ctrl+R`、macOSの `Cmd+R` で切り替える。右パネルで明示保存し、再訪はツリーのノードをクリックするか、選択してEnterを押す。戻った地点から別方向へ移動したときに既存の枝を保持する。上限、保存先、データ形式、変更後の再訪は[Reading Trailの設計](../reading-trail-design.md)に従う。
 
 ## 10. C/C++の定義索引（P5-18）
 

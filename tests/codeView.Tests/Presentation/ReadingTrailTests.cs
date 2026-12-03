@@ -1,4 +1,6 @@
 using System.Text;
+using Avalonia;
+using Avalonia.Input;
 using CodeView.Contracts;
 using CodeView.Documents;
 using CodeView.Files;
@@ -222,6 +224,76 @@ internal sealed class ReadingTrailTests
             {
                 ("Alpha.cs", 0, 0), ("Bravo.cs", 1, 0), ("Charlie.cs", 2, 0), ("Delta.cs", 3, 2), ("Echo.cs", 2, 0)
             }));
+        });
+    });
+
+    [Test]
+    public void TrailPointerPressAcceptsOnlyUnmodifiedLeftClickOnValidRow()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(MainWindow.ResolveTrailPointerPress(true, KeyModifiers.None, 0), Is.EqualTo(0));
+            Assert.That(MainWindow.ResolveTrailPointerPress(true, KeyModifiers.None, ReadingTrail.NodeLimit - 1),
+                Is.EqualTo(ReadingTrail.NodeLimit - 1));
+            Assert.That(MainWindow.ResolveTrailPointerPress(false, KeyModifiers.None, 0), Is.Null);
+            Assert.That(MainWindow.ResolveTrailPointerPress(true, KeyModifiers.Shift, 0), Is.Null);
+            Assert.That(MainWindow.ResolveTrailPointerPress(true, KeyModifiers.Control, 0), Is.Null);
+            Assert.That(MainWindow.ResolveTrailPointerPress(true, KeyModifiers.Meta, 0), Is.Null);
+            Assert.That(MainWindow.ResolveTrailPointerPress(true, KeyModifiers.Alt, 0), Is.Null);
+            Assert.That(MainWindow.ResolveTrailPointerPress(true, KeyModifiers.None, null), Is.Null);
+            Assert.That(MainWindow.ResolveTrailPointerPress(true, KeyModifiers.None, -1), Is.Null);
+        });
+    }
+
+    [Test]
+    public void TrailPointerReleaseRequiresMatchingRowInsideBounds()
+    {
+        var bounds = new Rect(0, 0, 120, 36);
+        Assert.Multiple(() =>
+        {
+            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, 2, 2, bounds, new Point(60, 18)), Is.True);
+            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, 0, 0, bounds, new Point(0, 0)), Is.True);
+            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, 0, 0, bounds, new Point(120, 36)), Is.True);
+            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, 1, 2, bounds, new Point(60, 18)), Is.False);
+            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, null, 2, bounds, new Point(60, 18)), Is.False);
+            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, -1, -1, bounds, new Point(60, 18)), Is.False);
+            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Right, KeyModifiers.None, 2, 2, bounds, new Point(60, 18)), Is.False);
+            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Middle, KeyModifiers.None, 2, 2, bounds, new Point(60, 18)), Is.False);
+            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.Control, 2, 2, bounds, new Point(60, 18)), Is.False);
+            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, 2, 2, bounds, new Point(-0.1, 18)), Is.False);
+            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, 2, 2, bounds, new Point(120.1, 18)), Is.False);
+            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, 2, 2, bounds, new Point(60, -0.1)), Is.False);
+            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, 2, 2, bounds, new Point(60, 36.1)), Is.False);
+            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, 2, 2, new Rect(0, 0, 0, 36), new Point(0, 18)), Is.False);
+            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, 2, 2, new Rect(0, 0, 120, 0), new Point(60, 0)), Is.False);
+        });
+    }
+
+    [Test]
+    public void RevisitingSelectedNodeRestoresPositionAndPreservesSelectionWithoutAddingNodes() => WithFolder(async (workspace, store) =>
+    {
+        var a = Path.Combine(workspace, "a.cs");
+        await File.WriteAllTextAsync(a, "class A\n{\n    void First() {}\n    void Second() {}\n}\n");
+        await WithView(workspace, store, a, async view =>
+        {
+            var restored = new List<(int Line, int Column)>();
+            view.RestoreCaret += (line, column) => restored.Add((line, column));
+            await view.ToggleTrailRecordingAsync();
+            await SearchAndOpen(view, "Second");
+            var target = view.TrailRows.Single(row => row.Details.Contains("4:"));
+            view.SelectedTrailRow = target;
+            view.SetPosition(1, 1);
+            restored.Clear();
+
+            await view.RevisitTrailAsync(target.Id);
+            Assert.Multiple(() =>
+            {
+                Assert.That(view.TrailRows, Has.Count.EqualTo(2));
+                Assert.That(view.SelectedTrailRow?.Id, Is.EqualTo(target.Id));
+                Assert.That(view.TrailRows.Single(row => row.IsCurrent).Id, Is.EqualTo(target.Id));
+                Assert.That(restored, Is.Not.Empty);
+                Assert.That(restored[^1].Line, Is.EqualTo(4));
+            });
         });
     });
 

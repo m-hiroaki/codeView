@@ -333,7 +333,9 @@ TRAIL_CHECKS = {
                'trail-shortcut-starts-and-ignores-repeat', 'trail-back-selects-parent',
                'trail-records-both-branches', 'trail-coexists-with-search-results', 'trail-sidebar-width-is-resizable',
                'trail-shortcut-stops-from-search-focus', 'trail-saves-explicitly'],
-    'revisit': ['trail-default-hidden', 'trail-loads-after-restart', 'trail-keyboard-selection',
+    'revisit': ['trail-default-hidden', 'trail-loads-after-restart', 'trail-right-click-does-not-revisit',
+                'trail-drag-outside-does-not-revisit', 'trail-click-revisits-node',
+                'trail-click-revisits-already-selected-node', 'trail-keyboard-selection',
                 'trail-revisits-first-branch', 'trail-revisits-second-branch'],
     'limit': ['trail-default-hidden', 'trail-opens-full-timeline', 'trail-full-timeline-scrolls', 'trail-limit-stops-recording'],
 }
