@@ -107,6 +107,7 @@ internal sealed partial class GuiPerformanceProbe
 
             var charlieItem = (ListBoxItem)list.ContainerFromIndex(2)!;
             var deleteButton = charlieItem.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("trail-delete"));
+            ClickTrailControl(deleteButton, MouseButton.Left);
             deleteButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await _viewModel.PendingWork.WaitAsync(ct);
             await Frame(ct);
@@ -187,7 +188,10 @@ internal sealed partial class GuiPerformanceProbe
 
         void Click(string name) => _window.FindControl<Button>(name)!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
-        void ClickTrailItem(ListBoxItem item, MouseButton button, Point? releaseOffset = null, ListBoxItem? releaseTarget = null)
+        void ClickTrailItem(ListBoxItem item, MouseButton button, Point? releaseOffset = null, ListBoxItem? releaseTarget = null) =>
+            ClickTrailControl(item, button, releaseOffset, releaseTarget);
+
+        void ClickTrailControl(Control item, MouseButton button, Point? releaseOffset = null, Control? releaseTarget = null)
         {
             var releaseItem = releaseTarget ?? item;
             var pressPoint = item.TranslatePoint(new Rect(item.Bounds.Size).Center, _window)!.Value;

@@ -149,10 +149,18 @@ internal sealed partial class MainWindow
         await RunAsync(_viewModel.ToggleTrailRecordingAsync);
     private async void SaveTrailClicked(object? sender, RoutedEventArgs args) =>
         await RunAsync(_viewModel.SaveTrailAsync);
+    internal static TrailRow? ResolveTrailRowFromSender(object? sender)
+    {
+        if (sender is Control { DataContext: TrailRow row }) return row;
+        if (sender is MenuItem { Parent: ContextMenu { PlacementTarget.DataContext: TrailRow placementRow } })
+            return placementRow;
+        return null;
+    }
+
     private void DeleteTrailNodeClicked(object? sender, RoutedEventArgs args)
     {
         args.Handled = true;
-        if (sender is Control { DataContext: TrailRow row })
+        if (ResolveTrailRowFromSender(sender) is { } row)
             Run(() => _viewModel.DeleteTrailNode(row.Id));
     }
     private void ClearTrailClicked(object? sender, RoutedEventArgs args)
