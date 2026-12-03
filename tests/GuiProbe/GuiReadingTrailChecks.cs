@@ -42,6 +42,7 @@ internal sealed partial class GuiPerformanceProbe
             await Frame(ct);
             require(pane.IsVisible && list.ItemCount == 4 && !_viewModel.IsTrailRecording, "trail-loads-after-restart");
             var secondItem = (ListBoxItem)list.ContainerFromIndex(1)!;
+            var thirdItem = (ListBoxItem)list.ContainerFromIndex(2)!;
             ClickTrailItem(secondItem, MouseButton.Right);
             await _viewModel.PendingWork.WaitAsync(ct);
             await Frame(ct);
@@ -54,14 +55,23 @@ internal sealed partial class GuiPerformanceProbe
             require(_viewModel.FilePath == Path.Combine(path, "a.cs") && !_viewModel.TrailRows.Any(row => row.IsCurrent),
                 "trail-drag-outside-does-not-revisit");
 
+            ClickTrailItem(secondItem, MouseButton.Left, releaseTarget: thirdItem);
+            await _viewModel.PendingWork.WaitAsync(ct);
+            await Frame(ct);
+            require(_viewModel.FilePath == Path.Combine(path, "a.cs") && !_viewModel.TrailRows.Any(row => row.IsCurrent),
+                "trail-drag-to-other-node-does-not-revisit");
+
             ClickTrailItem(secondItem, MouseButton.Left);
             await _viewModel.PendingWork.WaitAsync(ct);
             await Frame(ct);
+            var expectedBetaColumn = _editor.Document.Text.IndexOf("RunBeta", StringComparison.Ordinal) + 1;
             require(_viewModel.FilePath == Path.Combine(path, "b.cs")
+                && _editor.TextArea.Caret.Line == 1 && _editor.TextArea.Caret.Column == expectedBetaColumn
                 && list.SelectedItem is TrailRow { FileName: "b.cs" }
                 && _viewModel.TrailRows.Single(row => row.IsCurrent).FileName == "b.cs"
                 && list.ItemCount == 4, "trail-click-revisits-node");
 
+            _editor.TextArea.Caret.Location = new AvaloniaEdit.Document.TextLocation(1, 1);
             _viewModel.CloseFile();
             await Frame(ct);
             var selectedSecondItem = (ListBoxItem)list.ContainerFromIndex(1)!;
@@ -69,6 +79,7 @@ internal sealed partial class GuiPerformanceProbe
             await _viewModel.PendingWork.WaitAsync(ct);
             await Frame(ct);
             require(_viewModel.FilePath == Path.Combine(path, "b.cs")
+                && _editor.TextArea.Caret.Line == 1 && _editor.TextArea.Caret.Column == expectedBetaColumn
                 && _viewModel.TrailRows.Single(row => row.IsCurrent).FileName == "b.cs",
                 "trail-click-revisits-already-selected-node");
 
@@ -142,23 +153,24 @@ internal sealed partial class GuiPerformanceProbe
 
         void Click(string name) => _window.FindControl<Button>(name)!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
-        void ClickTrailItem(ListBoxItem item, MouseButton button, Point? releaseOffset = null)
+        void ClickTrailItem(ListBoxItem item, MouseButton button, Point? releaseOffset = null, ListBoxItem? releaseTarget = null)
         {
+            var releaseItem = releaseTarget ?? item;
             var pressPoint = item.TranslatePoint(new Rect(item.Bounds.Size).Center, _window)!.Value;
-            var releasePoint = item.TranslatePoint(releaseOffset ?? new Rect(item.Bounds.Size).Center, _window)!.Value;
+            var releasePoint = releaseItem.TranslatePoint(releaseOffset ?? new Rect(releaseItem.Bounds.Size).Center, _window)!.Value;
             var modifierFlag = button == MouseButton.Left ? RawInputModifiers.LeftMouseButton : RawInputModifiers.RightMouseButton;
             var pressKind = button == MouseButton.Left ? PointerUpdateKind.LeftButtonPressed : PointerUpdateKind.RightButtonPressed;
             var releaseKind = button == MouseButton.Left ? PointerUpdateKind.LeftButtonReleased : PointerUpdateKind.RightButtonReleased;
             using var pointer = new Pointer(100021, PointerType.Mouse, true);
-            RaisePointer(new PointerPressedEventArgs(item, pointer, _window, pressPoint, 0,
+            RaisePointer(item, new PointerPressedEventArgs(item, pointer, _window, pressPoint, 0,
                 new PointerPointProperties(modifierFlag, pressKind), KeyModifiers.None));
-            RaisePointer(new PointerReleasedEventArgs(item, pointer, _window, releasePoint, 0,
+            RaisePointer(releaseItem, new PointerReleasedEventArgs(releaseItem, pointer, _window, releasePoint, 0,
                 new PointerPointProperties(RawInputModifiers.None, releaseKind), KeyModifiers.None, button));
 
-            void RaisePointer(PointerEventArgs args)
+            void RaisePointer(Control target, PointerEventArgs args)
             {
                 _scriptedRowPointer = args;
-                try { item.RaiseEvent(args); }
+                try { target.RaiseEvent(args); }
                 finally { _scriptedRowPointer = null; }
             }
         }

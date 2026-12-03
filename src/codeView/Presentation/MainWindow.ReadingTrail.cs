@@ -4,7 +4,9 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
+using AvaloniaEdit;
 using CodeView.Resources;
 
 namespace CodeView.Presentation;
@@ -16,7 +18,7 @@ internal sealed partial class MainWindow
         var gesture = new KeyGesture(Key.R, modifier);
         this.FindControl<MenuItem>("TrailRecordMenu")!.InputGesture = gesture;
         var held = false;
-        int? pressedTrailRowId = null;
+        (long? WorkspaceEpoch, TrailRow Row)? pressedTrailTarget = null;
         AddHandler(KeyDownEvent, async (_, key) =>
         {
             if (!gesture.Matches(key)) return;
@@ -29,36 +31,40 @@ internal sealed partial class MainWindow
         {
             if (key.Key == Key.R) held = false;
         }, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(PointerReleasedEvent, (_, _) => pressedTrailTarget = null,
+            RoutingStrategies.Bubble, handledEventsToo: true);
         Deactivated += (_, _) =>
         {
             held = false;
-            pressedTrailRowId = null;
+            pressedTrailTarget = null;
         };
 
         var list = this.FindControl<ListBox>("TrailList")!;
         list.AddHandler(PointerPressedEvent, (_, pointer) =>
         {
-            pressedTrailRowId = ResolveTrailPointerPress(pointer.GetCurrentPoint(list).Properties.IsLeftButtonPressed,
-                pointer.KeyModifiers, FindTrailRow(list, pointer.Source)?.Row.Id);
+            var pressedRow = ResolveTrailPointerPress(pointer.GetCurrentPoint(list).Properties.IsLeftButtonPressed,
+                pointer.KeyModifiers, FindTrailRow(list, pointer.Source)?.Row);
+            pressedTrailTarget = pressedRow is null ? null : (_viewModel.WorkspaceEpoch, pressedRow);
         }, RoutingStrategies.Tunnel, handledEventsToo: true);
         list.AddHandler(PointerReleasedEvent, async (_, pointer) =>
         {
-            var pressedId = pressedTrailRowId;
-            pressedTrailRowId = null;
+            var pressed = pressedTrailTarget;
+            pressedTrailTarget = null;
             if (FindTrailRow(list, pointer.Source) is not { } hit) return;
             if (!ShouldRevisitTrailPointerRelease(pointer.InitialPressMouseButton, pointer.KeyModifiers,
-                pressedId, hit.Row.Id, new Rect(hit.Item.Bounds.Size), pointer.GetPosition(hit.Item))) return;
+                pressed?.Row, hit.Row, pressed?.WorkspaceEpoch, _viewModel.WorkspaceEpoch,
+                new Rect(hit.Item.Bounds.Size), pointer.GetPosition(hit.Item))) return;
             pointer.Handled = true;
             list.SelectedItem = hit.Row;
-            await RunAsync(() => _viewModel.RevisitTrailAsync(hit.Row.Id));
+            await RunAsync(() => RevisitTrailNodeAsync(hit.Row.Id));
         }, RoutingStrategies.Bubble, handledEventsToo: true);
-        list.AddHandler(PointerCaptureLostEvent, (_, _) => pressedTrailRowId = null,
+        list.AddHandler(PointerCaptureLostEvent, (_, _) => pressedTrailTarget = null,
             RoutingStrategies.Bubble, handledEventsToo: true);
         list.AddHandler(KeyDownEvent, async (_, key) =>
         {
             if (key.Key != Key.Enter || key.KeyModifiers != KeyModifiers.None || list.SelectedItem is not TrailRow row) return;
             key.Handled = true;
-            await RunAsync(() => _viewModel.RevisitTrailAsync(row.Id));
+            await RunAsync(() => RevisitTrailNodeAsync(row.Id));
         }, RoutingStrategies.Tunnel);
 
         _viewModel.ConfirmUnsavedTrail = () => ShowTrailDialogAsync(UiStrings.TrailUnsaved,
@@ -67,6 +73,27 @@ internal sealed partial class MainWindow
         _viewModel.ConfirmChangedTrailLocation = entry => ShowTrailDialogAsync(
             string.Format(UiStrings.TrailLocationChanged, entry.Position.Line, entry.Position.Column),
             (UiStrings.Cancel, false), (UiStrings.TrailRevisit, true));
+    }
+
+    private async Task RevisitTrailNodeAsync(int id)
+    {
+        var epoch = _viewModel.ViewEpoch;
+        await _viewModel.RevisitTrailAsync(id);
+        if (_closing || !_viewModel.HasDocument || _viewModel.ViewEpoch == epoch) return;
+        var targetEpoch = _viewModel.ViewEpoch;
+        var editor = this.FindControl<TextEditor>("Editor")!;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_closing || !_viewModel.HasDocument || _viewModel.ViewEpoch != targetEpoch) return;
+#if CODEVIEW_PERFORMANCE_PROBE
+            if (GuiPerformanceProbe.HasInteractiveDocument) return;
+#endif
+            var location = editor.TextArea.Caret.Location;
+            editor.ScrollTo(location.Line, location.Column);
+            editor.TextArea.TextView.EnsureVisualLines();
+            editor.TextArea.Caret.BringCaretToView(40);
+            KeepStickyTargetVisible(editor);
+        }, DispatcherPriority.Loaded);
     }
 
     private static (ListBoxItem Item, TrailRow Row)? FindTrailRow(ListBox list, object? source)
@@ -80,13 +107,15 @@ internal sealed partial class MainWindow
         return null;
     }
 
-    internal static int? ResolveTrailPointerPress(bool isLeftButtonPressed, KeyModifiers modifiers, int? rowId) =>
-        isLeftButtonPressed && modifiers == KeyModifiers.None && rowId is >= 0 ? rowId : null;
+    internal static TrailRow? ResolveTrailPointerPress(bool isLeftButtonPressed, KeyModifiers modifiers, TrailRow? row) =>
+        isLeftButtonPressed && modifiers == KeyModifiers.None && row is { Id: >= 0 } ? row : null;
 
     internal static bool ShouldRevisitTrailPointerRelease(MouseButton initialButton, KeyModifiers modifiers,
-        int? pressedRowId, int? releasedRowId, Rect itemBounds, Point releasePosition) =>
+        TrailRow? pressedRow, TrailRow? releasedRow, long? pressedWorkspaceEpoch, long? currentWorkspaceEpoch,
+        Rect itemBounds, Point releasePosition) =>
         initialButton == MouseButton.Left && modifiers == KeyModifiers.None
-        && pressedRowId is >= 0 && pressedRowId == releasedRowId
+        && pressedRow is { Id: >= 0 } && ReferenceEquals(pressedRow, releasedRow)
+        && pressedWorkspaceEpoch == currentWorkspaceEpoch
         && itemBounds.Width > 0 && itemBounds.Height > 0 && itemBounds.Contains(releasePosition);
 
     private Task<T> ShowTrailDialogAsync<T>(string message, params (string Label, T Result)[] options)

@@ -230,18 +230,20 @@ internal sealed class ReadingTrailTests
     [Test]
     public void TrailPointerPressAcceptsOnlyUnmodifiedLeftClickOnValidRow()
     {
+        var first = Row(0);
+        var last = Row(ReadingTrail.NodeLimit - 1);
+        var invalid = Row(-1);
         Assert.Multiple(() =>
         {
-            Assert.That(MainWindow.ResolveTrailPointerPress(true, KeyModifiers.None, 0), Is.EqualTo(0));
-            Assert.That(MainWindow.ResolveTrailPointerPress(true, KeyModifiers.None, ReadingTrail.NodeLimit - 1),
-                Is.EqualTo(ReadingTrail.NodeLimit - 1));
-            Assert.That(MainWindow.ResolveTrailPointerPress(false, KeyModifiers.None, 0), Is.Null);
-            Assert.That(MainWindow.ResolveTrailPointerPress(true, KeyModifiers.Shift, 0), Is.Null);
-            Assert.That(MainWindow.ResolveTrailPointerPress(true, KeyModifiers.Control, 0), Is.Null);
-            Assert.That(MainWindow.ResolveTrailPointerPress(true, KeyModifiers.Meta, 0), Is.Null);
-            Assert.That(MainWindow.ResolveTrailPointerPress(true, KeyModifiers.Alt, 0), Is.Null);
+            Assert.That(MainWindow.ResolveTrailPointerPress(true, KeyModifiers.None, first), Is.SameAs(first));
+            Assert.That(MainWindow.ResolveTrailPointerPress(true, KeyModifiers.None, last), Is.SameAs(last));
+            Assert.That(MainWindow.ResolveTrailPointerPress(false, KeyModifiers.None, first), Is.Null);
+            Assert.That(MainWindow.ResolveTrailPointerPress(true, KeyModifiers.Shift, first), Is.Null);
+            Assert.That(MainWindow.ResolveTrailPointerPress(true, KeyModifiers.Control, first), Is.Null);
+            Assert.That(MainWindow.ResolveTrailPointerPress(true, KeyModifiers.Meta, first), Is.Null);
+            Assert.That(MainWindow.ResolveTrailPointerPress(true, KeyModifiers.Alt, first), Is.Null);
             Assert.That(MainWindow.ResolveTrailPointerPress(true, KeyModifiers.None, null), Is.Null);
-            Assert.That(MainWindow.ResolveTrailPointerPress(true, KeyModifiers.None, -1), Is.Null);
+            Assert.That(MainWindow.ResolveTrailPointerPress(true, KeyModifiers.None, invalid), Is.Null);
         });
     }
 
@@ -249,25 +251,34 @@ internal sealed class ReadingTrailTests
     public void TrailPointerReleaseRequiresMatchingRowInsideBounds()
     {
         var bounds = new Rect(0, 0, 120, 36);
+        var row0 = Row(0);
+        var row1 = Row(1);
+        var row2 = Row(2);
+        var rebuiltRow2 = Row(2);
+        var invalid = Row(-1);
         Assert.Multiple(() =>
         {
-            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, 2, 2, bounds, new Point(60, 18)), Is.True);
-            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, 0, 0, bounds, new Point(0, 0)), Is.True);
-            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, 0, 0, bounds, new Point(120, 36)), Is.True);
-            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, 1, 2, bounds, new Point(60, 18)), Is.False);
-            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, null, 2, bounds, new Point(60, 18)), Is.False);
-            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, -1, -1, bounds, new Point(60, 18)), Is.False);
-            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Right, KeyModifiers.None, 2, 2, bounds, new Point(60, 18)), Is.False);
-            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Middle, KeyModifiers.None, 2, 2, bounds, new Point(60, 18)), Is.False);
-            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.Control, 2, 2, bounds, new Point(60, 18)), Is.False);
-            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, 2, 2, bounds, new Point(-0.1, 18)), Is.False);
-            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, 2, 2, bounds, new Point(120.1, 18)), Is.False);
-            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, 2, 2, bounds, new Point(60, -0.1)), Is.False);
-            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, 2, 2, bounds, new Point(60, 36.1)), Is.False);
-            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, 2, 2, new Rect(0, 0, 0, 36), new Point(0, 18)), Is.False);
-            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, 2, 2, new Rect(0, 0, 120, 0), new Point(60, 0)), Is.False);
+            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, row2, row2, 5, 5, bounds, new Point(60, 18)), Is.True);
+            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, row0, row0, 5, 5, bounds, new Point(0, 0)), Is.True);
+            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, row0, row0, 5, 5, bounds, new Point(120, 36)), Is.True);
+            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, row1, row2, 5, 5, bounds, new Point(60, 18)), Is.False);
+            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, row2, rebuiltRow2, 5, 5, bounds, new Point(60, 18)), Is.False);
+            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, row2, row2, 5, 6, bounds, new Point(60, 18)), Is.False);
+            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, null, row2, 5, 5, bounds, new Point(60, 18)), Is.False);
+            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, invalid, invalid, 5, 5, bounds, new Point(60, 18)), Is.False);
+            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Right, KeyModifiers.None, row2, row2, 5, 5, bounds, new Point(60, 18)), Is.False);
+            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Middle, KeyModifiers.None, row2, row2, 5, 5, bounds, new Point(60, 18)), Is.False);
+            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.Control, row2, row2, 5, 5, bounds, new Point(60, 18)), Is.False);
+            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, row2, row2, 5, 5, bounds, new Point(-0.1, 18)), Is.False);
+            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, row2, row2, 5, 5, bounds, new Point(120.1, 18)), Is.False);
+            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, row2, row2, 5, 5, bounds, new Point(60, -0.1)), Is.False);
+            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, row2, row2, 5, 5, bounds, new Point(60, 36.1)), Is.False);
+            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, row2, row2, 5, 5, new Rect(0, 0, 0, 36), new Point(0, 18)), Is.False);
+            Assert.That(MainWindow.ShouldRevisitTrailPointerRelease(MouseButton.Left, KeyModifiers.None, row2, row2, 5, 5, new Rect(0, 0, 120, 0), new Point(60, 0)), Is.False);
         });
     }
+
+    private static TrailRow Row(int id) => new(id, "a.cs", "a.cs", "入口 · 1:1", "", 0, 0, false, 0, false, null);
 
     [Test]
     public void RevisitingSelectedNodeRestoresPositionAndPreservesSelectionWithoutAddingNodes() => WithFolder(async (workspace, store) =>
