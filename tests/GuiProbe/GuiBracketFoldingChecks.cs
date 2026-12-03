@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
+using Avalonia.Media;
 using Avalonia.VisualTree;
 using AvaloniaEdit.Folding;
 using CodeView.Operations;
@@ -40,6 +41,11 @@ internal sealed partial class GuiPerformanceProbe
         var sections = Manager()!.AllFoldings.ToArray();
         require(sections.Length == 3 && sections.All(section => !section.IsFolded), "bracket-folds-default-expanded");
         var margin = _editor.TextArea.LeftMargins.OfType<FoldingMargin>().Single();
+        require(margin.FoldingMarkerBackgroundBrush is ISolidColorBrush { Color.A: 0 }
+            && margin.FoldingMarkerBrush is ISolidColorBrush outline && outline.Color == Color.Parse("#525F70")
+            && margin.SelectedFoldingMarkerBackgroundBrush is ISolidColorBrush hover && hover.Color == Color.Parse("#262C36")
+            && margin.SelectedFoldingMarkerBrush is ISolidColorBrush symbol && symbol.Color == Color.Parse("#AAB4C2"),
+            "bracket-fold-marker-uses-reading-palette");
         using var pointer = new Pointer(100029, PointerType.Mouse, true);
         ClickMarker(1, PointerUpdateKind.RightButtonPressed);
         require(!sections[1].IsFolded, "bracket-fold-right-click-keeps-expanded");
