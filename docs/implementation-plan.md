@@ -904,3 +904,4 @@ macOSとWindows 11 ARM VMでの確認結果は[検証記録](validation-results/
 - [x] **本文の文字サイズを2キーで拡大・縮小する**。[Issue #15](https://github.com/m-hiroaki/codeView/issues/15)。WindowsではCtrl、macOSではCmdと `]`／`[` で拡大・縮小できる。「表示」メニューにキーを表示し、単体テストとmacOSのGUI検証で動作を確認した。
 - [x] **波括弧の折りたたみ・展開を追加する**。[Issue #17](https://github.com/m-hiroaki/codeView/issues/17)。原文位置を維持して、複数行のブロックを行番号脇で操作できる。単体テストとmacOSのGUI検証で検索と定義ジャンプ時の自動展開を確認した。
 - [x] **折りたたみボタンを本文の暗色配色に合わせる**。[Issue #19](https://github.com/m-hiroaki/codeView/issues/19)。通常時を透明背景にし、ホバー時に共通の暗色背景を表示する。macOSのGUI検証で配色と開閉を確認した。
+- [x] **折りたたみ欄を山形アイコンに変更する**。[Issue #21](https://github.com/m-hiroaki/codeView/issues/21)。展開中は下向き、折りたたみ中は右向きに表示する。単体テストで向きを、macOSのGUI検証でクリック操作と検索連携を確認した。

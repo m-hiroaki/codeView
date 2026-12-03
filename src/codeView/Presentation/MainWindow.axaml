@@ -4,7 +4,6 @@
         xmlns:resources="using:CodeView.Resources"
         xmlns:settings="using:CodeView.Settings"
         xmlns:editor="clr-namespace:AvaloniaEdit;assembly=AvaloniaEdit"
-        xmlns:folding="clr-namespace:AvaloniaEdit.Folding;assembly=AvaloniaEdit"
         xmlns:rendering="clr-namespace:AvaloniaEdit.Rendering;assembly=AvaloniaEdit"
         xmlns:markdown="using:MarkView.Avalonia"
         x:Class="CodeView.Presentation.MainWindow"
@@ -42,9 +41,8 @@
         <Style Selector="Button.ink.welcome-action">
             <Setter Property="Padding" Value="16,8" />
         </Style>
-        <Style Selector="folding|FoldingMargin">
-            <Setter Property="FoldingMarkerBackgroundBrush" Value="Transparent" />
-            <Setter Property="FoldingMarkerBrush" Value="#525F70" />
+        <Style Selector="vm|BracketFoldingMargin">
+            <Setter Property="FoldingMarkerBrush" Value="#8893A2" />
             <Setter Property="SelectedFoldingMarkerBackgroundBrush" Value="{StaticResource SystemControlHighlightListAccentLowBrush}" />
             <Setter Property="SelectedFoldingMarkerBrush" Value="{StaticResource MutedForeground}" />
         </Style>
