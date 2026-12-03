@@ -66,6 +66,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet build src/codeView/codeView.csproj -c Release --no-restore -p:PublishAot=false -p:PublishTrimmed=false -p:CodeViewPerformanceProbe=true --output artifacts/reference-search/app -m:1 -nr:false
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify Reading Trail in independent app processes
+        run: |
+          $app = if ($IsWindows) { 'artifacts/reference-search/app/codeView.exe' } else { 'artifacts/reference-search/app/codeView' }
+          python tools/check_reference_search.py --app $app --output artifacts/reference-search/trail --commit $env:GITHUB_SHA --trail --rounds 1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run three independent native reference-search checks
         env:
           CODEVIEW_CHROME_CAPTURE: '1'
@@ -146,6 +151,7 @@ jobs:
           path: |
             artifacts/reference-search/environment.txt
             artifacts/reference-search/results/
+            artifacts/reference-search/trail/
             artifacts/reference-search/baseline/
             artifacts/reference-search/sticky/*.json
             artifacts/reference-search/sticky/*.log

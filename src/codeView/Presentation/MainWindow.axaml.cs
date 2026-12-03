@@ -48,6 +48,7 @@ internal sealed partial class MainWindow : Window
         ConfigureMainMenu();
         ConfigureResizablePanels(viewModel);
         var modifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+        ConfigureReadingTrail(modifier);
         this.FindControl<MenuItem>("OpenMenu")!.InputGesture = new KeyGesture(Key.O, modifier);
         this.FindControl<MenuItem>("CloseMenu")!.InputGesture = new KeyGesture(Key.W, modifier);
         this.FindControl<MenuItem>("FindDefinitionsMenu")!.InputGesture = new KeyGesture(Key.F12);
@@ -311,11 +312,16 @@ internal sealed partial class MainWindow : Window
 #endif
         };
         viewModel.FatalFailure += () => { Program.MarkFailed(); Close(); };
+        var checkingTrailClose = false;
         Closing += async (_, eventArgs) =>
         {
             if (_allowClose) return;
             eventArgs.Cancel = true;
-            if (_closing) return;
+            if (_closing || checkingTrailClose) return;
+            checkingTrailClose = true;
+            var canClose = await viewModel.CanLeaveTrailAsync();
+            checkingTrailClose = false;
+            if (!canClose) return;
             _closing = true;
             SetBracketFoldings(editor, null);
             _stickyCancellation?.Cancel();
@@ -557,6 +563,7 @@ internal sealed partial class MainWindow : Window
         const double MinimumDocumentWidth = 224;
         var columns = this.FindControl<Grid>("DocumentLayout")!.ColumnDefinitions;
         var sidebarRows = this.FindControl<Grid>("RightSidebar")!.RowDefinitions;
+        var trailRows = this.FindControl<Grid>("RightSidebarLayout")!.RowDefinitions;
         var contents = this.FindControl<Border>("MarkdownContentsPane")!;
         var sidebarSplitter = this.FindControl<GridSplitter>("SearchResultsSplitter")!;
         var heightSplitter = this.FindControl<GridSplitter>("RightSidebarHeightSplitter")!;
@@ -567,7 +574,7 @@ internal sealed partial class MainWindow : Window
         var savedContentsHeight = new GridLength(2, GridUnitType.Star);
         var savedSearchHeight = new GridLength(3, GridUnitType.Star);
 
-        bool SidebarVisible() => contents.IsVisible || viewModel.SearchPanel.IsVisible;
+        bool SidebarVisible() => contents.IsVisible || viewModel.SearchPanel.IsVisible || viewModel.IsTrailVisible;
 
         void UpdateLimits()
         {
@@ -605,6 +612,9 @@ internal sealed partial class MainWindow : Window
             UpdateLimits();
             var showResults = viewModel.SearchPanel.IsVisible;
             var showBoth = contents.IsVisible && showResults;
+            trailRows[0].Height = viewModel.IsTrailVisible ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+            trailRows[1].Height = viewModel.IsTrailVisible && !(contents.IsVisible || showResults)
+                ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
             // The splitter updates the star weights. Capture them before collapsing either row.
             if (heightSplitter.IsVisible && !showBoth)
             {
@@ -635,6 +645,7 @@ internal sealed partial class MainWindow : Window
         viewModel.PropertyChanged += (_, change) =>
         {
             if (change.PropertyName == nameof(MainWindowViewModel.IsTreeVisible)) UpdateTree();
+            if (change.PropertyName == nameof(MainWindowViewModel.IsTrailVisible)) UpdateSidebar();
         };
         viewModel.SearchPanel.PropertyChanged += (_, change) =>
         {
@@ -1170,7 +1181,7 @@ internal sealed partial class MainWindow : Window
             });
         }
     }
-    private void CloseWorkspaceClicked(object? sender, RoutedEventArgs args) => Run(_viewModel.CloseWorkspace);
+    private async void CloseWorkspaceClicked(object? sender, RoutedEventArgs args) => await RunAsync(_viewModel.CloseWorkspaceWithTrailAsync);
     private async void ReloadClicked(object? sender, RoutedEventArgs args) => await RunAsync(_viewModel.ReloadAsync);
     private async void EncodingClicked(object? sender, RoutedEventArgs args)
     {

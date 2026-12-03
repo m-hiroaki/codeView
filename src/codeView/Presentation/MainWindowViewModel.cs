@@ -13,9 +13,10 @@ using CodeView.Resources;
 
 namespace CodeView.Presentation;
 
-internal sealed class MainWindowViewModel(AppOperations operations, SettingsStore settingsStore, Func<Task>? treeYield = null,
-    TimeProvider? timeProvider = null, RecentHistoryStore? recentHistory = null) : INotifyPropertyChanged
+internal sealed partial class MainWindowViewModel(AppOperations operations, SettingsStore settingsStore, Func<Task>? treeYield = null,
+    TimeProvider? timeProvider = null, RecentHistoryStore? recentHistory = null, ReadingTrailStore? readingTrailStore = null) : INotifyPropertyChanged
 {
+    private readonly ReadingTrailStore? _readingTrailStore = readingTrailStore;
     private static readonly CompositeFormat CursorPositionFormat = CompositeFormat.Parse(UiStrings.CursorPosition);
     private readonly string _baseDirectory = Environment.CurrentDirectory;
     private readonly CancellationTokenSource _lifetime = new();
@@ -50,8 +51,8 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
     private SearchResultMove? _selectionMove;
     internal const int JumpHistoryLimit = 100;
     private readonly record struct JumpLocation(SourcePath Path, EncodingChoice Encoding, TextPosition Position,
-        double Horizontal, double Vertical);
-    private List<(JumpLocation From, JumpLocation To)>? _jumps;
+        double Horizontal, double Vertical, TrailLocation? TrailLocation);
+    private List<(JumpLocation From, JumpLocation To, TrailJump? Trail)>? _jumps;
     private int _jumpIndex;
     private bool _restoringJump;
     private Task _pump = Task.CompletedTask;
@@ -89,7 +90,12 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
         set
         {
             if (_stopping || _syncingTabs || value is null || ReferenceEquals(_selectedTab, value)) return;
-            if (_tabManager.Select(value.State)) { SyncTabs(); DisplayActiveTab(); }
+            if (_tabManager.Select(value.State))
+            {
+                SyncTabs();
+                DisplayActiveTab();
+                ShowTrailCurrent(null, back: false);
+            }
         }
     }
     public string FilePath => _filePath;
@@ -326,7 +332,9 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
         RestoreCaret?.Invoke(checked((int)move.Position.Line), checked((int)move.Position.Column));
         SelectSearchRange?.Invoke(move.Offset, move.SelectionLength);
         if (move.Warning == DocumentMoveWarning.None && origin is { } from && CaptureJumpLocation() is { } to)
-            RecordJump(from, to with { Position = move.Position });
+            RecordJump(from, to with { Position = move.Position,
+                TrailLocation = to.TrailLocation is { } location ? location with { Position = move.Position } : null },
+                source.Request.Definitions ? TrailKind.Definition : SearchPanel.IsReferenceOperation ? TrailKind.Reference : TrailKind.Search);
         SetStatus(move.Warning switch
         {
             DocumentMoveWarning.Stale => UiStrings.ResultStale,
@@ -343,15 +351,19 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
     }
 
     private JumpLocation? CaptureJumpLocation() => !_originalSourceOffsetsAvailable || _displayedTab is not { Status: TabStatus.Ready } tab
-        ? null : new(tab.Path, tab.EncodingChoice, tab.Position, tab.HorizontalOffset, tab.VerticalOffset);
+        ? null : new(tab.Path, tab.EncodingChoice, tab.Position, tab.HorizontalOffset, tab.VerticalOffset, CaptureTrailLocation(tab));
 
-    private void RecordJump(JumpLocation from, JumpLocation to)
+    private void RecordJump(JumpLocation from, JumpLocation to, TrailKind kind)
     {
         if (from.Path.FullPath == to.Path.FullPath && from.Position == to.Position) return;
         var jumps = _jumps ??= [];
         jumps.RemoveRange(_jumpIndex, jumps.Count - _jumpIndex);
         if (jumps.Count == JumpHistoryLimit) jumps.RemoveAt(0);
-        jumps.Add((from, to));
+        var recording = _trail.IsRecording;
+        var trail = _trail.Jump(from.TrailLocation, to.TrailLocation, kind);
+        if (recording) UpdateTrail();
+        else ShowTrailCurrent(null, back: false);
+        jumps.Add((from, to, trail));
         _jumpIndex = jumps.Count;
         Changed(nameof(CanJumpBack), nameof(CanJumpForward));
     }
@@ -410,8 +422,9 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
             RestoreViewport?.Invoke(destination.Horizontal, destination.Vertical, ViewEpoch);
             var departure = back ? jump.To : jump.From;
             if (leaving is { } location && location.Path.FullPath == departure.Path.FullPath)
-                _jumps[index] = back ? (jump.From, location) : (location, jump.To);
+                _jumps[index] = back ? (jump.From, location, jump.Trail) : (location, jump.To, jump.Trail);
             _jumpIndex = back ? index : index + 1;
+            ShowTrailCurrent(jump.Trail, back);
         }
         finally
         {
@@ -622,6 +635,7 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
     {
         var settings = operations.Startup.Settings?.Snapshot;
         if (settings is null || _stopping) return null;
+        if (WorkspacePath != path.FullPath && !await CanLeaveTrailAsync()) return null;
         if (WorkspacePath != path.FullPath && _jumps is not null)
         {
             _jumps = null;
@@ -822,6 +836,7 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
 
     private void WorkspaceChanged()
     {
+        TrailWorkspaceChanged();
         SearchPanel.RefreshWorkspace();
         Changed(nameof(HasWorkspace), nameof(IsWelcomeVisible), nameof(CanSearchWorkspace), nameof(WorkspacePath), nameof(IsTreeVisible),
             nameof(DefinitionMenuLabel), nameof(ReferencesMenuLabel), nameof(Breadcrumb), nameof(BreadcrumbPath), nameof(CanUpdateCppIndex));
@@ -884,7 +899,16 @@ internal sealed class MainWindowViewModel(AppOperations operations, SettingsStor
         if (targetIsActive) DisplayActiveTab();
         if (result.Status != OperationStatus.Failure)
         {
-            if (result.Status == OperationStatus.Success) AppendRecent(opened, path, isFolder: false);
+            if (result.Status == OperationStatus.Success)
+            {
+                AppendRecent(opened, path, isFolder: false);
+                if (targetIsActive && target != previous && _trail.Nodes.Count != 0)
+                {
+                    if (_trail.IsRecording) _trail.Open(CaptureJumpLocation()?.TrailLocation);
+                    else _trail.SetCurrent(-1);
+                    UpdateTrail();
+                }
+            }
             return null;
         }
         return result.Error!.Code == ErrorCode.QueueFull ? UiStrings.ReadQueueFull : FileErrorText(result.Error.Code);

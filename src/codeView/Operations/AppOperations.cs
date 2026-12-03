@@ -14,6 +14,8 @@ internal sealed record LoadedFile(SourcePath Path, SourceStamp Stamp, string Enc
 internal sealed class AppOperations(FileReader reader, IDocumentAdapter documents, DirectoryReader directories,
     string? semanticCacheDirectory = null, string? semanticAppDirectory = null, string? cppCacheDirectory = null) : IDisposable
 {
+    internal Task<OperationResult<SourceStamp>> CheckTrailStampAsync(SourcePath path, CancellationToken ct) =>
+        reader.CheckStampAsync(path, ct);
     private readonly SemaphoreSlim _loadSlot = new(1, 1);
     private bool _stopping;
     private readonly SemaphoreSlim _treeSlot = new(1, 1);

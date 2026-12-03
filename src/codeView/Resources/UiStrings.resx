@@ -876,4 +876,88 @@
   <data name="ResetDocumentFont" xml:space="preserve">
     <value>文字サイズを既定に戻す</value>
   </data>
+  <data name="TrailTitle" xml:space="preserve">
+    <value>Reading Trail</value>
+  </data>
+  <data name="TrailStart" xml:space="preserve">
+    <value>記録開始</value>
+  </data>
+  <data name="TrailStop" xml:space="preserve">
+    <value>記録停止</value>
+  </data>
+  <data name="TrailSave" xml:space="preserve">
+    <value>経路を保存</value>
+  </data>
+  <data name="TrailHide" xml:space="preserve">
+    <value>Reading Trailを閉じる</value>
+  </data>
+  <data name="TrailTimeline" xml:space="preserve">
+    <value>読んだ経路</value>
+  </data>
+  <data name="TrailEntry" xml:space="preserve">
+    <value>入口</value>
+  </data>
+  <data name="TrailDefinition" xml:space="preserve">
+    <value>F12</value>
+  </data>
+  <data name="TrailReference" xml:space="preserve">
+    <value>F1</value>
+  </data>
+  <data name="TrailSearch" xml:space="preserve">
+    <value>検索</value>
+  </data>
+  <data name="TrailCurrent" xml:space="preserve">
+    <value>現在地</value>
+  </data>
+  <data name="TrailBranch" xml:space="preserve">
+    <value>分岐 {0}</value>
+  </data>
+  <data name="TrailRecording" xml:space="preserve">
+    <value>記録中 · {0} ノード</value>
+  </data>
+  <data name="TrailStopped" xml:space="preserve">
+    <value>停止中 · {0} ノード</value>
+  </data>
+  <data name="TrailEmpty" xml:space="preserve">
+    <value>本文を開いて記録を開始してください。</value>
+  </data>
+  <data name="TrailNeedsSource" xml:space="preserve">
+    <value>作業フォルダ内のソースを開いてから記録を開始してください。</value>
+  </data>
+  <data name="TrailLimit" xml:space="preserve">
+    <value>経路の上限に達したため記録を停止しました。</value>
+  </data>
+  <data name="TrailSaved" xml:space="preserve">
+    <value>経路を保存しました。</value>
+  </data>
+  <data name="TrailSaveFailed" xml:space="preserve">
+    <value>経路を保存できませんでした。 {0}</value>
+  </data>
+  <data name="TrailReadFailed" xml:space="preserve">
+    <value>保存済みの経路を読み込めませんでした。 {0}</value>
+  </data>
+  <data name="TrailMissing" xml:space="preserve">
+    <value>記録したファイルを開けません。 {0}</value>
+  </data>
+  <data name="TrailLocationChanged" xml:space="preserve">
+    <value>記録後にファイルが変更されました。記録した {0}:{1} 付近を開きますか？</value>
+  </data>
+  <data name="TrailRevisit" xml:space="preserve">
+    <value>記録位置を開く</value>
+  </data>
+  <data name="TrailRevisitStale" xml:space="preserve">
+    <value>ファイルを再読込してから記録位置を開いてください。</value>
+  </data>
+  <data name="TrailUnsaved" xml:space="preserve">
+    <value>未保存の経路を保存しますか？</value>
+  </data>
+  <data name="TrailDiscard" xml:space="preserve">
+    <value>破棄</value>
+  </data>
+  <data name="TrailToggle" xml:space="preserve">
+    <value>Reading Trailを表示</value>
+  </data>
+  <data name="TrailToggleRecord" xml:space="preserve">
+    <value>Reading Trailの記録を開始・停止</value>
+  </data>
 </root>

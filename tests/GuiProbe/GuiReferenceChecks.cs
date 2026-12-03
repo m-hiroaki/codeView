@@ -62,6 +62,13 @@ internal sealed partial class GuiPerformanceProbe
             }
             deadline.CancelAfter(TimeSpan.FromSeconds(45));
             var ct = deadline.Token;
+            if (Environment.GetEnvironmentVariable("CODEVIEW_GUI_TRAIL_STAGE") is { } stage)
+            {
+                await CheckReadingTrailAsync(stage, Require, ct);
+                _referenceResults = new { Passed = true, Checks = checks };
+                Finish();
+                return;
+            }
             if (Environment.GetEnvironmentVariable("CODEVIEW_GUI_SEMANTIC_ROOT") is { } semanticRoot)
             {
                 var semantic = await new GuiSemanticChecks(_window, _viewModel, _editor, RaiseSearchKey)

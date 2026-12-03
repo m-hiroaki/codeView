@@ -68,7 +68,7 @@
     </Window.WindowDecorationsTheme>
     <Grid x:Name="MainLayout" Background="{StaticResource ReadingBackground}" RowDefinitions="Auto,*,Auto">
         <StackPanel x:Name="ChromeStack">
-        <Grid x:Name="ChromeHeader" Height="40" ColumnDefinitions="Auto,*,Auto,Auto" Background="{StaticResource ReadingBackground}"
+        <Grid x:Name="ChromeHeader" Height="40" ColumnDefinitions="Auto,*,Auto,Auto,Auto" Background="{StaticResource ReadingBackground}"
               WindowDecorationProperties.ElementRole="TitleBar">
             <Button Classes="ink quiet icon" x:Name="ChromeMenuButton" Content="☰" AutomationProperties.Name="{resources:UiText Menu}" ToolTip.Tip="{resources:UiText Menu}"
                     Width="32" Height="28" Margin="4,0" WindowDecorationProperties.ElementRole="User" />
@@ -81,6 +81,9 @@
                     Margin="0,0,6,0" />
             <Button Classes="ink quiet" x:Name="MarkdownContentsButton" Grid.Column="3" Content="{resources:UiText Contents}"
                     IsVisible="False" WindowDecorationProperties.ElementRole="User" Margin="0,0,6,0" />
+            <Button Classes="ink quiet" x:Name="TrailButton" Grid.Column="4" Content="Trail" Click="ToggleTrailClicked"
+                    WindowDecorationProperties.ElementRole="User" Margin="0,0,6,0"
+                    AutomationProperties.Name="{resources:UiText TrailToggle}" />
         </Grid>
         <Menu x:Name="MainMenu" Height="26" Background="{StaticResource PanelBackground}" IsVisible="False"
               AutomationProperties.Name="{resources:UiText MainMenu}">
@@ -106,6 +109,8 @@
                 <MenuItem Header="{resources:UiText Exit}" Click="ExitClicked" />
             </MenuItem>
             <MenuItem Header="{resources:UiText View}">
+                <MenuItem Header="{resources:UiText TrailToggle}" Click="ToggleTrailClicked" />
+                <MenuItem x:Name="TrailRecordMenu" Header="{resources:UiText TrailToggleRecord}" Click="ToggleTrailRecordingClicked" />
                 <MenuItem x:Name="IncreaseDocumentFontMenu" Header="{resources:UiText IncreaseDocumentFont}" IsEnabled="{Binding HasDocument}" />
                 <MenuItem x:Name="DecreaseDocumentFontMenu" Header="{resources:UiText DecreaseDocumentFont}" IsEnabled="{Binding HasDocument}" />
                 <MenuItem x:Name="ResetDocumentFontMenu" Header="{resources:UiText ResetDocumentFont}" IsEnabled="{Binding HasDocument}" />
@@ -321,7 +326,51 @@
             </Grid>
         </StackPanel>
             </Grid>
-            <Grid x:Name="RightSidebar" Grid.Column="2" Margin="6,0,0,0" RowDefinitions="0,0,0">
+            <Grid x:Name="RightSidebarLayout" Grid.Column="2" Margin="6,0,0,0" RowDefinitions="0,*">
+                <Border x:Name="TrailPane" IsVisible="{Binding IsTrailVisible}" Background="{StaticResource PanelBackground}"
+                        CornerRadius="14" Padding="12" Margin="3,3,4,5" BoxShadow="0 2 6 0 #40000000" ClipToBounds="True">
+                    <Grid RowDefinitions="Auto,Auto,*" RowSpacing="8">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Text="{resources:UiText TrailTitle}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <Button Grid.Column="1" Classes="ink quiet icon" Content="×" Click="ToggleTrailClicked"
+                                    AutomationProperties.Name="{resources:UiText TrailHide}" />
+                        </Grid>
+                        <StackPanel Grid.Row="1" Spacing="6">
+                            <TextBlock Text="{Binding TrailStatus}" Foreground="{StaticResource MutedForeground}" TextWrapping="Wrap" FontSize="11" />
+                            <WrapPanel ItemSpacing="6">
+                                <Button x:Name="TrailRecordButton" Classes="ink primary" Content="{Binding TrailRecordLabel}" Click="ToggleTrailRecordingClicked" />
+                                <Button x:Name="TrailSaveButton" Classes="ink" Content="{resources:UiText TrailSave}" Click="SaveTrailClicked" IsEnabled="{Binding CanSaveTrail}" />
+                            </WrapPanel>
+                        </StackPanel>
+                        <ListBox x:Name="TrailList" Grid.Row="2" ItemsSource="{Binding TrailRows}" SelectedItem="{Binding SelectedTrailRow, Mode=TwoWay}" Background="Transparent"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="{resources:UiText TrailTimeline}">
+                            <ListBox.Styles>
+                                <Style Selector="ListBoxItem"><Setter Property="Padding" Value="4,0" /></Style>
+                                <Style Selector="Border.trail-current"><Setter Property="Background" Value="#232D49" /></Style>
+                            </ListBox.Styles>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate x:DataType="vm:TrailRow">
+                                    <Border Classes.trail-current="{Binding IsCurrent}" CornerRadius="6" ToolTip.Tip="{Binding Tooltip}">
+                                        <Grid ColumnDefinitions="Auto,*">
+                                            <vm:TrailTimelineGlyph Width="{Binding GlyphWidth}" Depth="{Binding Depth}"
+                                                                  ContinuingBranches="{Binding ContinuingBranches}" IsCurrent="{Binding IsCurrent}"
+                                                                  HasChildren="{Binding HasChildren}" HasNextSibling="{Binding HasNextSibling}" />
+                                            <StackPanel Grid.Column="1" Margin="0,4,6,4" Spacing="2">
+                                                <TextBlock Text="{Binding FileName}" TextTrimming="CharacterEllipsis" FontWeight="Medium" />
+                                                <TextBlock Text="{Binding Path}" TextTrimming="LeadingCharacterEllipsis"
+                                                           Foreground="{StaticResource MutedForeground}" FontSize="10" />
+                                                <TextBlock TextTrimming="CharacterEllipsis" Foreground="{StaticResource MutedForeground}" FontSize="11">
+                                                    <Run Text="{Binding Details}" /> <Run Text="{Binding CurrentLabel}" Foreground="{StaticResource ReadingAccent}" />
+                                                </TextBlock>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </Grid>
+                </Border>
+                <Grid x:Name="RightSidebar" Grid.Row="1" RowDefinitions="0,0,0">
                 <Border x:Name="MarkdownContentsPane" IsVisible="False" Padding="10,8"
                         Background="{StaticResource PanelBackground}" ClipToBounds="True">
                     <Grid RowDefinitions="Auto,*,Auto" RowSpacing="6">
@@ -428,12 +477,13 @@
                 </Grid>
                 </Border>
             </Grid>
+            </Grid>
             <GridSplitter x:Name="SearchResultsSplitter" Classes="reading-splitter" Grid.Column="2" Width="6" HorizontalAlignment="Left" VerticalAlignment="Stretch"
                           ResizeDirection="Columns" ResizeBehavior="PreviousAndCurrent" Focusable="True"
                           IsVisible="False" AutomationProperties.Name="{resources:UiText ResizeRightSidebar}" />
         </Grid>
         <Border Grid.Row="2" x:Name="StatusBar" Background="{StaticResource ReadingBackground}" Padding="12,6">
-            <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto">
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto">
                 <TextBlock x:Name="ReadOnlyStatus" Text="{resources:UiText ReadOnly}" FontSize="11" Margin="0,0,12,0"
                            VerticalAlignment="Center" Foreground="{StaticResource MutedForeground}" />
                 <TextBlock x:Name="DocumentStatus" Grid.Column="1" Text="{Binding Status}" MaxLines="1" TextTrimming="CharacterEllipsis"
@@ -450,6 +500,8 @@
                            Margin="12,0,0,0" VerticalAlignment="Center" FontSize="11" Foreground="{StaticResource MutedForeground}" />
                 <TextBlock x:Name="CaretPositionStatus" Foreground="{StaticResource MutedForeground}" Grid.Column="4"
                            Text="{Binding Position}" FontSize="11" Margin="12,0" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="6" Text="{Binding TrailStatusBar}" IsVisible="{Binding IsTrailRecording}"
+                           Foreground="{StaticResource ReadingAccent}" FontSize="11" Margin="8,0,0,0" VerticalAlignment="Center" />
                 <Button Classes="ink quiet" x:Name="ActiveEncoding" MinHeight="20" Grid.Column="5" Content="{Binding EncodingLabel}" FontSize="11" Padding="6,1"
                         IsEnabled="{Binding CanReopenEncoding}" ToolTip.Tip="{resources:UiText ReopenEncoding}">
                     <Button.Flyout>
