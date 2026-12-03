@@ -41,6 +41,8 @@ internal sealed partial class GuiPerformanceProbe
         require(sections.Length == 3 && sections.All(section => !section.IsFolded), "bracket-folds-default-expanded");
         var margin = _editor.TextArea.LeftMargins.OfType<FoldingMargin>().Single();
         using var pointer = new Pointer(100029, PointerType.Mouse, true);
+        ClickMarker(1, PointerUpdateKind.RightButtonPressed);
+        require(!sections[1].IsFolded, "bracket-fold-right-click-keeps-expanded");
         ClickMarker(1);
         await Frame(ct);
         view.EnsureVisualLines();
@@ -55,8 +57,24 @@ internal sealed partial class GuiPerformanceProbe
         await Frame(ct);
         require(sections[0].IsFolded && sections[2].IsFolded && _editor.Document.Text == original,
             "bracket-fold-nested-state-and-original-text");
+        var modifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+        _editor.TextArea.Focus();
         _editor.Select(0, original.Length);
-        require(_editor.SelectedText == original && sections[0].IsFolded, "bracket-fold-selection-includes-hidden-original");
+        var clipboard = _window.Clipboard!;
+        try
+        {
+            Press(_editor.TextArea, Key.C, modifier);
+            string? actual = null;
+            for (var retry = 0; retry < 100; retry++)
+            {
+                actual = await clipboard.TryGetValueAsync(DataFormat.Text);
+                if (actual == original) break;
+                await Task.Delay(20, ct);
+            }
+            require(_editor.SelectedText == original && actual == original && sections[0].IsFolded,
+                "bracket-fold-copy-includes-hidden-original");
+        }
+        finally { await clipboard.ClearAsync(); }
         _editor.Select(0, 0);
         await _viewModel.OpenFilesAsync([plain], OpenOrigin.Menu);
         await Frame(ct);
@@ -66,8 +84,7 @@ internal sealed partial class GuiPerformanceProbe
         await Frame(ct);
         sections = Manager()!.AllFoldings.ToArray();
         require(sections[0].IsFolded && sections[2].IsFolded, "bracket-fold-restores-on-tab-return");
-        var findModifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
-        Press(_editor.TextArea, Key.F, findModifier);
+        Press(_editor.TextArea, Key.F, modifier);
         await Frame(ct);
         var query = _window.FindControl<TextBox>("InFileQuery")!;
         query.Text = "FoldingSearchWord";
@@ -92,12 +109,14 @@ internal sealed partial class GuiPerformanceProbe
         static void Press(Control control, Key key, KeyModifiers modifiers = KeyModifiers.None) =>
             RaiseSearchKey(control, new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = key, KeyModifiers = modifiers });
 
-        void ClickMarker(int index)
+        void ClickMarker(int index, PointerUpdateKind button = PointerUpdateKind.LeftButtonPressed)
         {
             var marker = (Control)margin.GetVisualChildren().ElementAt(index);
             var point = marker.TranslatePoint(new Rect(marker.Bounds.Size).Center, _window)!.Value;
+            var mouseButton = button == PointerUpdateKind.LeftButtonPressed
+                ? RawInputModifiers.LeftMouseButton : RawInputModifiers.RightMouseButton;
             var args = new PointerPressedEventArgs(marker, pointer, _window, point, 0,
-                new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed),
+                new PointerPointProperties(mouseButton, button),
                 KeyModifiers.None);
             _scriptedRowPointer = args;
             try { marker.RaiseEvent(args); }

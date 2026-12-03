@@ -1,4 +1,6 @@
 using System.Runtime.CompilerServices;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using AvaloniaEdit;
 using AvaloniaEdit.Document;
 using AvaloniaEdit.Folding;
@@ -46,14 +48,14 @@ internal sealed partial class MainWindow
 
         var regions = FindBracketFoldings(document, brackets).ToArray();
         if (_bracketFolding is null && regions.Length == 0) return;
-        (_bracketFolding ??= FoldingManager.Install(editor.TextArea)).UpdateFoldings(regions, -1);
+        (_bracketFolding ??= InstallBracketFolding(editor)).UpdateFoldings(regions, -1);
     }
 
     private void RestoreBracketFoldings(TextEditor editor)
     {
         if (_bracketFolding is not null || !_collapsedBrackets.TryGetValue(editor.Document, out var folded)) return;
         _collapsedBrackets.Remove(editor.Document);
-        _bracketFolding = FoldingManager.Install(editor.TextArea);
+        _bracketFolding = InstallBracketFolding(editor);
         _bracketFolding.UpdateFoldings(folded, -1);
     }
 
@@ -62,5 +64,18 @@ internal sealed partial class MainWindow
         if (_bracketFolding is not { } current) return;
         foreach (var section in current.GetFoldingsContaining(offset))
             if (section.IsFolded && offset < section.EndOffset) section.IsFolded = false;
+    }
+
+    private static FoldingManager InstallBracketFolding(TextEditor editor)
+    {
+        var manager = FoldingManager.Install(editor.TextArea);
+        var margin = editor.TextArea.LeftMargins.OfType<FoldingMargin>().Single();
+        // The standard marker toggles on every pointer press. Keep right and middle clicks from toggling it.
+        margin.AddHandler(PointerPressedEvent, (_, pointer) =>
+        {
+            if (pointer.GetCurrentPoint(margin).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed)
+                pointer.Handled = true;
+        }, RoutingStrategies.Tunnel);
+        return manager;
     }
 }
