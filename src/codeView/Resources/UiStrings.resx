@@ -252,6 +252,9 @@
   <data name="FileUnsupportedSize" xml:space="preserve">
     <value>本文の位置が表示モデルの範囲を超えています。</value>
   </data>
+  <data name="FilterSymbols" xml:space="preserve">
+    <value>シンボルを絞り込む</value>
+  </data>
   <data name="Folder" xml:space="preserve">
     <value>フォルダ</value>
   </data>
@@ -269,6 +272,9 @@
   </data>
   <data name="HideSearchTooltip" xml:space="preserve">
     <value>パネルを閉じる（{0}）。検索は継続します。</value>
+  </data>
+  <data name="HideSymbols" xml:space="preserve">
+    <value>シンボルパネルを閉じる</value>
   </data>
   <data name="IdentifierLimit" xml:space="preserve">
     <value>同じ識別子: 少なくとも10,000件</value>
@@ -714,6 +720,9 @@
   <data name="ShowSource" xml:space="preserve">
     <value>ソースを表示</value>
   </data>
+  <data name="ShowSymbols" xml:space="preserve">
+    <value>シンボルパネルを表示</value>
+  </data>
   <data name="SimpleDefinitionDescription" xml:space="preserve">
     <value>定義へジャンプ（簡易・名前一致）</value>
   </data>
@@ -749,6 +758,36 @@
   </data>
   <data name="SubstringMatch" xml:space="preserve">
     <value>部分一致</value>
+  </data>
+  <data name="Symbols" xml:space="preserve">
+    <value>シンボル</value>
+  </data>
+  <data name="SymbolsEmpty" xml:space="preserve">
+    <value>シンボルがありません。</value>
+  </data>
+  <data name="SymbolsIncomplete" xml:space="preserve">
+    <value>一部の構文を解析できなかったため部分表示です。</value>
+  </data>
+  <data name="SymbolsLimitReached" xml:space="preserve">
+    <value>上限（8,192件）まで表示しています。</value>
+  </data>
+  <data name="SymbolsListName" xml:space="preserve">
+    <value>シンボル一覧</value>
+  </data>
+  <data name="SymbolsLoading" xml:space="preserve">
+    <value>シンボルを読み込んでいます…</value>
+  </data>
+  <data name="SymbolsNoMatches" xml:space="preserve">
+    <value>一致するシンボルがありません。</value>
+  </data>
+  <data name="SymbolsToggle" xml:space="preserve">
+    <value>シンボルパネルを表示または非表示にする</value>
+  </data>
+  <data name="SymbolsToggleTooltip" xml:space="preserve">
+    <value>{0}（{1}）</value>
+  </data>
+  <data name="SymbolsTooLarge" xml:space="preserve">
+    <value>ファイルサイズが上限（2 MiB）を超えているため表示できません。</value>
   </data>
   <data name="SyntaxLongLine" xml:space="preserve">
     <value>構文色なし（長行）</value>

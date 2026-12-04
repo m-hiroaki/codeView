@@ -123,6 +123,7 @@ internal sealed partial class MainWindow
         if (!show)
         {
             ResetMarkdownContents();
+            _viewModel.SymbolsPanel.SetMarkdownPreview(false);
             if (VisibleMarkdownViewer is { } previous) previous.ClearFind();
             _markdownSurface.IsVisible = false;
             _sourceSurface.IsVisible = true;
@@ -176,6 +177,7 @@ internal sealed partial class MainWindow
             _markdownSurface.Child = new MarkdownPreview { Child = viewer };
             _sourceSurface.IsVisible = false;
             _markdownSurface.IsVisible = true;
+            _viewModel.SymbolsPanel.SetMarkdownPreview(true);
             InitializeMarkdownFont(viewer);
             StartMarkdownContents(viewer);
             _viewModel.InFileSearch.SetRenderedMarkdown(true);

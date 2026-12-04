@@ -114,6 +114,11 @@ CHECKS = [
     'markdown-contents-enter-jumps-and-keeps-sidebar', 'markdown-contents-click-jumps-and-keeps-sidebar',
     'markdown-contents-escape-hides',
     'markdown-contents-shortcut-also-hides', 'markdown-contents-hidden-without-headings',
+    'symbols-default-visible-with-hierarchy', 'symbols-filter-narrows-rows', 'symbols-escape-clears-filter',
+    'symbols-escape-hides-and-focuses-editor', 'symbols-shortcut-opens-and-focuses-filter',
+    'symbols-click-jumps-and-keeps-panel', 'symbols-enter-jumps-to-selected',
+    'symbols-supports-cpp-and-headers', 'symbols-hides-for-unsupported-and-restores',
+    'symbols-shares-right-column-with-search', 'symbols-shortcut-hides-and-keeps-session-state',
     'all-input-sha256-unchanged',
 ]
 

@@ -19,7 +19,7 @@ internal sealed partial class GuiPerformanceProbe
         var modifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
         var save = _window.FindControl<Button>("TrailSaveButton")!;
         await Frame(ct);
-        require(!pane.IsVisible && sidebar.Bounds.Width < 8, "trail-default-hidden");
+        require(!pane.IsVisible && pane.Bounds.Height < 8, "trail-default-hidden");
 
         if (stage == "limit")
         {
