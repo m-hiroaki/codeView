@@ -102,10 +102,115 @@ internal sealed class BracketHighlightingTests
         Assert.That(buildBytes, Is.LessThan(8 * 1024 * 1024));
     }
 
+    [Test]
+    public void AlignsMultilineCppSignatureGuidesToShallowerIndent()
+    {
+        var source = string.Join("\n",
+            "static struct llama_model * llama_model_load_from_file_impl(",
+            "        const std::string & path_model,",
+            "        struct llama_model_params params) {",
+            "    {",
+            "        if (true) {",
+            "            return nullptr;",
+            "        }",
+            "    }",
+            "    return nullptr;",
+            "}");
+        var brackets = Read(source, "source.cpp");
+        Assert.That(brackets.Pairs.Select(p => (source[p.Open], source[p.Close], p.OpenLine, p.CloseLine, p.Indent)),
+            Is.EqualTo(new[]
+            {
+                ('(', ')', 1, 3, 0),
+                ('{', '}', 3, 10, 0),
+                ('{', '}', 4, 8, 4),
+                ('(', ')', 5, 5, 8),
+                ('{', '}', 5, 7, 8)
+            }));
+
+        var deepSignature = string.Join("\n",
+            "int32_t llama_chat_apply_template(",
+            new string(' ', 33) + "const char * tmpl,",
+            new string(' ', 33) + "int32_t length) {",
+            "    return 0;",
+            "}");
+        var deepBrackets = Read(deepSignature, "source.cpp");
+        Assert.That(deepBrackets.Pairs.Select(p => (deepSignature[p.Open], deepSignature[p.Close], p.Indent)),
+            Is.EqualTo(new[] { ('(', ')', 0), ('{', '}', 0) }));
+
+        var multilineIf = string.Join("\n",
+            "void f() {",
+            "    if (a &&",
+            "            b) {",
+            "        g();",
+            "    }",
+            "}");
+        var ifBrackets = Read(multilineIf, "source.cpp");
+        Assert.That(ifBrackets.Pairs.Select(p => (multilineIf[p.Open], multilineIf[p.Close], p.OpenLine, p.CloseLine, p.Indent)),
+            Is.EqualTo(new[]
+            {
+                ('(', ')', 1, 1, 0),
+                ('{', '}', 1, 6, 0),
+                ('(', ')', 2, 3, 4),
+                ('{', '}', 3, 5, 4),
+                ('(', ')', 4, 4, 8)
+            }));
+    }
+
+    [Test]
+    public void UsesShallowerIndentAcrossWhitespaceAndLineBoundaries()
+    {
+        var openShallower = ParseMultiline("    call(\n        arg1,\n        arg2);");
+        Assert.That(openShallower.Pairs.Single().Indent, Is.EqualTo(4));
+
+        var equalIndent = ParseMultiline("    {\n\n        x();\n\n    }");
+        Assert.That(equalIndent.Pairs.Select(p => (p.OpenLine, p.CloseLine, p.Indent)),
+            Is.EqualTo(new[] { (1, 5, 4), (3, 3, 8) }));
+
+        var tabDeeperOpen = ParseMultiline("\tf(\n\t\tparam) {\n\t\tbody();\n\t}");
+        Assert.That(tabDeeperOpen.Pairs.Select(p => (p.OpenLine, p.CloseLine, p.Indent)),
+            Is.EqualTo(new[] { (1, 2, 4), (2, 4, 4), (3, 3, 8) }));
+
+        var mixedSpacesAndTabToZero = ParseMultiline("f(\n  \tparam) {\n}");
+        Assert.That(mixedSpacesAndTabToZero.Pairs.Select(p => p.Indent), Is.EqualTo(new[] { 0, 0 }));
+
+        var mixedSpacesAndTabClose = ParseMultiline("\tf(\n\t\tparam) {\n  \t}");
+        Assert.That(mixedSpacesAndTabClose.Pairs.Select(p => p.Indent), Is.EqualTo(new[] { 4, 4 }));
+
+        var singleLine = ParseMultiline("        x();");
+        Assert.That(singleLine.Pairs.Single().Indent, Is.EqualTo(8));
+    }
+
+    [Test]
+    public void CrossingBracketsAcrossIndentsDoNotCorruptSubsequentGuides()
+    {
+        const string text = "        {\n    ]\n    if (a &&\n            b) {\n        x();\n    }";
+        var brackets = ParseMultiline(text);
+        Assert.That(brackets.Pairs.Select(p => (text[p.Open], text[p.Close], p.OpenLine, p.CloseLine, p.Indent)),
+            Is.EqualTo(new[]
+            {
+                ('(', ')', 3, 4, 4),
+                ('{', '}', 4, 6, 4),
+                ('(', ')', 5, 5, 8)
+            }));
+    }
+
     private static BracketHighlighting Parse(string text)
     {
         var result = new BracketHighlighting();
         result.ReadToken(text, 0, text.Length, 0, 1);
+        result.Complete();
+        return result;
+    }
+
+    private static BracketHighlighting ParseMultiline(string text)
+    {
+        var document = new TextDocument(text);
+        var result = new BracketHighlighting();
+        foreach (var line in document.Lines)
+        {
+            var lineText = document.GetText(line);
+            result.ReadToken(lineText, 0, lineText.Length, line.Offset, line.LineNumber);
+        }
         result.Complete();
         return result;
     }
