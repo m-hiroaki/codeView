@@ -35,6 +35,9 @@ internal sealed class CppDeclarationScanner
     private bool _tooManyRanges;
     private Func<DeclarationMatch, bool> _consume = null!;
     private Func<CppDefinition, bool>? _collect;
+    private Func<DocumentSymbol, bool>? _collectSymbols;
+    private bool _includePrototypes;
+    private int _typeDepth;
     private readonly Stack<(int Depth, bool HasElse)>? _definitionBranches;
     private int _groupTokens;
     private enum ScopeKind { Namespace, Type, Enum, Function, Initializer }
@@ -97,6 +100,35 @@ internal sealed class CppDeclarationScanner
             ? ranges.Build() : null;
     }
 
+    internal static DocumentSymbolScanResult ReadSymbols(DocumentReadLease source, bool includePrototypes, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (source.Length > DocumentSymbolScanner.MaximumChars) return new(DocumentSymbolStatus.TooLarge, []);
+        List<DocumentSymbol> symbols = [];
+        var limitReached = false;
+        var scanner = new CppDeclarationScanner("", ranges: null, collect: true)
+        {
+            _includePrototypes = includePrototypes,
+            _collectSymbols = symbol =>
+            {
+                if (symbols.Count >= DocumentSymbolScanner.MaximumSymbols)
+                {
+                    limitReached = true;
+                    return false;
+                }
+                symbols.Add(symbol);
+                return true;
+            }
+        };
+        var accepted = true;
+        var visited = source.VisitChunks(chunk => accepted = scanner._lexer.Push(chunk.Span, ct), ct);
+        var completed = accepted && visited == source.Length && scanner._lexer.Complete(ct)
+            && scanner._groups.Count == 0 && scanner._scopes.Count == 0 && scanner._header.Count == 0
+            && scanner._definitionBranches!.Count == 0;
+        if (limitReached) return new(DocumentSymbolStatus.LimitReached, symbols.ToArray());
+        return new(completed ? DocumentSymbolStatus.Success : DocumentSymbolStatus.Incomplete, symbols.ToArray());
+    }
+
     internal OperationError? Read(FileReader files, PreparedText source, Func<DeclarationMatch, bool> consume, CancellationToken ct)
     {
         _consume = consume;
@@ -130,6 +162,8 @@ internal sealed class CppDeclarationScanner
             _scopes.Clear();
             _definitionBranches?.Clear();
             _collect = null;
+            _collectSymbols = null;
+            _typeDepth = 0;
             _consume = null!;
         }
     }
@@ -244,6 +278,7 @@ internal sealed class CppDeclarationScanner
                 if (_definitionBranches is not null && _definitionBranches.TryPeek(out var branch)
                     && _scopes.Count <= branch.Depth) return false;
                 if (!_scopes.TryPop(out var closed)) return false;
+                if (closed.Kind == ScopeKind.Type) _typeDepth--;
                 if (closed.Kind == ScopeKind.Enum && !FinishEnumerator()) return false;
                 if (closed.Tracked) _ranges!.End(token.Range.Start.Line);
                 _header.Clear();
@@ -287,7 +322,7 @@ internal sealed class CppDeclarationScanner
                 _scopes.Push(new(ScopeKind.Initializer, null));
                 return TrackGroup("{");
             }
-            if (!Emit(function, DeclarationKind.Function, hasBody: true)) return false;
+            if (!EmitFunction(function, parent)) return false;
             if (!StartStickyRange(DeclarationKind.Function, function, out var tracked)) return false;
             _header.Clear();
             _scopes.Push(new(ScopeKind.Function, null, Tracked: tracked));
@@ -296,7 +331,7 @@ internal sealed class CppDeclarationScanner
         if (At(start, "namespace") || At(start, "inline") && At(start + 1, "namespace")
             || At(start, "extern") && At(start + 1, "<literal>") || _header.Count == 1 && At(0, "export"))
         {
-            var qualifier = _collect is null ? null : NamespaceQualifier(At(start, "inline") ? start + 2 : start + 1);
+            var qualifier = _collect is null && _collectSymbols is null ? null : NamespaceQualifier(At(start, "inline") ? start + 2 : start + 1);
             _header.Clear();
             _scopes.Push(new(ScopeKind.Namespace, null, Qualifier: qualifier));
             return true;
@@ -304,13 +339,14 @@ internal sealed class CppDeclarationScanner
         var tag = Tag(start, out var tagName);
         if (tag >= 0)
         {
-            if (tagName >= 0 && !Emit(tagName, DeclarationKind.Type)) return false;
+            if (tagName >= 0 && !EmitTag(tag, tagName)) return false;
             var placeholder = At(start, "typedef") ? "<typedef>" : "<type>";
             var kind = At(tag, "enum") ? ScopeKind.Enum : ScopeKind.Type;
             var typeName = tagName >= 0 ? _header[tagName].Text : null;
-            var qualifier = _collect is null ? null : typeName is null ? "" : JoinQualifier(CurrentQualifier(), typeName);
+            var qualifier = _collect is null && _collectSymbols is null ? null : typeName is null ? "" : JoinQualifier(CurrentQualifier(), typeName);
             if (!StartStickyRange(DeclarationKind.Type, tagName, out var tracked)) return false;
             _header.Clear();
+            if (kind == ScopeKind.Type) _typeDepth++;
             _scopes.Push(new(kind, placeholder, typeName, tracked, qualifier));
             return true;
         }
@@ -338,12 +374,29 @@ internal sealed class CppDeclarationScanner
         if (_header.Count == 0 || scope is ScopeKind.Function or ScopeKind.Enum) return true;
         var start = DeclarationStart();
         if (At(start, "using"))
-            return !At(start + 2, "=") || !IsName(start + 1) || Emit(start + 1, DeclarationKind.Type);
+        {
+            if (!At(start + 2, "=") || !IsName(start + 1)) return true;
+            return _collectSymbols is not null
+                ? EmitCppSymbol(start + 1, DocumentSymbolKind.Alias)
+                : Emit(start + 1, DeclarationKind.Type);
+        }
 
         var function = FunctionName(start, out var tail);
         if (function >= 0)
         {
-            if (At(start, "typedef")) return Emit(function, DeclarationKind.Type);
+            if (At(start, "typedef"))
+            {
+                return _collectSymbols is not null
+                    ? EmitCppSymbol(function, DocumentSymbolKind.Alias)
+                    : Emit(function, DeclarationKind.Type);
+            }
+            if (_collectSymbols is not null)
+            {
+                return (At(tail, "=") && (At(tail + 1, "default") || At(tail + 1, "delete"))
+                    || scope == ScopeKind.Type || _includePrototypes)
+                    ? EmitFunction(function, scope)
+                    : true;
+            }
             return !(At(tail, "=") && (At(tail + 1, "default") || At(tail + 1, "delete")))
                 || Emit(function, DeclarationKind.Function);
         }
@@ -455,16 +508,55 @@ internal sealed class CppDeclarationScanner
     private bool IsName(int index) => (uint)index < _header.Count && _header[index].Word && !NonNames.Contains(_header[index].Text);
     private bool Emit(int index, DeclarationKind kind, bool hasBody = false)
     {
+        if (_collectSymbols is not null)
+            return kind != DeclarationKind.Type || EmitCppSymbol(index, DocumentSymbolKind.Alias);
         var token = _header[index];
         var qualifier = _collect is null ? null : DeclarationQualifier(index);
         return Emit(token, kind, qualifier is { Length: > 0 } ? qualifier : null, hasBody);
     }
 
     private bool Emit(CppToken token, DeclarationKind kind, string? qualifier = null, bool hasBody = false) =>
-        _collect is not null ? token.Range.Length != token.Text.Length
+        _collectSymbols is not null ? true
+        : _collect is not null ? token.Range.Length != token.Text.Length
             || _collect(new(token.Text, kind, qualifier, token.Range, hasBody))
         : !string.Equals(_name, token.Text, StringComparison.Ordinal)
             || token.Range.Length == _name.Length && _consume(new(kind, token.Range));
+
+    private bool EmitFunction(int index, ScopeKind enclosingScope)
+    {
+        if (_collectSymbols is null) return Emit(index, DeclarationKind.Function, hasBody: true);
+        var token = _header[index];
+        var destructor = At(index - 1, "~");
+        var symbolName = destructor ? "~" + token.Text : token.Text;
+        var kind = enclosingScope == ScopeKind.Type
+            ? !destructor && _scopes.TryPeek(out var enclosing) && enclosing.TypeName == token.Text
+                ? DocumentSymbolKind.Constructor : DocumentSymbolKind.Method
+            : DocumentSymbolKind.Function;
+        var qualifier = DeclarationQualifier(index);
+        return token.Range.Length != token.Text.Length
+            || _collectSymbols(new(symbolName, kind, _typeDepth, qualifier is { Length: > 0 } ? qualifier : null, token.Range));
+    }
+
+    private bool EmitTag(int tagIndex, int nameIndex)
+    {
+        if (_collectSymbols is null) return Emit(nameIndex, DeclarationKind.Type);
+        var kind = _header[tagIndex].Text switch
+        {
+            "struct" => DocumentSymbolKind.Struct,
+            "union" => DocumentSymbolKind.Union,
+            "enum" => DocumentSymbolKind.Enum,
+            _ => DocumentSymbolKind.Class
+        };
+        return EmitCppSymbol(nameIndex, kind);
+    }
+
+    private bool EmitCppSymbol(int index, DocumentSymbolKind kind)
+    {
+        var token = _header[index];
+        var qualifier = DeclarationQualifier(index);
+        return token.Range.Length != token.Text.Length
+            || _collectSymbols!(new(token.Text, kind, _typeDepth, qualifier is { Length: > 0 } ? qualifier : null, token.Range));
+    }
 
     private string? CurrentQualifier() => _scopes.TryPeek(out var scope) ? scope.Qualifier : null;
 

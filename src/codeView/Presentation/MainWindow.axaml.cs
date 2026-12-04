@@ -134,6 +134,7 @@ internal sealed partial class MainWindow : Window
         var editor = this.FindControl<TextEditor>("Editor")!;
         ConfigureStickyScroll(editor);
         ConfigureMarkdownView(modifier);
+        ConfigureSymbols(editor, modifier);
         ConfigureDocumentFontSize(editor, modifier);
         ConfigureIdentifierClicks(editor);
         // AvaloniaEdit can consume Escape even without a selection.
@@ -325,6 +326,7 @@ internal sealed partial class MainWindow : Window
             _closing = true;
             SetBracketFoldings(editor, null);
             _stickyCancellation?.Cancel();
+            _symbolsCancellation?.Cancel();
             recentStartupGate?.TrySetResult();
             await StopAndWaitAsync(() =>
             {
@@ -332,7 +334,7 @@ internal sealed partial class MainWindow : Window
                 finally { viewModel.Stop(); }
             }, () =>
             {
-                var pending = Task.WhenAll(viewModel.PendingWork, _copies?.PendingWork ?? Task.CompletedTask, _stickyWork);
+                var pending = Task.WhenAll(viewModel.PendingWork, _copies?.PendingWork ?? Task.CompletedTask, _stickyWork, _symbolsWork);
 #if CODEVIEW_PERFORMANCE_PROBE
                 pending = Task.WhenAll(pending, GuiPerformanceProbe.PendingCopyWork);
 #endif
@@ -574,7 +576,8 @@ internal sealed partial class MainWindow : Window
         var savedContentsHeight = new GridLength(2, GridUnitType.Star);
         var savedSearchHeight = new GridLength(3, GridUnitType.Star);
 
-        bool SidebarVisible() => contents.IsVisible || viewModel.SearchPanel.IsVisible || viewModel.IsTrailVisible;
+        bool TopSidebarVisible() => contents.IsVisible || viewModel.SymbolsPanel.IsVisible;
+        bool SidebarVisible() => TopSidebarVisible() || viewModel.SearchPanel.IsVisible || viewModel.IsTrailVisible;
 
         void UpdateLimits()
         {
@@ -610,10 +613,11 @@ internal sealed partial class MainWindow : Window
         void UpdateSidebar()
         {
             UpdateLimits();
+            var showTop = TopSidebarVisible();
             var showResults = viewModel.SearchPanel.IsVisible;
-            var showBoth = contents.IsVisible && showResults;
+            var showBoth = showTop && showResults;
             trailRows[0].Height = viewModel.IsTrailVisible ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-            trailRows[1].Height = viewModel.IsTrailVisible && !(contents.IsVisible || showResults)
+            trailRows[1].Height = viewModel.IsTrailVisible && !(showTop || showResults)
                 ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
             // The splitter updates the star weights. Capture them before collapsing either row.
             if (heightSplitter.IsVisible && !showBoth)
@@ -624,7 +628,7 @@ internal sealed partial class MainWindow : Window
             heightSplitter.IsVisible = showBoth;
             sidebarRows[0].MinHeight = showBoth ? 80 : 0;
             sidebarRows[2].MinHeight = showBoth ? 160 : 0;
-            sidebarRows[0].Height = contents.IsVisible ? savedContentsHeight : new GridLength(0);
+            sidebarRows[0].Height = showTop ? savedContentsHeight : new GridLength(0);
             sidebarRows[1].Height = new GridLength(showBoth ? heightSplitter.Height : 0);
             sidebarRows[2].Height = showResults ? savedSearchHeight : new GridLength(0);
             sidebarSplitter.IsVisible = SidebarVisible();
@@ -654,6 +658,10 @@ internal sealed partial class MainWindow : Window
         contents.PropertyChanged += (_, change) =>
         {
             if (change.Property == IsVisibleProperty) UpdateSidebar();
+        };
+        viewModel.SymbolsPanel.PropertyChanged += (_, change) =>
+        {
+            if (change.PropertyName == nameof(SymbolsPanelViewModel.IsVisible)) UpdateSidebar();
         };
         UpdateTree();
         UpdateSidebar();

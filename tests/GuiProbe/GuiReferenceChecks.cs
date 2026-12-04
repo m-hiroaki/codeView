@@ -358,6 +358,8 @@ internal sealed partial class GuiPerformanceProbe
             await Frame(ct);
             Require(!pending.IsEffectivelyVisible && applied.Text?.Contains("「日本語」") == true,
                 "folder-run-updates-applied-conditions");
+            _viewModel.SymbolsPanel.IsRequested = false;
+            await Frame(ct);
             var resultsPane = _window.FindControl<Border>("SearchResultsPane")!;
             var resultsSplitter = _window.FindControl<GridSplitter>("SearchResultsSplitter")!;
             var documentLayout = _window.FindControl<Grid>("DocumentLayout")!;
@@ -405,6 +407,8 @@ internal sealed partial class GuiPerformanceProbe
             panel.IsVisible = true;
             await Frame(ct);
             Require(Math.Abs(resultsPane.Bounds.Width - resizedWidthOfResults) < 1, "folder-show-restores-width");
+            _viewModel.SymbolsPanel.IsRequested = true;
+            await Frame(ct);
 
             var treePane = _window.FindControl<Border>("FileTreePane")!;
             var treeSplitter = _window.FindControl<GridSplitter>("FileTreeSplitter")!;
@@ -455,6 +459,7 @@ internal sealed partial class GuiPerformanceProbe
             await CheckDocumentFontAsync(root, before, Hash, Require, ct);
             await CheckMarkdownSearchAsync(root, before, Hash, Require, ct);
             await CheckMarkdownContentsAsync(root, before, Hash, Require, ct);
+            await CheckSymbolsPanelAsync(root, before, Hash, Require, ct);
             Require(before.All(pair => Hash(pair.Key) == pair.Value), "all-input-sha256-unchanged");
             if (Environment.GetEnvironmentVariable("CODEVIEW_CHROME_CAPTURE") == "1")
             {
@@ -1711,6 +1716,159 @@ internal sealed partial class GuiPerformanceProbe
         {
             _scriptedRowPointer = args;
             try { firstHeading.RaiseEvent(args); }
+            finally { _scriptedRowPointer = null; }
+        }
+    }
+
+    private async Task CheckSymbolsPanelAsync(string root, Dictionary<string, string> inputs,
+        Func<string, string> hash, Action<bool, string> require, CancellationToken ct)
+    {
+        var csPath = Path.Combine(root, "symbols.cs");
+        var cppPath = Path.Combine(root, "symbols.cpp");
+        var headerPath = Path.Combine(root, "symbols.h");
+        var plainPath = Path.Combine(root, "plain.txt");
+        await File.WriteAllTextAsync(csPath, """
+            namespace Demo;
+            public class Outer
+            {
+                private int _field;
+                public string Prop { get; set; }
+                public Outer() { }
+                public void Run() { }
+                public struct Inner
+                {
+                    public void NestedMethod() { }
+                }
+            }
+            """, ct);
+        await File.WriteAllTextAsync(cppPath, """
+            class Widget
+            {
+            public:
+                int count;
+                Widget() {}
+                void Paint();
+            };
+            void Widget::Paint() {}
+            void Helper() {}
+            """, ct);
+        await File.WriteAllTextAsync(headerPath, "void HeaderProto();\n", ct);
+        await File.WriteAllTextAsync(plainPath, "plain text", ct);
+        inputs.Add(csPath, hash(csPath));
+        inputs.Add(cppPath, hash(cppPath));
+        inputs.Add(headerPath, hash(headerPath));
+        inputs.Add(plainPath, hash(plainPath));
+
+        var modifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+        var pane = _window.FindControl<Border>("SymbolsPane")!;
+        var filter = _window.FindControl<TextBox>("SymbolsFilter")!;
+        var list = _window.FindControl<ListBox>("SymbolsList")!;
+        var searchResults = _window.FindControl<Border>("SearchResultsPane")!;
+        var heightSplitter = _window.FindControl<GridSplitter>("RightSidebarHeightSplitter")!;
+        var columns = _window.FindControl<Grid>("DocumentLayout")!.ColumnDefinitions;
+
+        _viewModel.SearchPanel.IsVisible = false;
+        _viewModel.SymbolsPanel.IsRequested = true;
+        await _viewModel.OpenFilesAsync([csPath], OpenOrigin.Menu);
+        await ((MainWindow)_window).SymbolsWork.WaitAsync(ct);
+        await Frame(ct);
+        var rows = _viewModel.SymbolsPanel.Rows;
+        require(pane.IsEffectivelyVisible
+            && rows.Select(r => (r.DisplayName, r.Symbol.Depth)).SequenceEqual(new[]
+            {
+                ("Outer", 0), ("Outer", 1), ("Run", 1), ("Inner", 1), ("NestedMethod", 2)
+            })
+            && !rows.Any(r => r.DisplayName is "_field" or "Prop"),
+            "symbols-default-visible-with-hierarchy");
+
+        _viewModel.SymbolsPanel.Filter = "inner.nested";
+        await Frame(ct);
+        require(rows.Count == 1 && rows[0].DisplayName == "Outer.Inner.NestedMethod" && rows[0].Indent == default,
+            "symbols-filter-narrows-rows");
+
+        filter.Focus();
+        RaiseSearchKey(filter, new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape });
+        await Frame(ct);
+        require(pane.IsEffectivelyVisible && string.IsNullOrEmpty(_viewModel.SymbolsPanel.Filter) && rows.Count == 5,
+            "symbols-escape-clears-filter");
+
+        RaiseSearchKey(filter, new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape });
+        await Frame(ct);
+        require(!pane.IsEffectivelyVisible && _editor.TextArea.IsFocused,
+            "symbols-escape-hides-and-focuses-editor");
+
+        RaiseSearchKey(_editor.TextArea, new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.L, KeyModifiers = modifier });
+        await ((MainWindow)_window).SymbolsWork.WaitAsync(ct);
+        await Frame(ct);
+        require(pane.IsEffectivelyVisible && filter.IsFocused,
+            "symbols-shortcut-opens-and-focuses-filter");
+
+        var runItem = (ListBoxItem)list.ContainerFromIndex(2)!;
+        var point = runItem.TranslatePoint(new Rect(runItem.Bounds.Size).Center, _window)!.Value;
+        using var pointer = new Pointer(100021, PointerType.Mouse, true);
+        RaisePointer(new PointerPressedEventArgs(runItem, pointer, _window, point, 0,
+            new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed), KeyModifiers.None));
+        RaisePointer(new PointerReleasedEventArgs(runItem, pointer, _window, point, 0,
+            new PointerPointProperties(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased), KeyModifiers.None, MouseButton.Left));
+        await Frame(ct);
+        require(pane.IsEffectivelyVisible && _editor.SelectedText == "Run" && _editor.TextArea.IsFocused,
+            "symbols-click-jumps-and-keeps-panel");
+
+        filter.Focus();
+        list.SelectedIndex = 3;
+        RaiseSearchKey(filter, new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Down });
+        RaiseSearchKey(filter, new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
+        await Frame(ct);
+        require(_editor.SelectedText == "NestedMethod" && _editor.TextArea.IsFocused,
+            "symbols-enter-jumps-to-selected");
+
+        await _viewModel.OpenFilesAsync([cppPath], OpenOrigin.Menu);
+        await ((MainWindow)_window).SymbolsWork.WaitAsync(ct);
+        await Frame(ct);
+        var cppNames = _viewModel.SymbolsPanel.Rows.Select(r => (r.DisplayName, r.Symbol.Kind)).ToArray();
+        await _viewModel.OpenFilesAsync([headerPath], OpenOrigin.Menu);
+        await ((MainWindow)_window).SymbolsWork.WaitAsync(ct);
+        await Frame(ct);
+        var headerNames = _viewModel.SymbolsPanel.Rows.Select(r => r.DisplayName).ToArray();
+        require(cppNames.Any(x => x == ("Widget", CodeView.Navigation.DocumentSymbolKind.Class))
+            && cppNames.Any(x => x == ("Widget::Paint", CodeView.Navigation.DocumentSymbolKind.Function))
+            && cppNames.Any(x => x == ("Helper", CodeView.Navigation.DocumentSymbolKind.Function))
+            && headerNames.SequenceEqual(new[] { "HeaderProto" }),
+            "symbols-supports-cpp-and-headers");
+
+        await _viewModel.OpenFilesAsync([plainPath], OpenOrigin.Menu);
+        await ((MainWindow)_window).SymbolsWork.WaitAsync(ct);
+        await Frame(ct);
+        var hiddenOnPlain = !pane.IsEffectivelyVisible && columns[2].ActualWidth == 0;
+        await _viewModel.OpenFilesAsync([csPath], OpenOrigin.Menu);
+        await ((MainWindow)_window).SymbolsWork.WaitAsync(ct);
+        await Frame(ct);
+        require(hiddenOnPlain && pane.IsEffectivelyVisible,
+            "symbols-hides-for-unsupported-and-restores");
+
+        _viewModel.SearchPanel.IsVisible = true;
+        await Frame(ct);
+        require(pane.IsEffectivelyVisible && searchResults.IsEffectivelyVisible && heightSplitter.IsEffectivelyVisible
+            && pane.Bounds.Height >= 80 && searchResults.Bounds.Height >= 160,
+            "symbols-shares-right-column-with-search");
+        _viewModel.SearchPanel.IsVisible = false;
+        await Frame(ct);
+
+        RaiseSearchKey(_editor.TextArea, new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.L, KeyModifiers = modifier });
+        await Frame(ct);
+        var collapsedWidth = columns[2].ActualWidth;
+        await _viewModel.OpenFilesAsync([cppPath], OpenOrigin.Menu);
+        await ((MainWindow)_window).SymbolsWork.WaitAsync(ct);
+        await Frame(ct);
+        require(!pane.IsEffectivelyVisible && collapsedWidth == 0 && columns[2].ActualWidth == 0,
+            "symbols-shortcut-hides-and-keeps-session-state");
+        _viewModel.SymbolsPanel.IsRequested = true;
+        await Frame(ct);
+
+        void RaisePointer(PointerEventArgs args)
+        {
+            _scriptedRowPointer = args;
+            try { runItem.RaiseEvent(args); }
             finally { _scriptedRowPointer = null; }
         }
     }

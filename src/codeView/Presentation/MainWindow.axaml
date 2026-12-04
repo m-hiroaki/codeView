@@ -68,7 +68,7 @@
     </Window.WindowDecorationsTheme>
     <Grid x:Name="MainLayout" Background="{StaticResource ReadingBackground}" RowDefinitions="Auto,*,Auto">
         <StackPanel x:Name="ChromeStack">
-        <Grid x:Name="ChromeHeader" Height="40" ColumnDefinitions="Auto,*,Auto,Auto,Auto" Background="{StaticResource ReadingBackground}"
+        <Grid x:Name="ChromeHeader" Height="40" ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto" Background="{StaticResource ReadingBackground}"
               WindowDecorationProperties.ElementRole="TitleBar">
             <Button Classes="ink quiet icon" x:Name="ChromeMenuButton" Content="☰" AutomationProperties.Name="{resources:UiText Menu}" ToolTip.Tip="{resources:UiText Menu}"
                     Width="32" Height="28" Margin="4,0" WindowDecorationProperties.ElementRole="User" />
@@ -79,9 +79,11 @@
             <Button Classes="ink quiet" x:Name="ChromeSearch" Grid.Column="2" Content="{resources:UiText Search}" Click="ToggleChromeSearchClicked"
                     IsEnabled="{Binding CanSearchWorkspace}" WindowDecorationProperties.ElementRole="User"
                     Margin="0,0,6,0" />
-            <Button Classes="ink quiet" x:Name="MarkdownContentsButton" Grid.Column="3" Content="{resources:UiText Contents}"
+            <Button Classes="ink quiet" x:Name="SymbolsButton" Grid.Column="3" Content="{resources:UiText Symbols}"
+                    IsVisible="{Binding SymbolsPanel.CanToggle}" WindowDecorationProperties.ElementRole="User" Margin="0,0,6,0" />
+            <Button Classes="ink quiet" x:Name="MarkdownContentsButton" Grid.Column="4" Content="{resources:UiText Contents}"
                     IsVisible="False" WindowDecorationProperties.ElementRole="User" Margin="0,0,6,0" />
-            <Button Classes="ink quiet" x:Name="TrailButton" Grid.Column="4" Content="Trail" Click="ToggleTrailClicked"
+            <Button Classes="ink quiet" x:Name="TrailButton" Grid.Column="5" Content="Trail" Click="ToggleTrailClicked"
                     WindowDecorationProperties.ElementRole="User" Margin="0,0,6,0"
                     AutomationProperties.Name="{resources:UiText TrailToggle}" />
         </Grid>
@@ -117,6 +119,8 @@
                 <Separator />
                 <MenuItem x:Name="MarkdownViewMenu" Header="{resources:UiText ShowMarkdown}" IsEnabled="False" Click="ToggleMarkdownViewClicked" />
                 <MenuItem Header="{resources:UiText FileTree}" ToggleType="CheckBox" IsChecked="{Binding IsTreeVisible, Mode=TwoWay}" IsEnabled="{Binding HasWorkspace}" />
+                <MenuItem x:Name="SymbolsMenu" Header="{resources:UiText Symbols}" ToggleType="CheckBox"
+                          IsChecked="{Binding SymbolsPanel.IsRequested, Mode=TwoWay}" IsEnabled="{Binding SymbolsPanel.CanToggle}" />
                 <MenuItem x:Name="StickyScrollMenu" Header="{resources:UiText StickyScroll}" ToggleType="CheckBox"
                           IsChecked="{Binding StickyScrollEnabled, Mode=OneWay}" Click="ToggleStickyScrollClicked" />
                 <MenuItem Header="{resources:UiText SearchResultsPanel}" ToggleType="CheckBox" IsChecked="{Binding SearchPanel.IsVisible, Mode=TwoWay}" />
@@ -388,6 +392,51 @@
                     </Grid>
                 </Border>
                 <Grid x:Name="RightSidebar" Grid.Row="1" RowDefinitions="0,0,0">
+                <Border x:Name="SymbolsPane" IsVisible="{Binding SymbolsPanel.IsVisible}" Padding="10,8"
+                        Background="{StaticResource PanelBackground}" ClipToBounds="True">
+                    <Grid RowDefinitions="Auto,Auto,Auto,*" RowSpacing="6">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Text="{resources:UiText Symbols}" FontSize="12" FontWeight="SemiBold"
+                                       Foreground="{StaticResource ReadingForeground}" VerticalAlignment="Center" />
+                            <Button x:Name="HideSymbolsButton" Classes="ink quiet icon" Grid.Column="1" Content="×" Width="28" Height="28"
+                                    AutomationProperties.Name="{resources:UiText HideSymbols}" />
+                        </Grid>
+                        <TextBox x:Name="SymbolsFilter" Grid.Row="1" Text="{Binding SymbolsPanel.Filter, Mode=TwoWay}"
+                                 PlaceholderText="{resources:UiText FilterSymbols}"
+                                 AutomationProperties.Name="{resources:UiText FilterSymbols}" />
+                        <TextBlock x:Name="SymbolsStatus" Grid.Row="2" Text="{Binding SymbolsPanel.StatusMessage}"
+                                   IsVisible="{Binding SymbolsPanel.HasStatusMessage}"
+                                   Foreground="{StaticResource MutedForeground}" FontSize="11" TextWrapping="Wrap" />
+                        <ListBox Grid.Row="3" x:Name="SymbolsList" ItemsSource="{Binding SymbolsPanel.Rows}"
+                                 SelectedItem="{Binding SymbolsPanel.SelectedRow, Mode=TwoWay}" SelectionMode="Single"
+                                 Focusable="True" Background="Transparent" BorderThickness="0" Padding="0"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                 AutomationProperties.Name="{resources:UiText SymbolsListName}">
+                            <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
+                            <ListBox.Styles>
+                                <Style Selector="ListBoxItem">
+                                    <Setter Property="Padding" Value="4,2" />
+                                    <Setter Property="MinHeight" Value="24" />
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                </Style>
+                            </ListBox.Styles>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate x:DataType="vm:SymbolRow">
+                                    <Grid ColumnDefinitions="46,*,Auto" Margin="{Binding Indent}" ToolTip.Tip="{Binding Tooltip}"
+                                          AutomationProperties.Name="{Binding AccessibleName}">
+                                        <TextBlock Text="{Binding KindLabel}" FontFamily="Menlo,Consolas,monospace" FontSize="10"
+                                                   Foreground="{StaticResource MutedForeground}" VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="1" Text="{Binding DisplayName}" FontSize="12"
+                                                   Foreground="{StaticResource ReadingForeground}" TextTrimming="CharacterEllipsis"
+                                                   VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="2" Text="{Binding LineLabel}" FontSize="10" Margin="6,0,2,0"
+                                                   Foreground="{StaticResource MutedForeground}" VerticalAlignment="Center" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </Grid>
+                </Border>
                 <Border x:Name="MarkdownContentsPane" IsVisible="False" Padding="10,8"
                         Background="{StaticResource PanelBackground}" ClipToBounds="True">
                     <Grid RowDefinitions="Auto,*,Auto" RowSpacing="6">

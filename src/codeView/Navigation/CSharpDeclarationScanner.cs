@@ -25,20 +25,27 @@ internal sealed class CSharpDeclarationScanner(FileReader files)
     }
 }
 
-internal sealed class CSharpDeclarations(string name, Func<DeclarationMatch, bool> consume, StickyScopeBuilder? ranges = null)
+internal sealed class CSharpDeclarations(
+    string name,
+    Func<DeclarationMatch, bool> consume,
+    StickyScopeBuilder? ranges = null,
+    Func<DocumentSymbol, bool>? collectSymbol = null)
 {
     internal const int MaximumTokens = 256;
     internal const int MaximumChars = 16 * 1024;
     private readonly List<CSharpToken> _header = [];
-    private readonly Stack<Scope> _scopes = new();
+    private readonly Stack<ScopeEntry> _scopes = new();
     private readonly Stack<string> _groups = new();
     private bool _body, _hasAccessor;
     private CSharpToken? _property;
     private bool _bodyRange;
+    private int _typeDepth;
     public DeclarationScanError Error { get; private set; }
 
     private enum Scope { Namespace, Type }
-    private bool InType => _scopes.TryPeek(out var scope) && scope == Scope.Type;
+    private readonly record struct ScopeEntry(Scope Kind, string? TypeName);
+    private bool InType => _scopes.TryPeek(out var scope) && scope.Kind == Scope.Type;
+    private string? CurrentTypeName => _scopes.TryPeek(out var scope) && scope.Kind == Scope.Type ? scope.TypeName : null;
 
     public bool Push(CSharpToken token)
     {
@@ -64,7 +71,11 @@ internal sealed class CSharpDeclarations(string name, Func<DeclarationMatch, boo
         {
             case "}":
                 if (_header.Count != 0 || !_scopes.TryPop(out var scope)) return Fail(DeclarationScanError.Incomplete);
-                if (scope == Scope.Type) ranges?.End(token);
+                if (scope.Kind == Scope.Type)
+                {
+                    _typeDepth--;
+                    ranges?.End(token);
+                }
                 return true;
             case "{":
                 return StartBody(token);
@@ -95,18 +106,23 @@ internal sealed class CSharpDeclarations(string name, Func<DeclarationMatch, boo
         if (header.TryType(out var type, out var keyword))
         {
             if (!Emit(DeclarationKind.Type, type)) return false;
+            if (!EmitSymbol(MapTypeKind(keyword), type)) return false;
             if (!BeginRange(DeclarationKind.Type, type, _header[^1])) return false;
             _header.Clear();
-            if (keyword != "enum") return PushScope(Scope.Type);
+            if (keyword != "enum") return PushScope(Scope.Type, type.Text);
             _bodyRange = ranges is not null;
             return SkipBody(token, null);
         }
-        if (InType && ranges?.CurrentTypeName is { } typeName
+        if (InType && (ranges is not null || collectSymbol is not null) && CurrentTypeName is { } typeName
             && header.TryConstructor(typeName, out var constructor, out var signatureEnd)
             && signatureEnd == _header.Count)
         {
-            if (!BeginRange(DeclarationKind.Method, constructor, _header[^1])) return false;
-            _bodyRange = true;
+            if (!EmitSymbol(DocumentSymbolKind.Constructor, constructor)) return false;
+            if (ranges is not null)
+            {
+                if (!BeginRange(DeclarationKind.Method, constructor, _header[^1])) return false;
+                _bodyRange = true;
+            }
             return SkipBody(token, null);
         }
         if (InType && header.TryMember(out var member, out var tail, out var method))
@@ -114,6 +130,7 @@ internal sealed class CSharpDeclarations(string name, Func<DeclarationMatch, boo
             if (tail == _header.Count)
             {
                 if (method && !Emit(DeclarationKind.Method, member)) return false;
+                if (method && !EmitSymbol(DocumentSymbolKind.Method, member)) return false;
                 if (method && ranges is not null)
                 {
                     if (!BeginRange(DeclarationKind.Method, member, _header[^1])) return false;
@@ -140,17 +157,21 @@ internal sealed class CSharpDeclarations(string name, Func<DeclarationMatch, boo
     private bool FinishHeader(CSharpToken terminator)
     {
         var header = new Header(_header);
-        if (header.TryType(out var type, out _))
-            return Emit(DeclarationKind.Type, type);
+        if (header.TryType(out var type, out var keyword))
+            return Emit(DeclarationKind.Type, type) && EmitSymbol(MapTypeKind(keyword), type);
         if (header.TryDelegate(out var delegated))
-            return Emit(DeclarationKind.Delegate, delegated);
+            return Emit(DeclarationKind.Delegate, delegated) && EmitSymbol(DocumentSymbolKind.Delegate, delegated);
         if (!InType) return true;
-        if (ranges?.CurrentTypeName is { } typeName
+        if ((ranges is not null || collectSymbol is not null) && CurrentTypeName is { } typeName
             && header.TryConstructor(typeName, out var constructor, out var signatureEnd) && header.IsArrow(signatureEnd))
         {
             if (signatureEnd + 2 == _header.Count) return Fail(DeclarationScanError.Incomplete);
-            if (!BeginRange(DeclarationKind.Method, constructor, _header[signatureEnd + 1])) return false;
-            ranges.End(terminator);
+            if (!EmitSymbol(DocumentSymbolKind.Constructor, constructor)) return false;
+            if (ranges is not null)
+            {
+                if (!BeginRange(DeclarationKind.Method, constructor, _header[signatureEnd + 1])) return false;
+                ranges.End(terminator);
+            }
             return true;
         }
         var fixedBuffer = header.FixedBufferStart;
@@ -159,6 +180,7 @@ internal sealed class CSharpDeclarations(string name, Func<DeclarationMatch, boo
         if (header.IsArrow(tail))
         {
             if (tail + 2 == _header.Count) return Fail(DeclarationScanError.Incomplete);
+            if (method && !EmitSymbol(DocumentSymbolKind.Method, member)) return false;
             if (method && ranges is not null)
             {
                 if (!BeginRange(DeclarationKind.Method, member, _header[tail + 1])) return false;
@@ -167,7 +189,7 @@ internal sealed class CSharpDeclarations(string name, Func<DeclarationMatch, boo
             return Emit(method ? DeclarationKind.Method : DeclarationKind.Property, member);
         }
         if (method)
-            return tail != _header.Count || Emit(DeclarationKind.Method, member);
+            return tail != _header.Count || (Emit(DeclarationKind.Method, member) && EmitSymbol(DocumentSymbolKind.Method, member));
         if (tail == _header.Count) return Emit(DeclarationKind.Field, member);
         if (header.At(tail) is not ("=" or ",")) return true;
 
@@ -218,6 +240,30 @@ internal sealed class CSharpDeclarations(string name, Func<DeclarationMatch, boo
     private bool Emit(DeclarationKind kind, CSharpToken token) =>
         !Matches(token) || consume(new(kind, token.Range));
 
+    private bool EmitSymbol(DocumentSymbolKind kind, CSharpToken token) =>
+        collectSymbol is null || collectSymbol(new(token.Text, kind, _typeDepth, CurrentTypeQualifier(), token.Range));
+
+    private static DocumentSymbolKind MapTypeKind(string? keyword) => keyword switch
+    {
+        "struct" => DocumentSymbolKind.Struct,
+        "interface" => DocumentSymbolKind.Interface,
+        "enum" => DocumentSymbolKind.Enum,
+        "record" => DocumentSymbolKind.Record,
+        _ => DocumentSymbolKind.Class
+    };
+
+    private string? CurrentTypeQualifier()
+    {
+        if (_typeDepth == 0) return null;
+        var parts = new List<string>(_typeDepth);
+        foreach (var entry in _scopes)
+            if (entry.Kind == Scope.Type && !string.IsNullOrEmpty(entry.TypeName))
+                parts.Add(entry.TypeName);
+        if (parts.Count == 0) return null;
+        parts.Reverse();
+        return string.Join(".", parts);
+    }
+
     private bool WithinBudget(CSharpToken token) =>
         (_header.Count < MaximumTokens && (_header.Count == 0 || token.Range.End - _header[0].Range.Offset <= MaximumChars))
         || Fail(DeclarationScanError.DeclarationLimit);
@@ -229,10 +275,11 @@ internal sealed class CSharpDeclarations(string name, Func<DeclarationMatch, boo
         return true;
     }
 
-    private bool PushScope(Scope scope)
+    private bool PushScope(Scope scope, string? typeName = null)
     {
         if (_scopes.Count >= CSharpLexer.MaximumDepth) return Fail(DeclarationScanError.DepthLimit);
-        _scopes.Push(scope);
+        _scopes.Push(new(scope, typeName));
+        if (scope == Scope.Type) _typeDepth++;
         return true;
     }
 

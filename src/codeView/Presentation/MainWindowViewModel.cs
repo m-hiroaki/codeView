@@ -63,6 +63,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     private bool _isTreeVisible = true;
     public FileTreeViewModel FileTree { get; } = new(treeYield);
     public SearchPanelViewModel SearchPanel { get; } = new(() => operations.Searches, () => operations.Workspace, treeYield);
+    public SymbolsPanelViewModel SymbolsPanel { get; } = new();
     public bool IsTreeVisible { get => _isTreeVisible && HasWorkspace; set { _isTreeVisible = value; Changed(nameof(IsTreeVisible)); } }
 
     public TextDocument? Document => _document;
@@ -72,6 +73,8 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         && file.Document.Length <= StickyScopeRanges.MaximumChars
         && (Path.GetExtension(file.Path.FullPath).Equals(".cs", StringComparison.OrdinalIgnoreCase)
             || CppDeclarationScanner.IncludesPath(file.Path.FullPath)) ? file : null;
+    internal LoadedFile? SymbolsFile => _originalSourceOffsetsAvailable && operations.CurrentFile is { } file
+        && DocumentSymbolScanner.SupportsPath(file.Path.FullPath) ? file : null;
     public bool CanReopenEncoding => _tabManager.ActiveTab is not null;
     public bool CanReload => _tabManager.ActiveTab is not null;
     public bool CanJumpBack => !_stopping && !_restoringJump && _jumpIndex > 0;
@@ -353,6 +356,27 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             && SearchPanel.CanActivate(row);
         bool OwnsMoveStatus() => (navigator.Current is null || ReferenceEquals(navigator.Current, request))
             && Status == moveStatus;
+    }
+
+    internal sealed record SymbolJumpOrigin(string Path, TextPosition Position, EncodingChoice Encoding,
+        double Horizontal, double Vertical);
+
+    internal SymbolJumpOrigin? CaptureSymbolJumpOrigin() =>
+        !_originalSourceOffsetsAvailable || _displayedTab is not { Status: TabStatus.Ready } tab
+            ? null
+            : new(tab.Path.FullPath, tab.Position, tab.EncodingChoice, tab.HorizontalOffset, tab.VerticalOffset);
+
+    internal void CommitSymbolJump(SymbolJumpOrigin? origin)
+    {
+        if (_stopping || origin is null || CaptureJumpLocation() is not { } to) return;
+        if (origin.Path != to.Path.FullPath || origin.Position == to.Position) return;
+        var jumps = _jumps ??= [];
+        jumps.RemoveRange(_jumpIndex, jumps.Count - _jumpIndex);
+        if (jumps.Count == JumpHistoryLimit) jumps.RemoveAt(0);
+        var from = new JumpLocation(to.Path, origin.Encoding, origin.Position, origin.Horizontal, origin.Vertical, null);
+        jumps.Add((from, to with { TrailLocation = null }, null));
+        _jumpIndex = jumps.Count;
+        Changed(nameof(CanJumpBack), nameof(CanJumpForward));
     }
 
     private JumpLocation? CaptureJumpLocation(bool resolveTrailSymbol = false) => !_originalSourceOffsetsAvailable || _displayedTab is not { Status: TabStatus.Ready } tab
@@ -1166,6 +1190,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         Attempt(SyncTabs);
         Attempt(() => DisplayActiveTab());
         Attempt(FileTree.Clear);
+        Attempt(SymbolsPanel.Clear);
         Attempt(WorkspaceChanged);
         if (failures?.Count == 1) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failures[0]).Throw();
         if (failures is not null) throw new AggregateException(failures);

@@ -105,6 +105,7 @@ internal sealed partial class GuiPerformanceProbe
         }
         if (movement < frameTimes.Length - 2) throw new InvalidOperationException("Chrome scroll sample did not move.");
 
+        _viewModel.SymbolsPanel.IsRequested = false;
         _viewModel.SearchPanel.IsVisible = true;
         _viewModel.SearchPanel.Query = "chrome scroll sample";
         await _viewModel.SearchPanel.StartAsync().WaitAsync(ct);
@@ -114,6 +115,7 @@ internal sealed partial class GuiPerformanceProbe
         var viewport = _window.Bounds.Size;
         var renderScaling = _window.RenderScaling;
         _viewModel.SearchPanel.IsVisible = false;
+        _viewModel.SymbolsPanel.IsRequested = true;
         await Frame(ct);
         await MeasureIdentifierAsync("normal", _editor.Document.Text.IndexOf("chrome", StringComparison.Ordinal), horizontal: false, ct);
         var longLine = Path.Combine(nested, "long-line.txt");
@@ -130,6 +132,7 @@ internal sealed partial class GuiPerformanceProbe
         var inFile = _viewModel.InFileSearch;
         inFile.HighlightIdentifier(_editor.Document, _editor.Document.Text.IndexOf("chrome", StringComparison.Ordinal), true);
         await inFile.PendingWork.WaitAsync(ct);
+        _viewModel.SymbolsPanel.IsRequested = false;
         _viewModel.SearchPanel.IsVisible = true;
         await Frame(ct);
         var originalRail = CheckIdentifierRail();
@@ -198,6 +201,7 @@ internal sealed partial class GuiPerformanceProbe
         }
         _window.Width = normalWidth;
         _window.Height = normalHeight;
+        _viewModel.SymbolsPanel.IsRequested = true;
         _viewModel.SetStatus("");
         inFile.ClearIdentifier();
         await File.WriteAllTextAsync(_output + ".chrome.json", JsonSerializer.Serialize(new
