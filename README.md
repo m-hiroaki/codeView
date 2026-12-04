@@ -1,4 +1,4 @@
-# codeView v1.1
+# codeView
 
 <img src="docs/codeView-icon.png" width="96" height="96" alt="codeView アプリアイコン">
 
