@@ -45,7 +45,7 @@ internal sealed class BracketHighlighting
                 }
                 _stack.RemoveAt(_stack.Count - 1);
                 if (_pairs.Count == MaximumPairs) { Disable(); return; }
-                _pairs.Add(new(open.Offset, lineOffset + i, _stack.Count, open.Line, lineNumber, open.Indent));
+                _pairs.Add(new(open.Offset, lineOffset + i, _stack.Count, open.Line, lineNumber, Math.Min(open.Indent, _lineIndent)));
             }
         }
     }
