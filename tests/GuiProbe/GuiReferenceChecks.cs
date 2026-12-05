@@ -2021,7 +2021,7 @@ internal sealed partial class GuiPerformanceProbe
         // 1. Suppress opening on non-identifier punctuation with empty selection.
         _editor.TextArea.ClearSelection();
         _editor.CaretOffset = _editor.Document.Text.IndexOf('{');
-        menu.Open(_editor);
+        _editor.RaiseEvent(new ContextRequestedEventArgs());
         await Frame(ct);
         require(!menu.IsOpen, "editor-context-menu-suppressed-when-no-item-enabled");
 
@@ -2068,7 +2068,7 @@ internal sealed partial class GuiPerformanceProbe
 
         // 5. Multiline selection keeps Copy enabled while disabling Web Search and navigation.
         _editor.Select(0, _editor.Document.TextLength);
-        menu.Open(_editor);
+        _editor.RaiseEvent(new ContextRequestedEventArgs());
         await Frame(ct);
         require(menu.IsOpen && !definitions.IsEnabled && !references.IsEnabled && !webSearch.IsEnabled && copy.IsEnabled,
             "editor-context-menu-multiline-enables-copy-only");
