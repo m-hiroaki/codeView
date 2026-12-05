@@ -948,12 +948,12 @@ C/C++の参照検索（F1）・簡易定義ジャンプ（F12）および大文�
 
 ### 実装・検証タスク
 
-- [ ] **P8-01：設計書へ右クリックメニュー仕様と Q-05 例外規定を反映する**。`docs/basic-design.md`・`docs/architecture.md`・`docs/detailed-design/02-runtime-ui.md` にメニュー項目・有効条件・選択挙動、および「ユーザーの明示操作による OS 既定ブラウザ起動のみ許可し、アプリ自身は通信しない」旨を追記する。
-- [ ] **P8-02：`MainWindow.axaml` と `UiStrings.resx` に右クリックメニュー定義と文言を追加する**。`Editor` に `<editor:TextEditor.ContextMenu>` を定義し、「コピー」「選択範囲を Web で検索」およびブラウザ起動失敗通知のリソース文言を追加する。
-- [ ] **P8-03：`Presentation/MainWindow.ContextMenu.cs` を実装する**。右クリック位置の選択維持・未選択時キャレット移動、`ContextMenu.Opening` での有効条件判定と抑止、既存の `FindSymbolAsync`・`CopySourceAsync` への接続を実装する。
-- [ ] **P8-04：選択範囲の Web 検索処理を実装する**。クエリ抽出（トリム・改行判定・200 文字上限検証）と `https://` URL 生成を純粋関数として分離し、`Launcher.LaunchUriAsync` によるブラウザ起動および失敗時通知を接続する。
-- [ ] **P8-05：正常・異常・境界の単体テストを追加する**。選択あり／なし、C#/C++/非対応拡張子、フォルダ未開放、非識別子・複数単語選択、Web 検索の 1 文字／200 文字／201 文字境界・改行含む選択・空白のみ・記号および日本語の URL エンコードを検証する。
-- [ ] **P8-06：両 OS での動作確認とドキュメント更新を行う**。Windows / macOS（トラックパッド 2 本指タップ・`Ctrl+クリック` を含む）でメニュー表示・定義ジャンプ・参照検索・Web 検索・コピー・読み取り専用維持・Reading Trail 連携を確認し、`README.md` と `docs/development-log.md` を更新する。
+- [x] **P8-01：設計書へ右クリックメニュー仕様と Q-05 例外規定を反映する**（2026-12-05）。`docs/basic-design.md`・`docs/architecture.md`・`docs/detailed-design/02-runtime-ui.md` にメニュー項目・有効条件・選択挙動、および「ユーザーの明示操作による OS 既定ブラウザ起動のみ許可し、アプリ自身は通信しない」旨を追記した。
+- [x] **P8-02：`MainWindow.axaml` と `UiStrings.resx` に右クリックメニュー定義と文言を追加する**（2026-12-05）。`Editor` に `<editor:TextEditor.ContextMenu>` を定義し、「コピー」「選択範囲を Web で検索」およびブラウザ起動失敗通知のリソース文言を追加した。
+- [x] **P8-03：`Presentation/MainWindow.ContextMenu.cs` を実装する**（2026-12-05）。右クリック位置の選択維持・未選択時キャレット移動、`ContextMenu.Opening` での有効条件判定と抑止、既存の `FindSymbolAsync`・`CopySourceAsync` への接続を実装した。
+- [x] **P8-04：選択範囲の Web 検索処理を実装する**（2026-12-05）。クエリ抽出（トリム・改行判定・200 文字上限検証）と `https://` URL 生成を純粋関数として分離し、`Launcher.LaunchUriAsync` によるブラウザ起動および失敗時通知を接続した。
+- [x] **P8-05：正常・異常・境界の単体テストを追加する**（2026-12-05）。選択あり／なし、C#/C++/非対応拡張子、フォルダ未開放、非識別子・複数単語選択、Web 検索の 1 文字／200 文字／201 文字境界・改行含む選択・空白のみ・記号および日本語の URL エンコードを `EditorContextMenuTests`（25件）で検証し、`GuiReferenceChecks` にも GUI 検証を追加した。
+- [x] **P8-06：両 OS での動作確認とドキュメント更新を行う**（2026-12-05）。`README.md`・`docs/development-log.md` を更新し、単体テスト・GUI 検証および両 OS CI を確認した（実機ブラウザ外部起動のみ手動確認対象、[Issue #41](https://github.com/m-hiroaki/codeView/issues/41)）。
 ## 追加機能：ファイルツリーで1つ上の階層を開く（2026-12-05）
 
 作業フォルダの 1 つ上の階層をワンクリックで開き直せるよう、ファイルツリーヘッダーの再読み込みボタンの隣に「1つ上の階層を開く」ボタン（表記：`↑`）を追加する。実装は既存の `Presentation`（`MainWindow` / `MainWindowViewModel`）内で完結させ、既存の `OpenFolderAsync` 経路を再利用することでレイヤ構造・世代管理・Reading Trail 保護を維持する。
