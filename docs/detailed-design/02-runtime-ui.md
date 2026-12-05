@@ -248,6 +248,24 @@ WindowsとmacOSで同じAvalonia `Menu` を使用する。☰を押すか、Alt�
 - パス、件数、ショートカットなどを挿入する文言は `{0}`、`{1:N0}` などを含む複合書式で管理する。数値・日付の書式には従来どおり現在のカルチャを使う。カーソル位置と結果一覧では解析済みの複合書式を再利用する。
 - 翻訳を追加する場合は同じディレクトリに `UiStrings.<カルチャ名>.resx` を置き、同じキーと書式項目を使う。UI カルチャは起動時の設定に従い、変更後は再起動する。
 
+### 7.7 ソースコードの右クリックメニュー
+
+ソースコード本文（`Editor`：`TextEditor`）のみに読み取り専用の `ContextMenu` を設け、編集系コマンド（切り取り・貼り付け・削除・Undo/Redo 等）は一切持たせない。Markdown 整形表示（`MarkdownSurface`）には付与せず干渉させない。
+
+- **メニュー項目と有効条件**:
+  - **定義へジャンプ**（`{Binding DefinitionMenuLabel}`）：作業フォルダを開いており（`CanSearchWorkspace`）、現在のファイルが `.cs` または C/C++（`CppDeclarationScanner.IncludesPath`）で、かつキャレット／選択位置から `IdentifierExtractor.TryExtract`（`MainWindowViewModel.FindSymbolAsync` と同一の境界・長さ検査）で有効な識別子を抽出できるとき有効。既存の `FindDefinitionsClicked` を呼び出す。
+  - **参照を検索**（`{Binding ReferencesMenuLabel}`）：作業フォルダを開いており（`CanSearchWorkspace`）、現在のファイル上で有効な識別子を抽出できるとき有効（拡張子不問）。既存の `FindReferencesClicked` を呼び出す。
+  - **選択範囲を Web で検索**：矩形選択を除く非空の選択範囲があり、単一行（`\r`・`\n` を含まない）で前後空白をトリムした長さが 1〜200 文字のとき有効。
+  - **コピー**：矩形選択を除く非空の選択範囲があるとき有効。既存の `CopySourceAsync` を呼び出す（`Selection.IsEmpty` の場合は行全体コピーへフォールバックさせない）。
+- **右クリック／キーボード時の選択・キャレット挙動**:
+  - `InputElement.ContextRequestedEvent`（`RoutingStrategies.Tunnel`）でポインター起点（右クリック、macOS の 2 本指タップ／`Ctrl+クリック`）とキーボード起動（`TryGetPosition` が `false`）を区別する。
+  - ポインター起点時、クリック位置が `TextView` 内かつ `editor.GetPositionFromPoint` で文字位置へ解決できない領域（スクロールバー、行番号余白、行末以降の空白、最終行より下など）の場合は `args.Handled = true` としてメニュー表示を抑止する。
+  - 既存の非矩形選択範囲内（`selectionStart <= offset <= selectionStart + selectionLength`）での右クリックでは選択範囲とキャレットを維持する。未選択状態または選択範囲外の右クリックでは選択を解除してクリック位置へキャレットを移動する。
+  - `ContextMenu.Opening` で 4 項目の `IsEnabled` を評価し、有効な項目が 1 つもない場合（または表示文書不一致・停止中）は `e.Cancel = true` としてメニューを開かない。
+- **応答性能とセキュリティ・例外境界**:
+  - `ContextMenu.Opening` や Web 検索で巨大選択（全選択など）による UI フリーズや不要な文字列確保を避けるため、まず `TextDocument.GetLineByOffset` で開始行と終了行を比較（`O(log N)`・無確保）して複数行選択を即座に除外し、単一行でも生テキスト取得長を上限（4,096 文字）で打ち切る。
+  - Web 検索 URL は前後空白をトリムした文字列を `Uri.EscapeDataString` でエスケープした `https://www.google.com/search?q=...` 固定とし、`TopLevel.Launcher.LaunchUriAsync` で OS 既定ブラウザを起動する（`Process.Start` は使用しない）。`false` が返った場合または想定例外時は `_viewModel.SetStatus(UiStrings.WebSearchLaunchFailed)` で通知する。
+
 ## 8. 例外境界と終了
 
 想定するI/O・不正条件は型付き失敗へ変換し、未知の例外を0件や成功へ変換しない。OperationSessionはTaskの終了を必ず観測する。対応する取消要求の`OperationCanceledException`だけを取消として扱う。

@@ -1005,4 +1005,13 @@
   <data name="TrailToggleRecord" xml:space="preserve">
     <value>Reading Trailの記録を開始・停止</value>
   </data>
+  <data name="Copy" xml:space="preserve">
+    <value>コピー</value>
+  </data>
+  <data name="SearchSelectionOnWeb" xml:space="preserve">
+    <value>選択範囲を Web で検索</value>
+  </data>
+  <data name="WebSearchLaunchFailed" xml:space="preserve">
+    <value>既定のブラウザを開けませんでした。</value>
+  </data>
 </root>

@@ -113,6 +113,7 @@ internal sealed partial class GuiPerformanceProbe
             var original = _editor.Document;
             Require(ReferenceEquals(original, _viewModel.Document) && original.Text == text && _editor.IsReadOnly, "original-readonly-document");
             await CheckIdentifierClicksAsync(Require, ct);
+            await CheckEditorContextMenuAsync(Require, ct);
             _editor.TextArea.Focus();
             RaiseSearchKey(_editor.TextArea, new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.LeftAlt, KeyModifiers = KeyModifiers.Alt });
             RaiseSearchKey(_editor.TextArea, new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.LeftAlt, KeyModifiers = KeyModifiers.Alt });
@@ -1974,5 +1975,97 @@ internal sealed partial class GuiPerformanceProbe
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _window.RequestAnimationFrame(_ => ready.TrySetResult());
         return ready.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+    }
+
+    private async Task CheckEditorContextMenuAsync(Action<bool, string> require, CancellationToken ct)
+    {
+        var menu = _editor.ContextMenu;
+        var markdown = _window.FindControl<Border>("MarkdownSurface")!;
+        require(menu is not null && markdown.ContextMenu is null, "editor-context-menu-attached-strictly-to-editor");
+
+        var items = menu!.Items.OfType<MenuItem>().ToArray();
+        require(items.Select(item => item.Name).SequenceEqual(new[]
+        {
+            "EditorContextDefinitions",
+            "EditorContextReferences",
+            "EditorContextWebSearch",
+            "EditorContextCopy",
+        }), "editor-context-menu-readonly-items");
+
+        var definitions = items[0];
+        var references = items[1];
+        var webSearch = items[2];
+        var copy = items[3];
+
+        var view = _editor.TextArea.TextView;
+        view.EnsureVisualLines();
+
+        // 1. Suppress opening on non-identifier punctuation with empty selection.
+        _editor.TextArea.ClearSelection();
+        _editor.CaretOffset = _editor.Document.Text.IndexOf('{');
+        menu.Open(_editor);
+        await Frame(ct);
+        require(!menu.IsOpen, "editor-context-menu-suppressed-when-no-item-enabled");
+
+        // 2. Unselected right-click moves caret onto symbol and enables navigation items only.
+        _editor.CaretOffset = 0;
+        var targetOffset = _editor.Document.Text.IndexOf("Target", StringComparison.Ordinal);
+        var pointInView = EditorPointAt(targetOffset + 2);
+        var windowPoint = view.TranslatePoint(pointInView, _window)!.Value;
+        using (var pointer = new Pointer(100010, PointerType.Mouse, true))
+        {
+            var pressed = new PointerPressedEventArgs(view, pointer, _window, windowPoint, 0,
+                new PointerPointProperties(RawInputModifiers.RightMouseButton, PointerUpdateKind.RightButtonPressed),
+                KeyModifiers.None);
+            _editor.RaiseEvent(new ContextRequestedEventArgs(pressed));
+        }
+        menu.Open(_editor);
+        await Frame(ct);
+        require(menu.IsOpen && _editor.CaretOffset >= targetOffset && _editor.CaretOffset <= targetOffset + "Target".Length
+            && definitions.IsEnabled && references.IsEnabled && !webSearch.IsEnabled && !copy.IsEnabled,
+            "editor-context-menu-right-click-moves-caret-and-enables-navigation");
+        menu.Close();
+        await Frame(ct);
+
+        // 3. Selecting the identifier and right-clicking inside preserves selection and enables all four items.
+        _editor.Select(targetOffset, "Target".Length);
+        using (var pointer = new Pointer(100011, PointerType.Mouse, true))
+        {
+            var pressed = new PointerPressedEventArgs(view, pointer, _window, windowPoint, 0,
+                new PointerPointProperties(RawInputModifiers.RightMouseButton, PointerUpdateKind.RightButtonPressed),
+                KeyModifiers.None);
+            _editor.RaiseEvent(new ContextRequestedEventArgs(pressed));
+        }
+        menu.Open(_editor);
+        await Frame(ct);
+        require(menu.IsOpen && _editor.SelectedText == "Target"
+            && definitions.IsEnabled && references.IsEnabled && webSearch.IsEnabled && copy.IsEnabled,
+            "editor-context-menu-preserves-selection-and-enables-all");
+
+        // 4. Invoke reference search from context menu without modifying the read-only document.
+        var beforeText = _editor.Document.Text;
+        references.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        await _viewModel.PendingWork.WaitAsync(ct);
+        await Frame(ct);
+        menu.Close();
+        await Frame(ct);
+        require(_viewModel.SearchPanel.Query == "Target" && _editor.IsReadOnly && _editor.Document.Text == beforeText,
+            "editor-context-menu-references-preserves-readonly");
+
+        // 5. Multiline selection keeps Copy enabled while disabling Web Search and navigation.
+        _editor.Select(0, _editor.Document.TextLength);
+        menu.Open(_editor);
+        await Frame(ct);
+        require(menu.IsOpen && !definitions.IsEnabled && !references.IsEnabled && !webSearch.IsEnabled && copy.IsEnabled,
+            "editor-context-menu-multiline-enables-copy-only");
+        menu.Close();
+        await Frame(ct);
+
+        // Restore clean editor and panel state before subsequent reference checks.
+        _editor.TextArea.ClearSelection();
+        _editor.CaretOffset = 0;
+        _viewModel.SearchPanel.Clear();
+        _viewModel.SearchPanel.IsVisible = false;
+        await Frame(ct);
     }
 }

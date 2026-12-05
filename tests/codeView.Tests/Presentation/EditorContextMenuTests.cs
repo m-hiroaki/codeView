@@ -1,0 +1,329 @@
+using System.Xml.Linq;
+using AvaloniaEdit.Document;
+using CodeView.Navigation;
+using CodeView.Presentation;
+using CodeView.Resources;
+
+namespace CodeView.Tests.Presentation;
+
+internal sealed class EditorContextMenuTests
+{
+    [Test]
+    public void EvaluateUnselectedOnCSharpIdentifierEnablesNavigationOnly()
+    {
+        var doc = new TextDocument("class Target { int value; }");
+        var caret = "class Tar".Length;
+
+        var state = EditorContextMenuLogic.Evaluate(
+            hasDocument: true,
+            canSearchWorkspace: true,
+            filePath: "/repo/Program.cs",
+            document: doc,
+            caret: caret,
+            selectionStart: caret,
+            selectionLength: 0,
+            isRectangleSelection: false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(state.CanGoToDefinition, Is.True);
+            Assert.That(state.CanFindReferences, Is.True);
+            Assert.That(state.CanWebSearch, Is.False);
+            Assert.That(state.CanCopy, Is.False);
+            Assert.That(state.AnyEnabled, Is.True);
+        });
+    }
+
+    [TestCase("/repo/main.c")]
+    [TestCase("/repo/widget.cpp")]
+    [TestCase("/repo/widget.h")]
+    [TestCase("/repo/widget.hpp")]
+    public void EvaluateCppIdentifierWithWorkspaceEnablesDefinitionAndReferences(string path)
+    {
+        var doc = new TextDocument("void ComputeValue(int count);");
+        var caret = "void Comp".Length;
+
+        var state = EditorContextMenuLogic.Evaluate(
+            hasDocument: true,
+            canSearchWorkspace: true,
+            filePath: path,
+            document: doc,
+            caret: caret,
+            selectionStart: caret,
+            selectionLength: 0,
+            isRectangleSelection: false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(state.CanGoToDefinition, Is.True);
+            Assert.That(state.CanFindReferences, Is.True);
+        });
+    }
+
+    [TestCase("/repo/notes.txt")]
+    [TestCase("/repo/README.md")]
+    public void EvaluateUnsupportedExtensionDisablesDefinitionButKeepsReferences(string path)
+    {
+        var doc = new TextDocument("Target symbol");
+        var caret = 2;
+
+        var state = EditorContextMenuLogic.Evaluate(
+            hasDocument: true,
+            canSearchWorkspace: true,
+            filePath: path,
+            document: doc,
+            caret: caret,
+            selectionStart: caret,
+            selectionLength: 0,
+            isRectangleSelection: false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(state.CanGoToDefinition, Is.False);
+            Assert.That(state.CanFindReferences, Is.True);
+            Assert.That(state.AnyEnabled, Is.True);
+        });
+    }
+
+    [Test]
+    public void EvaluateWithoutWorkspaceDisablesNavigationButPreservesCopyAndWebSearch()
+    {
+        var doc = new TextDocument("class Target {}");
+        var start = "class ".Length;
+        var length = "Target".Length;
+
+        var selectedState = EditorContextMenuLogic.Evaluate(
+            hasDocument: true,
+            canSearchWorkspace: false,
+            filePath: "/repo/Program.cs",
+            document: doc,
+            caret: start + length,
+            selectionStart: start,
+            selectionLength: length,
+            isRectangleSelection: false);
+
+        var unselectedState = EditorContextMenuLogic.Evaluate(
+            hasDocument: true,
+            canSearchWorkspace: false,
+            filePath: "/repo/Program.cs",
+            document: doc,
+            caret: start + 2,
+            selectionStart: start + 2,
+            selectionLength: 0,
+            isRectangleSelection: false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(selectedState.CanGoToDefinition, Is.False);
+            Assert.That(selectedState.CanFindReferences, Is.False);
+            Assert.That(selectedState.CanWebSearch, Is.True);
+            Assert.That(selectedState.CanCopy, Is.True);
+            Assert.That(selectedState.AnyEnabled, Is.True);
+
+            Assert.That(unselectedState.AnyEnabled, Is.False);
+        });
+    }
+
+    [Test]
+    public void EvaluateHandlesKeywordsVerbatimIdentifiersNonIdentifiersAndMultiWordSelections()
+    {
+        var doc = new TextDocument("return @class + foo bar { }");
+
+        var keyword = EditorContextMenuLogic.Evaluate(true, true, "/repo/a.cs", doc, 2, 2, 0, false);
+        var verbatim = EditorContextMenuLogic.Evaluate(true, true, "/repo/a.cs", doc, 8, 7, "@class".Length, false);
+        var verbatimUnselected = EditorContextMenuLogic.Evaluate(true, true, "/repo/a.cs", doc, 9, 9, 0, false);
+        var multiWord = EditorContextMenuLogic.Evaluate(true, true, "/repo/a.cs", doc, 16, 16, "foo bar".Length, false);
+        var punctuation = EditorContextMenuLogic.Evaluate(true, true, "/repo/a.cs", doc, 24, 24, 0, false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(keyword.AnyEnabled, Is.False);
+            Assert.That(verbatim.CanGoToDefinition, Is.True);
+            Assert.That(verbatim.CanFindReferences, Is.True);
+            Assert.That(verbatimUnselected.CanGoToDefinition, Is.True);
+            Assert.That(multiWord.CanGoToDefinition, Is.False);
+            Assert.That(multiWord.CanFindReferences, Is.False);
+            Assert.That(multiWord.CanWebSearch, Is.True);
+            Assert.That(multiWord.CanCopy, Is.True);
+            Assert.That(punctuation.AnyEnabled, Is.False);
+        });
+    }
+
+    [Test]
+    public void EvaluateMultilineAndRectangleAndMissingDocumentCases()
+    {
+        var doc = new TextDocument("firstLine\nsecondLine");
+
+        var multiline = EditorContextMenuLogic.Evaluate(
+            true, true, "/repo/a.cs", doc, 0, 0, doc.TextLength, isRectangleSelection: false);
+        var rectangle = EditorContextMenuLogic.Evaluate(
+            true, true, "/repo/a.cs", doc, 0, 0, 5, isRectangleSelection: true);
+        var noDoc = EditorContextMenuLogic.Evaluate(
+            false, true, "/repo/a.cs", doc, 0, 0, 5, isRectangleSelection: false);
+        var outOfRange = EditorContextMenuLogic.Evaluate(
+            true, true, "/repo/a.cs", doc, 999, 999, 5, isRectangleSelection: false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(multiline.CanGoToDefinition, Is.False);
+            Assert.That(multiline.CanFindReferences, Is.False);
+            Assert.That(multiline.CanWebSearch, Is.False);
+            Assert.That(multiline.CanCopy, Is.True);
+            Assert.That(rectangle.AnyEnabled, Is.False);
+            Assert.That(noDoc.AnyEnabled, Is.False);
+            Assert.That(outOfRange.AnyEnabled, Is.False);
+        });
+    }
+
+    [Test]
+    public void EvaluateOverlongIdentifierDisablesNavigation()
+    {
+        var tooLong = new string('a', IdentifierExtractor.MaximumChars + 1);
+        var doc = new TextDocument(tooLong);
+
+        var state = EditorContextMenuLogic.Evaluate(
+            true, true, "/repo/a.cs", doc, 10, 0, tooLong.Length, isRectangleSelection: false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(state.CanGoToDefinition, Is.False);
+            Assert.That(state.CanFindReferences, Is.False);
+            Assert.That(state.CanWebSearch, Is.False);
+            Assert.That(state.CanCopy, Is.True);
+        });
+    }
+
+    [Test]
+    public void TryExtractWebSearchTextRejectsTooLongSingleLineSelectionWithoutAllocatingQuery()
+    {
+        var text = new string('a', EditorContextMenuLogic.MaxWebSearchRawChars + 1);
+        var doc = new TextDocument(text);
+
+        var ok = EditorContextMenuLogic.TryExtractWebSearchText(doc, 0, text.Length, out var extracted);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(ok, Is.False);
+            Assert.That(extracted, Is.Null);
+        });
+    }
+
+    [TestCase(10, 5, 10, true)]
+    [TestCase(10, 5, 12, true)]
+    [TestCase(10, 5, 15, true)]
+    [TestCase(10, 5, 9, false)]
+    [TestCase(10, 5, 16, false)]
+    [TestCase(10, 0, 10, false)]
+    public void IsOffsetInsideSelectionChecksBoundaries(int start, int length, int offset, bool expected)
+    {
+        Assert.That(EditorContextMenuLogic.IsOffsetInsideSelection(offset, start, length), Is.EqualTo(expected));
+    }
+
+    [Test]
+    public void TryBuildWebSearchUriAcceptsBoundariesAndEncodesCorrectly()
+    {
+        var oneCharOk = EditorContextMenuLogic.TryBuildWebSearchUri("a", out var oneCharUri);
+        var maxChars = new string('x', EditorContextMenuLogic.MaxWebSearchQueryLength);
+        var maxOk = EditorContextMenuLogic.TryBuildWebSearchUri(maxChars, out var maxUri);
+        var paddedMaxOk = EditorContextMenuLogic.TryBuildWebSearchUri($"  \t{maxChars}  ", out var paddedMaxUri);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(oneCharOk, Is.True);
+            Assert.That(oneCharUri?.AbsoluteUri, Is.EqualTo("https://www.google.com/search?q=a"));
+            Assert.That(maxOk, Is.True);
+            Assert.That(maxUri?.AbsoluteUri, Is.EqualTo($"https://www.google.com/search?q={maxChars}"));
+            Assert.That(paddedMaxOk, Is.True);
+            Assert.That(paddedMaxUri?.AbsoluteUri, Is.EqualTo($"https://www.google.com/search?q={maxChars}"));
+        });
+    }
+
+    [TestCase("C++")]
+    [TestCase("a&b=c?d#e")]
+    [TestCase("foo \"bar\"")]
+    [TestCase("  非同期処理 🔍  ")]
+    public void TryBuildWebSearchUriEscapesSpecialAndUnicodeQueriesWithHttps(string input)
+    {
+        var ok = EditorContextMenuLogic.TryBuildWebSearchUri(input, out var uri);
+        var expectedQuery = Uri.EscapeDataString(input.Trim());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(ok, Is.True);
+            Assert.That(uri, Is.Not.Null);
+            Assert.That(uri!.Scheme, Is.EqualTo("https"));
+            Assert.That(uri.Host, Is.EqualTo("www.google.com"));
+            Assert.That(uri.AbsolutePath, Is.EqualTo("/search"));
+            Assert.That(uri.AbsoluteUri, Is.EqualTo($"https://www.google.com/search?q={expectedQuery}"));
+        });
+    }
+
+    [Test]
+    public void TryBuildWebSearchUriRejectsNullEmptyWhitespaceNewlinesAndOverLimit()
+    {
+        var tooLong = new string('x', EditorContextMenuLogic.MaxWebSearchQueryLength + 1);
+        var inputs = new string?[]
+        {
+            null,
+            "",
+            "   ",
+            "\t\u3000 ",
+            "foo\nbar",
+            "foo\rbar",
+            "foo\r\nbar",
+            "foo\n",
+            tooLong,
+        };
+
+        foreach (var input in inputs)
+        {
+            var ok = EditorContextMenuLogic.TryBuildWebSearchUri(input, out var uri);
+            Assert.Multiple(() =>
+            {
+                Assert.That(ok, Is.False, $"Expected rejection for input: {input ?? "<null>"}");
+                Assert.That(uri, Is.Null);
+            });
+        }
+    }
+
+    [Test]
+    public void ContextMenuResourcesAndMainWindowXamlStayReadOnly()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(UiStrings.Copy, Is.Not.Empty);
+            Assert.That(UiStrings.SearchSelectionOnWeb, Is.Not.Empty);
+            Assert.That(UiStrings.WebSearchLaunchFailed, Is.Not.Empty);
+        });
+
+        var root = FindRepositoryRoot();
+        var axamlPath = Path.Combine(root, "src", "codeView", "Presentation", "MainWindow.axaml");
+        var doc = XDocument.Load(axamlPath);
+        var contextMenu = doc.Descendants()
+            .Single(e => (string?)e.Attributes().FirstOrDefault(a => a.Name.LocalName == "Name") == "EditorContextMenu");
+        var menuItemNames = contextMenu.Elements()
+            .Where(e => e.Name.LocalName == "MenuItem")
+            .Select(e => (string?)e.Attributes().FirstOrDefault(a => a.Name.LocalName == "Name"))
+            .ToArray();
+
+        Assert.That(menuItemNames, Is.EqualTo(new[]
+        {
+            "EditorContextDefinitions",
+            "EditorContextReferences",
+            "EditorContextWebSearch",
+            "EditorContextCopy",
+        }));
+    }
+
+    private static string FindRepositoryRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "codeView.slnx")))
+                return dir.FullName;
+            dir = dir.Parent;
+        }
+        throw new DirectoryNotFoundException("Repository root not found.");
+    }
+}

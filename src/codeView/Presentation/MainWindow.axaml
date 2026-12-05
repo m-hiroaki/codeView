@@ -260,6 +260,15 @@
                 <editor:TextEditor.Options>
                     <editor:TextEditorOptions EnableHyperlinks="False" EnableEmailHyperlinks="False" EnableTextDragDrop="False" HighlightCurrentLine="True" />
                 </editor:TextEditor.Options>
+                <editor:TextEditor.ContextMenu>
+                    <ContextMenu x:Name="EditorContextMenu">
+                        <MenuItem x:Name="EditorContextDefinitions" Header="{Binding DefinitionMenuLabel}" Click="FindDefinitionsClicked" />
+                        <MenuItem x:Name="EditorContextReferences" Header="{Binding ReferencesMenuLabel}" Click="FindReferencesClicked" />
+                        <Separator />
+                        <MenuItem x:Name="EditorContextWebSearch" Header="{resources:UiText SearchSelectionOnWeb}" Click="SearchSelectionOnWebClicked" />
+                        <MenuItem x:Name="EditorContextCopy" Header="{resources:UiText Copy}" Click="CopySourceClicked" />
+                    </ContextMenu>
+                </editor:TextEditor.ContextMenu>
             </editor:TextEditor>
             <Border x:Name="StickyScrollHeader" IsVisible="False" IsHitTestVisible="False"
                     VerticalAlignment="Top" ClipToBounds="True" Background="{StaticResource PanelBackground}">
