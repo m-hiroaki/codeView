@@ -1,6 +1,7 @@
 using System.Text;
 using CodeView.Contracts;
 using CodeView.Files;
+using CodeView.Navigation;
 using CodeView.Search;
 
 namespace CodeView.Tests.Search;
@@ -396,6 +397,186 @@ internal sealed class WorkspaceSearchTests
         Assert.That(events.Last(), Is.EqualTo(new SearchEvent<SearchHit>.FileInvalidated(1, new(ErrorCode.IoFailure, path.DisplayPath))));
         Assert.That(end.UncommittedFileScanId, Is.Null);
         Assert.That(stream.CanRead, Is.False);
+    }
+
+    [Test]
+    public void TryCreateUtf8PrefilterChecksEligibilityAndBoundaries()
+    {
+        var root = SourcePath.Create(_root, _root);
+        WorkspaceSearchRequest MakeRequest(string? query, SearchOptions options) =>
+            new(root, new ExclusionPolicy([]), EncodingChoice.Auto, query, options, 1, 1, 1);
+
+        // Eligible: MatchCase && !UseRegex, ASCII and multibyte UTF-8.
+        var validNeedle = TextSearch.TryCreateUtf8Prefilter(MakeRequest("Alpha日本語😀", new(MatchCase: true, WholeWord: false, UseRegex: false)));
+        Assert.That(validNeedle, Is.EqualTo(Encoding.UTF8.GetBytes("Alpha日本語😀")));
+        Assert.That(TextSearch.TryCreateUtf8Prefilter(MakeRequest("x", new(MatchCase: true, WholeWord: true, UseRegex: false))),
+            Is.EqualTo(new[] { (byte)'x' }));
+
+        // Disabled conditions.
+        Assert.Multiple(() =>
+        {
+            Assert.That(TextSearch.TryCreateUtf8Prefilter(MakeRequest("Alpha", new(MatchCase: false))), Is.Null);
+            Assert.That(TextSearch.TryCreateUtf8Prefilter(MakeRequest("Alpha", new(MatchCase: true, UseRegex: true))), Is.Null);
+            Assert.That(TextSearch.TryCreateUtf8Prefilter(MakeRequest("", new(MatchCase: true))), Is.Null);
+            Assert.That(TextSearch.TryCreateUtf8Prefilter(MakeRequest(null, new(MatchCase: true))), Is.Null);
+            Assert.That(TextSearch.TryCreateUtf8Prefilter(MakeRequest("\uD800", new(MatchCase: true))), Is.Null);
+        });
+
+        // Byte-length boundary: 4,096 * 3B ('あ') + 4,096 * 1B ('a') = 16,384 bytes exact limit; +1 exceeds limit.
+        var atLimit = new string('あ', 4096) + new string('a', 4096);
+        var overLimit = atLimit + "b";
+        Assert.That(Encoding.UTF8.GetByteCount(atLimit), Is.EqualTo(FileReader.PrefilterMaximumNeedleBytes));
+        Assert.That(TextSearch.TryCreateUtf8Prefilter(MakeRequest(atLimit, new(MatchCase: true))),
+            Has.Length.EqualTo(FileReader.PrefilterMaximumNeedleBytes));
+        Assert.That(TextSearch.TryCreateUtf8Prefilter(MakeRequest(overLimit, new(MatchCase: true))), Is.Null);
+    }
+
+    [Test]
+    public async Task CaseSensitivePrefilterMatchesReferenceBehaviorAcrossEncodingsAndErrors()
+    {
+        const string needle = "Needle日本語😀";
+        // Non-matching files (> 64 KiB) to ensure Pass 2 is skipped.
+        var noMatch = Put("01-nomatch.cs", new string('x', 70000) + "\nclass Other {}\n");
+        var bomNoMatch = SourcePath.Create(Path.Combine(_root, "02-bom-nomatch.cs"), _root);
+        await File.WriteAllBytesAsync(bomNoMatch.FullPath,
+            new byte[] { 0xef, 0xbb, 0xbf }.Concat(Encoding.UTF8.GetBytes("class BomOther {}")).ToArray());
+        // Chunk-boundary UTF-8 match.
+        var boundaryText = new string('a', 65536 - 4) + needle + "\n";
+        var boundary = Put("03-boundary.cs", boundaryText);
+        // CP932 (ASCII "TargetCp932" only to keep exact representation in CP932, plus Japanese that fails UTF-8).
+        var cp932Needle = "TargetMixed";
+        var cp932 = Put("04-cp932.cs", "日本語\r\n" + cp932Needle, Encoding.GetEncoding(932));
+        // UTF-16 LE / BE and UTF-32 LE.
+        var u16Le = Put("05-u16le.cs", "abc\n" + needle, new UnicodeEncoding(false, true));
+        var u16Be = Put("06-u16be.cs", "abc\n" + needle, new UnicodeEncoding(true, true));
+        var u32Le = Put("07-u32le.cs", "abc\n" + needle, new UTF32Encoding(false, true));
+        // Binary file containing needle bytes should still be excluded.
+        var binary = SourcePath.Create(Path.Combine(_root, "08-binary.bin"), _root);
+        await File.WriteAllBytesAsync(binary.FullPath,
+            new byte[] { 0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10 }.Concat(Encoding.UTF8.GetBytes(needle)).ToArray());
+        // Invalid in both UTF-8 (0x81 is unexpected continuation) and CP932 (0x81 lead + 0x20 space is invalid).
+        var badBytes = SourcePath.Create(Path.Combine(_root, "09-bad.cs"), _root);
+        await File.WriteAllBytesAsync(badBytes.FullPath, new byte[] { 0x81, 0x20 }.Concat(Encoding.UTF8.GetBytes(needle)).ToArray());
+        // Changing non-matching UTF-8 file must report ChangedDuringRead even when prefilter misses.
+        var changing = Put("10-changing.cs", "no needle here");
+
+        async Task<(SearchHit[] Hits, SearchCompletion End)> RunWith(bool matchCase, string query)
+        {
+            var source = new TestSource
+            {
+                Entries = [Entry(noMatch), Entry(bomNoMatch), Entry(boundary), Entry(cp932), Entry(u16Le), Entry(u16Be), Entry(u32Le), Entry(binary), Entry(badBytes), Entry(changing)],
+                Stamp = (p, count, s) => p == changing && count == 2 ? s with { LengthBytes = s.LengthBytes + 1 } : s
+            };
+            var request = new WorkspaceSearchRequest(SourcePath.Create(_root, _root), new ExclusionPolicy([]),
+                EncodingChoice.Auto, query, new(MatchCase: matchCase), 1, 1, 1);
+            var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var session = new TextSearch(new(source), new(source)).StartWorkspace(request, lifetime.Token);
+            _runs.Add((session, lifetime));
+            var evs = await Drain(session);
+            var end = await session.Completion;
+            Assert.That(source.Streams.All(st => !st.CanRead), Is.True);
+            return (evs.OfType<SearchEvent<SearchHit>.Hits>().SelectMany(h => h.Items).ToArray(), end);
+        }
+
+        var (fastHits, fastEnd) = await RunWith(matchCase: true, needle);
+        var (refHits, refEnd) = await RunWith(matchCase: false, needle);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(fastHits.Select(h => (h.Path, h.Range, h.Snippet)),
+                Is.EqualTo(refHits.Select(h => (h.Path, h.Range, h.Snippet))));
+            Assert.That(fastHits.Select(h => Path.GetFileName(h.Path.FullPath)), Is.EqualTo(new[]
+            {
+                "03-boundary.cs", "05-u16le.cs", "06-u16be.cs", "07-u32le.cs"
+            }));
+            Assert.That(fastEnd.Reason, Is.EqualTo(refEnd.Reason));
+            Assert.That(fastEnd.IsPartial, Is.EqualTo(refEnd.IsPartial));
+            Assert.That(fastEnd.CommittedHits, Is.EqualTo(refEnd.CommittedHits));
+            Assert.That(fastEnd.Progress.VisitedFiles, Is.EqualTo(refEnd.Progress.VisitedFiles));
+            Assert.That(fastEnd.Progress.CommittedFiles, Is.EqualTo(refEnd.Progress.CommittedFiles));
+            Assert.That(fastEnd.Progress.ExcludedEntries, Is.EqualTo(refEnd.Progress.ExcludedEntries));
+            Assert.That(fastEnd.Progress.FailedEntries, Is.EqualTo(refEnd.Progress.FailedEntries));
+            Assert.That(fastEnd.Progress.ReadSourceBytes, Is.EqualTo(refEnd.Progress.ReadSourceBytes));
+            Assert.That(fastEnd.ErrorCounts, Is.EqualTo(refEnd.ErrorCounts));
+            Assert.That(fastEnd.Progress.DecodedCharacters, Is.LessThan(refEnd.Progress.DecodedCharacters));
+        });
+
+        // Also check CP932 exact match works when query is representable in CP932 (MatchCase: true vs false).
+        var (cpFastHits, cpFastEnd) = await RunWith(matchCase: true, cp932Needle);
+        var (cpRefHits, cpRefEnd) = await RunWith(matchCase: false, cp932Needle);
+        Assert.That(cpFastHits.Select(h => (h.Path, h.Range)), Is.EqualTo(cpRefHits.Select(h => (h.Path, h.Range))));
+        Assert.That(cpFastEnd.Progress.ReadSourceBytes, Is.EqualTo(cpRefEnd.Progress.ReadSourceBytes));
+    }
+
+    [Test]
+    public async Task SymbolNavigatorAndReferenceSearchWithPrefilterSkipNonMatchingFiles()
+    {
+        var csMiss = Put("Other.cs", "class Other { string s = \"" + new string('z', 70000) + "\"; }\n");
+        var csHit = Put("Target.cs", "class @Target { void Call() { Target x; } }\n");
+        var cppMiss = Put("other.cpp", "void Other() { /* " + new string('y', 70000) + " */ }\n");
+        var cppHit = Put("target.cpp", "void Target() { }\n");
+
+        var stampCounts = new Dictionary<SourcePath, int>();
+        var trackingSource = new TestSource
+        {
+            Stamp = (p, count, s) => { stampCounts[p] = count; return s; }
+        };
+        var files = new FileReader(trackingSource);
+        var search = new TextSearch(new(trackingSource), files);
+        var root = SourcePath.Create(_root, _root);
+
+        // C# simple F12 with @Target (request.Query is "Target" without '@').
+        var csNav = new SimpleSymbolNavigator(search, files, cpp: false);
+        var defSession = csNav.FindDefinitions(new WorkspaceSearchRequest(root, new ExclusionPolicy([]),
+            EncodingChoice.Auto, "Target", new(MatchCase: true, WholeWord: true), 1, 1, 1, Definitions: true), default);
+        var defEvents = await Drain(defSession);
+        var defEnd = await defSession.Completion;
+        var defHits = defEvents.OfType<SearchEvent<SearchHit>.Hits>().SelectMany(b => b.Items).ToArray();
+        Assert.Multiple(() =>
+        {
+            Assert.That(defHits, Has.Length.EqualTo(1));
+            Assert.That(defHits[0].Path, Is.EqualTo(csHit));
+            Assert.That(defHits[0].Snippet.Text, Does.StartWith("@Target"));
+            Assert.That(defEnd.IsPartial, Is.False);
+            Assert.That(defEnd.Progress.CommittedFiles, Is.EqualTo(2));
+            Assert.That(defEnd.Progress.ReadSourceBytes, Is.EqualTo(new FileInfo(csMiss.FullPath).Length + new FileInfo(csHit.FullPath).Length));
+            // Pass 1 takes 2 stamps (start + end); Pass 2 adds a 3rd stamp on Target.cs only.
+            Assert.That(stampCounts[csMiss], Is.EqualTo(2));
+            Assert.That(stampCounts[csHit], Is.EqualTo(3));
+        });
+
+        // C/C++ simple F12 with MatchCase: true.
+        stampCounts.Clear();
+        var cppNav = new SimpleSymbolNavigator(search, files, cpp: true);
+        var cppSession = cppNav.FindDefinitions(new WorkspaceSearchRequest(root, new ExclusionPolicy([]),
+            EncodingChoice.Auto, "Target", new(MatchCase: true, WholeWord: true), 2, 1, 1, Definitions: true), default);
+        var cppEvents = await Drain(cppSession);
+        var cppEnd = await cppSession.Completion;
+        var cppHits = cppEvents.OfType<SearchEvent<SearchHit>.Hits>().SelectMany(b => b.Items).ToArray();
+        Assert.Multiple(() =>
+        {
+            Assert.That(cppHits, Has.Length.EqualTo(1));
+            Assert.That(cppHits[0].Path, Is.EqualTo(cppHit));
+            Assert.That(cppEnd.IsPartial, Is.False);
+            Assert.That(cppEnd.Progress.CommittedFiles, Is.EqualTo(2));
+            Assert.That(stampCounts[cppMiss], Is.EqualTo(2));
+            Assert.That(stampCounts[cppHit], Is.EqualTo(3));
+        });
+
+        // F1 reference search across all 4 files skips csMiss and cppMiss in Pass 2.
+        var refSession = csNav.FindReferences(new WorkspaceSearchRequest(root, new ExclusionPolicy([]),
+            EncodingChoice.Auto, "Target", new(MatchCase: true, WholeWord: true), 3, 1, 1), default);
+        var refEvents = await Drain(refSession);
+        var refEnd = await refSession.Completion;
+        var refHits = refEvents.OfType<SearchEvent<SearchHit>.Hits>().SelectMany(b => b.Items).ToArray();
+        Assert.Multiple(() =>
+        {
+            Assert.That(refHits.Select(h => h.Path).Distinct(), Is.EquivalentTo(new[] { csHit, cppHit }));
+            Assert.That(refEnd.IsPartial, Is.False);
+            Assert.That(refEnd.Progress.CommittedFiles, Is.EqualTo(4));
+            Assert.That(refEnd.Progress.DecodedCharacters,
+                Is.EqualTo(new FileInfo(csHit.FullPath).Length + new FileInfo(cppHit.FullPath).Length));
+        });
     }
 
     private static SourceEntry Entry(SourcePath path) => new(path, Path.GetFileName(path.FullPath), SourceEntryKind.FileCandidate, false);

@@ -24,6 +24,8 @@ internal sealed class PreparedText : IDisposable
     public void Dispose() => Stream.Dispose();
 }
 
+internal readonly record struct SearchPrepareResult(PreparedText? Prepared, SourceStamp Stamp, bool SkippedNoMatch);
+
 internal sealed class FileReader(ISourceAccess access)
 {
     public Task<OperationResult<SourceStamp>> CheckStampAsync(SourcePath path, CancellationToken ct) =>
@@ -47,14 +49,32 @@ internal sealed class FileReader(ISourceAccess access)
 
     internal const int SampleBytes = 8 * 1024;
     internal const int ChunkChars = 16 * 1024;
+    internal const int PrefilterMaximumNeedleBytes = 16 * 1024;
     private const int DecodeBytes = 64 * 1024;
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     public OperationResult<PreparedText> Prepare(SourcePath path, EncodingChoice choice, CancellationToken ct,
         long maximumBytes = long.MaxValue)
     {
+        var result = PrepareCore(path, choice, ReadOnlySpan<byte>.Empty, usePrefilter: false, ct, maximumBytes);
+        return result.Status == OperationStatus.Success
+            ? OperationResult<PreparedText>.Success(result.Value.Prepared!)
+            : OperationResult<PreparedText>.Failure(result.Error!);
+    }
+
+    internal OperationResult<SearchPrepareResult> PrepareForSearch(SourcePath path, EncodingChoice choice,
+        ReadOnlySpan<byte> utf8Needle, CancellationToken ct, long maximumBytes = long.MaxValue)
+    {
+        var usePrefilter = !utf8Needle.IsEmpty && utf8Needle.Length <= PrefilterMaximumNeedleBytes;
+        return PrepareCore(path, choice, usePrefilter ? utf8Needle : ReadOnlySpan<byte>.Empty, usePrefilter, ct, maximumBytes);
+    }
+
+    private OperationResult<SearchPrepareResult> PrepareCore(SourcePath path, EncodingChoice choice,
+        ReadOnlySpan<byte> utf8Needle, bool usePrefilter, CancellationToken ct, long maximumBytes)
+    {
         var opened = access.OpenRead(path, ct);
         if (opened.Status != OperationStatus.Success)
-            return OperationResult<PreparedText>.Failure(opened.Error!);
+            return OperationResult<SearchPrepareResult>.Failure(opened.Error!);
         var stream = opened.Value;
         var transferred = false;
         byte[]? sample = null;
@@ -75,7 +95,13 @@ internal sealed class FileReader(ISourceAccess access)
 
             var selected = bomChoice ?? (choice == EncodingChoice.Auto ? EncodingChoice.Utf8 : choice);
             var encoding = StrictEncoding(selected);
-            if (!Validate(stream, encoding, bomLength, ct, maximumBytes))
+            var matched = true;
+            var canFilterUtf8 = usePrefilter && selected == EncodingChoice.Utf8;
+            var valid = canFilterUtf8
+                ? ValidateUtf8WithPrefilter(stream, encoding, bomLength, utf8Needle, ct, maximumBytes, out matched)
+                : Validate(stream, encoding, bomLength, ct, maximumBytes);
+            var canSkip = canFilterUtf8 && valid && !matched;
+            if (!valid)
             {
                 if (choice != EncodingChoice.Auto || bomChoice is not null)
                     return Fail(ErrorCode.DecodeFailed);
@@ -86,10 +112,13 @@ internal sealed class FileReader(ISourceAccess access)
 
             if (access.GetStamp(path) != stamp)
                 return Fail(ErrorCode.ChangedDuringRead);
+            if (canSkip)
+                return OperationResult<SearchPrepareResult>.Success(new(null, stamp, SkippedNoMatch: true));
+
             stream.Position = bomLength;
             var prepared = new PreparedText(stream, path, stamp, encoding, bomLength, maximumBytes);
             transferred = true;
-            return OperationResult<PreparedText>.Success(prepared);
+            return OperationResult<SearchPrepareResult>.Success(new(prepared, stamp, SkippedNoMatch: false));
         }
         catch (FileNotFoundException) { return Fail(ErrorCode.ChangedDuringRead); }
         catch (DirectoryNotFoundException) { return Fail(ErrorCode.ChangedDuringRead); }
@@ -103,8 +132,8 @@ internal sealed class FileReader(ISourceAccess access)
                 stream.Dispose();
         }
 
-        OperationResult<PreparedText> Fail(ErrorCode code)
-            => OperationResult<PreparedText>.Failure(new(code, path.DisplayPath));
+        OperationResult<SearchPrepareResult> Fail(ErrorCode code)
+            => OperationResult<SearchPrepareResult>.Failure(new(code, path.DisplayPath));
     }
 
     public OperationResult<long> ReadChunks(PreparedText prepared, Action<ReadOnlyMemory<char>> consume, CancellationToken ct)
@@ -151,6 +180,65 @@ internal sealed class FileReader(ISourceAccess access)
         catch (DecoderFallbackException) { return false; }
     }
 
+    private static bool ValidateUtf8WithPrefilter(FileStream stream, Encoding encoding, int bomBytes,
+        ReadOnlySpan<byte> utf8Needle, CancellationToken ct, long maximumBytes, out bool matched)
+    {
+        matched = false;
+        stream.Position = bomBytes;
+        // Keep rented arrays within SOH (64 KiB bytes / 16 Ki chars) so LOH stays untouched.
+        var bytes = ArrayPool<byte>.Shared.Rent(DecodeBytes);
+        char[]? characters = null;
+        try
+        {
+            characters = ArrayPool<char>.Shared.Rent(ChunkChars);
+            var decoder = encoding.GetDecoder();
+            var overlapMax = utf8Needle.Length - 1;
+            var overlap = 0;
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                var read = stream.Read(bytes, overlap, DecodeBytes - overlap);
+                if (maximumBytes != long.MaxValue && stream.Position > maximumBytes) throw new ReadLimitExceeded();
+                var offset = 0;
+                bool completed;
+                do
+                {
+                    ct.ThrowIfCancellationRequested();
+                    decoder.Convert(bytes.AsSpan(overlap + offset, read - offset), characters.AsSpan(0, ChunkChars),
+                        flush: read == 0, out var bytesUsed, out _, out completed);
+                    offset += bytesUsed;
+                    ct.ThrowIfCancellationRequested();
+                } while (!completed);
+                if (read == 0) return true;
+                if (!matched)
+                {
+                    var window = bytes.AsSpan(0, overlap + read);
+                    if (window.IndexOf(utf8Needle) >= 0)
+                    {
+                        matched = true;
+                        overlap = 0;
+                    }
+                    else if (overlapMax > 0)
+                    {
+                        var nextOverlap = Math.Min(overlapMax, window.Length);
+                        window.Slice(window.Length - nextOverlap, nextOverlap).CopyTo(bytes.AsSpan(0, nextOverlap));
+                        overlap = nextOverlap;
+                    }
+                }
+            }
+        }
+        catch (DecoderFallbackException)
+        {
+            matched = false;
+            return false;
+        }
+        finally
+        {
+            if (characters is not null) ArrayPool<char>.Shared.Return(characters, clearArray: true);
+            ArrayPool<byte>.Shared.Return(bytes, clearArray: true);
+        }
+    }
+
     private static long Decode(FileStream stream, Encoding encoding, int bomBytes,
         Action<ReadOnlyMemory<char>>? consume, CancellationToken ct, long maximumBytes)
     {
@@ -195,7 +283,7 @@ internal sealed class FileReader(ISourceAccess access)
 
     private static Encoding StrictEncoding(EncodingChoice choice) => choice switch
     {
-        EncodingChoice.Utf8 => new UTF8Encoding(false, true),
+        EncodingChoice.Utf8 => StrictUtf8,
         EncodingChoice.Cp932 => Cp932(),
         EncodingChoice.Utf16Le => new UnicodeEncoding(false, false, true),
         EncodingChoice.Utf16Be => new UnicodeEncoding(true, false, true),

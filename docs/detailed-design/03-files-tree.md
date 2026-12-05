@@ -8,8 +8,9 @@
 | --- | --- | --- |
 | `ISourceAccess` / Files | `OpenRead`、`GetStamp`、`InspectPath`、`ResolveDirectory`、`EnumerateChildren` | OS差と読取I/Oの試験境界。同期入口はワーカー専用。書込メソッドなし |
 | `SourceAccess` / Files | 上記の具体実装 | 通常ファイル確認・リンク確認・ストリーム・メタデータ |
-| `FileReader` / Files | `PrepareAsync(path, encodingChoice, ct)`、`ReadChunksAsync(prepared, consume, ct)`、`ReadChunks(prepared, consume, ct)` | 厳格な文字コード準備と逐次読込。同期版もUI外の本文構築用に限る |
+| `FileReader` / Files | `Prepare(path, encodingChoice, ct)`、`PrepareForSearch(path, encodingChoice, utf8Needle, ct)`、`ReadChunks(prepared, consume, ct)` | 厳格な文字コード準備と逐次読込。検索向けの `PrepareForSearch` は内部利用に限り、単体表示用 `Prepare` と公開契約を変更しない |
 | `PreparedText` / Files | 選択文字コード、判定情報、SourceStamp、現在の読取資源 | 呼出元セッションが所有し、終了時に破棄する |
+| `SearchPrepareResult` / Files | `PreparedText?`、`SourceStamp`、`SkippedNoMatch` | `PrepareForSearch` の結果。UTF-8事前フィルタ不一致時は `Prepared=null`・`SkippedNoMatch=true` でストリームを即時解放する |
 | `DirectoryReader` / Files | `InspectPathAsync`、`ResolveRootAsync`、`ReadChildrenAsync(folder, policy, ct)`、`WalkFiles(root, policy, ct)` | 入力種別確認、ツリー直下列挙とワーカー上の検索用逐次列挙 |
 | `ExclusionPolicy` / Files | `IsExcludedDirectory(name)`、`IsSearchTarget(entry)` | スナップショット化した名前リストとリンク規則 |
 | `SourceEntry` / Files | 指定パス・名前・Directory/FileCandidate/Other・リンク有無 | UI型を含まない列挙時点の情報。FileCandidateの通常ファイル確認はOpen境界で行う |
@@ -67,6 +68,19 @@ Decoderはパス/検証ごとに新しく作り、UTF-8からCP932への再試�
 この変更は割当対策であり、事前検証・巻戻し・SourceStamp再確認を省略せず、追加I/Oが必要な方式自体の採否も変えない。FileStreamの既存バッファ設定は維持する。参照：[Decoder.Convert](https://learn.microsoft.com/en-us/dotnet/api/system.text.decoder.convert?view=net-10.0)、[ArrayPool.Return](https://learn.microsoft.com/en-us/dotnet/api/system.buffers.arraypool-1.return?view=net-10.0)。
 
 本文を開いた後、検証・消費の終了までに対象パスが消失した場合は読取中の変更として扱い、結果を確定しない。Open時点で対象が存在しなければ未検出として通知する。
+
+### 4.1 検索向け UTF-8 バイト列事前フィルタ
+
+`TextSearch` からの文字コード準備には `FileReader.PrepareForSearch(path, choice, utf8Needle, ct, maximumBytes)` を用いる。単体ファイル表示等で使う `Prepare` の仕様・シグネチャは変更しない。
+
+1. `utf8Needle` が空、または `PrefilterMaximumNeedleBytes`（`16 KiB = 16,384` バイト）を超える場合は事前フィルタを適用せず、通常どおり `PreparedText` を返す。
+2. 先頭 `8 KiB` 標本読込・BOM判定・既知バイナリ／PE／制御バイトによるバイナリ判定・BOMと手動指定の矛盾検証は `Prepare` と同一とする。
+3. 選択候補が `EncodingChoice.Utf8`（BOM なし自動判定、UTF-8 BOM、明示 `EncodingChoice.Utf8`）のとき、Pass 1 の厳格 UTF-8 検証で 1 パス走査と同時に `utf8Needle` の存在を照合する。
+   - バッファは既存の `DecodeBytes = 64 KiB` と `ChunkChars = 16 Ki` を `ArrayPool<byte>.Shared` / `ArrayPool<char>.Shared` から借用し（SOH バケット維持、LOH 確保なし）、前チャンク末尾の `overlap`（最大 `utf8Needle.Length - 1 <= 16,383` バイト）を先頭に保持した `[overlap | chunk]` の連続領域に対して `stream.Read(bytes, overlap, DecodeBytes - overlap)` を行う（残余読込幅は常に `49,153` バイト以上）。
+   - `Decoder.Convert` による厳格 UTF-8 検証は新たに読み込んだ `bytes[overlap .. overlap + read]` のみを対象とし、一度 `ReadOnlySpan<byte>.IndexOf(utf8Needle)` で一致を検出した後は `IndexOf` と末尾 `overlap` コピーを省略するが、末尾バイトの `flush: true` 検証を含む厳格 UTF-8 検証自体は EOF まで継続する。
+4. 不正 UTF-8 バイト検出時、`EncodingChoice.Auto` かつ BOM なしであれば CP932 へフォールバックして通常検証を行い、Pass 2 を省略しない。手動指定または BOM ありの場合は `DecodeFailed` を返す。
+5. `EncodingChoice.Cp932` / `Utf16Le` / `Utf16Be` / `Utf32Le` / `Utf32Be` の場合は事前フィルタを行わず、Pass 2 へ進める。
+6. 検証完了後の `SourceStamp` 再確認で変化があれば、`utf8Needle` 一致有無にかかわらず `ChangedDuringRead` を返す。変化がなく厳格 UTF-8 検証に合格し `utf8Needle` が一度も出現しなかった場合のみ、ストリームを即座に閉じて `SearchPrepareResult(Prepared: null, Stamp: stamp, SkippedNoMatch: true)` を返す。
 
 ## 5. デコード・行情報
 

@@ -315,6 +315,218 @@ public sealed class FileReaderTests
     }
 
     [Test]
+    public void PrepareForSearchSkipsNonMatchingUtf8AndClosesStreamImmediately()
+    {
+        var reader = new FileReader(_access);
+        var needle = "TargetSymbol"u8.ToArray();
+
+        foreach (var (name, bytes) in new[]
+        {
+            ("empty.cs", Array.Empty<byte>()),
+            ("bom-only.cs", new byte[] { 0xef, 0xbb, 0xbf }),
+            ("plain-miss.cs", Encoding.UTF8.GetBytes("namespace App { class Other {} }\n")),
+            ("bom-miss.cs", new byte[] { 0xef, 0xbb, 0xbf }.Concat("namespace App { class Other {} }\n"u8.ToArray()).ToArray()),
+        })
+        {
+            var path = Put(bytes, name);
+            var expectedStamp = _access.GetStamp(path);
+            var result = reader.PrepareForSearch(path, EncodingChoice.Auto, needle, CancellationToken.None);
+            Assert.Multiple(() =>
+            {
+                Assert.That(result.Status, Is.EqualTo(OperationStatus.Success));
+                Assert.That(result.Value.SkippedNoMatch, Is.True);
+                Assert.That(result.Value.Prepared, Is.Null);
+                Assert.That(result.Value.Stamp, Is.EqualTo(expectedStamp));
+            });
+            // The stream must be closed immediately on skip so file deletion succeeds.
+            File.Delete(path.FullPath);
+        }
+
+        var bomHitBytes = new byte[] { 0xef, 0xbb, 0xbf }.Concat("class TargetSymbol {}"u8.ToArray()).ToArray();
+        var bomHitPath = Put(bomHitBytes, "bom-hit.cs");
+        var hit = reader.PrepareForSearch(bomHitPath, EncodingChoice.Auto, needle, CancellationToken.None);
+        Assert.That(hit.Status, Is.EqualTo(OperationStatus.Success));
+        Assert.That(hit.Value.SkippedNoMatch, Is.False);
+        using (var prepared = hit.Value.Prepared!)
+        {
+            Assert.That(prepared.BomBytes, Is.EqualTo(3));
+            Assert.That(prepared.Stream.Position, Is.EqualTo(3));
+            var sb = new StringBuilder();
+            Assert.That(reader.ReadChunks(prepared, c => sb.Append(c.Span), CancellationToken.None).Status, Is.EqualTo(OperationStatus.Success));
+            Assert.That(sb.ToString(), Is.EqualTo("class TargetSymbol {}"));
+        }
+        File.Delete(bomHitPath.FullPath);
+    }
+
+    [TestCase(0, false)]
+    [TestCase(1, false)]
+    [TestCase(2, false)]
+    [TestCase(0, true)]
+    public void PrepareForSearchMatchesUtf8Across64KiBChunkBoundaryAndMultibyteText(int positionKind, bool withBom)
+    {
+        var needleText = "日本語Target😀境界";
+        var needle = Encoding.UTF8.GetBytes(needleText);
+        const int chunkBytes = 64 * 1024;
+        var prefixLen = positionKind switch
+        {
+            0 => chunkBytes - (needle.Length - 1), // Start-heavy: only last byte in next chunk
+            1 => chunkBytes - needle.Length / 2,   // Centered across 64 KiB boundary
+            _ => chunkBytes - 1                    // End-heavy: only first byte in first chunk
+        };
+        var payload = new List<byte>();
+        if (withBom) payload.AddRange(new byte[] { 0xef, 0xbb, 0xbf });
+        // Leave partial prefix match inside chunk 0 to ensure sliding overlap never corrupts state.
+        payload.AddRange(Encoding.UTF8.GetBytes(new string('a', prefixLen)));
+        payload.AddRange(needle);
+        payload.AddRange(Encoding.UTF8.GetBytes(new string('z', 1024)));
+
+        var path = Put(payload.ToArray(), $"boundary-{positionKind}-{withBom}.cs");
+        var reader = new FileReader(_access);
+        var result = reader.PrepareForSearch(path, EncodingChoice.Auto, needle, CancellationToken.None);
+        Assert.That(result.Status, Is.EqualTo(OperationStatus.Success));
+        Assert.That(result.Value.SkippedNoMatch, Is.False);
+        using var prepared = result.Value.Prepared!;
+        var decoded = new StringBuilder();
+        var read = reader.ReadChunks(prepared, c => decoded.Append(c.Span), CancellationToken.None);
+        Assert.That(read.Status, Is.EqualTo(OperationStatus.Success));
+        Assert.That(decoded.ToString(), Does.Contain(needleText));
+    }
+
+    [Test]
+    public void PrepareForSearchOneByteReadsPreserveOverlapAcrossPartialReads()
+    {
+        const string needleText = "Needle日本語😀";
+        var needle = Encoding.UTF8.GetBytes(needleText);
+        var text = "Needle日本語X_" + needleText + "_tail";
+        var path = Put(Encoding.UTF8.GetBytes(text), "onebyte-hit.cs");
+        var reader = new FileReader(new OneByteSource());
+
+        var hit = reader.PrepareForSearch(path, EncodingChoice.Auto, needle, CancellationToken.None);
+        Assert.That(hit.Status, Is.EqualTo(OperationStatus.Success));
+        Assert.That(hit.Value.SkippedNoMatch, Is.False);
+        hit.Value.Prepared!.Dispose();
+
+        var missPath = Put(Encoding.UTF8.GetBytes("Needle日本語X_Needle日本_tail"), "onebyte-miss.cs");
+        var miss = reader.PrepareForSearch(missPath, EncodingChoice.Auto, needle, CancellationToken.None);
+        Assert.That(miss.Status, Is.EqualTo(OperationStatus.Success));
+        Assert.That(miss.Value.SkippedNoMatch, Is.True);
+        Assert.That(miss.Value.Prepared, Is.Null);
+    }
+
+    [Test]
+    public void PrepareForSearchHandlesNeedleLengthBoundariesAndEmptyFallback()
+    {
+        var reader = new FileReader(_access);
+
+        // 1-byte needle: match at chunk tail and skip when absent.
+        var oneByteHit = Put(Encoding.UTF8.GetBytes(new string('a', 65535) + "Q" + new string('b', 100)), "onebyte.txt");
+        using (var hit = reader.PrepareForSearch(oneByteHit, EncodingChoice.Auto, "Q"u8, CancellationToken.None).Value.Prepared!)
+            Assert.That(hit, Is.Not.Null);
+        var oneByteMiss = reader.PrepareForSearch(Put(Encoding.UTF8.GetBytes(new string('a', 70000)), "onebyte-miss.txt"),
+            EncodingChoice.Auto, "Q"u8, CancellationToken.None);
+        Assert.That(oneByteMiss.Value.SkippedNoMatch, Is.True);
+
+        // Exact PrefilterMaximumNeedleBytes (16 KiB) across 64 KiB boundary.
+        var maxNeedle = Encoding.UTF8.GetBytes(new string('K', FileReader.PrefilterMaximumNeedleBytes));
+        var maxHit = Put(Encoding.UTF8.GetBytes(new string('a', 65536 - 8192) + new string('K', FileReader.PrefilterMaximumNeedleBytes) + "end"), "max-hit.txt");
+        var maxHitRes = reader.PrepareForSearch(maxHit, EncodingChoice.Auto, maxNeedle, CancellationToken.None);
+        Assert.That(maxHitRes.Value.SkippedNoMatch, Is.False);
+        maxHitRes.Value.Prepared!.Dispose();
+
+        var maxMiss = Put(Encoding.UTF8.GetBytes(new string('a', 70000) + new string('K', FileReader.PrefilterMaximumNeedleBytes - 1)), "max-miss.txt");
+        Assert.That(reader.PrepareForSearch(maxMiss, EncodingChoice.Auto, maxNeedle, CancellationToken.None).Value.SkippedNoMatch, Is.True);
+
+        // Over limit (16 KiB + 1) and empty needle bypass prefilter (never skip).
+        var overNeedle = new byte[FileReader.PrefilterMaximumNeedleBytes + 1];
+        Array.Fill(overNeedle, (byte)'Z');
+        var plainMiss = Put(Encoding.UTF8.GetBytes("abc"), "small.txt");
+        var overRes = reader.PrepareForSearch(plainMiss, EncodingChoice.Auto, overNeedle, CancellationToken.None);
+        Assert.That(overRes.Value.SkippedNoMatch, Is.False);
+        overRes.Value.Prepared!.Dispose();
+
+        var emptyRes = reader.PrepareForSearch(plainMiss, EncodingChoice.Auto, ReadOnlySpan<byte>.Empty, CancellationToken.None);
+        Assert.That(emptyRes.Value.SkippedNoMatch, Is.False);
+        emptyRes.Value.Prepared!.Dispose();
+    }
+
+    [Test]
+    public void PrepareForSearchNeverSkipsNonUtf8AndFallsBackToCp932()
+    {
+        var reader = new FileReader(_access);
+        var needle = "Target"u8.ToArray();
+
+        // Auto falls back to CP932 when invalid UTF-8 appears (even without "Target").
+        var cp932Path = Put(Encoding.GetEncoding(932).GetBytes("日本語\r\n識別子なし"), "cp932.cs");
+        var cp932Auto = reader.PrepareForSearch(cp932Path, EncodingChoice.Auto, needle, CancellationToken.None);
+        Assert.That(cp932Auto.Status, Is.EqualTo(OperationStatus.Success));
+        Assert.That(cp932Auto.Value.SkippedNoMatch, Is.False);
+        using (var prepared = cp932Auto.Value.Prepared!)
+            Assert.That(prepared.Encoding.CodePage, Is.EqualTo(932));
+
+        // Explicit non-UTF-8 choices never skip even if ASCII "Target" bytes are absent.
+        foreach (var (choice, encoding, name) in new (EncodingChoice, Encoding, string)[]
+        {
+            (EncodingChoice.Cp932, Encoding.GetEncoding(932), "exp-cp932.txt"),
+            (EncodingChoice.Utf16Le, new UnicodeEncoding(false, true), "exp-u16le.txt"),
+            (EncodingChoice.Utf16Be, new UnicodeEncoding(true, true), "exp-u16be.txt"),
+            (EncodingChoice.Utf32Le, new UTF32Encoding(false, true), "exp-u32le.txt"),
+            (EncodingChoice.Utf32Be, new UTF32Encoding(true, true), "exp-u32be.txt"),
+        })
+        {
+            var bytes = encoding.GetPreamble().Concat(encoding.GetBytes("NoMatchText")).ToArray();
+            var res = reader.PrepareForSearch(Put(bytes, name), choice, needle, CancellationToken.None);
+            Assert.That(res.Status, Is.EqualTo(OperationStatus.Success));
+            Assert.That(res.Value.SkippedNoMatch, Is.False);
+            res.Value.Prepared!.Dispose();
+        }
+    }
+
+    [Test]
+    public void PrepareForSearchEnforcesInvalidBytesAfterMatchStampChangeLimitsBinaryAndCancellation()
+    {
+        var reader = new FileReader(_access);
+        var needle = "Target"u8.ToArray();
+
+        // Invalid UTF-8 bytes appearing AFTER an earlier byte match must still fail/fallback.
+        var badAfterMatch = Encoding.UTF8.GetBytes("Target\r\n").Concat(new byte[] { 0x82, 0xa0 }).ToArray(); // valid Shift_JIS "あ", invalid UTF-8
+        var badPath = Put(badAfterMatch, "bad-after-match.cs");
+        Assert.That(reader.PrepareForSearch(badPath, EncodingChoice.Utf8, needle, CancellationToken.None).Error!.Code,
+            Is.EqualTo(ErrorCode.DecodeFailed));
+        var fallback = reader.PrepareForSearch(badPath, EncodingChoice.Auto, needle, CancellationToken.None);
+        Assert.That(fallback.Status, Is.EqualTo(OperationStatus.Success));
+        Assert.That(fallback.Value.SkippedNoMatch, Is.False);
+        using (var prepared = fallback.Value.Prepared!)
+            Assert.That(prepared.Encoding.CodePage, Is.EqualTo(932));
+
+        // Binary rejected.
+        var binaryPath = Put(new byte[] { 0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10 }, "img.png");
+        Assert.That(reader.PrepareForSearch(binaryPath, EncodingChoice.Auto, needle, CancellationToken.None).Error!.Code,
+            Is.EqualTo(ErrorCode.Binary));
+
+        // Stamp change detected even when file does NOT match needle.
+        var missPath = Put(Encoding.UTF8.GetBytes("no match here"), "changing.cs");
+        var calls = 0;
+        var changingReader = new FileReader(new OneByteSource(p =>
+        {
+            var real = _access.GetStamp(p);
+            return ++calls >= 2 ? real with { LengthBytes = real.LengthBytes + 1 } : real;
+        }));
+        Assert.That(changingReader.PrepareForSearch(missPath, EncodingChoice.Auto, needle, CancellationToken.None).Error!.Code,
+            Is.EqualTo(ErrorCode.ChangedDuringRead));
+
+        // MaximumBytes limit enforced.
+        var limitPath = Put(Encoding.UTF8.GetBytes(new string('a', 100)), "over-limit.cs");
+        Assert.That(reader.PrepareForSearch(limitPath, EncodingChoice.Auto, needle, CancellationToken.None, maximumBytes: 50).Error!.Code,
+            Is.EqualTo(ErrorCode.UnsupportedSize));
+
+        // Cancellation disposes stream without leaking handles.
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        Assert.Throws<OperationCanceledException>(() => reader.PrepareForSearch(missPath, EncodingChoice.Auto, needle, cancelled.Token));
+        File.Delete(missPath.FullPath);
+    }
+
+    [Test]
     public void DirectoryAndMissingFileAreTypedFailures()
     {
         Assert.That(_access.OpenRead(SourcePath.Create(_root, _root), CancellationToken.None).Error!.Code,

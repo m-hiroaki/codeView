@@ -21,9 +21,18 @@ internal sealed class WorkspaceSearchPerformanceTests
         var expectedFiles = manifest.RootElement.GetProperty("files").GetInt64();
         var expectedBytes = manifest.RootElement.GetProperty("totalBytes").GetInt64();
         var regex = Environment.GetEnvironmentVariable("CODEVIEW_PERF_SEARCH_REGEX") == "1";
-        var missing = Environment.GetEnvironmentVariable("CODEVIEW_PERF_SEARCH_MODE") != "marker";
-        var query = manifest.RootElement.GetProperty(missing ? "notFoundQuery" : "literalQuery").GetString()!;
-        var expectedHits = missing ? 0 : manifest.RootElement.GetProperty("expectedMatches").GetInt64();
+        var matchCase = Environment.GetEnvironmentVariable("CODEVIEW_PERF_SEARCH_MATCH_CASE") == "1";
+        var wholeWord = Environment.GetEnvironmentVariable("CODEVIEW_PERF_SEARCH_WHOLE_WORD") == "1";
+        var customQuery = Environment.GetEnvironmentVariable("CODEVIEW_PERF_SEARCH_QUERY");
+        var customExpectedHitsText = Environment.GetEnvironmentVariable("CODEVIEW_PERF_SEARCH_EXPECTED_HITS");
+        var cancelAfterMsText = Environment.GetEnvironmentVariable("CODEVIEW_PERF_CANCEL_AFTER_MS");
+        int? cancelAfterMs = int.TryParse(cancelAfterMsText, out var parsedCancelMs) && parsedCancelMs > 0 ? parsedCancelMs : null;
+        var missing = string.IsNullOrEmpty(customQuery) && Environment.GetEnvironmentVariable("CODEVIEW_PERF_SEARCH_MODE") != "marker";
+        var query = !string.IsNullOrEmpty(customQuery) ? customQuery!
+            : manifest.RootElement.GetProperty(missing ? "notFoundQuery" : "literalQuery").GetString()!;
+        var expectedHits = !string.IsNullOrEmpty(customExpectedHitsText) && long.TryParse(customExpectedHitsText, out var customExpected)
+            ? customExpected
+            : missing ? 0 : manifest.RootElement.GetProperty("expectedMatches").GetInt64();
         var cache = "unknown";
         if (Environment.GetEnvironmentVariable("CODEVIEW_PERF_CACHE") == "Warm")
         {
@@ -41,9 +50,11 @@ internal sealed class WorkspaceSearchPerformanceTests
         var source = new SourceAccess();
         var search = new TextSearch(new(source), new(source));
         var request = new WorkspaceSearchRequest(root, new ExclusionPolicy([]), EncodingChoice.Auto, query,
-            new(UseRegex: regex), 1, 1, 1);
+            new(MatchCase: matchCase, WholeWord: wholeWord, UseRegex: regex), 1, 1, 1);
         using var process = Process.GetCurrentProcess();
         using var memory = new ProcessMemory();
+        var processIo = new ProcessIo();
+        var ioBefore = processIo.Read();
         var before = memory.ReadBytes();
         var peak = before;
         var allocated = GC.GetTotalAllocatedBytes(true);
@@ -64,6 +75,18 @@ internal sealed class WorkspaceSearchPerformanceTests
             catch (OperationCanceledException) when (sampling.IsCancellationRequested) { }
         });
         using var lifetime = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+        double? cancelResponseMilliseconds = null;
+        Task? cancelTrigger = null;
+        var cancelWatch = new Stopwatch();
+        if (cancelAfterMs is { } delayMs)
+        {
+            cancelTrigger = Task.Run(async () =>
+            {
+                await Task.Delay(delayMs);
+                cancelWatch.Start();
+                lifetime.Cancel();
+            });
+        }
         var pending = new Dictionary<long, long>();
         long received = 0, committed = 0, committedFiles = 0;
         double? firstHit = null, firstCommit = null;
@@ -83,8 +106,10 @@ internal sealed class WorkspaceSearchPerformanceTests
                         {
                             pending[hit.FileScanId] = pending.GetValueOrDefault(hit.FileScanId) + 1;
                             received++;
-                            validPositions &= hit.Range.Start == new TextPosition(1, 4) && hit.Range.Offset == 3
-                                && hit.Snippet.Text.AsSpan(hit.Snippet.MatchStart, hit.Snippet.MatchLength).SequenceEqual(query);
+                            var snippetMatches = hit.Snippet.Text.AsSpan(hit.Snippet.MatchStart, hit.Snippet.MatchLength).SequenceEqual(query);
+                            validPositions &= string.IsNullOrEmpty(customQuery)
+                                ? hit.Range.Start == new TextPosition(1, 4) && hit.Range.Offset == 3 && snippetMatches
+                                : snippetMatches;
                         }
                         break;
                     case SearchEvent<SearchHit>.FileCommitted file:
@@ -99,20 +124,36 @@ internal sealed class WorkspaceSearchPerformanceTests
             }
             end = await session.Completion;
         }
+        catch (OperationCanceledException) when (cancelAfterMs is not null && lifetime.IsCancellationRequested)
+        {
+            end = await session.Completion;
+            if (cancelWatch.IsRunning) cancelResponseMilliseconds = cancelWatch.Elapsed.TotalMilliseconds;
+        }
         finally
         {
             lifetime.Cancel();
             try { await session.Completion; }
-            finally { watch.Stop(); sampling.Cancel(); await sampler; }
+            finally
+            {
+                watch.Stop();
+                sampling.Cancel();
+                await sampler;
+                if (cancelTrigger is not null) await cancelTrigger;
+            }
         }
+        var ioDelta = ProcessIo.Difference(ioBefore, processIo.Read());
         peak = Math.Max(peak, memory.ReadBytes());
+        var elapsedSeconds = Math.Max(watch.Elapsed.TotalSeconds, 1e-6);
+        var throughputMiBPerSecond = Math.Round((expectedBytes / (1024.0 * 1024.0)) / elapsedSeconds, 2);
         var report = new
         {
             FormatVersion = 1, Scenario = "streaming-workspace-search", MeasuredAtUtc = DateTimeOffset.UtcNow,
             ProductInformationalVersion = typeof(TextSearch).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion,
             Os = RuntimeInformation.OSDescription, Architecture = RuntimeInformation.ProcessArchitecture.ToString(), Runtime = Environment.Version.ToString(),
-            CacheCondition = cache, PhysicalIo = "not-traced; validation passes included, ReadSourceBytes is logical completed second-pass input",
-            Encoding = manifest.RootElement.GetProperty("encoding").GetString(), Regex = regex, Missing = missing,
+            CacheCondition = cache, PhysicalIo = ioDelta,
+            Encoding = manifest.RootElement.GetProperty("encoding").GetString(), Regex = regex, MatchCase = matchCase, WholeWord = wholeWord, Missing = missing,
+            Query = query, CancelAfterMilliseconds = cancelAfterMs, CancelResponseMilliseconds = cancelResponseMilliseconds,
+            ThroughputMiBPerSecond = throughputMiBPerSecond,
             ExpectedFiles = expectedFiles, ExpectedBytes = expectedBytes, ExpectedHits = expectedHits,
             End = end, ReceivedHits = received, AdoptedCommittedHits = committed, CommittedFiles = committedFiles,
             PendingFileCount = pending.Count, FirstProvisionalMilliseconds = firstHit, FirstCommittedMilliseconds = firstCommit,
@@ -132,6 +173,12 @@ internal sealed class WorkspaceSearchPerformanceTests
         await File.WriteAllTextAsync(output, JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
         TestContext.AddTestAttachment(output);
         TestContext.Progress.WriteLine(JsonSerializer.Serialize(report));
+        if (cancelAfterMs is not null)
+        {
+            Assert.That(end.Reason, Is.EqualTo(SearchEndReason.Cancelled));
+            Assert.That(cancelResponseMilliseconds, Is.Not.Null.And.LessThanOrEqualTo(500));
+            return;
+        }
         Assert.That(validPositions, Is.True);
         Assert.That(end.Reason, Is.EqualTo(expectedHits >= SearchLimits.ResultLimit ? SearchEndReason.LimitReached : SearchEndReason.Completed));
         Assert.That(received, Is.EqualTo(Math.Min(expectedHits, SearchLimits.ResultLimit)));
