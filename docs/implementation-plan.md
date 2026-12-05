@@ -978,3 +978,29 @@ C/C++の参照検索（F1）・簡易定義ジャンプ（F12）および大文�
 - [x] **P9-03：`MainWindowViewModel` と `MainWindow.axaml.cs` に親階層移動処理を実装する**（2026-12-05）。`CanOpenParentWorkspace`・`ParentWorkspacePath`・`OpenParentWorkspaceTooltip`（`WorkspaceChanged` で通知）・`TryGetParentWorkspacePath`・`OpenParentWorkspaceAsync()` と `OpenParentWorkspaceClicked` ハンドラを実装し、移動後の旧ルート子フォルダ選択および `ScrollIntoView` を接続した。
 - [x] **P9-04：正常・異常・境界の単体テストを追加する**（2026-12-05）。通常フォルダからの 1 階層移動、末尾セパレータ付きパス、最上位ルート（`/`・`C:\`・UNC ルート等）での無効化、フォルダ未開放時の無効化、未保存 Reading Trail 確認キャンセル時の移動中止、親フォルダ読取失敗時の通知、除外フォルダ時の挙動、移動後の既存タブ維持を `ParentWorkspaceTests`（7件）で検証した。
 - [x] **P9-05：Windows / macOS で GUI 動作と通常テスト・両 OS CI を確認し、ドキュメントを更新する**（2026-12-05）。`GuiReferenceChecks`（`tools/check_reference_search.py`）に最小幅 160 DIP 表示・ツールチップ・移動後選択・閉鎖時無効化を追加し、`README.md` と `docs/development-log.md` を更新して通常テストおよび両 OS CI を確認した（[Issue #43](https://github.com/m-hiroaki/codeView/issues/43)）。
+## 追加機能：表示中のファイルをエクスプローラー／Finderで表示（2026-12-05）
+
+現在表示中のファイルを OS のファイルマネージャー上で選択状態にして開けるよう、「ファイル」メニューおよびソースコードの右クリックメニュー（P8）に起動導線を追加する。実装は既存の `Presentation` 内で完結させ、OS 固有の起動処理は専用ヘルパーへ局所化し、シェル実行やファイル改変を行わない安全な構成とする。
+
+### 設計方針
+
+- **操作導線と表示ラベル**:
+  - **「ファイル」メニュー**（「ファイルを再読み込み」付近）および **ソースコードの右クリックメニュー（P8 の区切り線の下）** の両方に配置する。
+  - ラベルは OS に合わせて出し分ける（Windows：「エクスプローラーで表示」／ macOS：「Finder で表示」）。
+  - 有効条件はアクティブタブが存在するとき（`CanReload` と同一条件）とする。右クリックメニューではアクティブタブ表示中であれば常時利用可能となるよう P8 の抑止条件と整合させる。
+- **OS 別の安全な起動方式（`FileManagerLauncher`）**:
+  - **Windows**: `shell32.dll` の `SHOpenFolderAndSelectItems`（`ILCreateFromPathW` / `ILFree`）を P/Invoke で呼び出し、シェルコマンド解析を介さず対象ファイルを選択状態で表示する（空白・カンマ・日本語を含むパスでも安全かつ Native AOT 互換）。
+  - **macOS**: `/usr/bin/open` を `UseShellExecute = false` かつ `ArgumentList`（`"-R"`, `fullPath`）で起動し、Finder 上で対象ファイルを選択状態で表示する。
+  - いずれの OS でも任意コマンドや対象ファイル自体の実行（`.exe` やスクリプトの誤起動）を起こさない。
+- **エッジケースとエラー処理**:
+  - 起動前に `tab.Path.FullPath` の存在（シンボリックリンクの場合はリンク自体の存在）を確認し、削除・移動済みの場合は起動せずステータスバーへ通知する。
+  - 対象パスにはタブ・パンくず表示と一致する `tab.Path.FullPath` を渡す。
+  - 起動失敗や例外は捕捉してステータスバーへ通知し、アプリを終了させない。
+
+### 実装・検証タスク
+
+- [ ] **P10-01：設計書へエクスプローラー／Finder表示の仕様を反映する**。`docs/basic-design.md`・`docs/detailed-design/02-runtime-ui.md` に「ファイル」メニューおよび右クリックメニュー（P8）の配置・OS別ラベル・安全な起動方式を追記する。
+- [ ] **P10-02：`Presentation/FileManagerLauncher.cs` を実装する**。Windows（`SHOpenFolderAndSelectItems`）と macOS（`/usr/bin/open -R`）の起動処理、事前のファイル存在確認、Native AOT 互換のエラー処理を実装する。
+- [ ] **P10-03：`MainWindow.axaml`・`MainWindow.ContextMenu.cs`・`UiStrings.resx` を更新する**。「ファイル」メニューおよびソースコードの右クリックメニューに OS 別ラベルの項目を追加し、`RevealInFileManagerClicked` から `FileManagerLauncher` を呼び出す。
+- [ ] **P10-04：正常・異常・境界の単体テストを追加する**。アクティブタブ未開放時の無効化、存在しないパスでの起動抑止と通知、空白・カンマ・日本語を含むパスおよびシンボリックリンクパスの引数・検証処理、起動失敗時のステータス通知を検証する。
+- [ ] **P10-05：Windows / macOS で実機確認とドキュメント更新を行う**。「ファイル」メニューおよび右クリックメニューの双方から対象ファイルが選択状態で開くこと・通常テスト・両 OS CI の通過を確認し、`README.md` と `docs/development-log.md` を更新する。
