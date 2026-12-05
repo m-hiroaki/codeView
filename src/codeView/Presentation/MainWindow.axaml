@@ -98,6 +98,7 @@
                 <MenuItem x:Name="SettingsMenu" Header="{resources:UiText ExcludedFoldersMenu}" IsEnabled="{Binding CanSaveSettings}" Click="EditExcludedFoldersClicked" />
                 <Separator />
                 <MenuItem x:Name="ReloadMenu" Header="{resources:UiText ReloadFile}" IsEnabled="{Binding CanReload}" Click="ReloadClicked" />
+                <MenuItem x:Name="RevealInFileManagerMenu" Header="{Binding RevealInFileManagerMenuLabel}" IsEnabled="{Binding CanRevealInFileManager}" Click="RevealInFileManagerClicked" />
                 <MenuItem Header="{resources:UiText ReopenEncoding}" IsEnabled="{Binding CanReopenEncoding}">
                     <MenuItem Header="{resources:UiText AutoEncoding}" Tag="Auto" Click="EncodingClicked" />
                     <MenuItem x:Name="ReopenUtf8Menu" Header="UTF-8" Tag="Utf8" Click="EncodingClicked" />
@@ -273,6 +274,8 @@
                         <Separator />
                         <MenuItem x:Name="EditorContextWebSearch" Header="{resources:UiText SearchSelectionOnWeb}" Click="SearchSelectionOnWebClicked" />
                         <MenuItem x:Name="EditorContextCopy" Header="{resources:UiText Copy}" Click="CopySourceClicked" />
+                        <Separator />
+                        <MenuItem x:Name="EditorContextRevealInFileManager" Header="{Binding RevealInFileManagerMenuLabel}" Click="RevealInFileManagerClicked" />
                     </ContextMenu>
                 </editor:TextEditor.ContextMenu>
             </editor:TextEditor>

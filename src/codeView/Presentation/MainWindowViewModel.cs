@@ -77,6 +77,12 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         && DocumentSymbolScanner.SupportsPath(file.Path.FullPath) ? file : null;
     public bool CanReopenEncoding => _tabManager.ActiveTab is not null;
     public bool CanReload => _tabManager.ActiveTab is not null;
+    public bool CanRevealInFileManager => _tabManager.ActiveTab is not null;
+    public string RevealInFileManagerMenuLabel => OperatingSystem.IsMacOS()
+        ? UiStrings.RevealInFinder
+        : UiStrings.RevealInExplorer;
+    internal Func<string, CancellationToken, Task<FileManagerRevealResult>> RevealFileInOsAsync { get; set; } =
+        FileManagerLauncher.RevealAsync;
     public bool CanJumpBack => !_stopping && !_restoringJump && _jumpIndex > 0;
     public bool CanJumpForward => !_stopping && !_restoringJump && _jumpIndex < (_jumps?.Count ?? 0);
     public bool HasTabs => Tabs.Count > 0;
@@ -933,6 +939,19 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         _ => UiStrings.PathReadFailed
     };
 
+    public Task RevealInFileManagerAsync() => TrackManualAsync(RevealInFileManagerCoreAsync());
+
+    private async Task RevealInFileManagerCoreAsync()
+    {
+        if (_stopping || _tabManager.ActiveTab is not { } tab) return;
+        var result = await RevealFileInOsAsync(tab.Path.FullPath, _lifetime.Token);
+        if (_stopping) return;
+        if (result == FileManagerRevealResult.NotFound)
+            SetStatus(UiStrings.RevealInFileManagerNotFound);
+        else if (result == FileManagerRevealResult.Failed)
+            SetStatus(OperatingSystem.IsMacOS() ? UiStrings.RevealInFinderFailed : UiStrings.RevealInExplorerFailed);
+    }
+
     public async Task ReloadAsync()
     {
         if (!_stopping && _tabManager.ActiveTab is { } tab)
@@ -1012,7 +1031,8 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
                 .Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
             foreach (var row in Tabs) row.Refresh(duplicateNames.Contains(row.Name));
             _selectedTab = Tabs.FirstOrDefault(row => ReferenceEquals(row.State, _tabManager.ActiveTab));
-            Changed(nameof(SelectedTab), nameof(HasTabs), nameof(IsWelcomeVisible), nameof(CanReload), nameof(CanReopenEncoding));
+            Changed(nameof(SelectedTab), nameof(HasTabs), nameof(IsWelcomeVisible), nameof(CanReload),
+                nameof(CanRevealInFileManager), nameof(CanReopenEncoding));
         }
         finally { _syncingTabs = false; }
     }

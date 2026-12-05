@@ -16,9 +16,10 @@ internal readonly record struct EditorContextMenuState(
     bool CanGoToDefinition,
     bool CanFindReferences,
     bool CanWebSearch,
-    bool CanCopy)
+    bool CanCopy,
+    bool CanRevealInFileManager = false)
 {
-    public bool AnyEnabled => CanGoToDefinition || CanFindReferences || CanWebSearch || CanCopy;
+    public bool AnyEnabled => CanGoToDefinition || CanFindReferences || CanWebSearch || CanCopy || CanRevealInFileManager;
 }
 
 /// <summary>Evaluates read-only editor context menu state and constructs bounded https web search URIs.</summary>
@@ -93,11 +94,16 @@ internal static class EditorContextMenuLogic
         return !((start == 0 && origin > 0) || (start + length == context.Length && end < textLength));
     }
 
-    internal static EditorContextMenuState Evaluate(bool hasDocument, bool canSearchWorkspace, string? filePath,
-        TextDocument? document, int caret, int selectionStart, int selectionLength, bool isRectangleSelection)
+    internal static EditorContextMenuState Evaluate(bool hasDocument, bool canSearchWorkspace,
+        bool canRevealInFileManager, string? filePath, TextDocument? document, int caret,
+        int selectionStart, int selectionLength, bool isRectangleSelection)
     {
-        if (!hasDocument || document is null)
+        if (!hasDocument)
             return default;
+
+        var reveal = canRevealInFileManager;
+        if (document is null)
+            return new EditorContextMenuState(false, false, false, false, reveal);
 
         var validRange = (uint)selectionStart <= (uint)document.TextLength
             && selectionLength > 0
@@ -116,7 +122,7 @@ internal static class EditorContextMenuLogic
             canGoToDefinition = IsDefinitionSupportedPath(filePath);
         }
 
-        return new EditorContextMenuState(canGoToDefinition, canFindReferences, canWebSearch, canCopy);
+        return new EditorContextMenuState(canGoToDefinition, canFindReferences, canWebSearch, canCopy, reveal);
     }
 
     private static bool IsCSharpPath(string? filePath) =>
@@ -136,9 +142,12 @@ internal sealed partial class MainWindow
         var referencesItem = this.FindControl<MenuItem>("EditorContextReferences")!;
         var webSearchItem = this.FindControl<MenuItem>("EditorContextWebSearch")!;
         var copyItem = this.FindControl<MenuItem>("EditorContextCopy")!;
+        var revealItem = this.FindControl<MenuItem>("EditorContextRevealInFileManager")!;
+        var pointerBlankHit = false;
 
         editor.AddHandler(InputElement.ContextRequestedEvent, (_, args) =>
         {
+            pointerBlankHit = false;
             if (_closing || !_viewModel.HasDocument || editor.Document is not { } document
                 || !ReferenceEquals(document, _viewModel.Document))
             {
@@ -156,16 +165,22 @@ internal sealed partial class MainWindow
             if (!args.TryGetPosition(view, out var viewPoint))
                 return; // Keyboard context request keeps existing caret and selection.
 
-            // Require a character hit on the line (matching MainWindow.IdentifierHighlight) so trailing blank space does not snap to EOL.
-            if (!new Rect(view.Bounds.Size).Contains(viewPoint)
-                || view.GetPositionFloor(viewPoint + view.ScrollOffset) is not { } floor
+            if (!new Rect(view.Bounds.Size).Contains(viewPoint))
+            {
+                args.Handled = true;
+                return;
+            }
+
+            // On blank space past EOL or below the last line, avoid snapping to EOL while keeping file reveal available.
+            if (view.GetPositionFloor(viewPoint + view.ScrollOffset) is not { } floor
                 || floor.Line < 1 || floor.Line > document.LineCount
                 || floor.Column > document.GetLineByNumber(floor.Line).Length
                 || !args.TryGetPosition(editor, out var editorPoint)
                 || editor.GetPositionFromPoint(editorPoint) is not { } position
                 || position.Line < 1 || position.Line > document.LineCount)
             {
-                args.Handled = true;
+                pointerBlankHit = true;
+                editor.TextArea.ClearSelection();
                 return;
             }
 
@@ -182,6 +197,8 @@ internal sealed partial class MainWindow
 
         menu.Opening += (_, args) =>
         {
+            var blankHit = pointerBlankHit;
+            pointerBlankHit = false;
             var canEvaluate = !_closing && _viewModel.HasDocument && editor.Document is { } document
                 && ReferenceEquals(document, _viewModel.Document);
 #if CODEVIEW_PERFORMANCE_PROBE
@@ -191,11 +208,12 @@ internal sealed partial class MainWindow
                 ? EditorContextMenuLogic.Evaluate(
                     hasDocument: true,
                     canSearchWorkspace: _viewModel.CanSearchWorkspace,
+                    canRevealInFileManager: _viewModel.CanRevealInFileManager,
                     filePath: _viewModel.FilePath,
-                    document: editor.Document,
-                    caret: editor.CaretOffset,
-                    selectionStart: editor.SelectionStart,
-                    selectionLength: editor.SelectionLength,
+                    document: blankHit ? null : editor.Document,
+                    caret: blankHit ? 0 : editor.CaretOffset,
+                    selectionStart: blankHit ? 0 : editor.SelectionStart,
+                    selectionLength: blankHit ? 0 : editor.SelectionLength,
                     isRectangleSelection: editor.TextArea.Selection is RectangleSelection)
                 : default;
 
@@ -203,6 +221,7 @@ internal sealed partial class MainWindow
             referencesItem.IsEnabled = state.CanFindReferences;
             webSearchItem.IsEnabled = state.CanWebSearch;
             copyItem.IsEnabled = state.CanCopy;
+            revealItem.IsEnabled = state.CanRevealInFileManager;
 
             if (!state.AnyEnabled && args is CancelEventArgs cancelArgs)
                 cancelArgs.Cancel = true;
@@ -254,4 +273,7 @@ internal sealed partial class MainWindow
         if (!launched && !_closing)
             _viewModel.SetStatus(UiStrings.WebSearchLaunchFailed);
     }
+
+    private async void RevealInFileManagerClicked(object? sender, RoutedEventArgs args) =>
+        await RunAsync(_viewModel.RevealInFileManagerAsync);
 }

@@ -257,11 +257,12 @@ WindowsとmacOSで同じAvalonia `Menu` を使用する。☰を押すか、Alt�
   - **参照を検索**（`{Binding ReferencesMenuLabel}`）：作業フォルダを開いており（`CanSearchWorkspace`）、現在のファイル上で有効な識別子を抽出できるとき有効（拡張子不問）。既存の `FindReferencesClicked` を呼び出す。
   - **選択範囲を Web で検索**：矩形選択を除く非空の選択範囲があり、単一行（`\r`・`\n` を含まない）で前後空白をトリムした長さが 1〜200 文字のとき有効。
   - **コピー**：矩形選択を除く非空の選択範囲があるとき有効。既存の `CopySourceAsync` を呼び出す（`Selection.IsEmpty` の場合は行全体コピーへフォールバックさせない）。
+  - **エクスプローラーで表示 ／ Finder で表示**（`{Binding RevealInFileManagerMenuLabel}`）：アクティブなタブが開いているとき（`CanRevealInFileManager`）有効。詳細は 7.9 節を参照。
 - **右クリック／キーボード時の選択・キャレット挙動**:
   - `InputElement.ContextRequestedEvent`（`RoutingStrategies.Tunnel`）でポインター起点（右クリック、macOS の 2 本指タップ／`Ctrl+クリック`）とキーボード起動（`TryGetPosition` が `false`）を区別する。
-  - ポインター起点時、クリック位置が `TextView` 内かつ `editor.GetPositionFromPoint` で文字位置へ解決できない領域（スクロールバー、行番号余白、行末以降の空白、最終行より下など）の場合は `args.Handled = true` としてメニュー表示を抑止する。
-  - 既存の非矩形選択範囲内（`selectionStart <= offset <= selectionStart + selectionLength`）での右クリックでは選択範囲とキャレットを維持する。未選択状態または選択範囲外の右クリックでは選択を解除してクリック位置へキャレットを移動する。
-  - `ContextMenu.Opening` で 4 項目の `IsEnabled` を評価し、有効な項目が 1 つもない場合（または表示文書不一致・停止中）は `e.Cancel = true` としてメニューを開かない。
+  - ポインター起点時、クリック位置が `TextView` 境界外（スクロールバー、行番号余白など）の場合は `args.Handled = true` としてメニュー表示を抑止する。`TextView` 内の行末以降の空白や最終行より下の余白で右クリックした場合は、行末識別子への誤スナップや旧キャレットの再利用を防ぐため選択を解除し、識別子・選択範囲依存の 4 項目を無効化したうえで「エクスプローラー／Finder で表示」のみ有効なメニューを開く（アクティブタブがない場合は抑止）。
+  - `TextView` 内の文字ヒットかつ既存の非矩形選択範囲内（`selectionStart <= offset <= selectionStart + selectionLength`）での右クリックでは選択範囲とキャレットを維持する。未選択状態または選択範囲外の右クリックでは選択を解除してクリック位置へキャレットを移動する。
+  - `ContextMenu.Opening` で 5 項目の `IsEnabled` を評価し、有効な項目が 1 つもない場合（または表示文書不一致・停止中）は `e.Cancel = true` としてメニューを開かない。
 - **応答性能とセキュリティ・例外境界**:
   - `ContextMenu.Opening` や Web 検索で巨大選択（全選択など）による UI フリーズや不要な文字列確保を避けるため、まず `TextDocument.GetLineByOffset` で開始行と終了行を比較（`O(log N)`・無確保）して複数行選択を即座に除外し、単一行でも生テキスト取得長を上限（4,096 文字）で打ち切る。
   - Web 検索 URL は前後空白をトリムした文字列を `Uri.EscapeDataString` でエスケープした `https://www.google.com/search?q=...` 固定とし、`TopLevel.Launcher.LaunchUriAsync` で OS 既定ブラウザを起動する（`Process.Start` は使用しない）。`false` が返った場合または想定例外時は `_viewModel.SetStatus(UiStrings.WebSearchLaunchFailed)` で通知する。
@@ -279,6 +280,20 @@ WindowsとmacOSで同じAvalonia `Menu` を使用する。☰を押すか、Alt�
 - **ワークスペース切替と直前子フォルダの選択**:
   - `OpenParentWorkspaceAsync` は既存の `OpenFolderAsync(parent, selectChildPath: previousPath)` を呼び出す（履歴 `RecentItems` は更新しない）。未保存 Reading Trail の確認（`CanLeaveTrailAsync`）、進行中の検索・列挙・言語サーバー停止、C++ 定義タグ・ジャンプ履歴クリア、既存タブの維持、権限・読取エラー通知はすべて既存の `OpenFolderAsync` 契約に従う。
   - `FileTree.BindAsync` 完了後（`!_stopping` かつ現在の `Workspace` インスタンスと一致する場合のみ）、`selectChildPath` の末尾区切りを除いたパスとツリー直下ディレクトリ行（`row.Parent is null && !row.IsFile`）を比較し（Windows は大文字小文字を区別しない）、一致行があれば `FileTree.SelectedRow` に設定して `FileTreeList.ScrollIntoView` で表示位置へ合わせる。直前フォルダが除外名や削除等で一覧にない場合はエラーにせず未選択のまま維持する。
+
+### 7.9 エクスプローラー／Finder で表示
+
+既存の `Presentation` レイヤ（`FileManagerLauncher`・`MainWindowViewModel`・`MainWindow`）内で、現在表示中のファイルを OS のファイルマネージャー上で選択状態にして開く機能を提供する。
+
+- **配置と OS 別ラベル・有効条件**:
+  - 「ファイル」メニューの「再読み込み」直後に `RevealInFileManagerMenu`、ソースコードの右クリックメニュー（`EditorContextMenu`）の区切り線の下に `EditorContextRevealInFileManager` を配置する。
+  - 表示ラベルは `MainWindowViewModel.RevealInFileManagerMenuLabel` が macOS で `Finder で表示`、Windows 等で `エクスプローラーで表示` を返し、有効条件 `CanRevealInFileManager` はアクティブなタブが存在すること（`CanReload` と同一、`SyncTabs` で通知）とする。
+- **OS 別の安全な起動方式（`FileManagerLauncher`）**:
+  - 対象パスにはタブ・パンくず表示と一致する `tab.Path.FullPath` を使用する。起動前に `FileManagerLauncher.FileOrLinkExists`（`File.Exists` と完全修飾・NUL 検査）で存在を確認する（シンボリックリンクの場合はリンク先が切れていてもリンク自体の存在を `true` とし、削除済み・ディレクトリ・不正パスは `false` として `NotFound` を返す）。
+  - **Windows**：STA スレッド上で COM を初期化（`CoInitializeEx`）し、P/Invoke で `ILCreateFromPathW`・`SHOpenFolderAndSelectItems`・`ILFree`（いずれも `ExactSpelling = true`・`unsafe` 不使用で Native AOT 互換）を呼び出して対象ファイルを選択状態で開く。
+  - **macOS**：UI スレッド外で `/usr/bin/open` を `UseShellExecute = false` かつ `ArgumentList`（`"-R"`, `fullPath`）で起動し（タイムアウト 5 秒）、シェル解析や対象ファイル自体の実行を避けつつスペース・カンマ・日本語・記号を含むパスでも安全に Finder で選択表示する。
+- **エラー処理**:
+  - ファイルが削除・移動済みの場合は起動せず `UiStrings.RevealInFileManagerNotFound` を、起動失敗や想定 OS/プロセス例外時は `UiStrings.RevealInFinderFailed`／`UiStrings.RevealInExplorerFailed` を `_viewModel.SetStatus` で通知し、アプリを継続させる。
 
 ## 8. 例外境界と終了
 
