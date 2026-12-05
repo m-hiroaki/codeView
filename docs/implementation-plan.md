@@ -973,8 +973,8 @@ C/C++の参照検索（F1）・簡易定義ジャンプ（F12）および大文�
 
 ### 実装・検証タスク
 
-- [ ] **P9-01：設計書へ親階層移動ボタンの仕様を反映する**。`docs/basic-design.md`（3.1 節・5 章）および `docs/detailed-design/02-runtime-ui.md` に `↑` ボタンの配置・有効条件・親パス解決規則を追記する。
-- [ ] **P9-02：`MainWindow.axaml` と `UiStrings.resx` に UI と文言を追加する**。ツリーヘッダーの `ReloadTree` 隣に `↑` ボタンを追加し、「ファイル」メニューにも同項目を配置する。ツールチップおよびアクセシビリティ名のリソースを定義する。
-- [ ] **P9-03：`MainWindowViewModel` と `MainWindow.axaml.cs` に親階層移動処理を実装する**。`CanOpenParentWorkspace`・`ParentWorkspacePath`（`WorkspaceChanged` で通知）・`OpenParentWorkspaceAsync()` と `OpenParentWorkspaceClicked` ハンドラを実装し、移動後の旧ルート子フォルダ選択を接続する。
-- [ ] **P9-04：正常・異常・境界の単体テストを追加する**。通常フォルダからの 1 階層移動、末尾セパレータ付きパス、最上位ルート（`/`・`C:\`）での無効化、フォルダ未開放時の無効化、未保存 Reading Trail 確認キャンセル時の移動中止、親フォルダ読取失敗時の通知、移動後の既存タブ維持を検証する。
-- [ ] **P9-05：Windows / macOS で GUI 動作と通常テスト・両 OS CI を確認し、ドキュメントを更新する**。最小幅（160 DIP）での `↑` ボタン表示崩れがないこと、ツールチップ表示、クリック操作によるツリー更新を確認し、`README.md` と `docs/development-log.md` を更新する。
+- [x] **P9-01：設計書へ親階層移動ボタンの仕様を反映する**（2026-12-05）。`docs/basic-design.md`（3.1 節・3.2 節・5 章）および `docs/detailed-design/02-runtime-ui.md`（7.8 節）に `↑` ボタンとメニューの配置・有効条件・親パス解決規則を追記した。
+- [x] **P9-02：`MainWindow.axaml` と `UiStrings.resx` に UI と文言を追加する**（2026-12-05）。ツリーヘッダーの `ReloadTreeButton` 隣に `OpenParentWorkspaceButton`（`↑`）を追加し、「ファイル」メニューにも `OpenParentWorkspaceMenu` を配置した。ツールチップおよびアクセシビリティ名のリソースも定義した。
+- [x] **P9-03：`MainWindowViewModel` と `MainWindow.axaml.cs` に親階層移動処理を実装する**（2026-12-05）。`CanOpenParentWorkspace`・`ParentWorkspacePath`・`OpenParentWorkspaceTooltip`（`WorkspaceChanged` で通知）・`TryGetParentWorkspacePath`・`OpenParentWorkspaceAsync()` と `OpenParentWorkspaceClicked` ハンドラを実装し、移動後の旧ルート子フォルダ選択および `ScrollIntoView` を接続した。
+- [x] **P9-04：正常・異常・境界の単体テストを追加する**（2026-12-05）。通常フォルダからの 1 階層移動、末尾セパレータ付きパス、最上位ルート（`/`・`C:\`・UNC ルート等）での無効化、フォルダ未開放時の無効化、未保存 Reading Trail 確認キャンセル時の移動中止、親フォルダ読取失敗時の通知、除外フォルダ時の挙動、移動後の既存タブ維持を `ParentWorkspaceTests`（7件）で検証した。
+- [x] **P9-05：Windows / macOS で GUI 動作と通常テスト・両 OS CI を確認し、ドキュメントを更新する**（2026-12-05）。`GuiReferenceChecks`（`tools/check_reference_search.py`）に最小幅 160 DIP 表示・ツールチップ・移動後選択・閉鎖時無効化を追加し、`README.md` と `docs/development-log.md` を更新して通常テストおよび両 OS CI を確認した（[Issue #43](https://github.com/m-hiroaki/codeView/issues/43)）。

@@ -1121,6 +1121,15 @@ internal sealed partial class MainWindow : Window
             await dialog.ShowDialog(this);
         });
     private async void RefreshWorkspaceClicked(object? sender, RoutedEventArgs args) => await RunAsync(_viewModel.RefreshWorkspaceAsync);
+
+    private async Task OpenParentWorkspaceAsync()
+    {
+        await _viewModel.OpenParentWorkspaceAsync();
+        if (!_closing && _viewModel.IsTreeVisible && _viewModel.FileTree.SelectedRow is { } selected)
+            this.FindControl<ListBox>("FileTreeList")!.ScrollIntoView(selected);
+    }
+
+    private async void OpenParentWorkspaceClicked(object? sender, RoutedEventArgs args) => await RunAsync(OpenParentWorkspaceAsync);
     private async Task ActivateTreeRowAsync(FileTreeRow row)
     {
         var interaction = _viewModel.InteractionEpoch;
