@@ -999,8 +999,8 @@ C/C++の参照検索（F1）・簡易定義ジャンプ（F12）および大文�
 
 ### 実装・検証タスク
 
-- [ ] **P10-01：設計書へエクスプローラー／Finder表示の仕様を反映する**。`docs/basic-design.md`・`docs/detailed-design/02-runtime-ui.md` に「ファイル」メニューおよび右クリックメニュー（P8）の配置・OS別ラベル・安全な起動方式を追記する。
-- [ ] **P10-02：`Presentation/FileManagerLauncher.cs` を実装する**。Windows（`SHOpenFolderAndSelectItems`）と macOS（`/usr/bin/open -R`）の起動処理、事前のファイル存在確認、Native AOT 互換のエラー処理を実装する。
-- [ ] **P10-03：`MainWindow.axaml`・`MainWindow.ContextMenu.cs`・`UiStrings.resx` を更新する**。「ファイル」メニューおよびソースコードの右クリックメニューに OS 別ラベルの項目を追加し、`RevealInFileManagerClicked` から `FileManagerLauncher` を呼び出す。
-- [ ] **P10-04：正常・異常・境界の単体テストを追加する**。アクティブタブ未開放時の無効化、存在しないパスでの起動抑止と通知、空白・カンマ・日本語を含むパスおよびシンボリックリンクパスの引数・検証処理、起動失敗時のステータス通知を検証する。
-- [ ] **P10-05：Windows / macOS で実機確認とドキュメント更新を行う**。「ファイル」メニューおよび右クリックメニューの双方から対象ファイルが選択状態で開くこと・通常テスト・両 OS CI の通過を確認し、`README.md` と `docs/development-log.md` を更新する。
+- [x] **P10-01：設計書へエクスプローラー／Finder表示の仕様を反映する**（2026-12-06）。`docs/basic-design.md`・`docs/detailed-design/02-runtime-ui.md` に「ファイル」メニューおよび右クリックメニュー（P8）の配置・OS別ラベル・空白クリック時の挙動・安全な起動方式を追記した。
+- [x] **P10-02：`Presentation/FileManagerLauncher.cs` を実装する**（2026-12-06）。Windows（STA スレッド上の `SHOpenFolderAndSelectItems` / `ILCreateFromPathW` / `ILFree`）と macOS（`/usr/bin/open -R`、`ArgumentList`）、事前の存在確認（`FileOrLinkExists`）、Native AOT 互換のエラー処理を実装した。
+- [x] **P10-03：`MainWindow.axaml`・`MainWindow.ContextMenu.cs`・`UiStrings.resx` を更新する**（2026-12-06）。「ファイル」メニュー（`RevealInFileManagerMenu`）および本文右クリックメニュー（`EditorContextRevealInFileManager`）に OS 別ラベルの項目を追加し、`MainWindowViewModel.RevealInFileManagerAsync` と余白右クリック時有効化を接続した。
+- [x] **P10-04：正常・異常・境界の単体テストを追加する**（2026-12-06）。アクティブタブ未開放時の無効化、存在しないパスでの起動抑止と通知、空白・カンマ・引用符・日本語を含むパスおよびシンボリックリンク・リンク切れパスの引数／存在検証、起動失敗時のステータス通知を `FileManagerLauncherTests`（7件）および `EditorContextMenuTests`・`GuiReferenceChecks` で検証した。
+- [x] **P10-05：Windows / macOS で実機確認とドキュメント更新を行う**（2026-12-06）。単体テスト・GUI 検証・両 OS CI（Native AOT ビルド検証含む）の通過を確認し、`README.md` と `docs/development-log.md` を更新した（実デスクトップ環境での Explorer / Finder 描画の目視確認のみ手動確認対象、[Issue #45](https://github.com/m-hiroaki/codeView/issues/45)）。

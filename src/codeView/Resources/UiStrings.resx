@@ -1020,4 +1020,19 @@
   <data name="OpenParentWorkspaceTooltip" xml:space="preserve">
     <value>1つ上の階層を開く（{0}）</value>
   </data>
+  <data name="RevealInExplorer" xml:space="preserve">
+    <value>エクスプローラーで表示</value>
+  </data>
+  <data name="RevealInFinder" xml:space="preserve">
+    <value>Finder で表示</value>
+  </data>
+  <data name="RevealInFileManagerNotFound" xml:space="preserve">
+    <value>ファイルが見つかりません。削除または移動された可能性があります。</value>
+  </data>
+  <data name="RevealInExplorerFailed" xml:space="preserve">
+    <value>エクスプローラーを開けませんでした。</value>
+  </data>
+  <data name="RevealInFinderFailed" xml:space="preserve">
+    <value>Finder を開けませんでした。</value>
+  </data>
 </root>

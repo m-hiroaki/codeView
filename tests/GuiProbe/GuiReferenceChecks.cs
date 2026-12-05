@@ -14,6 +14,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using AvaloniaEdit.Editing;
 using CodeView.Operations;
+using CodeView.Resources;
 using CodeView.Settings;
 using MarkView.Avalonia;
 
@@ -445,7 +446,8 @@ internal sealed partial class GuiPerformanceProbe
             while (_viewModel.HasTabs) _viewModel.CloseFile();
             await _viewModel.PendingWork.WaitAsync(ct);
             await Frame(ct);
-            Require(!_viewModel.HasDocument && !textView.LineTransformers.OfType<SyntaxColorizer>().Any(),
+            Require(!_viewModel.HasDocument && !textView.LineTransformers.OfType<SyntaxColorizer>().Any()
+                && !_window.FindControl<MenuItem>("RevealInFileManagerMenu")!.IsEnabled,
                 "syntax-closed-tab-result-discarded");
             await CheckReloadAsync(root, before, Hash, Require, ct);
             await CheckTreeAsync(root, before, Hash, Require, ct);
@@ -2024,21 +2026,45 @@ internal sealed partial class GuiPerformanceProbe
             "EditorContextReferences",
             "EditorContextWebSearch",
             "EditorContextCopy",
+            "EditorContextRevealInFileManager",
         }), "editor-context-menu-readonly-items");
 
         var definitions = items[0];
         var references = items[1];
         var webSearch = items[2];
         var copy = items[3];
+        var reveal = items[4];
+        var revealMenu = _window.FindControl<MenuItem>("RevealInFileManagerMenu")!;
+        var expectedRevealLabel = OperatingSystem.IsMacOS() ? UiStrings.RevealInFinder : UiStrings.RevealInExplorer;
+        require(revealMenu.IsEnabled
+            && string.Equals(revealMenu.Header as string, expectedRevealLabel, StringComparison.Ordinal)
+            && string.Equals(reveal.Header as string, expectedRevealLabel, StringComparison.Ordinal),
+            "editor-context-menu-reveal-label-matches-os");
 
         var view = _editor.TextArea.TextView;
         view.EnsureVisualLines();
 
-        // 0. Trailing blank-space right-click past end of line is suppressed even if the prior caret was on an identifier.
+        // 0a. Margin/outside-TextView right-click stays suppressed even with an active tab.
         _editor.TextArea.ClearSelection();
         var targetOffset = _editor.Document.Text.IndexOf("Target", StringComparison.Ordinal);
         _editor.CaretOffset = targetOffset + 2;
         var pointInView = EditorPointAt(targetOffset + 2);
+        var marginPointInEditor = new Point(2, Math.Max(0, pointInView.Y));
+        var marginWindowPoint = _editor.TranslatePoint(marginPointInEditor, _window)!.Value;
+        using (var pointer = new Pointer(100008, PointerType.Mouse, true))
+        {
+            var pressedMargin = new PointerPressedEventArgs(_editor, pointer, _window, marginWindowPoint, 0,
+                new PointerPointProperties(RawInputModifiers.RightMouseButton, PointerUpdateKind.RightButtonPressed),
+                KeyModifiers.None);
+            var marginArgs = new ContextRequestedEventArgs(pressedMargin);
+            _editor.RaiseEvent(marginArgs);
+            await Frame(ct);
+            require(marginArgs.Handled && !menu.IsOpen, "editor-context-menu-gutter-suppressed");
+        }
+
+        // 0b. Trailing blank-space right-click inside TextView disables symbol/selection items while keeping reveal enabled.
+        _editor.TextArea.ClearSelection();
+        _editor.CaretOffset = targetOffset + 2;
         var blankPointInView = new Point(view.Bounds.Width - 5, pointInView.Y);
         var blankWindowPoint = view.TranslatePoint(blankPointInView, _window)!.Value;
         using (var pointer = new Pointer(100009, PointerType.Mouse, true))
@@ -2046,20 +2072,25 @@ internal sealed partial class GuiPerformanceProbe
             var pressedBlank = new PointerPressedEventArgs(view, pointer, _window, blankWindowPoint, 0,
                 new PointerPointProperties(RawInputModifiers.RightMouseButton, PointerUpdateKind.RightButtonPressed),
                 KeyModifiers.None);
-            var blankArgs = new ContextRequestedEventArgs(pressedBlank);
-            _editor.RaiseEvent(blankArgs);
+            _editor.RaiseEvent(new ContextRequestedEventArgs(pressedBlank));
             await Frame(ct);
-            require(blankArgs.Handled && !menu.IsOpen, "editor-context-menu-blank-space-suppressed");
+            require(menu.IsOpen && !definitions.IsEnabled && !references.IsEnabled && !webSearch.IsEnabled
+                && !copy.IsEnabled && reveal.IsEnabled, "editor-context-menu-blank-space-reveals-only");
+            menu.Close();
+            await Frame(ct);
         }
 
-        // 1. Suppress opening on non-identifier punctuation with empty selection.
+        // 1. Non-identifier punctuation disables navigation/selection items while keeping reveal enabled.
         _editor.TextArea.ClearSelection();
         _editor.CaretOffset = _editor.Document.Text.IndexOf('{');
         _editor.RaiseEvent(new ContextRequestedEventArgs());
         await Frame(ct);
-        require(!menu.IsOpen, "editor-context-menu-suppressed-when-no-item-enabled");
+        require(menu.IsOpen && !definitions.IsEnabled && !references.IsEnabled && !webSearch.IsEnabled
+            && !copy.IsEnabled && reveal.IsEnabled, "editor-context-menu-punctuation-reveals-only");
+        menu.Close();
+        await Frame(ct);
 
-        // 2. Unselected right-click moves caret onto symbol and enables navigation items only.
+        // 2. Unselected right-click moves caret onto symbol and enables navigation + reveal items.
         _editor.CaretOffset = 0;
         var windowPoint = view.TranslatePoint(pointInView, _window)!.Value;
         using (var pointer = new Pointer(100010, PointerType.Mouse, true))
@@ -2071,12 +2102,12 @@ internal sealed partial class GuiPerformanceProbe
         }
         await Frame(ct);
         require(menu.IsOpen && _editor.CaretOffset >= targetOffset && _editor.CaretOffset <= targetOffset + "Target".Length
-            && definitions.IsEnabled && references.IsEnabled && !webSearch.IsEnabled && !copy.IsEnabled,
+            && definitions.IsEnabled && references.IsEnabled && !webSearch.IsEnabled && !copy.IsEnabled && reveal.IsEnabled,
             "editor-context-menu-right-click-moves-caret-and-enables-navigation");
         menu.Close();
         await Frame(ct);
 
-        // 3. Selecting the identifier and right-clicking inside preserves selection and enables all four items.
+        // 3. Selecting the identifier and right-clicking inside preserves selection and enables all five items.
         _editor.Select(targetOffset, "Target".Length);
         using (var pointer = new Pointer(100011, PointerType.Mouse, true))
         {
@@ -2087,7 +2118,7 @@ internal sealed partial class GuiPerformanceProbe
         }
         await Frame(ct);
         require(menu.IsOpen && _editor.SelectedText == "Target"
-            && definitions.IsEnabled && references.IsEnabled && webSearch.IsEnabled && copy.IsEnabled,
+            && definitions.IsEnabled && references.IsEnabled && webSearch.IsEnabled && copy.IsEnabled && reveal.IsEnabled,
             "editor-context-menu-preserves-selection-and-enables-all");
 
         // 4. Invoke reference search from context menu without modifying the read-only document.
@@ -2100,14 +2131,36 @@ internal sealed partial class GuiPerformanceProbe
         require(_viewModel.SearchPanel.Query == "Target" && _editor.IsReadOnly && _editor.Document.Text == beforeText,
             "editor-context-menu-references-preserves-readonly");
 
-        // 5. Multiline selection keeps Copy enabled while disabling Web Search and navigation.
+        // 5. Multiline selection keeps Copy + Reveal enabled while disabling Web Search and navigation.
         _editor.Select(0, _editor.Document.TextLength);
         _editor.RaiseEvent(new ContextRequestedEventArgs());
         await Frame(ct);
-        require(menu.IsOpen && !definitions.IsEnabled && !references.IsEnabled && !webSearch.IsEnabled && copy.IsEnabled,
+        require(menu.IsOpen && !definitions.IsEnabled && !references.IsEnabled && !webSearch.IsEnabled && copy.IsEnabled && reveal.IsEnabled,
             "editor-context-menu-multiline-enables-copy-only");
         menu.Close();
         await Frame(ct);
+
+        // 6. Both context menu and File menu pass active tab FullPath without launching Finder/Explorer in CI.
+        var revealed = new List<string>();
+        var previousReveal = _viewModel.RevealFileInOsAsync;
+        _viewModel.RevealFileInOsAsync = (path, _) =>
+        {
+            revealed.Add(path);
+            return Task.FromResult(FileManagerRevealResult.Success);
+        };
+        try
+        {
+            reveal.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await _viewModel.PendingWork.WaitAsync(ct);
+            revealMenu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await _viewModel.PendingWork.WaitAsync(ct);
+            require(revealed.SequenceEqual(new[] { _viewModel.FilePath, _viewModel.FilePath }),
+                "editor-context-menu-and-file-menu-reveal-active-file");
+        }
+        finally
+        {
+            _viewModel.RevealFileInOsAsync = previousReveal;
+        }
 
         // Restore clean editor and panel state before subsequent reference checks.
         _editor.TextArea.ClearSelection();

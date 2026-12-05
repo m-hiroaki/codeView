@@ -17,6 +17,7 @@ internal sealed class EditorContextMenuTests
         var state = EditorContextMenuLogic.Evaluate(
             hasDocument: true,
             canSearchWorkspace: true,
+            canRevealInFileManager: false,
             filePath: "/repo/Program.cs",
             document: doc,
             caret: caret,
@@ -46,6 +47,7 @@ internal sealed class EditorContextMenuTests
         var state = EditorContextMenuLogic.Evaluate(
             hasDocument: true,
             canSearchWorkspace: true,
+            canRevealInFileManager: false,
             filePath: path,
             document: doc,
             caret: caret,
@@ -70,6 +72,7 @@ internal sealed class EditorContextMenuTests
         var state = EditorContextMenuLogic.Evaluate(
             hasDocument: true,
             canSearchWorkspace: true,
+            canRevealInFileManager: false,
             filePath: path,
             document: doc,
             caret: caret,
@@ -95,6 +98,7 @@ internal sealed class EditorContextMenuTests
         var selectedState = EditorContextMenuLogic.Evaluate(
             hasDocument: true,
             canSearchWorkspace: false,
+            canRevealInFileManager: false,
             filePath: "/repo/Program.cs",
             document: doc,
             caret: start + length,
@@ -105,6 +109,7 @@ internal sealed class EditorContextMenuTests
         var unselectedState = EditorContextMenuLogic.Evaluate(
             hasDocument: true,
             canSearchWorkspace: false,
+            canRevealInFileManager: false,
             filePath: "/repo/Program.cs",
             document: doc,
             caret: start + 2,
@@ -129,15 +134,22 @@ internal sealed class EditorContextMenuTests
     {
         var doc = new TextDocument("return @class + foo bar { }");
 
-        var keyword = EditorContextMenuLogic.Evaluate(true, true, "/repo/a.cs", doc, 2, 2, 0, false);
-        var verbatim = EditorContextMenuLogic.Evaluate(true, true, "/repo/a.cs", doc, 8, 7, "@class".Length, false);
-        var verbatimUnselected = EditorContextMenuLogic.Evaluate(true, true, "/repo/a.cs", doc, 9, 9, 0, false);
-        var multiWord = EditorContextMenuLogic.Evaluate(true, true, "/repo/a.cs", doc, 16, 16, "foo bar".Length, false);
-        var punctuation = EditorContextMenuLogic.Evaluate(true, true, "/repo/a.cs", doc, 24, 24, 0, false);
+        var keyword = EditorContextMenuLogic.Evaluate(true, true, false, "/repo/a.cs", doc, 2, 2, 0, false);
+        var keywordWithReveal = EditorContextMenuLogic.Evaluate(true, true, true, "/repo/a.cs", doc, 2, 2, 0, false);
+        var verbatim = EditorContextMenuLogic.Evaluate(true, true, false, "/repo/a.cs", doc, 8, 7, "@class".Length, false);
+        var verbatimUnselected = EditorContextMenuLogic.Evaluate(true, true, false, "/repo/a.cs", doc, 9, 9, 0, false);
+        var multiWord = EditorContextMenuLogic.Evaluate(true, true, false, "/repo/a.cs", doc, 16, 16, "foo bar".Length, false);
+        var punctuation = EditorContextMenuLogic.Evaluate(true, true, false, "/repo/a.cs", doc, 24, 24, 0, false);
 
         Assert.Multiple(() =>
         {
             Assert.That(keyword.AnyEnabled, Is.False);
+            Assert.That(keywordWithReveal.CanGoToDefinition, Is.False);
+            Assert.That(keywordWithReveal.CanFindReferences, Is.False);
+            Assert.That(keywordWithReveal.CanWebSearch, Is.False);
+            Assert.That(keywordWithReveal.CanCopy, Is.False);
+            Assert.That(keywordWithReveal.CanRevealInFileManager, Is.True);
+            Assert.That(keywordWithReveal.AnyEnabled, Is.True);
             Assert.That(verbatim.CanGoToDefinition, Is.True);
             Assert.That(verbatim.CanFindReferences, Is.True);
             Assert.That(verbatimUnselected.CanGoToDefinition, Is.True);
@@ -155,13 +167,15 @@ internal sealed class EditorContextMenuTests
         var doc = new TextDocument("firstLine\nsecondLine");
 
         var multiline = EditorContextMenuLogic.Evaluate(
-            true, true, "/repo/a.cs", doc, 0, 0, doc.TextLength, isRectangleSelection: false);
+            true, true, false, "/repo/a.cs", doc, 0, 0, doc.TextLength, isRectangleSelection: false);
         var rectangle = EditorContextMenuLogic.Evaluate(
-            true, true, "/repo/a.cs", doc, 0, 0, 5, isRectangleSelection: true);
+            true, true, false, "/repo/a.cs", doc, 0, 0, 5, isRectangleSelection: true);
         var noDoc = EditorContextMenuLogic.Evaluate(
-            false, true, "/repo/a.cs", doc, 0, 0, 5, isRectangleSelection: false);
+            false, true, false, "/repo/a.cs", doc, 0, 0, 5, isRectangleSelection: false);
         var outOfRange = EditorContextMenuLogic.Evaluate(
-            true, true, "/repo/a.cs", doc, 999, 999, 5, isRectangleSelection: false);
+            true, true, false, "/repo/a.cs", doc, 999, 999, 5, isRectangleSelection: false);
+        var blankHitWithReveal = EditorContextMenuLogic.Evaluate(
+            true, true, true, "/repo/a.cs", null, 0, 0, 0, isRectangleSelection: false);
 
         Assert.Multiple(() =>
         {
@@ -172,6 +186,12 @@ internal sealed class EditorContextMenuTests
             Assert.That(rectangle.AnyEnabled, Is.False);
             Assert.That(noDoc.AnyEnabled, Is.False);
             Assert.That(outOfRange.AnyEnabled, Is.False);
+            Assert.That(blankHitWithReveal.CanGoToDefinition, Is.False);
+            Assert.That(blankHitWithReveal.CanFindReferences, Is.False);
+            Assert.That(blankHitWithReveal.CanWebSearch, Is.False);
+            Assert.That(blankHitWithReveal.CanCopy, Is.False);
+            Assert.That(blankHitWithReveal.CanRevealInFileManager, Is.True);
+            Assert.That(blankHitWithReveal.AnyEnabled, Is.True);
         });
     }
 
@@ -182,7 +202,7 @@ internal sealed class EditorContextMenuTests
         var doc = new TextDocument(tooLong);
 
         var state = EditorContextMenuLogic.Evaluate(
-            true, true, "/repo/a.cs", doc, 10, 0, tooLong.Length, isRectangleSelection: false);
+            true, true, false, "/repo/a.cs", doc, 10, 0, tooLong.Length, isRectangleSelection: false);
 
         Assert.Multiple(() =>
         {
@@ -312,6 +332,7 @@ internal sealed class EditorContextMenuTests
             "EditorContextReferences",
             "EditorContextWebSearch",
             "EditorContextCopy",
+            "EditorContextRevealInFileManager",
         }));
     }
 
