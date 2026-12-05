@@ -908,3 +908,20 @@ macOSとWindows 11 ARM VMでの確認結果は[検証記録](validation-results/
 - [x] **波括弧の折りたたみ・展開を追加する**。[Issue #17](https://github.com/m-hiroaki/codeView/issues/17)。原文位置を維持して、複数行のブロックを行番号脇で操作できる。単体テストとmacOSのGUI検証で検索と定義ジャンプ時の自動展開を確認した。
 - [x] **折りたたみボタンを本文の暗色配色に合わせる**。[Issue #19](https://github.com/m-hiroaki/codeView/issues/19)。通常時を透明背景にし、ホバー時に共通の暗色背景を表示する。macOSのGUI検証で配色と開閉を確認した。
 - [x] **折りたたみ欄を山形アイコンに変更する**。[Issue #21](https://github.com/m-hiroaki/codeView/issues/21)。展開中は下向き、折りたたみ中は右向きに表示する。単体テストで向きを、macOSのGUI検証でクリック操作と検索連携を確認した。
+## 性能改善：TextSearchのUTF-8バイト列事前フィルタ（2026-12-05）
+
+C/C++の参照検索（F1）・簡易定義ジャンプ（F12）および大文字小文字を区別する全文検索を高速化するため、`Files` / `Search` の既存レイヤ内で UTF-8 バイト列の事前フィルタを導入する。新規パッケージ・常駐索引・並列スレッド追加・公開API変更は行わず、既存の厳格な文字コード検証・バイナリ判定・変更検知・メモリ予算を維持する。
+
+### 設計方針
+- **対象条件（見逃しゼロ）**: `WorkspaceSearchRequest` が `UseRegex == false` かつ `MatchCase == true`（F1 参照検索、C# / C・C++ 簡易 F12、大文字小文字区別の全文検索）であり、検索語の UTF-8 バイト長が 1 バイト以上かつ上限以内（16 KiB 以下）のときに有効化する。C# の `@name` についても `request.Query` は `@` 除去済みの `name` であり、`@name` は `name` の UTF-8 バイト列を部分列として含むため見逃しは生じない。
+- **Pass 1（`FileReader`）への統合**: `FileReader` に検索向けの事前準備メソッドを追加し、UTF-8 の厳格検証（`64 KiB` チャンク読み込み）と同時に `ReadOnlySpan<byte>.IndexOf(utf8Needle)`（SIMD 最適化）を実行する。チャンク境界をまたぐ一致を漏らさないよう、前チャンク末尾の `needle.Length - 1` バイトを連結バッファに保持して照合する。
+- **Pass 2 省略とフォールバック**: 厳格 UTF-8 検証に合格し、ファイルスタンプ不変かつ `utf8Needle` が一度も出現しなかった場合のみ、ストリームを即座に閉じて Pass 2（`ReadChunks` による再読込・UTF-16 デコード・`LiteralMatcher` / 宣言スキャナ）を省略する。CP932 フォールバック時、UTF-16 / UTF-32、正規表現、大文字小文字区別なし検索は従来どおり Pass 2 へ進める。
+- **進捗・結果契約の維持**: Pass 2 を省略したファイルでも `VisitedFiles`・`CommittedFiles`・`ReadSourceBytes` を従来どおり計上し、バイナリ判定・読込エラー・変更競合（`ChangedDuringRead`）の扱いは変更しない。
+### 実装・検証タスク
+
+- [ ] **P7-01：UTF-8 バイト事前フィルタの仕様と境界条件を詳細設計へ反映する**。`docs/detailed-design/03-files-tree.md` および `docs/detailed-design/05-search.md` に適用条件、チャンク境界 overlap 方式、進捗カウンタの扱いを追記する。
+- [ ] **P7-02：`FileReader` に検索向け UTF-8 バイト事前フィルタを実装する**。`ArrayPool<byte>` を用いた `[overlap | chunk]` の連続スパン上で、厳格 UTF-8 検証と `ReadOnlySpan<byte>.IndexOf` を 1 パスで実行し、不一致時にストリームを即時解放してスキップ結果を返す。既存の単体表示用 `Prepare` 経路は変更しない。
+- [ ] **P7-03：`TextSearch`（`WorkspaceWorker`）を事前フィルタへ接続する**。`Run()` 開始時に適用条件を満たす場合のみ `utf8Needle` を 1 回生成し、`ScanFile` で不一致ファイル（`SkippedNoMatch`）の Pass 2（`ReadChunks` および簡易定義 `declarations` 走査）を省略する。
+- [ ] **P7-04：正常・異常・境界の単体テストを追加する**。チャンク境界（`64 KiB`）をまたぐ一致（先頭・中央・末尾）、1 バイト／長大クエリ、UTF-8（BOM あり／なし）とマルチバイト文字（日本語・サロゲートペア）、CP932 フォールバック、UTF-16 / UTF-32、不正バイト・バイナリ・読込中のファイル変更、C# `@name` や C/C++ 簡易 F12・F1 参照検索で、事前フィルタ有無の結果・エラー件数が完全一致することを検証する。
+- [ ] **P7-05：L1（5 万ファイル・1 GiB）で Cold / Warm 性能と GC・メモリを A/B 計測する**。`./test-mac.sh --performance` および `test-windows.bat --performance` を用い、① 全件未一致 ② 少数一致（F1/F12 代表）③ 上限到達（10,000 件）の完了時間・スループット・読取バイト数（`ProcessIo`）・ピークメモリ（`ProcessMemory`）・GC 回数／アロケーション量・キャンセル応答（100 ms / 500 ms 以内）をベースラインと比較記録する。
+- [ ] **P7-06：検証記録とドキュメントを更新し、通常テスト・両 OS CI を確認する**。実測結果を `docs/development-log.md` および `docs/validation-results/` に記録し、全テスト通過と性能改善を確認して完了とする。
