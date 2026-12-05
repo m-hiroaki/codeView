@@ -138,6 +138,7 @@ internal sealed partial class MainWindow
     private void ConfigureEditorContextMenu(TextEditor editor)
     {
         var menu = this.FindControl<ContextMenu>("EditorContextMenu")!;
+        menu.DataContext = _viewModel;
         var definitionsItem = this.FindControl<MenuItem>("EditorContextDefinitions")!;
         var referencesItem = this.FindControl<MenuItem>("EditorContextReferences")!;
         var webSearchItem = this.FindControl<MenuItem>("EditorContextWebSearch")!;
