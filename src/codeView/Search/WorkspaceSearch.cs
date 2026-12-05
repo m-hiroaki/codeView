@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Text;
 using System.Threading.Channels;
 using CodeView.Contracts;
 using CodeView.Files;
@@ -72,6 +73,26 @@ internal delegate OperationError? DeclarationFileSearch(PreparedText source, Fun
 
 internal sealed class TextSearch(DirectoryReader directories, FileReader files)
 {
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+    internal static byte[]? TryCreateUtf8Prefilter(WorkspaceSearchRequest request)
+    {
+        if (request.Options.UseRegex || !request.Options.MatchCase || string.IsNullOrEmpty(request.Query))
+            return null;
+        try
+        {
+            var byteCount = StrictUtf8.GetByteCount(request.Query);
+            if (byteCount is < 1 or > FileReader.PrefilterMaximumNeedleBytes) return null;
+            var needle = new byte[byteCount];
+            StrictUtf8.GetBytes(request.Query, needle);
+            return needle;
+        }
+        catch (EncoderFallbackException)
+        {
+            return null;
+        }
+    }
+
     public WorkspaceSearchSession StartWorkspace(WorkspaceSearchRequest request, CancellationToken ct)
         => StartWorkspace(request, ct, null, null);
 
@@ -93,6 +114,7 @@ internal sealed class TextSearch(DirectoryReader directories, FileReader files)
         private SearchProgress _progress = new();
         private LiteralMatcher? _literal;
         private RegexLineMatcher? _regex;
+        private byte[]? _utf8Needle;
         private long _generated, _returned, _committed, _fileHits, _nextId;
         private long? _uncommitted;
         private PreparedText? _current;
@@ -119,6 +141,7 @@ internal sealed class TextSearch(DirectoryReader directories, FileReader files)
                     if (result.Status != OperationStatus.Success) throw new StopScan(SearchEndReason.Failed, result.Error);
                     _literal = result.Value;
                 }
+                _utf8Needle = TryCreateUtf8Prefilter(request);
                 // Reuse delegates for every file/chunk instead of allocating per decoder callback.
                 Func<TextRange, bool> consume = Consume;
                 Action<ReadOnlyMemory<char>> read = chunk =>
@@ -173,7 +196,7 @@ internal sealed class TextSearch(DirectoryReader directories, FileReader files)
         {
             _progress = _progress with { VisitedFiles = checked(_progress.VisitedFiles + 1) };
             var id = checked(++_nextId);
-            var result = files.Prepare(path, request.Encoding, ct);
+            var result = files.PrepareForSearch(path, request.Encoding, _utf8Needle ?? ReadOnlySpan<byte>.Empty, ct);
             if (result.Status != OperationStatus.Success)
             {
                 if (result.Status == OperationStatus.Cancelled) ct.ThrowIfCancellationRequested();
@@ -183,7 +206,14 @@ internal sealed class TextSearch(DirectoryReader directories, FileReader files)
                 else RecordFailure(error);
                 return;
             }
-            using var prepared = result.Value;
+            if (result.Value.SkippedNoMatch)
+            {
+                CountReadBytes(result.Value.Stamp);
+                Send(new SearchEvent<SearchHit>.FileCommitted(id));
+                _progress = _progress with { CommittedFiles = checked(_progress.CommittedFiles + 1) };
+                return;
+            }
+            using var prepared = result.Value.Prepared!;
             _current = prepared;
             _uncommitted = id;
             _fileHits = 0;
@@ -195,7 +225,7 @@ internal sealed class TextSearch(DirectoryReader directories, FileReader files)
                 if (declarations is not null)
                 {
                     error = declarations(prepared, ConsumeDeclaration);
-                    if (error is null) CountReadBytes(prepared);
+                    if (error is null) CountReadBytes(prepared.Stamp);
                 }
                 else
                 {
@@ -204,7 +234,7 @@ internal sealed class TextSearch(DirectoryReader directories, FileReader files)
                         : loaded.Error ?? new OperationError(ErrorCode.Unexpected, path.DisplayPath);
                     if (error is null)
                     {
-                        CountReadBytes(prepared);
+                        CountReadBytes(prepared.Stamp);
                         if (!(_literal?.Complete(consume, ct) ?? _regex!.Complete(consume, ct))) StopMatching();
                     }
                 }
@@ -238,8 +268,8 @@ internal sealed class TextSearch(DirectoryReader directories, FileReader files)
             }
         }
 
-        private void CountReadBytes(PreparedText prepared) =>
-            _progress = _progress with { ReadSourceBytes = checked(_progress.ReadSourceBytes + prepared.Stamp.LengthBytes) };
+        private void CountReadBytes(SourceStamp stamp) =>
+            _progress = _progress with { ReadSourceBytes = checked(_progress.ReadSourceBytes + stamp.LengthBytes) };
 
         private bool Consume(TextRange range)
             => Collect(range, _literal?.CaptureSnippet() ?? _regex!.CaptureSnippet());

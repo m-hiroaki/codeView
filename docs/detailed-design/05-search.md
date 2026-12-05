@@ -120,7 +120,11 @@ LiteralMatcherとRegexLineMatcherは同期の一致コールバック内だけ`C
 
 ### 5.2 逐次ワーカーの実装境界
 
-StartWorkspaceは固定要求からTask.Runを1件だけ開始する。DirectoryReader.WalkFilesの深さ優先列挙とFileReader.Prepare/ReadChunksを同じワーカーで直列実行し、全パスの配列・索引・本文モデルを作らない。照合器とコールバックはセッションで再利用する。検証後の読取失敗/変更ではAbortで保留照合を破棄し、既存の仮結果をFlushした後にFileInvalidatedを送る。成功時だけCompleteでEOFを照合してFileCommittedを送る。
+StartWorkspaceは固定要求からTask.Runを1件だけ開始する。DirectoryReader.WalkFilesの深さ優先列挙とFileReader.PrepareForSearch/ReadChunksを同じワーカーで直列実行し、全パスの配列・索引・本文モデルを作らない。照合器とコールバックはセッションで再利用する。
+
+1. **UTF-8 バイト事前フィルタの適用条件**: `WorkspaceWorker.Run()` 開始時に `!request.Options.UseRegex && request.Options.MatchCase && !string.IsNullOrEmpty(request.Query)` を満たす場合、厳格 UTF-8 エンコーダ（不正サロゲート時例外）で `utf8Needle` を 1 回だけ生成する。バイト長が `1` 以上 `FileReader.PrefilterMaximumNeedleBytes`（`16 KiB`）以下であれば `PrepareForSearch` に渡す（正規表現・大文字小文字区別なし・不正サロゲート・上限超過時は空スパンを渡し、事前フィルタ無効で従来どおり処理する）。F1 参照検索（`MatchCase: true, WholeWord: true`）、C# / C・C++ 簡易 F12 定義検索（`MatchCase: true`、C# `@name` も `request.Query` は `@` 除去済みの `name` であるため UTF-8 バイト部分列として必ず一致する）、大文字小文字区別の全文検索が対象となる。
+2. **Pass 2 省略時の契約**: `PrepareForSearch` が `SkippedNoMatch == true` を返したファイルは、`ReadChunks`（再読込・UTF-16 デコード・`LiteralMatcher` / 宣言スキャナ走査）を省略し、即座に `VisitedFiles`・`CommittedFiles`・`ReadSourceBytes`（`Stamp.LengthBytes`）を加算して `FileCommitted(id)` を発行する。`DecodedCharacters` は実際に Pass 2 の照合入口へ到達した文字数のみを計上する（省略ファイルは `0`）。バイナリ判定・読込失敗・`ChangedDuringRead` 等のエラー処理・サンプル件数契約は従来と同一である。
+3. **Pass 2 実行時の処理**: `SkippedNoMatch == false` の場合は `PreparedText` を用いて従来どおり `ReadChunks` または宣言スキャナを実行し、検証後の読取失敗/変更ではAbortで保留照合を破棄し、既存の仮結果をFlushした後にFileInvalidatedを送る。成功時だけCompleteでEOFを照合してFileCommittedを送る。
 
 Binary/NotRegularFileと列挙上のリンク/除外/特殊エントリは対象外へ加算する。デコード失敗・読取不可・変更等は失敗件数とErrorCode別件数へ加算し、代表例だけ20件以内で保持する。サブディレクトリの失敗は継続、ルート列挙失敗は検索全体をFailedとする。除外ディレクトリの配下件数は数えるために列挙しない。Regexタイムアウトは検索を停止し、そのファイルを確定しない。評価済み行/長行未評価/非スカラー一致除外はファイル間で集計する。Completedでも失敗/未評価を含む場合はIsPartialを立て、完全結果と区別する。
 
