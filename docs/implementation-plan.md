@@ -954,3 +954,27 @@ C/C++の参照検索（F1）・簡易定義ジャンプ（F12）および大文�
 - [ ] **P8-04：選択範囲の Web 検索処理を実装する**。クエリ抽出（トリム・改行判定・200 文字上限検証）と `https://` URL 生成を純粋関数として分離し、`Launcher.LaunchUriAsync` によるブラウザ起動および失敗時通知を接続する。
 - [ ] **P8-05：正常・異常・境界の単体テストを追加する**。選択あり／なし、C#/C++/非対応拡張子、フォルダ未開放、非識別子・複数単語選択、Web 検索の 1 文字／200 文字／201 文字境界・改行含む選択・空白のみ・記号および日本語の URL エンコードを検証する。
 - [ ] **P8-06：両 OS での動作確認とドキュメント更新を行う**。Windows / macOS（トラックパッド 2 本指タップ・`Ctrl+クリック` を含む）でメニュー表示・定義ジャンプ・参照検索・Web 検索・コピー・読み取り専用維持・Reading Trail 連携を確認し、`README.md` と `docs/development-log.md` を更新する。
+## 追加機能：ファイルツリーで1つ上の階層を開く（2026-12-05）
+
+作業フォルダの 1 つ上の階層をワンクリックで開き直せるよう、ファイルツリーヘッダーの再読み込みボタンの隣に「1つ上の階層を開く」ボタン（表記：`↑`）を追加する。実装は既存の `Presentation`（`MainWindow` / `MainWindowViewModel`）内で完結させ、既存の `OpenFolderAsync` 経路を再利用することでレイヤ構造・世代管理・Reading Trail 保護を維持する。
+
+### 設計方針
+
+- **UI 配置と表示**:
+  - `MainWindow.axaml` のファイルツリーヘッダー（`ReloadTree` ボタンの隣）に、表記を `↑` としたコンパクトなボタン（`Classes="ink"`）を配置し、ツールチップに「1つ上の階層を開く」と親フォルダパスを表示、アクセシビリティ名（`AutomationProperties.Name`）を設定する。ツリーの最小幅（160 DIP）でも表示が崩れないレイアウトとする。
+  - 「ファイル」メニューにも同等の操作項目を配置し、キーボード・メニュー操作にも対応する。
+- **親パスの解決と有効条件（`CanOpenParentWorkspace`）**:
+  - `Workspace.RequestedPath.FullPath` に対して `Path.TrimEndingDirectorySeparator` を適用した上で `Path.GetDirectoryName` により親ディレクトリパスを取得する。
+  - フォルダ未開放時およびルートディレクトリ（macOS の `/`、Windows の `C:\`・UNC ルート等）では `CanOpenParentWorkspace == false` としてボタンを無効化する。
+- **ワークスペース切替と既存仕様の維持**:
+  - ボタン押下時は `MainWindowViewModel.OpenParentWorkspaceAsync()` から既存の `OpenFolderAsync(parentPath)` を呼び出す。
+  - 未保存 Reading Trail の確認（`CanLeaveTrailAsync`）、進行中の検索・列挙・言語サーバー（Roslyn / clangd）・C++ 定義タグ・ジャンプ履歴のクリア、既存タブの維持、権限エラー・消失時の通知はすべて既存の `OpenFolderAsync` 仕様に従う。
+  - 親フォルダ読み込み完了後、直前まで開いていた子フォルダが直下に存在する場合はツリー上でその行を選択状態にする。
+
+### 実装・検証タスク
+
+- [ ] **P9-01：設計書へ親階層移動ボタンの仕様を反映する**。`docs/basic-design.md`（3.1 節・5 章）および `docs/detailed-design/02-runtime-ui.md` に `↑` ボタンの配置・有効条件・親パス解決規則を追記する。
+- [ ] **P9-02：`MainWindow.axaml` と `UiStrings.resx` に UI と文言を追加する**。ツリーヘッダーの `ReloadTree` 隣に `↑` ボタンを追加し、「ファイル」メニューにも同項目を配置する。ツールチップおよびアクセシビリティ名のリソースを定義する。
+- [ ] **P9-03：`MainWindowViewModel` と `MainWindow.axaml.cs` に親階層移動処理を実装する**。`CanOpenParentWorkspace`・`ParentWorkspacePath`（`WorkspaceChanged` で通知）・`OpenParentWorkspaceAsync()` と `OpenParentWorkspaceClicked` ハンドラを実装し、移動後の旧ルート子フォルダ選択を接続する。
+- [ ] **P9-04：正常・異常・境界の単体テストを追加する**。通常フォルダからの 1 階層移動、末尾セパレータ付きパス、最上位ルート（`/`・`C:\`）での無効化、フォルダ未開放時の無効化、未保存 Reading Trail 確認キャンセル時の移動中止、親フォルダ読取失敗時の通知、移動後の既存タブ維持を検証する。
+- [ ] **P9-05：Windows / macOS で GUI 動作と通常テスト・両 OS CI を確認し、ドキュメントを更新する**。最小幅（160 DIP）での `↑` ボタン表示崩れがないこと、ツールチップ表示、クリック操作によるツリー更新を確認し、`README.md` と `docs/development-log.md` を更新する。
