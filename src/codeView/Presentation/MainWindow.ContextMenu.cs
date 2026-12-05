@@ -156,7 +156,11 @@ internal sealed partial class MainWindow
             if (!args.TryGetPosition(view, out var viewPoint))
                 return; // Keyboard context request keeps existing caret and selection.
 
+            // Require a character hit on the line (matching MainWindow.IdentifierHighlight) so trailing blank space does not snap to EOL.
             if (!new Rect(view.Bounds.Size).Contains(viewPoint)
+                || view.GetPositionFloor(viewPoint + view.ScrollOffset) is not { } floor
+                || floor.Line < 1 || floor.Line > document.LineCount
+                || floor.Column > document.GetLineByNumber(floor.Line).Length
                 || !args.TryGetPosition(editor, out var editorPoint)
                 || editor.GetPositionFromPoint(editorPoint) is not { } position
                 || position.Line < 1 || position.Line > document.LineCount)

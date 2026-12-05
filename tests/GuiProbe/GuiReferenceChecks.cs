@@ -2000,6 +2000,24 @@ internal sealed partial class GuiPerformanceProbe
         var view = _editor.TextArea.TextView;
         view.EnsureVisualLines();
 
+        // 0. Trailing blank-space right-click past end of line is suppressed even if the prior caret was on an identifier.
+        _editor.TextArea.ClearSelection();
+        var targetOffset = _editor.Document.Text.IndexOf("Target", StringComparison.Ordinal);
+        _editor.CaretOffset = targetOffset + 2;
+        var pointInView = EditorPointAt(targetOffset + 2);
+        var blankPointInView = new Point(view.Bounds.Width - 5, pointInView.Y);
+        var blankWindowPoint = view.TranslatePoint(blankPointInView, _window)!.Value;
+        using (var pointer = new Pointer(100009, PointerType.Mouse, true))
+        {
+            var pressedBlank = new PointerPressedEventArgs(view, pointer, _window, blankWindowPoint, 0,
+                new PointerPointProperties(RawInputModifiers.RightMouseButton, PointerUpdateKind.RightButtonPressed),
+                KeyModifiers.None);
+            var blankArgs = new ContextRequestedEventArgs(pressedBlank);
+            _editor.RaiseEvent(blankArgs);
+            await Frame(ct);
+            require(blankArgs.Handled && !menu.IsOpen, "editor-context-menu-blank-space-suppressed");
+        }
+
         // 1. Suppress opening on non-identifier punctuation with empty selection.
         _editor.TextArea.ClearSelection();
         _editor.CaretOffset = _editor.Document.Text.IndexOf('{');
@@ -2009,8 +2027,6 @@ internal sealed partial class GuiPerformanceProbe
 
         // 2. Unselected right-click moves caret onto symbol and enables navigation items only.
         _editor.CaretOffset = 0;
-        var targetOffset = _editor.Document.Text.IndexOf("Target", StringComparison.Ordinal);
-        var pointInView = EditorPointAt(targetOffset + 2);
         var windowPoint = view.TranslatePoint(pointInView, _window)!.Value;
         using (var pointer = new Pointer(100010, PointerType.Mouse, true))
         {
@@ -2019,7 +2035,6 @@ internal sealed partial class GuiPerformanceProbe
                 KeyModifiers.None);
             _editor.RaiseEvent(new ContextRequestedEventArgs(pressed));
         }
-        menu.Open(_editor);
         await Frame(ct);
         require(menu.IsOpen && _editor.CaretOffset >= targetOffset && _editor.CaretOffset <= targetOffset + "Target".Length
             && definitions.IsEnabled && references.IsEnabled && !webSearch.IsEnabled && !copy.IsEnabled,
@@ -2036,7 +2051,6 @@ internal sealed partial class GuiPerformanceProbe
                 KeyModifiers.None);
             _editor.RaiseEvent(new ContextRequestedEventArgs(pressed));
         }
-        menu.Open(_editor);
         await Frame(ct);
         require(menu.IsOpen && _editor.SelectedText == "Target"
             && definitions.IsEnabled && references.IsEnabled && webSearch.IsEnabled && copy.IsEnabled,
