@@ -266,6 +266,20 @@ WindowsとmacOSで同じAvalonia `Menu` を使用する。☰を押すか、Alt�
   - `ContextMenu.Opening` や Web 検索で巨大選択（全選択など）による UI フリーズや不要な文字列確保を避けるため、まず `TextDocument.GetLineByOffset` で開始行と終了行を比較（`O(log N)`・無確保）して複数行選択を即座に除外し、単一行でも生テキスト取得長を上限（4,096 文字）で打ち切る。
   - Web 検索 URL は前後空白をトリムした文字列を `Uri.EscapeDataString` でエスケープした `https://www.google.com/search?q=...` 固定とし、`TopLevel.Launcher.LaunchUriAsync` で OS 既定ブラウザを起動する（`Process.Start` は使用しない）。`false` が返った場合または想定例外時は `_viewModel.SetStatus(UiStrings.WebSearchLaunchFailed)` で通知する。
 
+### 7.8 ファイルツリーの親階層移動
+
+既存の `Presentation`（`MainWindowViewModel` / `MainWindow`）内で作業フォルダの 1 つ上の親フォルダを開き直す操作を提供する。
+
+- **UI 配置・表示・最小幅対応**:
+  - `FileTreePane` ヘッダー（`ColumnDefinitions="*,Auto,Auto"`）で `ReloadTreeButton` の隣に `OpenParentWorkspaceButton`（表記：`↑`）を配置し、見出し側の `TextTrimming="CharacterEllipsis"` により最小幅 160 DIP でも両ボタンが切り詰めや重なりなく収まるようにする。「ファイル」メニューの「フォルダを開く…」直後にも `OpenParentWorkspaceMenu` を配置する。
+  - ボタンおよびメニューは `CanOpenParentWorkspace` にバインドし、ツールチップ（`OpenParentWorkspaceTooltip`）に親フォルダが存在するときは `1つ上の階層を開く（<親パス>）`、それ以外は `1つ上の階層を開く` を表示する。
+- **親パスの解決と有効条件（`TryGetParentWorkspacePath`）**:
+  - 現在の作業フォルダパス `WorkspacePath`（`operations.Workspace?.RequestedPath.FullPath`）に対し、末尾のディレクトリ区切り文字を `Path.TrimEndingDirectorySeparator` で反復除去したうえで `Path.GetDirectoryName` を適用する。
+  - フォルダ未開放・空文字、または最上位ルート（macOS/Unix の `/`、Windows のドライブ直下 `C:\` や UNC 共有ルート `\\server\share` など `GetDirectoryName` が空・null または同値を返す場合）では `null` を返し、`CanOpenParentWorkspace == false` として無効化する。
+- **ワークスペース切替と直前子フォルダの選択**:
+  - `OpenParentWorkspaceAsync` は既存の `OpenFolderAsync(parent, selectChildPath: previousPath)` を呼び出す（履歴 `RecentItems` は更新しない）。未保存 Reading Trail の確認（`CanLeaveTrailAsync`）、進行中の検索・列挙・言語サーバー停止、C++ 定義タグ・ジャンプ履歴クリア、既存タブの維持、権限・読取エラー通知はすべて既存の `OpenFolderAsync` 契約に従う。
+  - `FileTree.BindAsync` 完了後（`!_stopping` かつ現在の `Workspace` インスタンスと一致する場合のみ）、`selectChildPath` の末尾区切りを除いたパスとツリー直下ディレクトリ行（`row.Parent is null && !row.IsFile`）を比較し（Windows は大文字小文字を区別しない）、一致行があれば `FileTree.SelectedRow` に設定して `FileTreeList.ScrollIntoView` で表示位置へ合わせる。直前フォルダが除外名や削除等で一覧にない場合はエラーにせず未選択のまま維持する。
+
 ## 8. 例外境界と終了
 
 想定するI/O・不正条件は型付き失敗へ変換し、未知の例外を0件や成功へ変換しない。OperationSessionはTaskの終了を必ず観測する。対応する取消要求の`OperationCanceledException`だけを取消として扱う。

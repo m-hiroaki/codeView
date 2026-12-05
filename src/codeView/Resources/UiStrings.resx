@@ -1014,4 +1014,10 @@
   <data name="WebSearchLaunchFailed" xml:space="preserve">
     <value>既定のブラウザを開けませんでした。</value>
   </data>
+  <data name="OpenParentWorkspace" xml:space="preserve">
+    <value>1つ上の階層を開く</value>
+  </data>
+  <data name="OpenParentWorkspaceTooltip" xml:space="preserve">
+    <value>1つ上の階層を開く（{0}）</value>
+  </data>
 </root>

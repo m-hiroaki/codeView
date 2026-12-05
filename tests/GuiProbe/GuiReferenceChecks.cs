@@ -426,6 +426,9 @@ internal sealed partial class GuiPerformanceProbe
             await Frame(ct);
             Require(Math.Abs(treePane.Bounds.Width - resizedWidth) < 1, "tree-show-restores-width");
             _viewModel.CloseWorkspace();
+            Require(!_window.FindControl<Button>("OpenParentWorkspaceButton")!.IsEnabled
+                && !_window.FindControl<MenuItem>("OpenParentWorkspaceMenu")!.IsEnabled,
+                "tree-parent-disabled-without-workspace");
             RaiseSearchKey(_editor.TextArea, new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.F1 });
             await _viewModel.PendingWork.WaitAsync(ct);
             Require(_viewModel.Status.Contains("フォルダを開いて"), "missing-workspace-guidance");
@@ -579,6 +582,37 @@ internal sealed partial class GuiPerformanceProbe
         var rows = _viewModel.FileTree.Rows;
         require(rows.Select(row => row.Name).SequenceEqual(["branch", "empty"]) && ReferenceEquals(existing, _editor.Document),
             "tree-root-direct-filtered-and-tab-preserved");
+        var columns = _window.FindControl<Grid>("DocumentLayout")!.ColumnDefinitions;
+        var savedWidth = columns[0].Width;
+        var treePane = _window.FindControl<Border>("FileTreePane")!;
+        var parentButton = _window.FindControl<Button>("OpenParentWorkspaceButton")!;
+        var reloadButton = _window.FindControl<Button>("ReloadTreeButton")!;
+        columns[0].Width = new GridLength(160);
+        await Frame(ct);
+        var tooltip = ToolTip.GetTip(parentButton) as string;
+        var parentOrigin = parentButton.TranslatePoint(default, treePane);
+        var reloadOrigin = reloadButton.TranslatePoint(default, treePane);
+        require(parentButton.IsEffectivelyVisible && parentButton.IsEnabled
+            && reloadButton.IsEffectivelyVisible
+            && parentButton.Bounds.Width > 0 && parentButton.Bounds.Height > 0
+            && parentOrigin is { } pOrigin && reloadOrigin is { } rOrigin
+            && pOrigin.X >= 0 && pOrigin.X + parentButton.Bounds.Width <= rOrigin.X + 0.5
+            && rOrigin.X + reloadButton.Bounds.Width <= treePane.Bounds.Width + 0.5
+            && tooltip is not null && tooltip.Contains("1つ上の階層を開く") && tooltip.Contains(root),
+            "tree-parent-button-fits-minimum-width-and-tooltip");
+        columns[0].Width = savedWidth;
+        await Frame(ct);
+
+        parentButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await _viewModel.PendingWork.WaitAsync(ct);
+        await Frame(ct);
+        require(_viewModel.WorkspacePath == root
+            && ReferenceEquals(existing, _editor.Document)
+            && _viewModel.FileTree.SelectedRow?.Name == "tree",
+            "tree-parent-button-opens-parent-and-selects-child");
+
+        await _viewModel.OpenFilesAsync([workspace], OpenOrigin.Menu);
+        await Frame(ct);
         var folder = rows[0];
         tree.SelectedItem = folder;
         tree.Focus();

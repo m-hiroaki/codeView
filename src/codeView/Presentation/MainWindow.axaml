@@ -92,6 +92,7 @@
             <MenuItem Header="{resources:UiText File}">
                 <MenuItem x:Name="OpenMenu" Header="{resources:UiText OpenFileMenu}" Click="OpenClicked" />
                 <MenuItem Header="{resources:UiText OpenFolderMenu}" Click="OpenFolderClicked" />
+                <MenuItem x:Name="OpenParentWorkspaceMenu" Header="{resources:UiText OpenParentWorkspace}" IsEnabled="{Binding CanOpenParentWorkspace}" Click="OpenParentWorkspaceClicked" />
                 <MenuItem Header="{resources:UiText ReloadWorkspace}" IsEnabled="{Binding HasWorkspace}" Click="RefreshWorkspaceClicked" />
                 <MenuItem Header="{resources:UiText CloseWorkspace}" IsEnabled="{Binding HasWorkspace}" Click="CloseWorkspaceClicked" />
                 <MenuItem x:Name="SettingsMenu" Header="{resources:UiText ExcludedFoldersMenu}" IsEnabled="{Binding CanSaveSettings}" Click="EditExcludedFoldersClicked" />
@@ -148,9 +149,14 @@
         <Grid x:Name="DocumentLayout" Grid.Row="1" ColumnDefinitions="0,*,0">
             <Border x:Name="FileTreePane" Margin="0,0,6,0" Background="{StaticResource PanelBackground}" IsVisible="{Binding IsTreeVisible}">
                 <Grid RowDefinitions="Auto,Auto,*">
-                    <Grid Margin="12,8" ColumnDefinitions="*,Auto">
-                        <TextBlock Text="{resources:UiText File}" FontSize="12" Foreground="{StaticResource MutedForeground}" VerticalAlignment="Center" />
-                        <Button Classes="ink" Grid.Column="1" Content="{resources:UiText ReloadTree}" FontSize="11" Padding="7,3" Click="RefreshTreeClicked" ToolTip.Tip="{resources:UiText ReloadTreeTooltip}" />
+                    <Grid Margin="10,8" ColumnDefinitions="*,Auto,Auto">
+                        <TextBlock Text="{resources:UiText File}" FontSize="12" Foreground="{StaticResource MutedForeground}" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" Margin="0,0,4,0" />
+                        <Button x:Name="OpenParentWorkspaceButton" Classes="ink" Grid.Column="1" Content="↑" FontSize="11" Padding="6,3" MinWidth="24"
+                                Margin="0,0,4,0" IsEnabled="{Binding CanOpenParentWorkspace}" Click="OpenParentWorkspaceClicked"
+                                ToolTip.Tip="{Binding OpenParentWorkspaceTooltip}" AutomationProperties.Name="{resources:UiText OpenParentWorkspace}" />
+                        <Button x:Name="ReloadTreeButton" Classes="ink" Grid.Column="2" Content="{resources:UiText ReloadTree}" FontSize="11" Padding="7,3"
+                                Click="RefreshTreeClicked" ToolTip.Tip="{resources:UiText ReloadTreeTooltip}" />
                     </Grid>
                     <TextBlock Grid.Row="1" Text="{Binding FileTree.Notice}" TextWrapping="Wrap" Margin="10,0,10,3" FontSize="11" Foreground="{StaticResource WarningForeground}" />
                     <ListBox Grid.Row="2" x:Name="FileTreeList" ItemsSource="{Binding FileTree.Rows}"

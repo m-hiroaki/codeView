@@ -138,6 +138,11 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     internal int[] SemanticServerProcessIds => operations.SemanticServerProcessIds;
 #endif
     public string WorkspacePath => operations.Workspace?.RequestedPath.FullPath ?? "";
+    public string? ParentWorkspacePath => TryGetParentWorkspacePath(WorkspacePath);
+    public bool CanOpenParentWorkspace => ParentWorkspacePath is not null;
+    public string OpenParentWorkspaceTooltip => ParentWorkspacePath is { } parent
+        ? string.Format(UiStrings.OpenParentWorkspaceTooltip, parent)
+        : UiStrings.OpenParentWorkspace;
     internal long? WorkspaceEpoch => operations.Workspace?.Epoch;
     public InFileSearchViewModel InFileSearch { get; } = new(operations);
     public string SyntaxStatus { get; private set; } = "";
@@ -661,7 +666,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         return (false, await LoadAsync(path, opened, discardFailedTab: fromMarkdown));
     }
 
-    private async Task<string?> OpenFolderAsync(SourcePath path, List<RecentItem>? opened = null)
+    private async Task<string?> OpenFolderAsync(SourcePath path, List<RecentItem>? opened = null, string? selectChildPath = null)
     {
         var settings = operations.Startup.Settings?.Snapshot;
         if (settings is null || _stopping) return null;
@@ -681,6 +686,8 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         if (_stopping || !ReferenceEquals(operations.Workspace, workspace)) return null;
         await FileTree.BindAsync(workspace?.Tree);
         if (_stopping || !ReferenceEquals(operations.Workspace, workspace)) return null;
+        if (selectChildPath is not null && result.Status == OperationStatus.Success)
+            SelectChildFolderRow(selectChildPath);
         WorkspaceChanged();
         if (result.Status == OperationStatus.Cancelled) return null;
         var failure = result.Status == OperationStatus.Failure
@@ -688,6 +695,50 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         if (result.Status == OperationStatus.Success) AppendRecent(opened, path, isFolder: true);
         SetStatus(failure ?? UiStrings.WorkspaceOpened);
         return failure;
+    }
+
+    public async Task OpenParentWorkspaceAsync()
+    {
+        if (_stopping || operations.Workspace is not { } workspace) return;
+        var previousPath = workspace.RequestedPath.FullPath;
+        if (TryGetParentWorkspacePath(previousPath) is not { } parentPath) return;
+        await TrackManualAsync(OpenFolderAsync(SourcePath.Create(parentPath, parentPath), selectChildPath: previousPath));
+    }
+
+    internal static string? TryGetParentWorkspacePath(string? workspacePath)
+    {
+        if (string.IsNullOrWhiteSpace(workspacePath)) return null;
+        var trimmed = TrimAllEndingDirectorySeparators(workspacePath);
+        var parent = Path.GetDirectoryName(trimmed);
+        return string.IsNullOrEmpty(parent) || string.Equals(parent, trimmed, StringComparison.Ordinal)
+            ? null
+            : parent;
+    }
+
+    private static string TrimAllEndingDirectorySeparators(string path)
+    {
+        var current = path;
+        while (true)
+        {
+            var next = Path.TrimEndingDirectorySeparator(current);
+            if (string.Equals(next, current, StringComparison.Ordinal)) return current;
+            current = next;
+        }
+    }
+
+    private void SelectChildFolderRow(string childFullPath)
+    {
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var target = TrimAllEndingDirectorySeparators(childFullPath);
+        foreach (var row in FileTree.Rows)
+        {
+            if (row.Parent is not null || row.IsFile) continue;
+            if (string.Equals(TrimAllEndingDirectorySeparators(row.Node.Entry.Path.FullPath), target, comparison))
+            {
+                FileTree.SelectedRow = row;
+                return;
+            }
+        }
     }
 
     public async Task RefreshWorkspaceAsync()
@@ -868,7 +919,8 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     {
         TrailWorkspaceChanged();
         SearchPanel.RefreshWorkspace();
-        Changed(nameof(HasWorkspace), nameof(IsWelcomeVisible), nameof(CanSearchWorkspace), nameof(WorkspacePath), nameof(IsTreeVisible),
+        Changed(nameof(HasWorkspace), nameof(IsWelcomeVisible), nameof(CanSearchWorkspace), nameof(WorkspacePath),
+            nameof(ParentWorkspacePath), nameof(CanOpenParentWorkspace), nameof(OpenParentWorkspaceTooltip), nameof(IsTreeVisible),
             nameof(DefinitionMenuLabel), nameof(ReferencesMenuLabel), nameof(Breadcrumb), nameof(BreadcrumbPath), nameof(CanUpdateCppIndex));
     }
 
