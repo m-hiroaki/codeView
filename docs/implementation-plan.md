@@ -925,3 +925,32 @@ C/C++の参照検索（F1）・簡易定義ジャンプ（F12）および大文�
 - [x] **P7-04：正常・異常・境界の単体テストを追加する**（2026-12-05）。チャンク境界（`64 KiB`）をまたぐ一致（先頭・中央・末尾）、1 バイト／16 KiB 境界クエリ、1 バイト部分読込、UTF-8（BOM あり／なし）と日本語・サロゲートペア、CP932 フォールバック、UTF-16 / UTF-32、不正バイト・バイナリ・読込中のファイル変更、C# `@name` や C/C++ 簡易 F12・F1 参照検索を追加・検証した。
 - [x] **P7-05：L1（5 万ファイル・1 GiB）で macOS Warm 性能と GC・メモリを A/B 計測する**（2026-12-05）。macOS（Apple M4 / 32 GB）の `./test-mac.sh --performance` および A/B 計測で、① 全件未一致 `4,321.8 ms → 2,424.7 ms`（-43.9%）、② F1/F12 少数一致 `4,348.0 ms → 2,507.5 ms`（-42.3%）、③ 上限 10,000 件 `1,231.3 ms → 1,213.3 ms`、キャンセル応答 `0.98 ms`、ピーク増分 `4.67〜6.22 MiB`、GC 停止 `20〜80 ms` を確認（Windows ローカル L1 / Cold 測定は環境制約により未実施）。
 - [x] **P7-06：検証記録とドキュメントを更新し、通常テスト・両 OS CI を確認する**（2026-12-05）。[development-log.md](development-log.md) および [validation-results/2026-12-05-utf8-prefilter/](validation-results/2026-12-05-utf8-prefilter/README.md) に実測結果を記録した（[Issue #39](https://github.com/m-hiroaki/codeView/issues/39)）。
+## 追加機能：ソースコードの右クリックメニュー（定義ジャンプ・参照検索・Web検索・コピー）（2026-12-05）
+
+マウスやトラックパッドのみで定義ジャンプ・参照検索・OS/フレームワーク提供シンボルの調査・コピーを行えるよう、`Editor`（`TextEditor`）に読み取り専用の右クリックメニューを追加する。実装は既存の `Presentation` 内で完結させ、編集系コマンド（切り取り・貼り付け・Undo等）は一切含めず、レイヤ構造と既存コマンド経路を維持する。
+
+### 設計方針
+- **メニュー構成と有効条件**:
+  - **定義へジャンプ**（`{Binding DefinitionMenuLabel}`）：フォルダ開放中（`CanSearchWorkspace`）かつ C#/C/C++ かつ有効な識別子があるとき有効。既存の `FindDefinitionsClicked`（`F12` 相当）を呼び出す。
+  - **参照を検索**（`{Binding ReferencesMenuLabel}`）：フォルダ開放中（`CanSearchWorkspace`）かつ有効な識別子があるとき有効。既存の `FindReferencesClicked`（`F1` 相当）を呼び出す。
+  - **選択範囲を Web で検索**：選択範囲が非空かつ空白のみではなく、単一行（改行なし）かつ 200 文字以下のとき有効。
+  - **コピー**：選択範囲があるとき（`!editor.TextArea.Selection.IsEmpty`）有効。既存の `CopySourceAsync` を呼び出す。
+- **右クリック時の選択・キャレット挙動**:
+  - 選択範囲内での右クリックでは既存の選択範囲を維持したままメニューを開く。
+  - 未選択状態でシンボル上を右クリックした場合は、`editor.GetPositionFromPoint` でクリック位置へキャレットを移動し、`IdentifierExtractor.TryExtract` で有効な識別子かを判定する。
+  - 有効な項目が 1 つもない場合（非シンボル箇所かつ未選択など）は、`ContextMenu.Opening` でメニュー表示を抑止する。
+- **Web 検索の安全性と Q-05（外部送信なし）との整合**:
+  - アプリ自身は一切ネットワーク通信を行わず、ユーザーの明示的なクリック時のみ Avalonia の `TopLevel.Launcher.LaunchUriAsync(uri)` で OS 既定のブラウザを起動する（`Process.Start` によるシェル実行は行わない）。
+  - 検索 URL は前後空白をトリムし `Uri.EscapeDataString` でエスケープした `https://www.google.com/search?q=...` 形式（`https://` 固定）とする。機密コードの誤送信を防ぐため、複数行および 200 文字超の選択では無効化する。
+  - ブラウザ起動失敗時はステータスバーへ通知を表示する。
+- **OS 対応と表示モード分離**:
+  - Avalonia の `ContextMenu`（`ContextRequested`）により Windows の右クリックおよび macOS の 2 本指タップ／`Ctrl+クリック` に対応する。`Editor` 固有のメニューとし、Markdown 整形表示とは干渉させない。
+
+### 実装・検証タスク
+
+- [ ] **P8-01：設計書へ右クリックメニュー仕様と Q-05 例外規定を反映する**。`docs/basic-design.md`・`docs/architecture.md`・`docs/detailed-design/02-runtime-ui.md` にメニュー項目・有効条件・選択挙動、および「ユーザーの明示操作による OS 既定ブラウザ起動のみ許可し、アプリ自身は通信しない」旨を追記する。
+- [ ] **P8-02：`MainWindow.axaml` と `UiStrings.resx` に右クリックメニュー定義と文言を追加する**。`Editor` に `<editor:TextEditor.ContextMenu>` を定義し、「コピー」「選択範囲を Web で検索」およびブラウザ起動失敗通知のリソース文言を追加する。
+- [ ] **P8-03：`Presentation/MainWindow.ContextMenu.cs` を実装する**。右クリック位置の選択維持・未選択時キャレット移動、`ContextMenu.Opening` での有効条件判定と抑止、既存の `FindSymbolAsync`・`CopySourceAsync` への接続を実装する。
+- [ ] **P8-04：選択範囲の Web 検索処理を実装する**。クエリ抽出（トリム・改行判定・200 文字上限検証）と `https://` URL 生成を純粋関数として分離し、`Launcher.LaunchUriAsync` によるブラウザ起動および失敗時通知を接続する。
+- [ ] **P8-05：正常・異常・境界の単体テストを追加する**。選択あり／なし、C#/C++/非対応拡張子、フォルダ未開放、非識別子・複数単語選択、Web 検索の 1 文字／200 文字／201 文字境界・改行含む選択・空白のみ・記号および日本語の URL エンコードを検証する。
+- [ ] **P8-06：両 OS での動作確認とドキュメント更新を行う**。Windows / macOS（トラックパッド 2 本指タップ・`Ctrl+クリック` を含む）でメニュー表示・定義ジャンプ・参照検索・Web 検索・コピー・読み取り専用維持・Reading Trail 連携を確認し、`README.md` と `docs/development-log.md` を更新する。
