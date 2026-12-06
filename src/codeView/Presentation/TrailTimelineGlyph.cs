@@ -47,8 +47,9 @@ internal sealed class TrailTimelineGlyph : Control
         var dot = new Point(dotX, 12);
         if (ContinuingBranches is { Count: > 0 } branches)
         {
-            foreach (var branch in branches)
+            for (var i = 0; i < branches.Count; i++)
             {
+                var branch = branches[i];
                 if (branch >= 0 && branch < depth)
                     context.DrawLine(Line, new Point(LeftPadding + branch * Gap, 0), new Point(LeftPadding + branch * Gap, Bounds.Height));
             }
