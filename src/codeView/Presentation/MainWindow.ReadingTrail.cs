@@ -13,6 +13,27 @@ namespace CodeView.Presentation;
 
 internal sealed partial class MainWindow
 {
+    internal const double TrailMinTextWidth = 150;
+    internal const double TrailRowChromeWidth = 36;
+    internal const double TrailItemHorizontalPadding = 8;
+
+    public static readonly StyledProperty<double> TrailRowWidthProperty =
+        AvaloniaProperty.Register<MainWindow, double>(nameof(TrailRowWidth), double.NaN);
+
+    public double TrailRowWidth
+    {
+        get => GetValue(TrailRowWidthProperty);
+        private set => SetValue(TrailRowWidthProperty, value);
+    }
+
+    internal static double ComputeTrailRowWidth(double viewportWidth, int maxDepth)
+    {
+        if (!double.IsFinite(viewportWidth) || viewportWidth <= 0) return double.NaN;
+        var available = Math.Max(0, Math.Floor(viewportWidth) - TrailItemHorizontalPadding);
+        var required = TrailTimelineGlyph.ComputeWidth(Math.Max(0, maxDepth)) + TrailMinTextWidth + TrailRowChromeWidth;
+        return Math.Max(available, required);
+    }
+
     private void ConfigureReadingTrail(KeyModifiers modifier)
     {
         var gesture = new KeyGesture(Key.R, modifier);
@@ -40,6 +61,38 @@ internal sealed partial class MainWindow
         };
 
         var list = this.FindControl<ListBox>("TrailList")!;
+        ScrollViewer? trailScrollViewer = null;
+        void OnTrailViewportChanged(object? _, AvaloniaPropertyChangedEventArgs change)
+        {
+            if (change.Property == ScrollViewer.ViewportProperty) UpdateTrailRowWidth();
+        }
+        void UpdateTrailRowWidth()
+        {
+            var viewportWidth = trailScrollViewer is { Viewport.Width: > 0 } ? trailScrollViewer.Viewport.Width : list.Bounds.Width;
+            var next = ComputeTrailRowWidth(viewportWidth, _viewModel.TrailMaxDepth);
+            if (!double.IsFinite(next)) return;
+            var current = TrailRowWidth;
+            if (!double.IsFinite(current) || Math.Abs(next - current) >= 0.5)
+                TrailRowWidth = next;
+        }
+        list.TemplateApplied += (_, args) =>
+        {
+            var nextScrollViewer = args.NameScope.Find<ScrollViewer>("PART_ScrollViewer");
+            if (ReferenceEquals(trailScrollViewer, nextScrollViewer)) return;
+            if (trailScrollViewer is not null) trailScrollViewer.PropertyChanged -= OnTrailViewportChanged;
+            trailScrollViewer = nextScrollViewer;
+            if (trailScrollViewer is not null) trailScrollViewer.PropertyChanged += OnTrailViewportChanged;
+            UpdateTrailRowWidth();
+        };
+        list.PropertyChanged += (_, change) =>
+        {
+            if (change.Property == BoundsProperty) UpdateTrailRowWidth();
+        };
+        _viewModel.PropertyChanged += (_, change) =>
+        {
+            if (change.PropertyName is nameof(MainWindowViewModel.TrailMaxDepth) or nameof(MainWindowViewModel.IsTrailVisible))
+                UpdateTrailRowWidth();
+        };
         list.AddHandler(PointerPressedEvent, (_, pointer) =>
         {
             var pressedRow = ResolveTrailPointerPress(pointer.GetCurrentPoint(list).Properties.IsLeftButtonPressed,

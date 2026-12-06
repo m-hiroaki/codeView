@@ -730,3 +730,10 @@ Windows実機が未確保という環境条件だけで、macOS上の共通実�
 - ステータスバーの `CaretPositionStatus`（`TextBlock`）を隣接 `ActiveEncoding` と同一高さ指標の `CaretPositionButton` で内包し、単段高さ（`MinHeight="24"`）および本文レイアウトを一切変えずにクリック起動を実現した。入力 UI は本文右下オーバーレイ（`GoToLineBar`）とし、`Ctrl+G`（Windows）／`Cmd+G`（macOS）・「移動」メニュー（`GoToLineMenu`）・ステータスバークリックのすべてから開閉できる。
 - `GoToLineParser` は `42`・`42:15`・`42,15`・`:42`・`42:` を受理し、`TextDocument.LineCount`（`O(1)`）と `GetLineByNumber`（`O(log N)`）のみで範囲検証および列クランプ（`1..行長+1`）を行う（常駐索引や文書複製なし）。移動時は `CaptureSymbolJumpOrigin`・Markdown プレビュー解除・`ExpandBracketFoldsAt`・`ScrollTo`・`BringCaretToView(40)`・`KeepStickyTargetVisible`・`CommitSymbolJump` を順に実行してジャンプ履歴や折りたたみと連携させ、`Enter` / `Escape` は `!IsComposing` により IME 変換中を保護し、タブ切替・閉鎖時は入力欄を自動クローズする。
 - `GoToLineTests`（41 件合格：正常系・異常系・境界値・列クランプ・混在改行・XAML/リソース整合）、全体単体テスト（1,514 件合格・環境依存 12 件スキップ、Python `tools` テスト 131 件合格）、`CodeViewPerformanceProbe` ビルド（警告 0・エラー 0）を確認し、`GuiReferenceChecks.CheckGoToLineAsync`（5 項目、`tools/check_reference_search.py` `CHECKS` 登録済み）で実 GUI 操作・エラー表示・ジャンプ履歴連携・ショートカット/Esc・自動クローズを両 OS CI で検証する。
+
+## 2026-12-06：Reading Trail 深さ 9 以降の階層表示ズレ修正
+
+- Reading Trail で深さ 8 を超える呼び出し階層（CPython 閲覧時など）を表示した際、インデント位置・親の縦線・子の L 字接続線・分岐継続ガイド線がズレて不連続になる不具合（[Issue #49](https://github.com/m-hiroaki/codeView/issues/49)）を修正した。
+- **原因**：`TrailTimelineGlyph.Render` と `TrailRow.GlyphWidth` が `Math.Min(Depth, 8)` で描画列を 8 に丸める一方、接続元だけは `dot.X - Gap`（列 7）から描画していたため親子列が食い違い、さらに `ContinuingBranches` が 32bit ビットマスク＋`<= 8` 上限で打ち切られていた。
+- **対応**：`Presentation` 内で深さ 8 上限を撤廃して実深さベースに統一し、段階幅 `Gap` を `12 → 10` DIP へ縮小した。`ContinuingBranches` は親列を共有できる軽量な `IReadOnlyList<int>` に変更し、`TrailList` に `HorizontalScrollBarVisibility="Auto"` と `TrailRowWidth` 算出を導入して浅い階層では省略表示を維持しつつ深い階層では行幅・ハイライト・`×` ボタンを揃えて横スクロール可能にした。
+- `ReadingTrailTests` に深さ 8〜12 の多段分岐・全深さ境界ジオメトリ・`ComputeTrailRowWidth` 境界テスト 3 件を追加（`ReadingTrailTests` 34 件合格、全体・Python テストおよび両 OS CI で検証）。

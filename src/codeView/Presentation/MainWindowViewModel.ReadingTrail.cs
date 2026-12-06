@@ -10,10 +10,10 @@ namespace CodeView.Presentation;
 
 internal enum UnsavedTrailChoice { Cancel, Discard, Save }
 internal sealed record TrailRow(int Id, string Title, string FileName, string Path, string Details, string CurrentLabel,
-    int Depth, int ContinuingBranches, bool IsCurrent, int Children, bool HasNextSibling, string? Unavailable)
+    int Depth, IReadOnlyList<int> ContinuingBranches, bool IsCurrent, int Children, bool HasNextSibling, string? Unavailable)
 {
     public bool HasChildren => Children > 0;
-    public double GlyphWidth => 20 + Math.Min(Depth, 8) * 12;
+    public double GlyphWidth => TrailTimelineGlyph.ComputeWidth(Depth);
     public string Tooltip
     {
         get
@@ -38,6 +38,7 @@ internal sealed partial class MainWindowViewModel
     private bool _confirmingTrailLeave;
 
     public IReadOnlyList<TrailRow> TrailRows { get; private set; } = [];
+    public int TrailMaxDepth { get; private set; }
     public TrailRow? SelectedTrailRow { get; set; }
     public bool IsTrailVisible => _trailVisible;
     public bool IsTrailRecording => _trail.IsRecording;
@@ -396,7 +397,7 @@ internal sealed partial class MainWindowViewModel
             var children = new int[nodes.Count];
             var nextSibling = new bool[nodes.Count];
             var depths = new int[nodes.Count];
-            var continuing = new int[nodes.Count];
+            var continuing = new int[nodes.Count][];
             var firstChild = new int[nodes.Count + 1];
             var next = new int[nodes.Count];
             Array.Fill(firstChild, -1);
@@ -408,18 +409,25 @@ internal sealed partial class MainWindowViewModel
                 nextSibling[i] = next[i] >= 0;
                 firstChild[parent + 1] = i;
             }
+            var maxDepth = 0;
             var rows = new List<TrailRow>(nodes.Count);
             for (var row = firstChild[0]; row >= 0;)
             {
                 var node = nodes[row];
                 var depth = node.Parent < 0 ? 0 : depths[node.Parent] + 1;
                 depths[row] = depth;
-                if (node.Parent >= 0)
+                if (depth > maxDepth) maxDepth = depth;
+                if (node.Parent < 0)
+                {
+                    continuing[row] = [];
+                }
+                else
                 {
                     var parentDepth = depths[node.Parent];
-                    continuing[row] = continuing[node.Parent];
-                    if (parentDepth is > 0 and <= 8 && nextSibling[node.Parent])
-                        continuing[row] |= 1 << (parentDepth - 1);
+                    var parentBranches = continuing[node.Parent];
+                    continuing[row] = parentDepth > 0 && nextSibling[node.Parent]
+                        ? AppendBranch(parentBranches, parentDepth - 1)
+                        : parentBranches;
                 }
                 var label = node.Kind switch
                 {
@@ -444,12 +452,21 @@ internal sealed partial class MainWindowViewModel
                     if (row >= 0) row = next[row];
                 }
             }
+            TrailMaxDepth = maxDepth;
             TrailRows = rows;
-            Changed(nameof(TrailRows));
+            Changed(nameof(TrailRows), nameof(TrailMaxDepth));
             SelectedTrailRow = rows.FirstOrDefault(row => row.Id == selectedId);
             Changed(nameof(SelectedTrailRow));
         }
         Changed(nameof(IsTrailRecording), nameof(TrailRecordLabel), nameof(TrailStatus), nameof(TrailStatusBar),
             nameof(CanSaveTrail), nameof(CanClearTrail));
+
+        static int[] AppendBranch(int[] parentBranches, int branchColumn)
+        {
+            var extended = new int[parentBranches.Length + 1];
+            Array.Copy(parentBranches, extended, parentBranches.Length);
+            extended[parentBranches.Length] = branchColumn;
+            return extended;
+        }
     }
 }

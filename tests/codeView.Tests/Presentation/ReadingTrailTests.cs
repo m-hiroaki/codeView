@@ -368,7 +368,11 @@ internal sealed class ReadingTrailTests
             await SearchAndOpen(view, "Echo");
             Assert.That(view.TrailRows.Select(row => (row.FileName, row.Depth, row.ContinuingBranches)), Is.EqualTo(new[]
             {
-                ("Alpha.cs", 0, 0), ("Bravo.cs", 1, 0), ("Charlie.cs", 2, 0), ("Delta.cs", 3, 2), ("Echo.cs", 2, 0)
+                ("Alpha.cs", 0, Array.Empty<int>()),
+                ("Bravo.cs", 1, Array.Empty<int>()),
+                ("Charlie.cs", 2, Array.Empty<int>()),
+                ("Delta.cs", 3, new[] { 1 }),
+                ("Echo.cs", 2, Array.Empty<int>())
             }));
         });
     });
@@ -424,7 +428,110 @@ internal sealed class ReadingTrailTests
         });
     }
 
-    private static TrailRow Row(int id) => new(id, "a.cs", "a.cs", "a.cs", "入口 · 1:1", "", 0, 0, false, 0, false, null);
+    private static TrailRow Row(int id) => new(id, "a.cs", "a.cs", "a.cs", "入口 · 1:1", "", 0, Array.Empty<int>(), false, 0, false, null);
+
+    [Test]
+    public void TimelineHandlesDepthBeyondEightWithoutAlignmentOrBranchGuideLoss() => WithFolder(async (workspace, storeDirectory) =>
+    {
+        var files = Enumerable.Range(0, 15).Select(i => Path.Combine(workspace, $"f{i}.cs")).ToArray();
+        foreach (var path in files) await File.WriteAllTextAsync(path, "class C {}");
+        var loadedNodes = new List<TrailNode>
+        {
+            new(-1, TrailKind.Entry, Location("f0.cs")),   // depth 0
+            new(0, TrailKind.Definition, Location("f1.cs")), // 1
+            new(1, TrailKind.Definition, Location("f2.cs")), // 2
+            new(2, TrailKind.Definition, Location("f3.cs")), // 3
+            new(3, TrailKind.Definition, Location("f4.cs")), // 4
+            new(4, TrailKind.Definition, Location("f5.cs")), // 5
+            new(5, TrailKind.Definition, Location("f6.cs")), // 6
+            new(6, TrailKind.Definition, Location("f7.cs")), // 7
+            new(7, TrailKind.Definition, Location("f8.cs")), // 8
+            new(8, TrailKind.Definition, Location("f9.cs")), // 9 (siblings: f14 -> col 8)
+            new(9, TrailKind.Definition, Location("f10.cs")), // 10
+            new(10, TrailKind.Definition, Location("f11.cs")), // 11 (siblings: f13 -> col 10)
+            new(11, TrailKind.Definition, Location("f12.cs")), // 12
+            new(10, TrailKind.Definition, Location("f13.cs")), // 11 sibling
+            new(8, TrailKind.Definition, Location("f14.cs"))   // 9 sibling
+        };
+        var store = new ReadingTrailStore(storeDirectory);
+        await store.SaveAsync(workspace, loadedNodes, null, [], CancellationToken.None);
+
+        await WithView(workspace, storeDirectory, files[0], async view =>
+        {
+            await view.ToggleTrailPanelAsync();
+            Assert.Multiple(() =>
+            {
+                Assert.That(view.TrailMaxDepth, Is.EqualTo(12));
+                Assert.That(view.TrailRows.Select(r => (r.FileName, r.Depth, r.GlyphWidth, r.ContinuingBranches)), Is.EqualTo(new[]
+                {
+                    ("f0.cs", 0, TrailTimelineGlyph.ComputeWidth(0), Array.Empty<int>()),
+                    ("f1.cs", 1, TrailTimelineGlyph.ComputeWidth(1), Array.Empty<int>()),
+                    ("f2.cs", 2, TrailTimelineGlyph.ComputeWidth(2), Array.Empty<int>()),
+                    ("f3.cs", 3, TrailTimelineGlyph.ComputeWidth(3), Array.Empty<int>()),
+                    ("f4.cs", 4, TrailTimelineGlyph.ComputeWidth(4), Array.Empty<int>()),
+                    ("f5.cs", 5, TrailTimelineGlyph.ComputeWidth(5), Array.Empty<int>()),
+                    ("f6.cs", 6, TrailTimelineGlyph.ComputeWidth(6), Array.Empty<int>()),
+                    ("f7.cs", 7, TrailTimelineGlyph.ComputeWidth(7), Array.Empty<int>()),
+                    ("f8.cs", 8, TrailTimelineGlyph.ComputeWidth(8), Array.Empty<int>()),
+                    ("f9.cs", 9, TrailTimelineGlyph.ComputeWidth(9), Array.Empty<int>()),
+                    ("f10.cs", 10, TrailTimelineGlyph.ComputeWidth(10), new[] { 8 }),
+                    ("f11.cs", 11, TrailTimelineGlyph.ComputeWidth(11), new[] { 8 }),
+                    ("f12.cs", 12, TrailTimelineGlyph.ComputeWidth(12), new[] { 8, 10 }),
+                    ("f13.cs", 11, TrailTimelineGlyph.ComputeWidth(11), new[] { 8 }),
+                    ("f14.cs", 9, TrailTimelineGlyph.ComputeWidth(9), Array.Empty<int>())
+                }));
+            });
+
+            Assert.That(view.ClearTrail(), Is.True);
+            Assert.That(view.TrailMaxDepth, Is.Zero);
+        });
+    });
+
+    [Test]
+    public void TrailTimelineGlyphGeometryMatchesParentAndChildAlignmentAcrossDepths()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(TrailTimelineGlyph.Gap, Is.EqualTo(10));
+            Assert.That(TrailTimelineGlyph.ComputeWidth(-1), Is.EqualTo(TrailTimelineGlyph.ComputeWidth(0)));
+            Assert.That(TrailTimelineGlyph.ComputeGeometry(-1), Is.EqualTo(TrailTimelineGlyph.ComputeGeometry(0)));
+            Assert.That(TrailTimelineGlyph.ComputeGeometry(0), Is.EqualTo((8.0, (double?)null)));
+        });
+
+        foreach (var depth in new[] { 1, 8, 9, 12, 50, ReadingTrail.NodeLimit })
+        {
+            var parent = TrailTimelineGlyph.ComputeGeometry(depth - 1);
+            var child = TrailTimelineGlyph.ComputeGeometry(depth);
+            Assert.Multiple(() =>
+            {
+                Assert.That(child.ParentX, Is.EqualTo(parent.DotX));
+                Assert.That(child.DotX - parent.DotX, Is.EqualTo(TrailTimelineGlyph.Gap));
+                Assert.That(TrailTimelineGlyph.ComputeWidth(depth), Is.GreaterThan(TrailTimelineGlyph.ComputeWidth(depth - 1)));
+            });
+        }
+    }
+
+    [Test]
+    public void ComputeTrailRowWidthRespectsViewportAndDeepHierarchyBounds()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(double.IsNaN(MainWindow.ComputeTrailRowWidth(0, 0)), Is.True);
+            Assert.That(double.IsNaN(MainWindow.ComputeTrailRowWidth(-10, 4)), Is.True);
+            Assert.That(double.IsNaN(MainWindow.ComputeTrailRowWidth(double.NaN, 4)), Is.True);
+            Assert.That(double.IsNaN(MainWindow.ComputeTrailRowWidth(double.PositiveInfinity, 4)), Is.True);
+
+            // Shallow depth fits inside viewport without forcing horizontal scroll.
+            Assert.That(MainWindow.ComputeTrailRowWidth(280.9, 4), Is.EqualTo(272.0));
+
+            // Negative maxDepth clamps to depth 0.
+            Assert.That(MainWindow.ComputeTrailRowWidth(280, -3), Is.EqualTo(272.0));
+
+            // Deep depth expands beyond viewport so label and delete button keep minimum usable width.
+            var deepExpected = TrailTimelineGlyph.ComputeWidth(14) + MainWindow.TrailMinTextWidth + MainWindow.TrailRowChromeWidth;
+            Assert.That(MainWindow.ComputeTrailRowWidth(280, 14), Is.EqualTo(deepExpected));
+        });
+    }
 
     [Test]
     public void RevisitingSelectedNodeRestoresPositionAndPreservesSelectionWithoutAddingNodes() => WithFolder(async (workspace, store) =>
