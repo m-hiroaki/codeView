@@ -295,6 +295,23 @@ WindowsとmacOSで同じAvalonia `Menu` を使用する。☰を押すか、Alt�
 - **エラー処理**:
   - ファイルが削除・移動済みの場合は起動せず `UiStrings.RevealInFileManagerNotFound` を、起動失敗や想定 OS/プロセス例外時は `UiStrings.RevealInFinderFailed`／`UiStrings.RevealInExplorerFailed` を `_viewModel.SetStatus` で通知し、アプリを継続させる。
 
+### 7.10 指定行へ移動（Go to Line）
+
+既存の `Presentation` レイヤ（`MainWindow.GoToLine.cs`・`MainWindow.axaml`）内で、スタックトレースやレビュー指摘の行番号・列番号へ直接移動する機能を提供する。文書全体の再走査や常駐索引は追加せず、`TextDocument.LineCount`（`O(1)`）と `GetLineByNumber`（`O(log N)`）のみを用いる。
+
+- **起動導線とオーバーレイ配置（ステータスバー単段維持）**:
+  - `Ctrl+G`（Windows）／`Cmd+G`（macOS）のトンネルショートカット、「移動」メニュー内の `GoToLineMenu`、およびステータスバーの `CaretPositionStatus` を内包したボタン `CaretPositionButton` のクリックから起動する。`CaretPositionButton` は `ActiveEncoding` と同じ高さ指標（`MinHeight="20"`・`Padding="6,1"`）とし、ステータスバーの 1 段高さ（`MinHeight="24"`）および本文領域の座標を変化させない。
+  - `CaretPositionButton` クリックは表示トグル、`Ctrl+G` / `Cmd+G` およびメニューは開く（既表示時は再フォーカスと全選択）動作とする。
+  - 入力 UI は本文行（`Grid.Row="2"`）の右下に重ねて表示するオーバーレイカード `GoToLineBar` とし、モーダルダイアログや `Popup`/`Flyout` の OS 間フォーカス差異を避けつつ既存レイアウトを押し下げない。
+- **入力構文（`GoToLineParser`）と検証・クランプ**:
+  - 入力文字列は前後空白をトリムし、先頭 1 個の `:` を省略可能とする（`:42`・`:42:15` 対応）。区切り文字は `:` または `,` を 1 個まで許容し、`42`・`42:15`・`42,15`・` 42 : 15 `・`42:`（列省略時は列 1 扱い）を正規化する。
+  - 行および指定された列は ASCII 数字列による 1 以上の 32 ビット整数として厳格検証し、空入力や不正書式（`0`、負数、符号付き、小数、3 要素以上、非数字）では移動せずカード内に形式エラーを表示する。
+  - 行番号が `1..LineCount` の範囲外である場合は、範囲エラー（`1〜{0:N0} 行の範囲で入力してください。`）をカード内に表示し、フォーカスと入力を維持する。
+  - 列番号が対象行の長さ + 1 を超える場合はエラーにせず `1..docLine.Length + 1`（行末位置）へクランプする。
+- **ジャンプ連携と IME 安全性**:
+  - ジャンプ実行時は `CaptureSymbolJumpOrigin` で移動元を記録し、Markdown 整形表示中であれば `ShowMarkdownPreview(false)` でソース表示へ切り替え、`ExpandBracketFoldsAt(offset)` で折りたたみを開いた上で、`Select(offset, 0)`・`CaretOffset`・`ScrollTo`・`EnsureVisualLines`・`BringCaretToView(40)`・`KeepStickyTargetVisible`・`CommitSymbolJump`・`editor.TextArea.Focus()` を順に実行して `GoToLineBar` を閉じる。これにより「戻る／進む（Jump History）」や Sticky Scroll とシームレスに連携する。
+  - `Enter` による決定および `Escape` によるキャンセル／閉じる操作はいずれも `!IsComposing(GoToLineInput)` を確認し、IME 変換中の確定・取消を妨げない。またタブ切替やタブ閉鎖で `Document` / `HasDocument` が変化した際は `GoToLineBar` を自動的に閉じる。
+
 ## 8. 例外境界と終了
 
 想定するI/O・不正条件は型付き失敗へ変換し、未知の例外を0件や成功へ変換しない。OperationSessionはTaskの終了を必ず観測する。対応する取消要求の`OperationCanceledException`だけを取消として扱う。

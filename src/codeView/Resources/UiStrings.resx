@@ -264,6 +264,30 @@
   <data name="GoForward" xml:space="preserve">
     <value>進む</value>
   </data>
+  <data name="GoToLine" xml:space="preserve">
+    <value>指定行へ移動</value>
+  </data>
+  <data name="GoToLineAction" xml:space="preserve">
+    <value>移動</value>
+  </data>
+  <data name="GoToLineHint" xml:space="preserve">
+    <value>移動先の行（1〜{0:N0}）</value>
+  </data>
+  <data name="GoToLineInvalidFormat" xml:space="preserve">
+    <value>「行」または「行:列」の形式で 1 以上の整数を入力してください。</value>
+  </data>
+  <data name="GoToLineMenu" xml:space="preserve">
+    <value>指定行へ移動…</value>
+  </data>
+  <data name="GoToLineOutOfRange" xml:space="preserve">
+    <value>1〜{0:N0} 行の範囲で入力してください。</value>
+  </data>
+  <data name="GoToLinePlaceholder" xml:space="preserve">
+    <value>行番号 または 行:列</value>
+  </data>
+  <data name="GoToLineTooltip" xml:space="preserve">
+    <value>指定行へ移動（{0}）</value>
+  </data>
   <data name="HideMarkdownContents" xml:space="preserve">
     <value>目次を隠す</value>
   </data>

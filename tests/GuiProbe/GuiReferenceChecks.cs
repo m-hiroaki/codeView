@@ -115,6 +115,7 @@ internal sealed partial class GuiPerformanceProbe
             Require(ReferenceEquals(original, _viewModel.Document) && original.Text == text && _editor.IsReadOnly, "original-readonly-document");
             await CheckIdentifierClicksAsync(Require, ct);
             await CheckEditorContextMenuAsync(Require, ct);
+            await CheckGoToLineAsync(root, unicode, Require, ct);
             _editor.TextArea.Focus();
             RaiseSearchKey(_editor.TextArea, new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.LeftAlt, KeyModifiers = KeyModifiers.Alt });
             RaiseSearchKey(_editor.TextArea, new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.LeftAlt, KeyModifiers = KeyModifiers.Alt });
@@ -2167,6 +2168,105 @@ internal sealed partial class GuiPerformanceProbe
         _editor.CaretOffset = 0;
         _viewModel.SearchPanel.Clear();
         _viewModel.SearchPanel.IsVisible = false;
+        await Frame(ct);
+    }
+
+    private async Task CheckGoToLineAsync(string root, string unicodePath, Action<bool, string> require, CancellationToken ct)
+    {
+        var modifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+        var goToLineMenu = _window.FindControl<MenuItem>("GoToLineMenu")!;
+        var caretButton = _window.FindControl<Button>("CaretPositionButton")!;
+        var caretStatus = _window.FindControl<TextBlock>("CaretPositionStatus")!;
+        var statusBar = _window.FindControl<Border>("StatusBar")!;
+        var goToLineBar = _window.FindControl<Border>("GoToLineBar")!;
+        var goToLineHint = _window.FindControl<TextBlock>("GoToLineHint")!;
+        var goToLineInput = _window.FindControl<TextBox>("GoToLineInput")!;
+        var goToLineSubmit = _window.FindControl<Button>("GoToLineSubmit")!;
+        var goToLineError = _window.FindControl<TextBlock>("GoToLineError")!;
+
+        _editor.TextArea.ClearSelection();
+        _editor.CaretOffset = 0;
+        _editor.TextArea.Focus();
+        await Frame(ct);
+
+        var footerHeight = statusBar.Bounds.Height;
+        var editorHeight = _editor.Bounds.Height;
+
+        require(goToLineMenu.IsEnabled
+            && goToLineMenu.InputGesture is { Key: Key.G } gesture && gesture.KeyModifiers == modifier
+            && caretButton.IsEffectivelyVisible && caretButton.IsEnabled
+            && ReferenceEquals(caretButton.Content, caretStatus),
+            "go-to-line-menu-gesture-and-status-button");
+
+        caretButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Frame(ct);
+        await Frame(ct);
+        require(goToLineBar.IsVisible && goToLineBar.IsEffectivelyVisible
+            && goToLineHint.Text == "移動先の行（1〜3）"
+            && goToLineInput.Text == "1" && goToLineInput.IsFocused
+            && !goToLineError.IsVisible
+            && statusBar.Bounds.Height == footerHeight && _editor.Bounds.Height == editorHeight,
+            "go-to-line-status-click-opens-overlay");
+
+        goToLineInput.Text = "999";
+        goToLineSubmit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Frame(ct);
+        var outOfRangeVisible = goToLineBar.IsVisible && goToLineError.IsVisible
+            && goToLineError.Text == "1〜3 行の範囲で入力してください。" && _editor.CaretOffset == 0;
+        goToLineInput.Text = "abc";
+        RaiseSearchKey(goToLineInput, new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
+        await Frame(ct);
+        require(outOfRangeVisible && goToLineBar.IsVisible && goToLineError.IsVisible
+            && goToLineError.Text?.Contains("1 以上の整数") == true && _editor.CaretOffset == 0,
+            "go-to-line-invalid-input-shows-error");
+
+        goToLineInput.Text = "2:4";
+        RaiseSearchKey(goToLineInput, new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
+        await Frame(ct);
+        var jumpedLine2 = !goToLineBar.IsVisible && _editor.TextArea.IsFocused
+            && _editor.TextArea.Caret.Line == 2 && _editor.TextArea.Caret.Column == 4
+            && caretStatus.Text == "行 2, 列 4" && _viewModel.CanJumpBack;
+        _window.FindControl<MenuItem>("JumpBackMenu")!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        await _viewModel.PendingWork.WaitAsync(ct);
+        await Frame(ct);
+        var backToOrigin = _editor.TextArea.Caret.Line == 1 && _editor.TextArea.Caret.Column == 1;
+
+        var openForClamp = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.G, KeyModifiers = modifier };
+        RaiseSearchKey(_editor.TextArea, openForClamp);
+        await Frame(ct);
+        goToLineInput.Text = "3:999";
+        RaiseSearchKey(goToLineInput, new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
+        await Frame(ct);
+        var clampedLength = _editor.Document.GetLineByNumber(3).Length + 1;
+        require(jumpedLine2 && backToOrigin && openForClamp.Handled
+            && !goToLineBar.IsVisible && _editor.TextArea.IsFocused
+            && _editor.TextArea.Caret.Line == 3 && _editor.TextArea.Caret.Column == clampedLength,
+            "go-to-line-jumps-with-column-and-history");
+
+        var shortcutKey = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.G, KeyModifiers = modifier };
+        RaiseSearchKey(_editor.TextArea, shortcutKey);
+        await Frame(ct);
+        await Frame(ct);
+        var openedByShortcut = shortcutKey.Handled && goToLineBar.IsVisible && goToLineInput.IsFocused;
+        var escapeKey = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape };
+        RaiseSearchKey(goToLineInput, escapeKey);
+        await Frame(ct);
+        var closedByEscape = escapeKey.Handled && !goToLineBar.IsVisible && _editor.TextArea.IsFocused;
+
+        caretButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Frame(ct);
+        var reopenedByStatus = goToLineBar.IsVisible;
+        await _viewModel.OpenFilesAsync([unicodePath], OpenOrigin.Menu);
+        await Frame(ct);
+        var closedOnTabChange = !goToLineBar.IsVisible;
+        _viewModel.CloseFile();
+        await Frame(ct);
+        require(openedByShortcut && closedByEscape && reopenedByStatus && closedOnTabChange,
+            "go-to-line-shortcut-and-escape");
+
+        _editor.TextArea.ClearSelection();
+        _editor.CaretOffset = 0;
+        _editor.TextArea.Focus();
         await Frame(ct);
     }
 }

@@ -121,7 +121,7 @@ internal sealed partial class MainWindow : Window
                 await RunAsync(() => FindSymbolAsync(definitions: key.Key == Key.F12));
                 return;
             }
-            if (key.Key is Key.Enter or Key.Escape && await HandleSearchKeyAsync(key)) return;
+            if (key.Key is Key.Enter or Key.Escape && (HandleGoToLineKey(key) || await HandleSearchKeyAsync(key))) return;
             if (key.Key == Key.F && key.KeyModifiers == (modifier | KeyModifiers.Shift))
             { key.Handled = true; Run(ShowSearch); return; }
             if (key.KeyModifiers != modifier) return;
@@ -138,11 +138,12 @@ internal sealed partial class MainWindow : Window
         ConfigureDocumentFontSize(editor, modifier);
         ConfigureIdentifierClicks(editor);
         ConfigureEditorContextMenu(editor);
+        ConfigureGoToLine(editor, modifier);
         // AvaloniaEdit can consume Escape even without a selection.
         AddHandler(KeyDownEvent, (_, key) =>
         {
             if (key.Key == Key.Escape && key.KeyModifiers == KeyModifiers.None && editor.TextArea.IsKeyboardFocusWithin
-                && editor.TextArea.Selection.IsEmpty && !viewModel.InFileSearch.IsVisible
+                && editor.TextArea.Selection.IsEmpty && !viewModel.InFileSearch.IsVisible && !IsGoToLineVisible
                 && viewModel.InFileSearch.ClearIdentifier())
                 key.Handled = true;
         }, RoutingStrategies.Tunnel);
