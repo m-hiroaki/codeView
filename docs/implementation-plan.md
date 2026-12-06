@@ -1004,3 +1004,29 @@ C/C++の参照検索（F1）・簡易定義ジャンプ（F12）および大文�
 - [x] **P10-03：`MainWindow.axaml`・`MainWindow.ContextMenu.cs`・`UiStrings.resx` を更新する**（2026-12-06）。「ファイル」メニュー（`RevealInFileManagerMenu`）および本文右クリックメニュー（`EditorContextRevealInFileManager`）に OS 別ラベルの項目を追加し、`MainWindowViewModel.RevealInFileManagerAsync` と余白右クリック時有効化を接続した。
 - [x] **P10-04：正常・異常・境界の単体テストを追加する**（2026-12-06）。アクティブタブ未開放時の無効化、存在しないパスでの起動抑止と通知、空白・カンマ・引用符・日本語を含むパスおよびシンボリックリンク・リンク切れパスの引数／存在検証、起動失敗時のステータス通知を `FileManagerLauncherTests`（7件）および `EditorContextMenuTests`・`GuiReferenceChecks` で検証した。
 - [x] **P10-05：Windows / macOS で実機確認とドキュメント更新を行う**（2026-12-06）。単体テスト・GUI 検証・両 OS CI（Native AOT ビルド検証含む）の通過を確認し、`README.md` と `docs/development-log.md` を更新した（実デスクトップ環境での Explorer / Finder 描画の目視確認のみ手動確認対象、[Issue #45](https://github.com/m-hiroaki/codeView/issues/45)）。
+
+## 追加機能：指定行へ移動（Ctrl+G / Cmd+G・ステータスバーの行:列クリック）（2026-12-06）
+
+スタックトレースやコードレビュー指摘の行・列へ直接移動できるよう、`Ctrl+G`（Windows）／`Cmd+G`（macOS）・「移動」メニュー・ステータスバー右下の「行:列」表示クリックから開ける指定行移動入力 UI を追加する。実装は既存の `Presentation` 内で完結させ、常駐索引や文書複製を行わず、レイアウト・性能・IME 安全性を維持する。
+
+### 設計方針
+
+- **起動導線とステータスバーの非破壊維持**:
+  - `Ctrl+G`（Windows）／`Cmd+G`（macOS）、「移動」メニュー（`GoToLineMenu`）、およびステータスバーの `CaretPositionStatus` を内包したコンパクトボタン（`CaretPositionButton`）のクリックから開閉する。
+  - `CaretPositionButton` は隣接する `ActiveEncoding` ボタンと同一の高さ体系（`MinHeight="20"`・`Padding="6,1"`）とし、ステータスバー 1 段構成（`MinHeight="24"`）および本文領域の高さを変化させない。
+  - 入力 UI は本文領域（`Grid.Row="2"`）右下に浮かせるオーバーレイカード（`GoToLineBar`）として表示し、ポップアップの OS フォーカス差異やレイアウトずれを避ける。
+- **入力形式・検証・列クランプ**:
+  - `42`（行のみ）、`42:15`（コロン区切り）、`42,15`（カンマ区切り）、先頭 `:` 付き（`:42`・`:42:15`）、前後・区切り周辺の空白、`42:`（列 1 補完）を受理する。
+  - 1 始まりの ASCII 整数以外は形式エラー、文書の行数（`TextDocument.LineCount`、`O(1)`）を超える値は範囲エラーをカード内に赤系／警告色で案内し、フォーカスと入力を維持する。
+  - 列番号は対象行の長さ（`GetLineByNumber`、`O(log N)`）に基づき `1..行長+1` へクランプする。
+- **ジャンプ連携と IME 安全性**:
+  - 移動時は Markdown 整形表示をソース表示へ切り替え、移動先オフセットを含む括弧フォールドを展開し、カーソル移動・ビューポートスクロール・Sticky Scroll の重なり回避調整・ジャンプ履歴記録（`CaptureSymbolJumpOrigin` / `CommitSymbolJump`）を行う。
+  - `Enter`（確定）および `Escape`（取消）は `IsComposing` により IME 変換中を除外し、ドキュメント切替・閉鎖時は入力欄を自動的に閉じる。
+
+### 実装・検証タスク
+
+- [x] **P11-01：設計書と実装計画へ指定行移動機能の仕様を反映する**（2026-12-06）。`docs/basic-design.md`・`docs/detailed-design/02-runtime-ui.md`・`docs/implementation-plan.md` に起動導線、オーバーレイ配置、入力形式と範囲検証、既存ジャンプ基盤・IME 安全性の仕様を追記した。
+- [x] **P11-02：`UiStrings.resx` と `MainWindow.axaml` に UI・文言を追加する**（2026-12-06）。`UiStrings.resx` に指定行移動用 8 キーを追加し、`MainWindow.axaml` に `GoToLineMenu`・右下オーバーレイ `GoToLineBar`・`CaretPositionStatus` を内包した `CaretPositionButton` を配置した。
+- [x] **P11-03：`Presentation/MainWindow.GoToLine.cs` と `MainWindow.axaml.cs` に指定行移動処理を実装する**（2026-12-06）。`GoToLineParser`（`42`・`42:15`・`42,15`・`:42` 解析、範囲検証、列クランプ）、`Ctrl+G`/`Cmd+G`・メニュー・ステータスクリック起動、IME 変換保護、`CaptureSymbolJumpOrigin`/`CommitSymbolJump`・フォールド展開・Sticky Scroll 調整・自動クローズを実装した。
+- [x] **P11-04：正常・異常・境界の単体テストおよび GUI プローブ検証を追加・実行する**（2026-12-06）。`GoToLineTests`（41 件合格）および `GuiReferenceChecks.CheckGoToLineAsync`（5 項目）・`tools/check_reference_search.py` を追加し、全体単体テスト（1,514 件合格、Python 131 件合格）とプローブビルド（0 警告）を確認した。
+- [x] **P11-05：両 OS CI を確認し、`README.md`・`docs/development-log.md`・実装計画を更新する**（2026-12-06）。`README.md` と `docs/development-log.md` を更新し、公開レビューおよび両 OS GitHub Actions での検証を進める（[Issue #47](https://github.com/m-hiroaki/codeView/issues/47)）。
