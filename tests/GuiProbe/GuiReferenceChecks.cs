@@ -115,7 +115,7 @@ internal sealed partial class GuiPerformanceProbe
             Require(ReferenceEquals(original, _viewModel.Document) && original.Text == text && _editor.IsReadOnly, "original-readonly-document");
             await CheckIdentifierClicksAsync(Require, ct);
             await CheckEditorContextMenuAsync(Require, ct);
-            await CheckGoToLineAsync(root, unicode, Require, ct);
+            await CheckGoToLineAsync(unicode, Require, ct);
             _editor.TextArea.Focus();
             RaiseSearchKey(_editor.TextArea, new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.LeftAlt, KeyModifiers = KeyModifiers.Alt });
             RaiseSearchKey(_editor.TextArea, new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.LeftAlt, KeyModifiers = KeyModifiers.Alt });
@@ -2171,7 +2171,7 @@ internal sealed partial class GuiPerformanceProbe
         await Frame(ct);
     }
 
-    private async Task CheckGoToLineAsync(string root, string unicodePath, Action<bool, string> require, CancellationToken ct)
+    private async Task CheckGoToLineAsync(string unicodePath, Action<bool, string> require, CancellationToken ct)
     {
         var modifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
         var goToLineMenu = _window.FindControl<MenuItem>("GoToLineMenu")!;
@@ -2233,6 +2233,7 @@ internal sealed partial class GuiPerformanceProbe
 
         var openForClamp = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.G, KeyModifiers = modifier };
         RaiseSearchKey(_editor.TextArea, openForClamp);
+        await Frame(ct);
         await Frame(ct);
         goToLineInput.Text = "3:999";
         RaiseSearchKey(goToLineInput, new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });

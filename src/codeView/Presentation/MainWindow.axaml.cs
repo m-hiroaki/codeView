@@ -138,7 +138,7 @@ internal sealed partial class MainWindow : Window
         ConfigureDocumentFontSize(editor, modifier);
         ConfigureIdentifierClicks(editor);
         ConfigureEditorContextMenu(editor);
-        ConfigureGoToLine(editor, modifier);
+        ConfigureGoToLine(modifier);
         // AvaloniaEdit can consume Escape even without a selection.
         AddHandler(KeyDownEvent, (_, key) =>
         {

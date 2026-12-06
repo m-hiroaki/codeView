@@ -87,7 +87,7 @@ internal sealed partial class MainWindow
 {
     private bool IsGoToLineVisible => this.FindControl<Border>("GoToLineBar")?.IsVisible == true;
 
-    private void ConfigureGoToLine(TextEditor editor, KeyModifiers modifier)
+    private void ConfigureGoToLine(KeyModifiers modifier)
     {
         this.FindControl<MenuItem>("GoToLineMenu")!.InputGesture = new KeyGesture(Key.G, modifier);
         var shortcut = modifier == KeyModifiers.Meta ? "Cmd+G" : "Ctrl+G";
@@ -200,8 +200,8 @@ internal sealed partial class MainWindow
         switch (status)
         {
             case GoToLineParseStatus.Valid:
-                NavigateToLine(editor, document, target.Line, target.Column);
                 HideGoToLine(restoreFocus: false);
+                NavigateToLine(editor, document, target.Line, target.Column);
                 break;
             case GoToLineParseStatus.LineOutOfRange:
                 ShowGoToLineError(string.Format(CultureInfo.CurrentCulture, UiStrings.GoToLineOutOfRange, document.LineCount));
