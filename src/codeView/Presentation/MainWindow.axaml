@@ -468,14 +468,20 @@
                             </ListBox.Styles>
                             <ListBox.ItemTemplate>
                                 <DataTemplate x:DataType="vm:SymbolRow">
-                                    <Grid ColumnDefinitions="46,*,Auto" Margin="{Binding Indent}" ToolTip.Tip="{Binding Tooltip}"
+                                    <Grid ColumnDefinitions="46,*,Auto,Auto" Margin="{Binding Indent}" ToolTip.Tip="{Binding Tooltip}"
                                           AutomationProperties.Name="{Binding AccessibleName}">
                                         <TextBlock Text="{Binding KindLabel}" FontFamily="Menlo,Consolas,monospace" FontSize="10"
                                                    Foreground="{StaticResource MutedForeground}" VerticalAlignment="Center" />
                                         <TextBlock Grid.Column="1" Text="{Binding DisplayName}" FontSize="12"
                                                    Foreground="{StaticResource ReadingForeground}" TextTrimming="CharacterEllipsis"
                                                    VerticalAlignment="Center" />
-                                        <TextBlock Grid.Column="2" Text="{Binding LineLabel}" FontSize="10" Margin="6,0,2,0"
+                                        <Border x:Name="SymbolLineCountBadge" Grid.Column="2" IsVisible="{Binding HasLineCount}"
+                                                Background="#1F2530" CornerRadius="4" Padding="5,1" Margin="6,0,0,0"
+                                                VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding LineCountLabel}" FontSize="10"
+                                                       Foreground="{StaticResource MutedForeground}" VerticalAlignment="Center" />
+                                        </Border>
+                                        <TextBlock Grid.Column="3" Text="{Binding LineLabel}" FontSize="10" Margin="6,0,2,0"
                                                    Foreground="{StaticResource MutedForeground}" VerticalAlignment="Center" />
                                     </Grid>
                                 </DataTemplate>

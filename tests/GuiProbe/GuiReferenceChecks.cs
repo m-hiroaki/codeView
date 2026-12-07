@@ -1811,6 +1811,10 @@ internal sealed partial class GuiPerformanceProbe
         await ((MainWindow)_window).SymbolsWork.WaitAsync(ct);
         await Frame(ct);
         var rows = _viewModel.SymbolsPanel.Rows;
+        var csOuterBadgeHidden = list.ContainerFromIndex(0)?.GetVisualDescendants().OfType<Border>()
+            .SingleOrDefault(b => b.Name == "SymbolLineCountBadge")?.IsVisible == false;
+        var csRunBadgeVisible = list.ContainerFromIndex(2)?.GetVisualDescendants().OfType<Border>()
+            .SingleOrDefault(b => b.Name == "SymbolLineCountBadge")?.IsVisible == true;
         require(pane.IsEffectivelyVisible
             && rows.Select(r => (r.DisplayName, r.Symbol.Depth)).SequenceEqual(new[]
             {
@@ -1818,6 +1822,7 @@ internal sealed partial class GuiPerformanceProbe
             })
             && !rows.Any(r => r.DisplayName is "_field" or "Prop"),
             "symbols-default-visible-with-hierarchy");
+        var csLineCounts = rows.Select(r => (r.DisplayName, r.HasLineCount, r.LineCountLabel)).ToArray();
 
         _viewModel.SymbolsPanel.Filter = "inner.nested";
         await Frame(ct);
@@ -1863,16 +1868,23 @@ internal sealed partial class GuiPerformanceProbe
         await _viewModel.OpenFilesAsync([cppPath], OpenOrigin.Menu);
         await ((MainWindow)_window).SymbolsWork.WaitAsync(ct);
         await Frame(ct);
-        var cppNames = _viewModel.SymbolsPanel.Rows.Select(r => (r.DisplayName, r.Symbol.Kind)).ToArray();
+        var cppRows = _viewModel.SymbolsPanel.Rows.Select(r => (r.DisplayName, r.Symbol.Kind, r.HasLineCount, r.LineCountLabel)).ToArray();
         await _viewModel.OpenFilesAsync([headerPath], OpenOrigin.Menu);
         await ((MainWindow)_window).SymbolsWork.WaitAsync(ct);
         await Frame(ct);
-        var headerNames = _viewModel.SymbolsPanel.Rows.Select(r => r.DisplayName).ToArray();
-        require(cppNames.Any(x => x == ("Widget", CodeView.Navigation.DocumentSymbolKind.Class))
-            && cppNames.Any(x => x == ("Widget::Paint", CodeView.Navigation.DocumentSymbolKind.Function))
-            && cppNames.Any(x => x == ("Helper", CodeView.Navigation.DocumentSymbolKind.Function))
-            && headerNames.SequenceEqual(new[] { "HeaderProto" }),
+        var headerRows = _viewModel.SymbolsPanel.Rows.Select(r => (r.DisplayName, r.HasLineCount)).ToArray();
+        require(cppRows.Any(x => x is ("Widget", CodeView.Navigation.DocumentSymbolKind.Class, false, ""))
+            && cppRows.Any(x => x is ("Widget", CodeView.Navigation.DocumentSymbolKind.Constructor, true, "1行"))
+            && cppRows.Any(x => x is ("Widget::Paint", CodeView.Navigation.DocumentSymbolKind.Function, true, "1行"))
+            && cppRows.Any(x => x is ("Helper", CodeView.Navigation.DocumentSymbolKind.Function, true, "1行"))
+            && headerRows.SequenceEqual(new[] { ("HeaderProto", false) }),
             "symbols-supports-cpp-and-headers");
+        require(csOuterBadgeHidden && csRunBadgeVisible
+            && csLineCounts.SequenceEqual(new[]
+            {
+                ("Outer", false, ""), ("Outer", true, "1行"), ("Run", true, "1行"), ("Inner", false, ""), ("NestedMethod", true, "1行")
+            }),
+            "symbols-line-count-badge-for-bodies-only");
 
         await _viewModel.OpenFilesAsync([plainPath], OpenOrigin.Menu);
         await ((MainWindow)_window).SymbolsWork.WaitAsync(ct);

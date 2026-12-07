@@ -235,6 +235,150 @@ internal sealed class DocumentSymbolScannerTests
     }
 
     [Test]
+    public void ComputesCSharpBodyLineCountsForBlocksExpressionsNestedBlocksAndSkipsTypesAndDeclarations()
+    {
+        const string source = """
+            using System;
+
+            namespace Sample;
+
+            public delegate void ActionDelegate();
+
+            public class Calculator
+            {
+                [Obsolete]
+                [System.Diagnostics.DebuggerStepThrough]
+                public Calculator(
+                    int seed)
+                {
+                    if (seed > 0)
+                    {
+                        void LocalHelper()
+                        {
+                            seed++;
+                        }
+                        LocalHelper();
+                    }
+                }
+
+                public Calculator() => Console.WriteLine();
+
+                public int MultiLineExpression(
+                    int a,
+                    int b)
+                    => a
+                    + b;
+
+                public int SingleLine() { return 1; }
+                public int SingleArrow() => 42;
+                public partial void NoBody();
+            }
+
+            public interface IWorker
+            {
+                void Execute();
+            }
+            """;
+
+        var result = Read("Metrics.cs", source);
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Status, Is.EqualTo(DocumentSymbolStatus.Success));
+            Assert.That(result.Symbols.Select(s => (s.Kind, s.Name, s.LineCount)), Is.EqualTo(new[]
+            {
+                (DocumentSymbolKind.Delegate, "ActionDelegate", (int?)null),
+                (DocumentSymbolKind.Class, "Calculator", (int?)null),
+                (DocumentSymbolKind.Constructor, "Calculator", (int?)12),
+                (DocumentSymbolKind.Constructor, "Calculator", (int?)1),
+                (DocumentSymbolKind.Method, "MultiLineExpression", (int?)5),
+                (DocumentSymbolKind.Method, "SingleLine", (int?)1),
+                (DocumentSymbolKind.Method, "SingleArrow", (int?)1),
+                (DocumentSymbolKind.Method, "NoBody", (int?)null),
+                (DocumentSymbolKind.Interface, "IWorker", (int?)null),
+                (DocumentSymbolKind.Method, "Execute", (int?)null)
+            }));
+        });
+    }
+
+    [Test]
+    public void ComputesCppBodyLineCountsForFunctionsConstructorsInitializersAndSkipsPrototypes()
+    {
+        const string source = """
+            struct Box {
+                Box() = default;
+                ~Box() = delete;
+                Box(int v)
+                    : _value{v}
+                {
+                    if (v > 0) {
+                        _value++;
+                    }
+                }
+                int Get() const;
+            };
+
+            static int
+            Compute(int x)
+            {
+                for (int i = 0; i < x; ++i) {
+                    x += i;
+                }
+                return x;
+            }
+
+            void InlineOne() {}
+            """;
+
+        var result = Read("Metrics.cpp", source);
+        var headerResult = Read("Metrics.h", "void Proto();\nvoid Impl() {\n    Proto();\n}\n");
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Status, Is.EqualTo(DocumentSymbolStatus.Success));
+            Assert.That(result.Symbols.Select(s => (s.Kind, s.Name, s.LineCount)), Is.EqualTo(new[]
+            {
+                (DocumentSymbolKind.Struct, "Box", (int?)null),
+                (DocumentSymbolKind.Constructor, "Box", (int?)null),
+                (DocumentSymbolKind.Method, "~Box", (int?)null),
+                (DocumentSymbolKind.Constructor, "Box", (int?)7),
+                (DocumentSymbolKind.Method, "Get", (int?)null),
+                (DocumentSymbolKind.Function, "Compute", (int?)7),
+                (DocumentSymbolKind.Function, "InlineOne", (int?)1)
+            }));
+            Assert.That(headerResult.Symbols.Select(s => (s.Name, s.LineCount)), Is.EqualTo(new[]
+            {
+                ("Proto", (int?)null),
+                ("Impl", (int?)3)
+            }));
+        });
+    }
+
+    [Test]
+    public void LeavesLineCountNullForUnclosedBodiesAndClampsLineCountBoundaries()
+    {
+        var cs = Read("Unclosed.cs", "class A { void Done() {\n}\nvoid Open() {\nint x = 1;");
+        var cpp = Read("Unclosed.cpp", "void Done() {\n}\nvoid Open() {\nint x = 1;");
+        Assert.Multiple(() =>
+        {
+            Assert.That(cs.Status, Is.EqualTo(DocumentSymbolStatus.Incomplete));
+            Assert.That(cs.Symbols.Select(s => (s.Name, s.LineCount)), Is.EqualTo(new[]
+            {
+                ("A", (int?)null),
+                ("Done", (int?)2),
+                ("Open", (int?)null)
+            }));
+            Assert.That(cpp.Status, Is.EqualTo(DocumentSymbolStatus.Incomplete));
+            Assert.That(cpp.Symbols.Select(s => (s.Name, s.LineCount)), Is.EqualTo(new[]
+            {
+                ("Done", (int?)2),
+                ("Open", (int?)null)
+            }));
+            Assert.That(DocumentSymbolScanner.ComputeLineCount(10, 5), Is.EqualTo(1));
+            Assert.That(DocumentSymbolScanner.ComputeLineCount(10, 10), Is.EqualTo(1));
+            Assert.That(DocumentSymbolScanner.ComputeLineCount(1, 5_000_000_000L), Is.EqualTo(int.MaxValue));
+        });
+    }
+
+    [Test]
     public void CancellationPropagates()
     {
         using var cts = new CancellationTokenSource();

@@ -132,7 +132,8 @@ CHECKS = [
     'symbols-default-visible-with-hierarchy', 'symbols-filter-narrows-rows', 'symbols-escape-clears-filter',
     'symbols-escape-hides-and-focuses-editor', 'symbols-shortcut-opens-and-focuses-filter',
     'symbols-click-jumps-and-keeps-panel', 'symbols-enter-jumps-to-selected',
-    'symbols-supports-cpp-and-headers', 'symbols-hides-for-unsupported-and-restores',
+    'symbols-supports-cpp-and-headers', 'symbols-line-count-badge-for-bodies-only',
+    'symbols-hides-for-unsupported-and-restores',
     'symbols-shares-right-column-with-search', 'symbols-shortcut-hides-and-keeps-session-state',
     'all-input-sha256-unchanged',
 ]

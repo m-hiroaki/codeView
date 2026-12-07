@@ -29,7 +29,8 @@ internal sealed class CSharpDeclarations(
     string name,
     Func<DeclarationMatch, bool> consume,
     StickyScopeBuilder? ranges = null,
-    Func<DocumentSymbol, bool>? collectSymbol = null)
+    Func<DocumentSymbol, bool>? collectSymbol = null,
+    Action<int, int>? completeSymbol = null)
 {
     internal const int MaximumTokens = 256;
     internal const int MaximumChars = 16 * 1024;
@@ -40,6 +41,9 @@ internal sealed class CSharpDeclarations(
     private CSharpToken? _property;
     private bool _bodyRange;
     private int _typeDepth;
+    private int _symbolCount;
+    private int _pendingBodySymbolIndex = -1;
+    private long _pendingBodySymbolStartLine;
     public DeclarationScanError Error { get; private set; }
 
     private enum Scope { Namespace, Type }
@@ -60,6 +64,12 @@ internal sealed class CSharpDeclarations(
             {
                 ranges!.End(token);
                 _bodyRange = false;
+            }
+            if (_pendingBodySymbolIndex >= 0)
+            {
+                completeSymbol?.Invoke(_pendingBodySymbolIndex,
+                    DocumentSymbolScanner.ComputeLineCount(_pendingBodySymbolStartLine, token.Range.Start.Line));
+                _pendingBodySymbolIndex = -1;
             }
             return !_hasAccessor || _property is not { } property || Emit(DeclarationKind.Property, property);
         }
@@ -117,11 +127,16 @@ internal sealed class CSharpDeclarations(
             && header.TryConstructor(typeName, out var constructor, out var signatureEnd)
             && signatureEnd == _header.Count)
         {
-            if (!EmitSymbol(DocumentSymbolKind.Constructor, constructor)) return false;
+            if (!EmitSymbol(DocumentSymbolKind.Constructor, constructor, out var symbolIndex)) return false;
             if (ranges is not null)
             {
                 if (!BeginRange(DeclarationKind.Method, constructor, _header[^1])) return false;
                 _bodyRange = true;
+            }
+            if (symbolIndex >= 0)
+            {
+                _pendingBodySymbolIndex = symbolIndex;
+                _pendingBodySymbolStartLine = constructor.Range.Start.Line;
             }
             return SkipBody(token, null);
         }
@@ -130,11 +145,17 @@ internal sealed class CSharpDeclarations(
             if (tail == _header.Count)
             {
                 if (method && !Emit(DeclarationKind.Method, member)) return false;
-                if (method && !EmitSymbol(DocumentSymbolKind.Method, member)) return false;
+                var symbolIndex = -1;
+                if (method && !EmitSymbol(DocumentSymbolKind.Method, member, out symbolIndex)) return false;
                 if (method && ranges is not null)
                 {
                     if (!BeginRange(DeclarationKind.Method, member, _header[^1])) return false;
                     _bodyRange = true;
+                }
+                if (symbolIndex >= 0)
+                {
+                    _pendingBodySymbolIndex = symbolIndex;
+                    _pendingBodySymbolStartLine = member.Range.Start.Line;
                 }
                 return SkipBody(token, method ? null : member);
             }
@@ -166,7 +187,8 @@ internal sealed class CSharpDeclarations(
             && header.TryConstructor(typeName, out var constructor, out var signatureEnd) && header.IsArrow(signatureEnd))
         {
             if (signatureEnd + 2 == _header.Count) return Fail(DeclarationScanError.Incomplete);
-            if (!EmitSymbol(DocumentSymbolKind.Constructor, constructor)) return false;
+            var lineCount = DocumentSymbolScanner.ComputeLineCount(constructor.Range.Start.Line, terminator.Range.Start.Line);
+            if (!EmitSymbol(DocumentSymbolKind.Constructor, constructor, out _, lineCount)) return false;
             if (ranges is not null)
             {
                 if (!BeginRange(DeclarationKind.Method, constructor, _header[signatureEnd + 1])) return false;
@@ -180,7 +202,11 @@ internal sealed class CSharpDeclarations(
         if (header.IsArrow(tail))
         {
             if (tail + 2 == _header.Count) return Fail(DeclarationScanError.Incomplete);
-            if (method && !EmitSymbol(DocumentSymbolKind.Method, member)) return false;
+            if (method)
+            {
+                var lineCount = DocumentSymbolScanner.ComputeLineCount(member.Range.Start.Line, terminator.Range.Start.Line);
+                if (!EmitSymbol(DocumentSymbolKind.Method, member, out _, lineCount)) return false;
+            }
             if (method && ranges is not null)
             {
                 if (!BeginRange(DeclarationKind.Method, member, _header[tail + 1])) return false;
@@ -241,7 +267,17 @@ internal sealed class CSharpDeclarations(
         !Matches(token) || consume(new(kind, token.Range));
 
     private bool EmitSymbol(DocumentSymbolKind kind, CSharpToken token) =>
-        collectSymbol is null || collectSymbol(new(token.Text, kind, _typeDepth, CurrentTypeQualifier(), token.Range));
+        EmitSymbol(kind, token, out _);
+
+    private bool EmitSymbol(DocumentSymbolKind kind, CSharpToken token, out int symbolIndex, int? lineCount = null)
+    {
+        symbolIndex = -1;
+        if (collectSymbol is null) return true;
+        if (!collectSymbol(new(token.Text, kind, _typeDepth, CurrentTypeQualifier(), token.Range, lineCount)))
+            return false;
+        symbolIndex = _symbolCount++;
+        return true;
+    }
 
     private static DocumentSymbolKind MapTypeKind(string? keyword) => keyword switch
     {
