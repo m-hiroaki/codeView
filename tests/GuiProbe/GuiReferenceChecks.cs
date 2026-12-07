@@ -1874,6 +1874,7 @@ internal sealed partial class GuiPerformanceProbe
         await Frame(ct);
         var headerRows = _viewModel.SymbolsPanel.Rows.Select(r => (r.DisplayName, r.HasLineCount)).ToArray();
         require(cppRows.Any(x => x is ("Widget", CodeView.Navigation.DocumentSymbolKind.Class, false, ""))
+            && cppRows.Any(x => x is ("Widget", CodeView.Navigation.DocumentSymbolKind.Constructor, true, "1行"))
             && cppRows.Any(x => x is ("Widget::Paint", CodeView.Navigation.DocumentSymbolKind.Function, true, "1行"))
             && cppRows.Any(x => x is ("Helper", CodeView.Navigation.DocumentSymbolKind.Function, true, "1行"))
             && headerRows.SequenceEqual(new[] { ("HeaderProto", false) }),

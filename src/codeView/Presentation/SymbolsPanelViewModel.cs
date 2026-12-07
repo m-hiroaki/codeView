@@ -175,7 +175,7 @@ internal sealed class SymbolsPanelViewModel : INotifyPropertyChanged
                 ? qualified : symbol.Name;
             var indent = filtering ? default : new Thickness(Math.Clamp(symbol.Depth, 0, 6) * 14, 0, 0, 0);
             var lineLabel = symbol.Range.Start.Line.ToString(CultureInfo.InvariantCulture);
-            var lineCountLabel = symbol.LineCount is > 0
+            var lineCountLabel = symbol.LineCount is > 0 && IsCallableKind(symbol.Kind)
                 ? string.Format(CultureInfo.CurrentCulture, UiStrings.SymbolLineCount, symbol.LineCount.Value)
                 : "";
             var tooltip = lineCountLabel.Length > 0
@@ -207,6 +207,9 @@ internal sealed class SymbolsPanelViewModel : INotifyPropertyChanged
                 _ => ""
             };
     }
+
+    private static bool IsCallableKind(DocumentSymbolKind kind) => kind is
+        DocumentSymbolKind.Method or DocumentSymbolKind.Constructor or DocumentSymbolKind.Function;
 
     internal static string FormatKind(DocumentSymbolKind kind) => kind switch
     {

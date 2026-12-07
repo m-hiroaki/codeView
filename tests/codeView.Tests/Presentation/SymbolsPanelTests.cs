@@ -248,7 +248,7 @@ internal sealed class SymbolsPanelTests
         panel.BeginDocument("Sample.cs", supported: true, isLoading: true, clearFilter: true);
         panel.ApplyResult(new(DocumentSymbolStatus.Success,
         [
-            new("Demo", DocumentSymbolKind.Class, 0, null, new(0, 4, new(1, 1))),
+            new("Demo", DocumentSymbolKind.Class, 0, null, new(0, 4, new(1, 1)), 10),
             new("Zero", DocumentSymbolKind.Method, 1, "Demo", new(10, 4, new(2, 5)), 0),
             new("One", DocumentSymbolKind.Constructor, 1, "Demo", new(20, 3, new(3, 5)), 1),
             new("Large", DocumentSymbolKind.Method, 1, "Demo", new(40, 5, new(10, 5)), 1200)
