@@ -52,6 +52,7 @@ CHECKS = [
     'folder-close-shortcut-uses-two-keys-and-updates-labels', 'folder-hide-releases-column',
     'folder-close-shortcut-does-not-reopen', 'folder-show-restores-width',
     'tree-drag-resizes-width', 'tree-hide-releases-column', 'tree-show-restores-width',
+    'symbol-jump-syncs-file-tree-selection',
     'tree-parent-disabled-without-workspace', 'missing-workspace-guidance',
     'syntax-long-line-stays-plain', 'syntax-closed-tab-result-discarded',
     'reload-external-update-keeps-open-snapshot', 'reload-wrong-encoding-keeps-document',

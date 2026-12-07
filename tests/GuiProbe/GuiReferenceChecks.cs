@@ -107,8 +107,13 @@ internal sealed partial class GuiPerformanceProbe
             await File.WriteAllBytesAsync(cp932, Encoding.GetEncoding(932).GetBytes("// 日本語 Target"), ct);
             var unicode = Path.Combine(root, "unicode.cs");
             await File.WriteAllTextAsync(unicode, "// 日本語 日本語列 日本語", ct);
+            var subDir = Directory.CreateDirectory(Path.Combine(root, "nested", "sub")).FullName;
+            var subTarget = Path.Combine(subDir, "SubSymbol.cs");
+            var subCaller = Path.Combine(root, "CallSubSymbol.cs");
+            await File.WriteAllTextAsync(subTarget, "namespace Nested { class SubSymbol {} }", ct);
+            await File.WriteAllTextAsync(subCaller, "class Caller { Nested.SubSymbol s; }", ct);
             string Hash(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
-            var before = new[] { body, cp932, unicode }.ToDictionary(path => path, Hash);
+            var before = new[] { body, cp932, unicode, subTarget, subCaller }.ToDictionary(path => path, Hash);
             await _viewModel.OpenFilesAsync([root, body], OpenOrigin.Menu);
             await Frame(ct);
             var original = _editor.Document;
@@ -170,7 +175,8 @@ internal sealed partial class GuiPerformanceProbe
             RaiseSearchKey(results, new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
             await _viewModel.PendingWork.WaitAsync(ct);
             await Frame(ct); await Frame(ct);
-            Require(_viewModel.FilePath == cp932 && _editor.SelectedText == "Target" && _editor.SelectionStart == 7, "result-enter-original-cp932-selection");
+            Require(_viewModel.FilePath == cp932 && _editor.SelectedText == "Target" && _editor.SelectionStart == 7
+                && _viewModel.FileTree.SelectedRow?.Node.Entry.Path.FullPath == cp932, "result-enter-original-cp932-selection");
             Require(!textView.LineTransformers.OfType<SyntaxColorizer>().Any() && _viewModel.SyntaxStatus.Length == 0,
                 "syntax-detaches-for-unsupported-tab");
             Require(_editor.TextArea.IsFocused, "result-enter-editor-focus");
@@ -427,6 +433,26 @@ internal sealed partial class GuiPerformanceProbe
             _viewModel.IsTreeVisible = true;
             await Frame(ct);
             Require(Math.Abs(treePane.Bounds.Width - resizedWidth) < 1, "tree-show-restores-width");
+
+            await _viewModel.OpenFilesAsync([subCaller], OpenOrigin.Menu);
+            await Frame(ct);
+            _editor.TextArea.Focus();
+            _editor.Select(_editor.Document.Text.IndexOf("SubSymbol", StringComparison.Ordinal) + 1, 0);
+            RaiseSearchKey(_editor.TextArea, new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.F12 });
+            await _viewModel.PendingWork.WaitAsync(ct);
+            await Frame(ct); await Frame(ct);
+            Require(_viewModel.FilePath == subTarget
+                && _viewModel.FileTree.SelectedRow?.Node.Entry.Path.FullPath == subTarget
+                && _viewModel.FileTree.Rows.Any(r => r.Name == "nested" && r.Node.IsExpanded)
+                && _viewModel.FileTree.Rows.Any(r => r.Name == "sub" && r.Node.IsExpanded)
+                && _editor.TextArea.IsFocused,
+                "symbol-jump-syncs-file-tree-selection");
+            _viewModel.CollapseTreeRow(_viewModel.FileTree.Rows.Single(r => r.Name == "nested"));
+            _viewModel.FileTree.SelectedRow = null;
+            _viewModel.CloseFile();
+            _viewModel.CloseFile();
+            await Frame(ct);
+
             _viewModel.CloseWorkspace();
             Require(!_window.FindControl<Button>("OpenParentWorkspaceButton")!.IsEnabled
                 && !_window.FindControl<MenuItem>("OpenParentWorkspaceMenu")!.IsEnabled,

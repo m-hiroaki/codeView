@@ -312,6 +312,20 @@ WindowsとmacOSで同じAvalonia `Menu` を使用する。☰を押すか、Alt�
   - ジャンプ実行時は `CaptureSymbolJumpOrigin` で移動元を記録し、Markdown 整形表示中であれば `ShowMarkdownPreview(false)` でソース表示へ切り替え、`ExpandBracketFoldsAt(offset)` で折りたたみを開いた上で、`Select(offset, 0)`・`CaretOffset`・`ScrollTo`・`EnsureVisualLines`・`BringCaretToView(40)`・`KeepStickyTargetVisible`・`CommitSymbolJump`・`editor.TextArea.Focus()` を順に実行して `GoToLineBar` を閉じる。これにより「戻る／進む（Jump History）」や Sticky Scroll とシームレスに連携する。
   - `Enter` による決定および `Escape` によるキャンセル／閉じる操作はいずれも `!IsComposing(GoToLineInput)` を確認し、IME 変換中の確定・取消を妨げない。またタブ切替やタブ閉鎖で `Document` / `HasDocument` が変化した際は `GoToLineBar` を自動的に閉じる。
 
+### 7.11 定義ジャンプ・参照検索時のファイルツリー同期
+
+既存の `Presentation` レイヤ（`FileTreeViewModel`・`MainWindowViewModel`・`MainWindow`）内で、`F1`（参照検索）および `F12`（定義ジャンプ：単一候補自動ジャンプ・一覧からの明示選択）による移動完了後に、ファイルツリー上で対象ファイルを選択・表示する機能を提供する。
+
+- **トリガーと非ブロッキング実行**:
+  - `MainWindowViewModel.ActivateSearchResultCoreAsync` で `source.Request.Definitions || SearchPanel.IsReferenceOperation` に該当し、移動完了時点でファイルツリーが表示中（`IsTreeVisible == true`）かつ対象ファイルが作業フォルダ配下に解決できる場合のみ、呼び出し元の `TrackManualAsync`（`PendingWork` 追跡）配下で `RevealFileInTreeAsync` を待機実行する。
+  - 通常の本文表示・位置選択・スクロール・フォーカス設定を待たせない。通常のフォルダ全文検索やツリー非表示時は不要な展開 I/O を行わない。
+- **段階的展開・選択・スクロール（フォーカス非奪取）**:
+  - `FileTreeViewModel.TryGetRelativeSegments` で作業フォルダからの相対パスセグメント列を取得し（ルート外・`..`・ルート自身は拒否）、`RevealPathAsync` がルートから順に一致する子ディレクトリを `ExpandAsync` で展開しながら末尾のファイル行へ到達し、`FileTree.SelectedRow` へ設定する。
+  - `MainWindow` は `TreeRowRevealed` イベントを受けて `FileTreeList.ScrollIntoView(row)` を呼び出すだけとし、`Editor.TextArea` に保持されたキーボードフォーカスをツリーへ移さない。
+- **競合制御と安全境界**:
+  - 世代カウンター `_treeRevealGeneration` を保持し、手動でのツリー展開・折りたたみ・行実行および作業フォルダ切替／閉鎖ごとにインクリメントする。同期の継続判定（`!_stopping && IsTreeVisible && 同一Workspace && 同一Tab && 世代一致`）を満たさない場合は進行中の同期を中断する。
+  - 対象ファイルが除外フォルダ・シンボリックリンクフォルダ配下・削除済み等でツリー上に現れない場合はエラー通知を出さず静かに終了する。
+
 ## 8. 例外境界と終了
 
 想定するI/O・不正条件は型付き失敗へ変換し、未知の例外を0件や成功へ変換しない。OperationSessionはTaskの終了を必ず観測する。対応する取消要求の`OperationCanceledException`だけを取消として扱う。

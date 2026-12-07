@@ -295,6 +295,11 @@ internal sealed partial class MainWindow : Window
 #endif
             if (viewModel.HasDocument) editor.Select(editor.CaretOffset, 0);
         };
+        viewModel.TreeRowRevealed += row =>
+        {
+            if (!_closing && viewModel.IsTreeVisible && viewModel.FileTree.IsCurrentRow(row))
+                this.FindControl<ListBox>("FileTreeList")!.ScrollIntoView(row);
+        };
         var recentStartupGate = args.Length == 0 ? null : new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Opened += async (_, _) =>
         {
