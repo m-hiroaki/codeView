@@ -1030,3 +1030,25 @@ C/C++の参照検索（F1）・簡易定義ジャンプ（F12）および大文�
 - [x] **P11-03：`Presentation/MainWindow.GoToLine.cs` と `MainWindow.axaml.cs` に指定行移動処理を実装する**（2026-12-06）。`GoToLineParser`（`42`・`42:15`・`42,15`・`:42` 解析、範囲検証、列クランプ）、`Ctrl+G`/`Cmd+G`・メニュー・ステータスクリック起動、IME 変換保護、`CaptureSymbolJumpOrigin`/`CommitSymbolJump`・フォールド展開・Sticky Scroll 調整・自動クローズを実装した。
 - [x] **P11-04：正常・異常・境界の単体テストおよび GUI プローブ検証を追加・実行する**（2026-12-06）。`GoToLineTests`（41 件合格）および `GuiReferenceChecks.CheckGoToLineAsync`（5 項目）・`tools/check_reference_search.py` を追加し、全体単体テスト（1,514 件合格、Python 131 件合格）とプローブビルド（0 警告）を確認した。
 - [x] **P11-05：両 OS CI を確認し、`README.md`・`docs/development-log.md`・実装計画を更新する**（2026-12-06）。`README.md` と `docs/development-log.md` を更新し、公開レビューおよび両 OS GitHub Actions での検証を進める（[Issue #47](https://github.com/m-hiroaki/codeView/issues/47)）。
+
+## 追加機能：シンボル一覧への「行数（規模）」バッジ表示（2026-12-07）
+
+右サイドバーのシンボル一覧（`Ctrl+L` / `Cmd+L`）で、関数・メソッド・コンストラクタごとに規模（行数）を一目で把握できるよう、各項目行の行番号左隣に `120行` のような控えめなバッジを表示する。実装は既存の `Navigation` と `Presentation` の単一パス走査内で完結させ、追加のファイル読取や走査パスは増やさない。
+
+### 設計方針
+
+- **対象と算出規則**:
+  - 本体を持つ関数・メソッド・コンストラクタ（`Function`・`Method`・`Constructor`、C# の式形式メンバー含む）のみを対象とし、型・デリゲート・型別名・本体なし宣言（プロトタイプ、`interface`/`abstract`、`= default` / `= delete`）および未終了構文（閉じ `}` 未到達）には表示しない。
+  - 行数は `終端行（閉じ } または式形式 ; の行） - シンボル名行（Range.Start.Line） + 1`（最小 1）とし、複数行属性や関数名より前の戻り値行は含めない。
+- **単一パス走査での計測**:
+  - `DocumentSymbol` にオプショナル引数 `int? LineCount = null` を追加し、`CSharpDeclarations`（`SkipBody` 終了時および式形式終端時）と `CppDeclarationScanner`（最外層 `ScopeKind.Function` の閉じ `}` 時）で終端確定時に書き戻す。
+- **控えめなバッジ表示**:
+  - 全サイズ統一のミュート色文字（`MutedForeground`）＋淡いピル背景（`#1F2530`）のバッジを行番号左隣へ配置し、対象外シンボルでは非表示（幅 0）とする。ツールチップおよびアクセシビリティ名にも規模を併記する。
+
+### 実装・検証タスク
+
+- [x] **P12-01：設計書と実装計画へシンボル一覧の行数バッジ仕様を反映する**（2026-12-07）。`docs/detailed-design/06-navigation.md`・`docs/implementation-plan.md` に対象・算出規則・単一パス計測・UI 表示仕様を追記した。
+- [x] **P12-02：`Navigation`（`DocumentSymbolScanner`・`CSharpDeclarationScanner`・`CppDeclarationScanner`）で関数規模の算出を実装する**（2026-12-07）。`DocumentSymbol` に `int? LineCount = null` と `ComputeLineCount` を追加し、単一パス走査の終端確定時に `completeSymbol` / 式形式終端から規模を記録するよう実装した（C++ では `TryCollectSymbol` で型と関数の採番を統一）。
+- [x] **P12-03：`UiStrings.resx`・`SymbolsPanelViewModel`・`MainWindow.axaml` に行数バッジ表示を実装する**（2026-12-07）。`SymbolLineCount` リソース、`SymbolRow.LineCountLabel` / `HasLineCount`（ツールチップ・アクセシビリティ名含む）、および行番号左隣の控えめなミュート色ピルバッジ `SymbolLineCountBadge` を実装した。
+- [x] **P12-04：正常・異常・境界の単体テストおよび GUI プローブ検証を追加・実行する**（2026-12-07）。`DocumentSymbolScannerTests`（3 件追加）・`SymbolsPanelTests`（1 件追加）の計 24 件、および `GuiReferenceChecks`（`symbols-line-count-badge-for-bodies-only`）・`tools/check_reference_search.py` を追加し、全体テストとプローブビルド（0 警告）を確認した。
+- [x] **P12-05：両 OS CI を確認し、`README.md`・`docs/development-log.md`・実装計画を更新する**（2026-12-07）。`README.md` と `docs/development-log.md` を更新し、公開レビューおよび両 OS GitHub Actions での検証を進める（[Issue #51](https://github.com/m-hiroaki/codeView/issues/51)）。

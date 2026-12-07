@@ -737,3 +737,10 @@ Windows実機が未確保という環境条件だけで、macOS上の共通実�
 - **原因**：`TrailTimelineGlyph.Render` と `TrailRow.GlyphWidth` が `Math.Min(Depth, 8)` で描画列を 8 に丸める一方、接続元だけは `dot.X - Gap`（列 7）から描画していたため親子列が食い違い、さらに `ContinuingBranches` が 32bit ビットマスク＋`<= 8` 上限で打ち切られていた。
 - **対応**：`Presentation` 内で深さ 8 上限を撤廃して実深さベースに統一し、段階幅 `Gap` を `12 → 10` DIP へ縮小した。`ContinuingBranches` は親列を共有できる軽量な `IReadOnlyList<int>` に変更し、`TrailList` に `HorizontalScrollBarVisibility="Auto"` と `TrailRowWidth` 算出を導入して浅い階層では省略表示を維持しつつ深い階層では行幅・ハイライト・`×` ボタンを揃えて横スクロール可能にした。
 - `ReadingTrailTests` に深さ 8〜12 の多段分岐・全深さ境界ジオメトリ・`ComputeTrailRowWidth` 境界テスト 3 件を追加（`ReadingTrailTests` 34 件合格、全体・Python テストおよび両 OS CI で検証）。
+
+## 2026-12-07：シンボル一覧への「行数（規模）」バッジ表示実装
+
+- 実装計画 P12-01 〜 P12-05 に従い、既存の `Navigation` / `Presentation`（`DocumentSymbolScanner`・`CSharpDeclarationScanner`・`CppDeclarationScanner`・`SymbolsPanelViewModel`・`MainWindow.axaml`・`UiStrings.resx`）内でシンボル一覧の行数（規模）バッジ表示を実装した（[Issue #51](https://github.com/m-hiroaki/codeView/issues/51)）。
+- 本体を持つ関数・メソッド・コンストラクタ（`Function`・`Method`・`Constructor`、C# の式形式メンバー含む）のみ、`終端行 - シンボル名行 + 1`（最小 1）を既存の単一パス走査内で算出し、型・デリゲート・型別名・本体なし宣言（プロトタイプ、`interface`/`abstract`、`= default`/`= delete`）・未終了構文では `LineCount = null` として非表示にした。
+- UI は行番号の左隣に行全体と同じ控えめなミュート色＋淡いピル背景（`SymbolLineCountBadge`、`{0:N0}行`）で配置し、ツールチップおよびアクセシビリティ名にも規模を併記した。
+- `DocumentSymbolScannerTests`（3 件追加）・`SymbolsPanelTests`（1 件追加）の計 24 件および全単体テスト・Python テスト・`CodeViewPerformanceProbe` ビルド（0 警告）を確認し、`GuiReferenceChecks.CheckSymbolsPanelAsync`（`symbols-line-count-badge-for-bodies-only`）を `tools/check_reference_search.py` とあわせて追加して両 OS CI で検証する。

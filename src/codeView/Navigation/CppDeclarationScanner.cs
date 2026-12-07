@@ -36,13 +36,15 @@ internal sealed class CppDeclarationScanner
     private Func<DeclarationMatch, bool> _consume = null!;
     private Func<CppDefinition, bool>? _collect;
     private Func<DocumentSymbol, bool>? _collectSymbols;
+    private Action<int, int>? _completeSymbol;
+    private int _emittedSymbolCount;
     private bool _includePrototypes;
     private int _typeDepth;
     private readonly Stack<(int Depth, bool HasElse)>? _definitionBranches;
     private int _groupTokens;
     private enum ScopeKind { Namespace, Type, Enum, Function, Initializer }
     private readonly record struct Scope(ScopeKind Kind, string? Resume, string? TypeName = null, bool Tracked = false,
-        string? Qualifier = null);
+        string? Qualifier = null, int SymbolIndex = -1, long SymbolStartLine = 0);
 
     private sealed class ConditionalBranch(int depth, int rangeCount, int enclosing, bool suspended)
     {
@@ -118,7 +120,8 @@ internal sealed class CppDeclarationScanner
                 }
                 symbols.Add(symbol);
                 return true;
-            }
+            },
+            _completeSymbol = (index, lineCount) => symbols[index] = symbols[index] with { LineCount = lineCount }
         };
         var accepted = true;
         var visited = source.VisitChunks(chunk => accepted = scanner._lexer.Push(chunk.Span, ct), ct);
@@ -163,6 +166,8 @@ internal sealed class CppDeclarationScanner
             _definitionBranches?.Clear();
             _collect = null;
             _collectSymbols = null;
+            _completeSymbol = null;
+            _emittedSymbolCount = 0;
             _typeDepth = 0;
             _consume = null!;
         }
@@ -280,6 +285,9 @@ internal sealed class CppDeclarationScanner
                 if (!_scopes.TryPop(out var closed)) return false;
                 if (closed.Kind == ScopeKind.Type) _typeDepth--;
                 if (closed.Kind == ScopeKind.Enum && !FinishEnumerator()) return false;
+                if (closed.SymbolIndex >= 0)
+                    _completeSymbol?.Invoke(closed.SymbolIndex,
+                        DocumentSymbolScanner.ComputeLineCount(closed.SymbolStartLine, token.Range.Start.Line));
                 if (closed.Tracked) _ranges!.End(token.Range.Start.Line);
                 _header.Clear();
                 return closed.Resume is not { } resume || Append(token with { Text = resume });
@@ -322,10 +330,10 @@ internal sealed class CppDeclarationScanner
                 _scopes.Push(new(ScopeKind.Initializer, null));
                 return TrackGroup("{");
             }
-            if (!EmitFunction(function, parent)) return false;
+            if (!EmitFunction(function, parent, out var symbolIndex, out var symbolStartLine)) return false;
             if (!StartStickyRange(DeclarationKind.Function, function, out var tracked)) return false;
             _header.Clear();
-            _scopes.Push(new(ScopeKind.Function, null, Tracked: tracked));
+            _scopes.Push(new(ScopeKind.Function, null, Tracked: tracked, SymbolIndex: symbolIndex, SymbolStartLine: symbolStartLine));
             return true;
         }
         if (At(start, "namespace") || At(start, "inline") && At(start + 1, "namespace")
@@ -522,8 +530,13 @@ internal sealed class CppDeclarationScanner
         : !string.Equals(_name, token.Text, StringComparison.Ordinal)
             || token.Range.Length == _name.Length && _consume(new(kind, token.Range));
 
-    private bool EmitFunction(int index, ScopeKind enclosingScope)
+    private bool EmitFunction(int index, ScopeKind enclosingScope) =>
+        EmitFunction(index, enclosingScope, out _, out _);
+
+    private bool EmitFunction(int index, ScopeKind enclosingScope, out int symbolIndex, out long symbolStartLine)
     {
+        symbolIndex = -1;
+        symbolStartLine = 0;
         if (_collectSymbols is null) return Emit(index, DeclarationKind.Function, hasBody: true);
         var token = _header[index];
         var destructor = At(index - 1, "~");
@@ -533,8 +546,12 @@ internal sealed class CppDeclarationScanner
                 ? DocumentSymbolKind.Constructor : DocumentSymbolKind.Method
             : DocumentSymbolKind.Function;
         var qualifier = DeclarationQualifier(index);
-        return token.Range.Length != token.Text.Length
-            || _collectSymbols(new(symbolName, kind, _typeDepth, qualifier is { Length: > 0 } ? qualifier : null, token.Range));
+        if (token.Range.Length != token.Text.Length) return true;
+        if (!TryCollectSymbol(new(symbolName, kind, _typeDepth, qualifier is { Length: > 0 } ? qualifier : null, token.Range),
+                out symbolIndex))
+            return false;
+        symbolStartLine = token.Range.Start.Line;
+        return true;
     }
 
     private bool EmitTag(int tagIndex, int nameIndex)
@@ -555,7 +572,15 @@ internal sealed class CppDeclarationScanner
         var token = _header[index];
         var qualifier = DeclarationQualifier(index);
         return token.Range.Length != token.Text.Length
-            || _collectSymbols!(new(token.Text, kind, _typeDepth, qualifier is { Length: > 0 } ? qualifier : null, token.Range));
+            || TryCollectSymbol(new(token.Text, kind, _typeDepth, qualifier is { Length: > 0 } ? qualifier : null, token.Range), out _);
+    }
+
+    private bool TryCollectSymbol(DocumentSymbol symbol, out int symbolIndex)
+    {
+        symbolIndex = -1;
+        if (_collectSymbols is null || !_collectSymbols(symbol)) return false;
+        symbolIndex = _emittedSymbolCount++;
+        return true;
     }
 
     private string? CurrentQualifier() => _scopes.TryPeek(out var scope) ? scope.Qualifier : null;

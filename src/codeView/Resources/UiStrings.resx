@@ -783,6 +783,9 @@
   <data name="SubstringMatch" xml:space="preserve">
     <value>部分一致</value>
   </data>
+  <data name="SymbolLineCount" xml:space="preserve">
+    <value>{0:N0}行</value>
+  </data>
   <data name="Symbols" xml:space="preserve">
     <value>シンボル</value>
   </data>

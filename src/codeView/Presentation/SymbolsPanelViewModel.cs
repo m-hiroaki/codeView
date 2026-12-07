@@ -14,7 +14,8 @@ internal sealed class SymbolRow(
     string lineLabel,
     Thickness indent,
     string tooltip,
-    string accessibleName)
+    string accessibleName,
+    string lineCountLabel = "")
 {
     public DocumentSymbol Symbol { get; } = symbol;
     public string KindLabel { get; } = kindLabel;
@@ -23,6 +24,8 @@ internal sealed class SymbolRow(
     public Thickness Indent { get; } = indent;
     public string Tooltip { get; } = tooltip;
     public string AccessibleName { get; } = accessibleName;
+    public string LineCountLabel { get; } = lineCountLabel;
+    public bool HasLineCount => LineCountLabel.Length > 0;
 }
 
 internal sealed class SymbolsPanelViewModel : INotifyPropertyChanged
@@ -172,9 +175,16 @@ internal sealed class SymbolsPanelViewModel : INotifyPropertyChanged
                 ? qualified : symbol.Name;
             var indent = filtering ? default : new Thickness(Math.Clamp(symbol.Depth, 0, 6) * 14, 0, 0, 0);
             var lineLabel = symbol.Range.Start.Line.ToString(CultureInfo.InvariantCulture);
-            var tooltip = $"{kindLabel} {qualified} (行 {lineLabel})";
-            var accessibleName = $"{kindLabel} {displayName} 行 {lineLabel}";
-            list.Add(new(symbol, kindLabel, displayName, lineLabel, indent, tooltip, accessibleName));
+            var lineCountLabel = symbol.LineCount is > 0
+                ? string.Format(CultureInfo.CurrentCulture, UiStrings.SymbolLineCount, symbol.LineCount.Value)
+                : "";
+            var tooltip = lineCountLabel.Length > 0
+                ? $"{kindLabel} {qualified} (行 {lineLabel}・{lineCountLabel})"
+                : $"{kindLabel} {qualified} (行 {lineLabel})";
+            var accessibleName = lineCountLabel.Length > 0
+                ? $"{kindLabel} {displayName} {lineCountLabel} 行 {lineLabel}"
+                : $"{kindLabel} {displayName} 行 {lineLabel}";
+            list.Add(new(symbol, kindLabel, displayName, lineLabel, indent, tooltip, accessibleName, lineCountLabel));
         }
 
         var previous = _selectedRow;

@@ -23,7 +23,8 @@ internal readonly record struct DocumentSymbol(
     DocumentSymbolKind Kind,
     int Depth,
     string? Qualifier,
-    TextRange Range);
+    TextRange Range,
+    int? LineCount = null);
 
 internal enum DocumentSymbolStatus
 {
@@ -59,6 +60,12 @@ internal static class DocumentSymbolScanner
         };
     }
 
+    internal static int ComputeLineCount(long startLine, long endLine)
+    {
+        var span = endLine - startLine + 1;
+        return span <= 1 ? 1 : span > int.MaxValue ? int.MaxValue : (int)span;
+    }
+
     internal static DocumentSymbolScanResult Read(string? path, DocumentReadLease source, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -82,7 +89,7 @@ internal static class DocumentSymbolScanner
             }
             symbols.Add(symbol);
             return true;
-        });
+        }, completeSymbol: (index, lineCount) => symbols[index] = symbols[index] with { LineCount = lineCount });
         var lexer = new CSharpLexer(rejectConditionalDirectives: false);
         Func<CSharpToken, bool> push = declarations.Push;
         var visited = source.VisitChunks(chunk => lexer.Push(chunk.Span, push, ct), ct);

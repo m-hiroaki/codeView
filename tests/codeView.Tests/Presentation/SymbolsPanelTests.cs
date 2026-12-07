@@ -241,6 +241,48 @@ internal sealed class SymbolsPanelTests
         });
     }
 
+    [Test]
+    public void ProjectsLineCountBadgesForSizedCallablesAndPreservesAcrossFiltering()
+    {
+        var panel = new SymbolsPanelViewModel();
+        panel.BeginDocument("Sample.cs", supported: true, isLoading: true, clearFilter: true);
+        panel.ApplyResult(new(DocumentSymbolStatus.Success,
+        [
+            new("Demo", DocumentSymbolKind.Class, 0, null, new(0, 4, new(1, 1))),
+            new("Zero", DocumentSymbolKind.Method, 1, "Demo", new(10, 4, new(2, 5)), 0),
+            new("One", DocumentSymbolKind.Constructor, 1, "Demo", new(20, 3, new(3, 5)), 1),
+            new("Large", DocumentSymbolKind.Method, 1, "Demo", new(40, 5, new(10, 5)), 1200)
+        ]));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(panel.Rows[0].HasLineCount, Is.False);
+            Assert.That(panel.Rows[0].LineCountLabel, Is.EqualTo(""));
+            Assert.That(panel.Rows[0].Tooltip, Is.EqualTo("class Demo (行 1)"));
+
+            Assert.That(panel.Rows[1].HasLineCount, Is.False);
+            Assert.That(panel.Rows[1].LineCountLabel, Is.EqualTo(""));
+
+            Assert.That(panel.Rows[2].HasLineCount, Is.True);
+            Assert.That(panel.Rows[2].LineCountLabel, Is.EqualTo("1行"));
+            Assert.That(panel.Rows[2].Tooltip, Is.EqualTo("ctor Demo.One (行 3・1行)"));
+            Assert.That(panel.Rows[2].AccessibleName, Is.EqualTo("ctor One 1行 行 3"));
+
+            Assert.That(panel.Rows[3].HasLineCount, Is.True);
+            Assert.That(panel.Rows[3].LineCountLabel, Is.EqualTo("1,200行"));
+            Assert.That(panel.Rows[3].Tooltip, Is.EqualTo("method Demo.Large (行 10・1,200行)"));
+            Assert.That(panel.Rows[3].AccessibleName, Is.EqualTo("method Large 1,200行 行 10"));
+        });
+
+        panel.Filter = "Large";
+        Assert.Multiple(() =>
+        {
+            Assert.That(panel.Rows, Has.Count.EqualTo(1));
+            Assert.That(panel.Rows[0].HasLineCount, Is.True);
+            Assert.That(panel.Rows[0].LineCountLabel, Is.EqualTo("1,200行"));
+        });
+    }
+
     private sealed class DisposableStub(Action onDispose) : IDisposable
     {
         public void Dispose() => onDispose();
