@@ -317,7 +317,7 @@ WindowsとmacOSで同じAvalonia `Menu` を使用する。☰を押すか、Alt�
 既存の `Presentation` レイヤ（`FileTreeViewModel`・`MainWindowViewModel`・`MainWindow`）内で、`F1`（参照検索）および `F12`（定義ジャンプ：単一候補自動ジャンプ・一覧からの明示選択）による移動完了後に、ファイルツリー上で対象ファイルを選択・表示する機能を提供する。
 
 - **トリガーと非ブロッキング実行**:
-  - `MainWindowViewModel.ActivateSearchResultCoreAsync` で `source.Request.Definitions || SearchPanel.IsReferenceOperation` に該当し、移動完了時点でファイルツリーが表示中（`IsTreeVisible == true`）かつ対象ファイルが作業フォルダ配下に解決できる場合のみ、非同期同期タスク（`TrackManualAsync` で `PendingWork` 追跡）を起動する。
+  - `MainWindowViewModel.ActivateSearchResultCoreAsync` で `source.Request.Definitions || SearchPanel.IsReferenceOperation` に該当し、移動完了時点でファイルツリーが表示中（`IsTreeVisible == true`）かつ対象ファイルが作業フォルダ配下に解決できる場合のみ、呼び出し元の `TrackManualAsync`（`PendingWork` 追跡）配下で `RevealFileInTreeAsync` を待機実行する。
   - 通常の本文表示・位置選択・スクロール・フォーカス設定を待たせない。通常のフォルダ全文検索やツリー非表示時は不要な展開 I/O を行わない。
 - **段階的展開・選択・スクロール（フォーカス非奪取）**:
   - `FileTreeViewModel.TryGetRelativeSegments` で作業フォルダからの相対パスセグメント列を取得し（ルート外・`..`・ルート自身は拒否）、`RevealPathAsync` がルートから順に一致する子ディレクトリを `ExpandAsync` で展開しながら末尾のファイル行へ到達し、`FileTree.SelectedRow` へ設定する。

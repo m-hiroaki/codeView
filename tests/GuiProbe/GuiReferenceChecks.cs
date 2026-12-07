@@ -111,7 +111,7 @@ internal sealed partial class GuiPerformanceProbe
             var subTarget = Path.Combine(subDir, "SubSymbol.cs");
             var subCaller = Path.Combine(root, "CallSubSymbol.cs");
             await File.WriteAllTextAsync(subTarget, "namespace Nested { class SubSymbol {} }", ct);
-            await File.WriteAllTextAsync(subCaller, "class CallSubSymbol { Nested.SubSymbol s; }", ct);
+            await File.WriteAllTextAsync(subCaller, "class Caller { Nested.SubSymbol s; }", ct);
             string Hash(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
             var before = new[] { body, cp932, unicode, subTarget, subCaller }.ToDictionary(path => path, Hash);
             await _viewModel.OpenFilesAsync([root, body], OpenOrigin.Menu);
@@ -436,7 +436,8 @@ internal sealed partial class GuiPerformanceProbe
 
             await _viewModel.OpenFilesAsync([subCaller], OpenOrigin.Menu);
             await Frame(ct);
-            _editor.CaretOffset = _editor.Document.Text.IndexOf("SubSymbol", StringComparison.Ordinal) + 1;
+            _editor.TextArea.Focus();
+            _editor.Select(_editor.Document.Text.IndexOf("SubSymbol", StringComparison.Ordinal) + 1, 0);
             RaiseSearchKey(_editor.TextArea, new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.F12 });
             await _viewModel.PendingWork.WaitAsync(ct);
             await Frame(ct); await Frame(ct);

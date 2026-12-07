@@ -370,7 +370,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             && _displayedTab is { } targetTab)
         {
             var revealGeneration = _treeRevealGeneration = checked(_treeRevealGeneration + 1);
-            _ = TrackManualAsync(RevealFileInTreeAsync(targetTab.Path.FullPath, workspace, targetTab, revealGeneration));
+            await RevealFileInTreeAsync(targetTab.Path.FullPath, workspace, targetTab, revealGeneration);
         }
 
         bool IsCurrentMove() => interaction == _interactionEpoch && ReferenceEquals(navigator.Current, request)
