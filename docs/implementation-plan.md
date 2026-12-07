@@ -1052,3 +1052,26 @@ C/C++の参照検索（F1）・簡易定義ジャンプ（F12）および大文�
 - [x] **P12-03：`UiStrings.resx`・`SymbolsPanelViewModel`・`MainWindow.axaml` に行数バッジ表示を実装する**（2026-12-07）。`SymbolLineCount` リソース、`SymbolRow.LineCountLabel` / `HasLineCount`（ツールチップ・アクセシビリティ名含む）、および行番号左隣の控えめなミュート色ピルバッジ `SymbolLineCountBadge` を実装した。
 - [x] **P12-04：正常・異常・境界の単体テストおよび GUI プローブ検証を追加・実行する**（2026-12-07）。`DocumentSymbolScannerTests`（3 件追加）・`SymbolsPanelTests`（1 件追加）の計 24 件、および `GuiReferenceChecks`（`symbols-line-count-badge-for-bodies-only`）・`tools/check_reference_search.py` を追加し、全体テストとプローブビルド（0 警告）を確認した。
 - [x] **P12-05：両 OS CI を確認し、`README.md`・`docs/development-log.md`・実装計画を更新する**（2026-12-07）。`README.md` と `docs/development-log.md` を更新し、公開レビューおよび両 OS GitHub Actions での検証を進める（[Issue #51](https://github.com/m-hiroaki/codeView/issues/51)）。
+
+## 追加機能：F1・F12ジャンプ時のファイルツリー自動選択・展開（2026-12-07）
+
+`F1`（参照検索）および `F12`（定義ジャンプ：単一候補自動ジャンプ・一覧選択ジャンプ）で別ファイルや深いディレクトリ配下のファイルへ移動した際、現在どの位置を読んでいるか把握しやすいよう、左側のファイルツリーでも該当ファイルを選択・展開・スクロール表示する。実装は既存の `Presentation`（`FileTreeViewModel`・`MainWindowViewModel`・`MainWindow`）内で完結させ、レイヤ構造や公開 API を変更しない。
+
+### 設計方針
+
+- **対象操作と非ブロッキング実行**:
+  - `ActivateSearchResultCoreAsync` において `source.Request.Definitions || SearchPanel.IsReferenceOperation`（F1／F12 ジャンプ）が成功確定した後に、非同期（`TrackManualAsync` で `PendingWork` 追跡）でツリー同期を開始する。本文の開く／選択／スクロール／フォーカスはブロックしない。
+  - 通常全文検索、ツリー非表示時（`!IsTreeVisible`）、ワークスペース未開放時は展開 I/O を行わない。
+- **祖先フォルダの段階的展開とフォーカス維持**:
+  - `FileTreeViewModel.TryGetRelativeSegments` で対象ファイルのワークスペース相対セグメントを解決し（ワークスペース外・`..`・ルート自身は拒否）、`RevealPathAsync` でルートから必要な祖先フォルダだけを 1 階層ずつ `ExpandAsync` しながら対象ファイル行を特定し、`FileTree.SelectedRow` を設定する。
+  - UI 側（`MainWindow`）は `TreeRowRevealed` イベントを受けて `FileTreeList.ScrollIntoView(row)` のみを行い、`Editor.TextArea` のキーボードフォーカスは奪わない。
+- **競合・安全境界**:
+  - `_treeRevealGeneration`（手動ツリー展開／折りたたみ／行実行・ワークスペース切替／閉鎖でインクリメント）および `IsTreeVisible`・現在タブ・現在ワークスペースの一致確認により、後続操作で無効になった同期を即中断する。
+  - 除外フォルダ・シンボリックリンクフォルダ配下・未列挙ファイルではエラーを出さず静かに終了する。
+
+### 実装・検証タスク
+
+- [x] **P13-01：設計書と実装計画へ F1・F12 ジャンプ時のファイルツリー同期仕様を反映する**（2026-12-07）。`docs/basic-design.md`・`docs/detailed-design/02-runtime-ui.md`・`docs/implementation-plan.md` に仕様と境界条件を追記した。
+- [x] **P13-02：`FileTreeViewModel`・`MainWindowViewModel`・`MainWindow.axaml.cs` に自動選択・展開処理を実装する**（2026-12-07）。`RevealPathAsync`・`_treeRevealGeneration`・`TreeRowRevealed`（`ScrollIntoView`、フォーカス維持）を実装した。
+- [x] **P13-03：正常・異常・境界の単体テストおよび GUI プローブ検証を追加・実行する**（2026-12-07）。`SymbolJumpTreeSyncTests` と `GuiReferenceChecks`（`symbol-jump-syncs-file-tree-selection`）および全単体・Python テスト・プローブビルドで検証した。
+- [x] **P13-04：両 OS CI を確認し、`README.md`・`docs/development-log.md`・実装計画を更新する**（2026-12-07）。`README.md`・`docs/development-log.md`・実装計画を更新し、PR 上で `run-actions` CI 検証を実施する。

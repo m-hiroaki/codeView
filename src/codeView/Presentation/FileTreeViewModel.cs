@@ -76,6 +76,106 @@ internal sealed class FileTreeViewModel(Func<Task>? yieldToUi = null) : INotifyP
     public bool IsCurrentRow(FileTreeRow row) => _tree is not null && row.Node.IsAttached
         && _visible.TryGetValue(row.Node, out var current) && ReferenceEquals(current, row);
 
+    internal static bool TryGetRelativeSegments(string? rootPath, string? targetFullPath, out string[] segments)
+    {
+        segments = [];
+        if (string.IsNullOrWhiteSpace(rootPath) || string.IsNullOrWhiteSpace(targetFullPath))
+            return false;
+
+        string normalizedRoot;
+        string normalizedTarget;
+        try
+        {
+            normalizedRoot = TrimEndingSeparators(Path.GetFullPath(rootPath));
+            normalizedTarget = TrimEndingSeparators(Path.GetFullPath(targetFullPath));
+        }
+        catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (string.Equals(normalizedRoot, normalizedTarget, comparison))
+            return false;
+
+        var relative = Path.GetRelativePath(normalizedRoot, normalizedTarget);
+        if (string.IsNullOrEmpty(relative) || relative == "." || Path.IsPathRooted(relative))
+            return false;
+
+        var parts = relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
+            StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 0 || parts.Any(part => part is "." or ".."))
+            return false;
+
+        segments = parts;
+        return true;
+
+        static string TrimEndingSeparators(string path)
+        {
+            var current = path;
+            while (true)
+            {
+                var next = Path.TrimEndingDirectorySeparator(current);
+                if (string.Equals(next, current, StringComparison.Ordinal)) return current;
+                current = next;
+            }
+        }
+    }
+
+    public async Task<FileTreeRow?> RevealPathAsync(IReadOnlyList<string> segments, Func<bool> canContinue)
+    {
+        ArgumentNullException.ThrowIfNull(segments);
+        ArgumentNullException.ThrowIfNull(canContinue);
+        if (segments.Count == 0 || _tree is not { } tree) return null;
+
+        var bindingVersion = _bindingVersion;
+        FileTreeRow? parent = null;
+        for (var depth = 0; depth < segments.Count; depth++)
+        {
+            if (!canContinue() || !ReferenceEquals(_tree, tree) || _bindingVersion != bindingVersion)
+                return null;
+
+            var isTarget = depth == segments.Count - 1;
+            var match = FindDirectChildRow(parent, segments[depth], isTarget);
+            if (match is null) return null;
+            if (isTarget)
+            {
+                SelectedRow = match;
+                return match;
+            }
+            if (!match.CanExpand) return null;
+
+            await ExpandAsync(match);
+            if (!canContinue() || !ReferenceEquals(_tree, tree) || _bindingVersion != bindingVersion
+                || !IsCurrentRow(match) || !match.Node.IsExpanded)
+                return null;
+            parent = match;
+        }
+        return null;
+    }
+
+    private FileTreeRow? FindDirectChildRow(FileTreeRow? parent, string name, bool isFile)
+    {
+        var startIndex = 0;
+        var targetDepth = 0;
+        if (parent is not null)
+        {
+            var parentIndex = Rows.IndexOf(parent);
+            if (parentIndex < 0) return null;
+            startIndex = parentIndex + 1;
+            targetDepth = parent.Depth + 1;
+        }
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        for (var index = startIndex; index < Rows.Count; index++)
+        {
+            var row = Rows[index];
+            if (parent is not null && row.Depth <= parent.Depth) break;
+            if (row.Depth != targetDepth || row.IsFile != isFile) continue;
+            if (string.Equals(row.Name, name, comparison)) return row;
+        }
+        return null;
+    }
+
     public void Clear()
     {
         _bindingVersion = checked(_bindingVersion + 1);

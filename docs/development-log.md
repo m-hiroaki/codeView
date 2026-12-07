@@ -744,3 +744,10 @@ Windows実機が未確保という環境条件だけで、macOS上の共通実�
 - 本体を持つ関数・メソッド・コンストラクタ（`Function`・`Method`・`Constructor`、C# の式形式メンバー含む）のみ、`終端行 - シンボル名行 + 1`（最小 1）を既存の単一パス走査内で算出し、型・デリゲート・型別名・本体なし宣言（プロトタイプ、`interface`/`abstract`、`= default`/`= delete`）・未終了構文では `LineCount = null` として非表示にした。
 - UI は行番号の左隣に行全体と同じ控えめなミュート色＋淡いピル背景（`SymbolLineCountBadge`、`{0:N0}行`）で配置し、ツールチップおよびアクセシビリティ名にも規模を併記した。
 - `DocumentSymbolScannerTests`（3 件追加）・`SymbolsPanelTests`（1 件追加）の計 24 件および全単体テスト・Python テスト・`CodeViewPerformanceProbe` ビルド（0 警告）を確認し、`GuiReferenceChecks.CheckSymbolsPanelAsync`（`symbols-line-count-badge-for-bodies-only`）を `tools/check_reference_search.py` とあわせて追加して両 OS CI で検証する。
+
+## 2026-12-07：F1・F12 ジャンプ時のファイルツリー自動選択・展開実装
+
+- 実装計画 P13-01 〜 P13-04 に従い、既存の `Presentation`（`FileTreeViewModel`・`MainWindowViewModel`・`MainWindow.axaml.cs`）のみで `F1`（参照検索）および `F12`（定義ジャンプ：単一候補の自動ジャンプと一覧からの選択ジャンプの両方）実行時に左のファイルツリーで対象ファイルを自動展開・選択する機能を実装した（[Issue #53](https://github.com/m-hiroaki/codeView/issues/53)）。
+- `FileTreeViewModel` に `TryGetRelativeSegments` と `RevealPathAsync` を追加し、開いているワークスペース配下のパスだけを相対パスセグメントへ分解した上で、未展開の祖先ディレクトリを段階的に `ExpandAsync` して目的の `FileTreeRow` を `SelectedRow` に設定する。ワークスペース外・除外対象・非表示ツリーおよび通常文字列検索では動作せず、該当ノードが見つからない場合も例外を出さず安全に終了する。
+- `MainWindowViewModel` では `_treeRevealGeneration` による世代キャンセルと `TreeRowRevealed` イベントを導入し、フォルダ切替・ワークスペース閉鎖・ユーザーの手動ツリー操作と競合しないようにした上で、`MainWindow.axaml.cs` で `FileTreeList.ScrollIntoView` のみを呼び出して `Editor.TextArea` のキーボードフォーカスを奪わない挙動を保証した。
+- `SymbolJumpTreeSyncTests`（`TryGetRelativeSegments` の正常・異常・境界ケースと F12/F1/通常検索/ツリー非表示/除外・範囲外の統合検証 2 件）および全体単体テスト・Python `tools` テスト・`CodeViewPerformanceProbe` ビルド（0 警告）を確認し、`GuiReferenceChecks`（`result-enter-original-cp932-selection` 強化および `symbol-jump-syncs-file-tree-selection`）と `tools/check_reference_search.py` をあわせて追加して両 OS CI で検証する。

@@ -45,6 +45,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     private Task _settingsWrite = Task.CompletedTask;
     private Task _stickySettingsWrite = Task.CompletedTask;
     private long _interactionEpoch;
+    private long _treeRevealGeneration;
     private long _selectionInteractionEpoch = -1;
     private SearchResultRow? _selectionRow;
     private SearchResultMoveRequest? _selectionRequest;
@@ -163,6 +164,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     public event Action<long, int>? SelectSearchRange;
     public event Action? ClearSearchSelection;
     internal event Action? RevealSource;
+    internal event Action<FileTreeRow>? TreeRowRevealed;
     internal long InteractionEpoch => _interactionEpoch;
     public void RecordUserInteraction() => _interactionEpoch = checked(_interactionEpoch + 1);
     public bool CanApplyResultSelection(long epoch) => !_stopping && HasDocument && ViewEpoch == epoch
@@ -362,6 +364,14 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             DocumentMoveWarning.UnverifiedLength => UiStrings.ResultLengthUnverified,
             _ => UiStrings.ResultMoved
         });
+        if ((source.Request.Definitions || SearchPanel.IsReferenceOperation)
+            && IsTreeVisible
+            && operations.Workspace is { } workspace
+            && _displayedTab is { } targetTab)
+        {
+            var revealGeneration = _treeRevealGeneration = checked(_treeRevealGeneration + 1);
+            _ = TrackManualAsync(RevealFileInTreeAsync(targetTab.Path.FullPath, workspace, targetTab, revealGeneration));
+        }
 
         bool IsCurrentMove() => interaction == _interactionEpoch && ReferenceEquals(navigator.Current, request)
             && SearchPanel.CanActivate(row);
@@ -677,6 +687,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         var settings = operations.Startup.Settings?.Snapshot;
         if (settings is null || _stopping) return null;
         if (WorkspacePath != path.FullPath && !await CanLeaveTrailAsync()) return null;
+        _treeRevealGeneration = checked(_treeRevealGeneration + 1);
         if (WorkspacePath != path.FullPath && _jumps is not null)
         {
             _jumps = null;
@@ -891,8 +902,23 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         }
     }
 
+    private async Task RevealFileInTreeAsync(string targetPath, WorkspaceState workspace, TabState targetTab, long generation)
+    {
+        if (!FileTreeViewModel.TryGetRelativeSegments(workspace.RequestedPath.FullPath, targetPath, out var segments)
+            && !FileTreeViewModel.TryGetRelativeSegments(workspace.ResolvedPath?.FullPath, targetPath, out segments))
+            return;
+
+        var row = await FileTree.RevealPathAsync(segments, CanContinue);
+        if (row is not null && CanContinue() && FileTree.IsCurrentRow(row))
+            TreeRowRevealed?.Invoke(row);
+
+        bool CanContinue() => !_stopping && IsTreeVisible && ReferenceEquals(operations.Workspace, workspace)
+            && ReferenceEquals(_displayedTab, targetTab) && _treeRevealGeneration == generation;
+    }
+
     public void CloseWorkspace()
     {
+        _treeRevealGeneration = checked(_treeRevealGeneration + 1);
         operations.CloseWorkspace();
         FileTree.Clear();
         WorkspaceChanged();
@@ -902,6 +928,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     public async Task ActivateTreeRowAsync(FileTreeRow row)
     {
         if (_stopping || !FileTree.IsCurrentRow(row)) return;
+        _treeRevealGeneration = checked(_treeRevealGeneration + 1);
         if (row.CanExpand)
         {
             if (row.Node.IsExpanded) FileTree.Collapse(row);
@@ -913,12 +940,16 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
 
     public async Task ExpandTreeRowAsync(FileTreeRow row, bool reload = false)
     {
-        if (!_stopping) await TrackManualAsync(FileTree.ExpandAsync(row, reload));
+        if (_stopping) return;
+        _treeRevealGeneration = checked(_treeRevealGeneration + 1);
+        await TrackManualAsync(FileTree.ExpandAsync(row, reload));
     }
 
     public void CollapseTreeRow(FileTreeRow row)
     {
-        if (!_stopping) FileTree.Collapse(row);
+        if (_stopping) return;
+        _treeRevealGeneration = checked(_treeRevealGeneration + 1);
+        FileTree.Collapse(row);
     }
 
     private void WorkspaceChanged()
