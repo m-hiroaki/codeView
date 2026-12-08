@@ -1075,3 +1075,19 @@ C/C++の参照検索（F1）・簡易定義ジャンプ（F12）および大文�
 - [x] **P13-02：`FileTreeViewModel`・`MainWindowViewModel`・`MainWindow.axaml.cs` に自動選択・展開処理を実装する**（2026-12-07）。`RevealPathAsync`・`_treeRevealGeneration`・`TreeRowRevealed`（`ScrollIntoView`、フォーカス維持）を実装した。
 - [x] **P13-03：正常・異常・境界の単体テストおよび GUI プローブ検証を追加・実行する**（2026-12-07）。`SymbolJumpTreeSyncTests` と `GuiReferenceChecks`（`symbol-jump-syncs-file-tree-selection`）および全単体・Python テスト・プローブビルドで検証した。
 - [x] **P13-04：両 OS CI を確認し、`README.md`・`docs/development-log.md`・実装計画を更新する**（2026-12-07）。`README.md`・`docs/development-log.md`・実装計画を更新し、PR 上で `run-actions` CI 検証を実施する。
+
+## 追加機能：Markdownプレビューの左右余白・読み幅調整（2026-12-08）
+
+`.md` / `.markdown` のプレビュー表示において、広いウィンドウや全画面表示時でも本文が左右いっぱいへ間延びせず快適に読めるよう、本文幅の上限と左右対称の余白を設ける。変更は既存の `Presentation` 層（`MainWindow.Markdown.cs`）のみで完結させ、レイヤ構造や公開 API を変更しない。
+
+### 設計方針
+
+- `MarkView.Avalonia.MarkdownViewer` の `PART_ScrollViewer` は全幅のまま維持し、縦スクロールバーを表示領域の右端に固定したうえで、内側の `PART_ContentPresenter.Padding` を `MarkdownPreview.Bounds.Width` に応じて動的に更新する。
+- 最大読み幅 `920` DIP・左右最小余白 `24` DIP・上 `12` DIP・下 `24` DIP（左右 `Math.Max(24, Math.Floor((viewportWidth - 920) / 2))`）とし、広い表示では中央へ読みやすく配置し、狭い表示やサイドバー併用時は最小余白へ縮む。
+
+### 実装・検証タスク
+
+- [x] **P14-01：設計書と実装計画へ Markdown プレビュー左右余白・読み幅仕様を反映する**（2026-12-08）。`docs/detailed-design/04-documents-tabs.md`・`docs/implementation-plan.md` にレイアウト仕様を追記した。
+- [x] **P14-02：`MarkdownPreview` と `ShowMarkdownPreview` に `PART_ContentPresenter.Padding` の動的調整を実装する**（2026-12-08）。`ComputeContentPadding`・`AttachContentPresenter`・`OnSizeChanged` を実装した。
+- [x] **P14-03：正常・異常・境界の単体テストおよび GUI プローブ検証を追加する**（2026-12-08）。`MarkdownPreviewTests.ComputeContentPaddingCentersReadableColumnWithinBounds` と `GuiReferenceChecks`（`markdown-wide-view-centers-readable-column`）・`tools/check_reference_search.py` を追加した。
+- [x] **P14-04：`README.md`・`docs/development-log.md` を更新し、ビルド・単体／Python テスト・両 OS CI で検証する**（2026-12-08）。

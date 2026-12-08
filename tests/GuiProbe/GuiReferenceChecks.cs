@@ -3,6 +3,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using System.Security.Cryptography;
 using System.Text;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
@@ -1726,6 +1727,15 @@ internal sealed partial class GuiPerformanceProbe
         _viewModel.SearchPanel.IsVisible = false;
         await Frame(ct);
         require(surface.Bounds.Width > width, "markdown-contents-closing-right-column-restores-document-width");
+        var presenter = viewer.GetVisualDescendants().OfType<ContentPresenter>().First(c => c.Name == "PART_ContentPresenter");
+        var expectedPadding = MarkdownPreview.ComputeContentPadding(surface.Bounds.Width);
+        require(presenter.Padding == expectedPadding && Math.Abs(viewer.Bounds.Width - surface.Bounds.Width) < 1
+            && presenter.Padding.Left == presenter.Padding.Right
+            && presenter.Padding.Left >= MarkdownPreview.MinHorizontalPadding
+            && (surface.Bounds.Width <= MarkdownPreview.MaxReadableWidth + MarkdownPreview.MinHorizontalPadding * 2 + 2
+                || presenter.Padding.Left > MarkdownPreview.MinHorizontalPadding)
+            && viewer.Content is Control rendered && rendered.Bounds.Width <= MarkdownPreview.MaxReadableWidth + 1,
+            "markdown-wide-view-centers-readable-column");
         Press(viewer, Key.T, modifier);
         await Frame(ct);
         require(pane.IsVisible && list.IsKeyboardFocusWithin, "markdown-contents-shortcut-opens-and-focuses");

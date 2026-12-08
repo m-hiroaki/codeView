@@ -1,4 +1,6 @@
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
@@ -152,8 +154,7 @@ internal sealed partial class MainWindow
             {
                 Focusable = true,
                 IsLazyRenderingEnabled = true,
-                BaseUri = LocalMarkdownImages.DocumentUri(path),
-                Margin = new Avalonia.Thickness(18, 8)
+                BaseUri = LocalMarkdownImages.DocumentUri(path)
             };
             viewer.LinkClicked += async (_, link) =>
             {
@@ -174,7 +175,10 @@ internal sealed partial class MainWindow
                         || change.Property == MarkdownViewer.CurrentFindMatchIndexProperty))
                     _viewModel.InFileSearch.SetMarkdownMatches(viewer.FindMatchCount, viewer.CurrentFindMatchIndex);
             };
-            _markdownSurface.Child = new MarkdownPreview { Child = viewer };
+            var preview = new MarkdownPreview { Child = viewer };
+            viewer.TemplateApplied += (_, args) =>
+                preview.AttachContentPresenter(args.NameScope.Find<ContentPresenter>("PART_ContentPresenter"));
+            _markdownSurface.Child = preview;
             _sourceSurface.IsVisible = false;
             _markdownSurface.IsVisible = true;
             _viewModel.SymbolsPanel.SetMarkdownPreview(true);
@@ -195,5 +199,39 @@ internal sealed partial class MainWindow
 
 internal sealed partial class MarkdownPreview : Border
 {
+    internal const double MaxReadableWidth = 920;
+    internal const double MinHorizontalPadding = 24;
+    internal const double TopPadding = 12;
+    internal const double BottomPadding = 24;
+    private ContentPresenter? _contentPresenter;
+
     public MarkdownPreview() => AvaloniaXamlLoader.Load(this);
+
+    internal static Thickness ComputeContentPadding(double viewportWidth)
+    {
+        var horizontal = double.IsFinite(viewportWidth) && viewportWidth > 0
+            ? Math.Max(MinHorizontalPadding, Math.Floor((viewportWidth - MaxReadableWidth) / 2.0))
+            : MinHorizontalPadding;
+        return new Thickness(horizontal, TopPadding, horizontal, BottomPadding);
+    }
+
+    internal void AttachContentPresenter(ContentPresenter? presenter)
+    {
+        _contentPresenter = presenter;
+        var width = Bounds.Width > 0 ? Bounds.Width : (Parent as Control)?.Bounds.Width ?? 0;
+        UpdateContentPadding(width);
+    }
+
+    protected override void OnSizeChanged(SizeChangedEventArgs e)
+    {
+        base.OnSizeChanged(e);
+        UpdateContentPadding(e.NewSize.Width);
+    }
+
+    private void UpdateContentPadding(double viewportWidth)
+    {
+        if (_contentPresenter is null) return;
+        var padding = ComputeContentPadding(viewportWidth);
+        if (_contentPresenter.Padding != padding) _contentPresenter.Padding = padding;
+    }
 }

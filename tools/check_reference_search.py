@@ -126,6 +126,7 @@ CHECKS = [
     'right-sidebar-height-splitter-redistributes-space', 'markdown-contents-kept-when-search-results-closed',
     'right-sidebar-height-restored-after-reopening', 'right-sidebar-height-splitter-keeps-both-panes-usable',
     'markdown-contents-button-keeps-search-results', 'markdown-contents-closing-right-column-restores-document-width',
+    'markdown-wide-view-centers-readable-column',
     'markdown-contents-shortcut-opens-and-focuses', 'markdown-contents-arrow-selects-heading',
     'markdown-contents-enter-jumps-and-keeps-sidebar', 'markdown-contents-click-jumps-and-keeps-sidebar',
     'markdown-contents-escape-hides',
