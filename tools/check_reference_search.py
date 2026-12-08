@@ -129,7 +129,7 @@ CHECKS = [
     'markdown-contents-shortcut-opens-and-focuses', 'markdown-contents-arrow-selects-heading',
     'markdown-contents-enter-jumps-and-keeps-sidebar', 'markdown-contents-click-jumps-and-keeps-sidebar',
     'markdown-contents-escape-hides',
-    'markdown-contents-shortcut-also-hides', 'markdown-contents-hidden-without-headings',
+    'markdown-contents-shortcut-also-hides', 'markdown-wide-view-centers-readable-column', 'markdown-contents-hidden-without-headings',
     'symbols-default-visible-with-hierarchy', 'symbols-filter-narrows-rows', 'symbols-escape-clears-filter',
     'symbols-escape-hides-and-focuses-editor', 'symbols-shortcut-opens-and-focuses-filter',
     'symbols-click-jumps-and-keeps-panel', 'symbols-enter-jumps-to-selected',

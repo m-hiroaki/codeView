@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Input;
 using CodeView.Presentation;
 using MarkView.Avalonia;
@@ -123,5 +124,35 @@ internal sealed class MarkdownPreviewTests
     {
         var renderer = new PlantUmlPreview("not-installed.jar", Path.GetFullPath("nonexistent-java-executable"));
         Assert.That(await renderer.RenderAsync("@startuml\nA -> B\n@enduml", default), Is.Null);
+    }
+
+    [TestCase(1180d, 130d)]
+    [TestCase(1440d, 260d)]
+    [TestCase(1920d, 500d)]
+    [TestCase(2560d, 820d)]
+    [TestCase(1000.9d, 40d)]
+    [TestCase(970d, 25d)]
+    [TestCase(969d, 24d)]
+    [TestCase(968d, 24d)]
+    [TestCase(600d, 24d)]
+    [TestCase(300d, 24d)]
+    [TestCase(0d, 24d)]
+    [TestCase(-1d, 24d)]
+    [TestCase(-500d, 24d)]
+    [TestCase(double.NaN, 24d)]
+    [TestCase(double.PositiveInfinity, 24d)]
+    [TestCase(double.NegativeInfinity, 24d)]
+    public void ComputeContentPaddingCentersReadableColumnWithinBounds(double viewportWidth, double expectedHorizontal)
+    {
+        var padding = MarkdownPreview.ComputeContentPadding(viewportWidth);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(padding, Is.EqualTo(new Thickness(
+                expectedHorizontal, MarkdownPreview.TopPadding, expectedHorizontal, MarkdownPreview.BottomPadding)));
+            Assert.That(padding.Left, Is.EqualTo(padding.Right));
+            if (double.IsFinite(viewportWidth) && viewportWidth > MarkdownPreview.MaxReadableWidth + MarkdownPreview.MinHorizontalPadding * 2)
+                Assert.That(viewportWidth - padding.Left - padding.Right, Is.InRange(MarkdownPreview.MaxReadableWidth, MarkdownPreview.MaxReadableWidth + 1));
+        });
     }
 }

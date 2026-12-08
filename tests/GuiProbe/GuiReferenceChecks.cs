@@ -3,6 +3,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using System.Security.Cryptography;
 using System.Text;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
@@ -1760,6 +1761,30 @@ internal sealed partial class GuiPerformanceProbe
         await Frame(ct);
         Press(list, Key.T, modifier);
         require(!pane.IsVisible, "markdown-contents-shortcut-also-hides");
+        var hadTree = _viewModel.IsTreeVisible;
+        if (hadTree)
+        {
+            _viewModel.IsTreeVisible = false;
+            await Frame(ct);
+        }
+        var presenter = viewer.GetVisualDescendants().OfType<ContentPresenter>()
+            .First(c => c.GetType() == typeof(ContentPresenter) && c.Name == "PART_ContentPresenter");
+        var expectedPadding = MarkdownPreview.ComputeContentPadding(surface.Bounds.Width);
+        var rendered = viewer.Content as Control;
+        var wideColumnValid = presenter.Padding == expectedPadding
+            && Math.Abs(viewer.Bounds.Width - surface.Bounds.Width) < 1
+            && presenter.Padding.Left == presenter.Padding.Right
+            && presenter.Padding.Left > MarkdownPreview.MinHorizontalPadding
+            && rendered is not null && rendered.Bounds.Width <= MarkdownPreview.MaxReadableWidth + 1;
+        if (!wideColumnValid)
+            throw new InvalidOperationException(
+                $"markdown-wide-view-centers-readable-column: surfaceW={surface.Bounds.Width}, viewerW={viewer.Bounds.Width}, pad={presenter.Padding}, expected={expectedPadding}, renderedW={rendered?.Bounds.Width}");
+        require(wideColumnValid, "markdown-wide-view-centers-readable-column");
+        if (hadTree)
+        {
+            _viewModel.IsTreeVisible = true;
+            await Frame(ct);
+        }
         await _viewModel.OpenFilesAsync([empty], OpenOrigin.Menu);
         for (var tick = 0; tick < 100 && (!surface.IsVisible || surface.Child is not MarkdownPreview { Child: MarkdownViewer }); tick++)
         {
