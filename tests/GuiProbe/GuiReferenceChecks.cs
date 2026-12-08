@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using Avalonia.Controls;
@@ -1862,24 +1863,50 @@ internal sealed partial class GuiPerformanceProbe
 
         await _viewModel.OpenFilesAsync([docPath], OpenOrigin.Menu);
         var surface = _window.FindControl<Border>("MarkdownSurface")!;
-        while (surface.Child is not MarkdownPreview { Child: MarkdownViewer }) await Frame(ct);
-        var viewer = (MarkdownViewer)((MarkdownPreview)surface.Child).Child!;
+        for (var tick = 0; tick < 100 && (!string.Equals(_viewModel.FilePath, docPath, StringComparison.OrdinalIgnoreCase)
+            || !surface.IsVisible || surface.Child is not MarkdownPreview { Child: MarkdownViewer }); tick++)
+        {
+            await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background, ct);
+            await Frame(ct);
+        }
+        await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background, ct);
+        await Frame(ct);
+        var viewer = (MarkdownViewer)((MarkdownPreview)surface.Child!).Child!;
 
         Image? FindLoadedImage(Func<Image, bool> predicate) => viewer.GetVisualDescendants().OfType<Image>()
-            .FirstOrDefault(img => img.Source is { Size: { Width: > 0, Height: > 0 } } && predicate(img));
+            .FirstOrDefault(img => img.Source is { Size: { Width: > 0, Height: > 0 } }
+                && img.Bounds is { Width: > 0, Height: > 0 }
+                && predicate(img));
 
         Image? mermaidImage = null;
         Image? localImage = null;
-        for (var tick = 0; tick < 120 && (mermaidImage is null || localImage is null); tick++)
+        var waitWatch = Stopwatch.StartNew();
+        for (var tick = 0; waitWatch.Elapsed < TimeSpan.FromSeconds(8) && (mermaidImage is null || localImage is null); tick++)
         {
+            if (localImage is null && tick >= 5 && tick % 5 == 0)
+            {
+                viewer.InvalidateArrange();
+                viewer.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault()?.InvalidateArrange();
+                viewer.UpdateLayout();
+            }
+            await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Background, ct);
+            await Frame(ct);
             mermaidImage ??= FindLoadedImage(img => img.GetVisualAncestors().OfType<Border>()
                 .Any(b => b.Classes.Contains("markdown-mermaid")));
             localImage ??= FindLoadedImage(img => img.Classes.Contains("markdown-image"));
-            await Frame(ct);
+            if (mermaidImage is not null && localImage is not null) break;
+            await Task.Delay(25, ct);
         }
         if (mermaidImage is null || localImage is null)
+        {
+            var imageDiag = string.Join("; ", viewer.GetVisualDescendants().OfType<Image>().Select(img =>
+                $"classes=({string.Join(",", img.Classes)}),srcType={img.Source?.GetType().Name ?? "null"},srcSize={img.Source?.Size},bounds={img.Bounds},ancBorders=({string.Join("|", img.GetVisualAncestors().OfType<Border>().Where(b => b.Classes.Count > 0).Select(b => string.Join(",", b.Classes)))})"));
+            var fallbackDiag = string.Join("; ", viewer.GetVisualDescendants().OfType<Border>()
+                .Where(b => b.Classes.Any(c => c.StartsWith("markdown-mermaid", StringComparison.Ordinal) || c == "markdown-image-failed"))
+                .Select(b => $"classes=({string.Join(",", b.Classes)}),child={b.Child?.GetType().Name ?? "null"}"));
             throw new InvalidOperationException(
-                $"markdown-lightbox-setup: mermaid={mermaidImage is not null}, local={localImage is not null}");
+                $"markdown-lightbox-setup: mermaid={mermaidImage is not null}, local={localImage is not null}, file={_viewModel.FilePath}, mdLen={viewer.Markdown?.Length}, visible={surface.IsVisible}, viewerBounds={viewer.Bounds}, images=[{imageDiag}], fallbacks=[{fallbackDiag}]");
+        }
 
         var overlay = _window.FindControl<Grid>("MarkdownLightboxOverlay")!;
         var stage = _window.FindControl<Canvas>("MarkdownLightboxStage")!;
