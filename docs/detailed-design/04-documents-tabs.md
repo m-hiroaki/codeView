@@ -167,6 +167,8 @@ MainWindowViewModelは表示中タブと表示ハンドルを参照し、選択�
 
 PlantUMLを表示するには、起動前に環境変数 `CODEVIEW_PLANTUML_JAR` にローカルの公式JARの絶対パスを指定する。JavaはPATHから取得し、必要に応じて `CODEVIEW_PLANTUML_JAVA` に実行ファイルの絶対パスを指定する。Javaは図の表示時に起動し、1件ずつSANDBOXプロファイルで実行する。図ごとの上限は入力32 Ki UTF-16コード単位、出力2 MiB、実行5秒。未設定、失敗、上限超過時はブロックの原文を表示する。
 
+描画済みの Mermaid 図（`Border.markdown-mermaid`）・PlantUML 図（`Border.markdown-plantuml`）・ローカル画像（`Image.markdown-image`、YouTube サムネイルとリンク内クリック・ドラッグ選択は除く）を左クリックすると、ウィンドウ全面のオーバーレイ `MarkdownLightboxOverlay` で拡大・パン表示できる。PlantUML には白台紙、Mermaid・ローカル画像にはダーク台紙を用い、`SvgImage` は倍率（`Min(0.25, フィット倍率)` 〜 `8.0` 倍）に応じた表示サイズへ直接展開してベクター鮮明さを保つ。`Ctrl+ホイール`（macOS は `Cmd+ホイール` または `Ctrl+ホイール`）・トラックパッドのピンチ・上部/下部フローティングバー・`+`/`-`/`0`/`1`・ダブルクリック（画面フィット ↔ 100%/200%）で拡大縮小し、ドラッグ・ホイール（`Shift` で横移動）・矢印キーでパン移動できる（有効領域内に収まるときは中央寄せ、はみ出すときは 4 辺境界へクランプ）。`Esc`・暗幕クリック・閉じるボタン、およびタブ切替・閉鎖・原文切替時に閉じて画像参照を解放し、手動閉鎖時は元の `MarkdownViewer` へフォーカスを戻す。
+
 ## 6. 移動と外部更新
 
 `MoveTo(documentVersion, position, expectedRange)`は版を確認し、行・列を有効範囲へ変換する。既に開いている結果対象はそのタブを利用し、未読込なら読込完了に対して「保留移動1件」を持つ。同タブへの新しい移動要求は古い保留移動を置換する。

@@ -32,6 +32,7 @@ internal sealed partial class MainWindow
         _sourceSurface = this.FindControl<Control>("SourceSurface")!;
         _markdownSurface = this.FindControl<Border>("MarkdownSurface")!;
         _markdownViewMenu = this.FindControl<MenuItem>("MarkdownViewMenu")!;
+        ConfigureMarkdownLightbox(modifier);
         ConfigureMarkdownContents(modifier);
         var gesture = CreateMarkdownViewGesture(modifier);
         _markdownViewMenu.InputGesture = gesture;
@@ -124,6 +125,7 @@ internal sealed partial class MainWindow
         _markdownPreviewRequested = false;
         if (!show)
         {
+            CloseMarkdownLightbox(restoreFocus: false);
             ResetMarkdownContents();
             _viewModel.SymbolsPanel.SetMarkdownPreview(false);
             if (VisibleMarkdownViewer is { } previous) previous.ClearFind();
@@ -184,6 +186,7 @@ internal sealed partial class MainWindow
             _viewModel.SymbolsPanel.SetMarkdownPreview(true);
             InitializeMarkdownFont(viewer);
             StartMarkdownContents(viewer);
+            AttachMarkdownLightboxTriggers(viewer);
             _viewModel.InFileSearch.SetRenderedMarkdown(true);
             RefreshMarkdownFind();
             _markdownViewMenu.Header = UiStrings.ShowSource;

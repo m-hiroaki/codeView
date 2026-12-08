@@ -40,6 +40,7 @@ internal sealed class PlantUmlPreview(string jar, string java)
                     // Transparent SVGs from the default PlantUML theme use dark ink.
                     block.Child = new Border
                     {
+                        Classes = { "markdown-plantuml" },
                         Background = Avalonia.Media.Brushes.White,
                         HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left,
                         Child = new Image

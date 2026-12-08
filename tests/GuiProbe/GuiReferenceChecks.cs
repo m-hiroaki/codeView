@@ -493,6 +493,7 @@ internal sealed partial class GuiPerformanceProbe
             await CheckDocumentFontAsync(root, before, Hash, Require, ct);
             await CheckMarkdownSearchAsync(root, before, Hash, Require, ct);
             await CheckMarkdownContentsAsync(root, before, Hash, Require, ct);
+            await CheckMarkdownLightboxAsync(root, before, Hash, Require, ct);
             await CheckSymbolsPanelAsync(root, before, Hash, Require, ct);
             Require(before.All(pair => Hash(pair.Key) == pair.Value), "all-input-sha256-unchanged");
             if (Environment.GetEnvironmentVariable("CODEVIEW_CHROME_CAPTURE") == "1")
@@ -1832,6 +1833,105 @@ internal sealed partial class GuiPerformanceProbe
         {
             _scriptedRowPointer = args;
             try { firstHeading.RaiseEvent(args); }
+            finally { _scriptedRowPointer = null; }
+        }
+    }
+
+    private async Task CheckMarkdownLightboxAsync(string root, Dictionary<string, string> inputs,
+        Func<string, string> hash, Action<bool, string> require, CancellationToken ct)
+    {
+        var imagePath = Path.Combine(root, "lightbox-sample.png");
+        var docPath = Path.Combine(root, "lightbox-preview.md");
+        // Valid 1x1 PNG (1x1 transparent/blue pixel) so Bitmap.DecodeToWidth loads immediately.
+        var pngBytes = Convert.FromBase64String(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
+        await File.WriteAllBytesAsync(imagePath, pngBytes, ct);
+        await File.WriteAllTextAsync(docPath,
+            """
+            # Lightbox
+
+            ```mermaid
+            sequenceDiagram
+              Alice->>Bob: Hello Lightbox
+            ```
+
+            ![Sample](lightbox-sample.png)
+            """, ct);
+        inputs.Add(imagePath, hash(imagePath));
+        inputs.Add(docPath, hash(docPath));
+
+        await _viewModel.OpenFilesAsync([docPath], OpenOrigin.Menu);
+        var surface = _window.FindControl<Border>("MarkdownSurface")!;
+        while (surface.Child is not MarkdownPreview { Child: MarkdownViewer }) await Frame(ct);
+        var viewer = (MarkdownViewer)((MarkdownPreview)surface.Child).Child!;
+
+        Image? FindLoadedImage(Func<Image, bool> predicate) => viewer.GetVisualDescendants().OfType<Image>()
+            .FirstOrDefault(img => img.Source is { Size: { Width: > 0, Height: > 0 } } && predicate(img));
+
+        Image? mermaidImage = null;
+        Image? localImage = null;
+        for (var tick = 0; tick < 120 && (mermaidImage is null || localImage is null); tick++)
+        {
+            mermaidImage ??= FindLoadedImage(img => img.GetVisualAncestors().OfType<Border>()
+                .Any(b => b.Classes.Contains("markdown-mermaid")));
+            localImage ??= FindLoadedImage(img => img.Classes.Contains("markdown-image"));
+            await Frame(ct);
+        }
+        if (mermaidImage is null || localImage is null)
+            throw new InvalidOperationException(
+                $"markdown-lightbox-setup: mermaid={mermaidImage is not null}, local={localImage is not null}");
+
+        var overlay = _window.FindControl<Grid>("MarkdownLightboxOverlay")!;
+        var stage = _window.FindControl<Canvas>("MarkdownLightboxStage")!;
+        var card = _window.FindControl<Border>("MarkdownLightboxCard")!;
+        var lightboxImage = _window.FindControl<Image>("MarkdownLightboxImage")!;
+        var closeButton = _window.FindControl<Button>("MarkdownLightboxCloseButton")!;
+        var modifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+        var fontBefore = _editor.FontSize;
+
+        using var pointer = new Pointer(100021, PointerType.Mouse, true);
+        void ClickTarget(Control target)
+        {
+            var point = target.TranslatePoint(new Rect(target.Bounds.Size).Center, _window)!.Value;
+            Raise(target, new PointerPressedEventArgs(target, pointer, _window, point, 0,
+                new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed),
+                KeyModifiers.None));
+            Raise(target, new PointerReleasedEventArgs(target, pointer, _window, point, 0,
+                new PointerPointProperties(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased),
+                KeyModifiers.None, MouseButton.Left));
+        }
+
+        ClickTarget(mermaidImage);
+        await Frame(ct);
+        var openedWidth = lightboxImage.Width;
+        var wheelPoint = stage.TranslatePoint(new Rect(stage.Bounds.Size).Center, _window)!.Value;
+        Raise(overlay, new PointerWheelEventArgs(overlay, pointer, _window, wheelPoint, 0,
+            new PointerPointProperties(), modifier, new Vector(0, 1)));
+        await Frame(ct);
+        var zoomedWidth = lightboxImage.Width;
+        var beforePanLeft = Canvas.GetLeft(card);
+        RaiseSearchKey(overlay, new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Right, KeyModifiers = KeyModifiers.None });
+        await Frame(ct);
+        var afterPanLeft = Canvas.GetLeft(card);
+        var openedOk = overlay.IsVisible && lightboxImage.Source is not null && zoomedWidth > openedWidth
+            && Math.Abs(_editor.FontSize - fontBefore) < 0.01 && double.IsFinite(beforePanLeft) && double.IsFinite(afterPanLeft);
+        RaiseSearchKey(overlay, new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape, KeyModifiers = KeyModifiers.None });
+        await Frame(ct);
+        require(openedOk && !overlay.IsVisible && lightboxImage.Source is null && surface.IsVisible && viewer.IsFocused,
+            "markdown-lightbox-opens-zooms-and-closes-on-mermaid");
+
+        ClickTarget(localImage);
+        await Frame(ct);
+        var localOpened = overlay.IsVisible && lightboxImage.Source is not null;
+        closeButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Frame(ct);
+        require(localOpened && !overlay.IsVisible && lightboxImage.Source is null && surface.IsVisible && viewer.IsFocused,
+            "markdown-lightbox-opens-local-image-and-closes-via-button");
+
+        void Raise(Control target, PointerEventArgs args)
+        {
+            _scriptedRowPointer = args;
+            try { target.RaiseEvent(args); }
             finally { _scriptedRowPointer = null; }
         }
     }
