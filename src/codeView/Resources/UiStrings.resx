@@ -1062,4 +1062,31 @@
   <data name="RevealInFinderFailed" xml:space="preserve">
     <value>Finder を開けませんでした。</value>
   </data>
+  <data name="MarkdownLightboxName" xml:space="preserve">
+    <value>図・画像の拡大表示</value>
+  </data>
+  <data name="MarkdownLightboxClickHint" xml:space="preserve">
+    <value>クリックして拡大表示</value>
+  </data>
+  <data name="MarkdownLightboxZoomOut" xml:space="preserve">
+    <value>縮小（-）</value>
+  </data>
+  <data name="MarkdownLightboxZoomIn" xml:space="preserve">
+    <value>拡大（+）</value>
+  </data>
+  <data name="MarkdownLightboxFit" xml:space="preserve">
+    <value>画面に合わせる</value>
+  </data>
+  <data name="MarkdownLightboxFitTooltip" xml:space="preserve">
+    <value>画面に合わせる（0）</value>
+  </data>
+  <data name="MarkdownLightboxActualSize" xml:space="preserve">
+    <value>100%</value>
+  </data>
+  <data name="MarkdownLightboxActualSizeTooltip" xml:space="preserve">
+    <value>等倍表示（1）</value>
+  </data>
+  <data name="MarkdownLightboxCloseTooltip" xml:space="preserve">
+    <value>閉じる（Esc）</value>
+  </data>
 </root>

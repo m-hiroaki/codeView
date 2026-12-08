@@ -1091,3 +1091,19 @@ C/C++の参照検索（F1）・簡易定義ジャンプ（F12）および大文�
 - [x] **P14-02：`MarkdownPreview` と `ShowMarkdownPreview` に `PART_ContentPresenter.Padding` の動的調整を実装する**（2026-12-08）。`ComputeContentPadding`・`AttachContentPresenter`・`OnSizeChanged` を実装した。
 - [x] **P14-03：正常・異常・境界の単体テストおよび GUI プローブ検証を追加する**（2026-12-08）。`MarkdownPreviewTests.ComputeContentPaddingCentersReadableColumnWithinBounds` と `GuiReferenceChecks`（`markdown-wide-view-centers-readable-column`）・`tools/check_reference_search.py` を追加した。
 - [x] **P14-04：`README.md`・`docs/development-log.md` を更新し、ビルド・単体／Python テスト・両 OS CI で検証する**（2026-12-08）。
+
+## 追加機能：Markdown 図・画像の拡大・パン表示ライトボックス（2026-12-08）
+
+大きな Mermaid / PlantUML シーケンス図やローカル画像をウィンドウ全面のオーバーレイで拡大・ドラッグ移動できるよう統一ライトボックスを実装する。変更は既存の `Presentation`（`MainWindow.axaml`・`MainWindow.Markdown.cs`・`MainWindow.MarkdownLightbox.cs`・`PlantUmlPreview.cs`）と `Resources`（`UiStrings.resx`）のみで完結させ、アーキテクチャ境界と性能（表示時以外ゼロコスト・既存 `IImage` 再利用）を維持する。
+
+### 設計方針
+
+- `MainLayout` 最前面に `MarkdownLightboxOverlay`（`IsVisible="False"`）を配置し、`_markdownSurface` 上の `Ctrl/Cmd+ホイール` 文字サイズ変更や目次・検索・`GoToLine` の `Esc` と分離する。
+- Mermaid（`markdown-mermaid`）・PlantUML（`markdown-plantuml`・白台紙）・ローカル画像（`markdown-image`、リンククリック・テキスト選択・YouTube サムネイル除外）のクリックで開き、`Ctrl/Cmd+ホイール`（カーソル基準）・ピンチ・`+`/`-`/`0`/`1`・ダブルクリック・ツールバーでの拡大縮小とドラッグ／ホイール／矢印キーのパン移動を提供する。
+
+### 実装・検証タスク
+
+- [x] **P15-01：設計書と実装計画へ Markdown 図・画像ライトボックス仕様を反映する**（2026-12-08）。`docs/detailed-design/04-documents-tabs.md`・`docs/implementation-plan.md` に仕様を追記した。
+- [x] **P15-02：`UiStrings.resx`・`PlantUmlPreview.cs`・`MainWindow.axaml`・`MainWindow.MarkdownLightbox.cs`・`MainWindow.Markdown.cs` にライトボックスを実装する**（2026-12-08）。
+- [x] **P15-03：正常・異常・境界の単体テストおよび GUI プローブ検証を追加する**（2026-12-08）。`MarkdownLightboxTests` と `GuiReferenceChecks`（`markdown-lightbox-opens-zooms-and-closes-on-mermaid`・`markdown-lightbox-opens-local-image-and-closes-via-button`）・`tools/check_reference_search.py` を追加した。
+- [x] **P15-04：`README.md`・`docs/development-log.md` を更新し、ビルド・単体／Python テスト・両 OS CI で検証する**（2026-12-08）。
