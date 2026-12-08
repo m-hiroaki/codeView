@@ -1727,20 +1727,6 @@ internal sealed partial class GuiPerformanceProbe
         _viewModel.SearchPanel.IsVisible = false;
         await Frame(ct);
         require(surface.Bounds.Width > width, "markdown-contents-closing-right-column-restores-document-width");
-        var presenter = viewer.GetVisualDescendants().OfType<ContentPresenter>().First(c => c.Name == "PART_ContentPresenter");
-        var expectedPadding = MarkdownPreview.ComputeContentPadding(surface.Bounds.Width);
-        var rendered = viewer.Content as Control;
-        var wideColumnValid = presenter.Padding == expectedPadding
-            && Math.Abs(viewer.Bounds.Width - surface.Bounds.Width) < 1
-            && presenter.Padding.Left == presenter.Padding.Right
-            && presenter.Padding.Left >= MarkdownPreview.MinHorizontalPadding
-            && (surface.Bounds.Width <= MarkdownPreview.MaxReadableWidth + MarkdownPreview.MinHorizontalPadding * 2 + 2
-                || presenter.Padding.Left > MarkdownPreview.MinHorizontalPadding)
-            && rendered is not null && rendered.Bounds.Width <= MarkdownPreview.MaxReadableWidth + 1;
-        if (!wideColumnValid)
-            throw new InvalidOperationException(
-                $"markdown-wide-view-centers-readable-column: surfaceW={surface.Bounds.Width}, viewerW={viewer.Bounds.Width}, pad={presenter.Padding}, expected={expectedPadding}, renderedW={rendered?.Bounds.Width}");
-        require(wideColumnValid, "markdown-wide-view-centers-readable-column");
         Press(viewer, Key.T, modifier);
         await Frame(ct);
         require(pane.IsVisible && list.IsKeyboardFocusWithin, "markdown-contents-shortcut-opens-and-focuses");
@@ -1775,6 +1761,30 @@ internal sealed partial class GuiPerformanceProbe
         await Frame(ct);
         Press(list, Key.T, modifier);
         require(!pane.IsVisible, "markdown-contents-shortcut-also-hides");
+        var hadTree = _viewModel.IsTreeVisible;
+        if (hadTree)
+        {
+            _viewModel.IsTreeVisible = false;
+            await Frame(ct);
+        }
+        var presenter = viewer.GetVisualDescendants().OfType<ContentPresenter>()
+            .First(c => c.GetType() == typeof(ContentPresenter) && c.Name == "PART_ContentPresenter");
+        var expectedPadding = MarkdownPreview.ComputeContentPadding(surface.Bounds.Width);
+        var rendered = viewer.Content as Control;
+        var wideColumnValid = presenter.Padding == expectedPadding
+            && Math.Abs(viewer.Bounds.Width - surface.Bounds.Width) < 1
+            && presenter.Padding.Left == presenter.Padding.Right
+            && presenter.Padding.Left > MarkdownPreview.MinHorizontalPadding
+            && rendered is not null && rendered.Bounds.Width <= MarkdownPreview.MaxReadableWidth + 1;
+        if (!wideColumnValid)
+            throw new InvalidOperationException(
+                $"markdown-wide-view-centers-readable-column: surfaceW={surface.Bounds.Width}, viewerW={viewer.Bounds.Width}, pad={presenter.Padding}, expected={expectedPadding}, renderedW={rendered?.Bounds.Width}");
+        require(wideColumnValid, "markdown-wide-view-centers-readable-column");
+        if (hadTree)
+        {
+            _viewModel.IsTreeVisible = true;
+            await Frame(ct);
+        }
         await _viewModel.OpenFilesAsync([empty], OpenOrigin.Menu);
         for (var tick = 0; tick < 100 && (!surface.IsVisible || surface.Child is not MarkdownPreview { Child: MarkdownViewer }); tick++)
         {
