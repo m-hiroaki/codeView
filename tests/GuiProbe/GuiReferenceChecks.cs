@@ -1696,6 +1696,33 @@ internal sealed partial class GuiPerformanceProbe
         require(searchResults.IsVisible && pane.IsVisible && pane.Bounds.Height > 0 && searchResults.Bounds.Height > 0
             && Origin(pane).X == Origin(searchResults).X && Origin(pane).Y + pane.Bounds.Height <= Origin(searchResults).Y
             && surface.Bounds.Width == width, "markdown-contents-shares-right-column-with-results");
+        var searchButton = _window.FindControl<Button>("ChromeSearch")!;
+        var trailButton = _window.FindControl<Button>("TrailButton")!;
+        var accent = Avalonia.Media.Color.Parse("#91AAFF");
+        var activeFg = Avalonia.Media.Color.Parse("#101216");
+        var quietFg = Avalonia.Media.Color.Parse("#AAB4C2");
+        bool HasColors(Button target, bool expectedActive, Avalonia.Media.Color expectedFg) =>
+            target.Classes.Contains("primary") == expectedActive
+            && (!expectedActive
+                || (target.Background is Avalonia.Media.ISolidColorBrush { Color: var fill } && fill == accent))
+            && target.Foreground is Avalonia.Media.ISolidColorBrush { Color: var fg } && fg == expectedFg;
+        string Describe(Button target) =>
+            $"{target.Name}[classes=({string.Join(",", target.Classes)}),bg={target.Background},fg={target.Foreground}]";
+        var initialToggleValid = HasColors(button, true, activeFg)
+            && HasColors(searchButton, true, activeFg)
+            && HasColors(trailButton, false, quietFg);
+        trailButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await _viewModel.PendingWork.WaitAsync(ct);
+        await Frame(ct);
+        var trailActiveValid = _viewModel.IsTrailVisible && HasColors(trailButton, true, activeFg);
+        trailButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await _viewModel.PendingWork.WaitAsync(ct);
+        await Frame(ct);
+        var trailRestoredValid = !_viewModel.IsTrailVisible && HasColors(trailButton, false, quietFg);
+        if (!initialToggleValid || !trailActiveValid || !trailRestoredValid)
+            throw new InvalidOperationException(
+                $"header-toggle-buttons-show-readable-active-state: init={initialToggleValid}, active={trailActiveValid}, restored={trailRestoredValid}; {Describe(button)}; {Describe(searchButton)}; {Describe(trailButton)}");
+        require(true, "header-toggle-buttons-show-readable-active-state");
         var originalContentsHeight = pane.Bounds.Height;
         var originalSearchHeight = searchResults.Bounds.Height;
         DragSplitter(heightSplitter, new Vector(0, 44));

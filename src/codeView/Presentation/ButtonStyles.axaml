@@ -42,22 +42,24 @@
             <Style Selector="^:pressed">
                 <Setter Property="Background" Value="#2B3441" />
             </Style>
+            <Style Selector="^.quiet">
+                <Setter Property="Foreground" Value="#AAB4C2" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Style Selector="^:pointerover">
+                    <Setter Property="Foreground" Value="#E5E8EE" />
+                </Style>
+            </Style>
             <Style Selector="^.primary">
                 <Setter Property="Background" Value="{DynamicResource InkButtonAccent}" />
                 <Setter Property="Foreground" Value="#101216" />
                 <Setter Property="BorderThickness" Value="0" />
                 <Style Selector="^:pointerover">
                     <Setter Property="Background" Value="#A8BBFF" />
+                    <Setter Property="Foreground" Value="#101216" />
                 </Style>
                 <Style Selector="^:pressed">
                     <Setter Property="Background" Value="#7E97F0" />
-                </Style>
-            </Style>
-            <Style Selector="^.quiet">
-                <Setter Property="Foreground" Value="#AAB4C2" />
-                <Setter Property="BorderThickness" Value="0" />
-                <Style Selector="^:pointerover">
-                    <Setter Property="Foreground" Value="#E5E8EE" />
+                    <Setter Property="Foreground" Value="#101216" />
                 </Style>
             </Style>
             <Style Selector="^.icon">
