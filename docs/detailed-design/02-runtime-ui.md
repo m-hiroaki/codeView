@@ -155,6 +155,8 @@ SearchResultsはスライス中の行をStageし、Publishで1回のAddRange通�
 
 右サイドバーの上段スロットは Markdown プレビュー時の目次パネルと、C#・C・C++ ソース表示時のシンボルパネルで共用（排他表示）し、下段の検索結果パネルと同時表示する場合は高さ調整用スプリッタで上下に分割する。シンボルパネルは既定オンとし、セッション中の開閉状態を維持する（非対応ファイルや Markdown プレビュー時は自動で非表示にする）。Windows `Ctrl+L` ／ macOS `Cmd+L`、ヘッダーの「シンボル」ボタン、「表示 → シンボル」で開閉し、パネルを閉じている間はシンボル走査を実行しない。詳細は [06の11節](06-navigation.md#11-ファイル内シンボル一覧右サイドバー) を参照する。
 
+ヘッダー右上のパネル切替ボタン 4 種（検索 `ChromeSearch`・シンボル `SymbolsButton`・目次 `MarkdownContentsButton`・Trail `TrailButton`）は、いずれも `InkButton` テーマの `ink quiet` を基本とし、対応パネルの表示中は `primary` アクティブ配色（背景 `#91AAFF`・文字色 `#101216`、ホバー・押下時も高コントラスト文字色 `#101216` を維持）へ統一し、非表示時は `quiet` 配色（文字色 `#AAB4C2`）とする（`ButtonStyles.axaml` 内で `^.quiet` を `^.primary` より先に定義する）。
+
 ## 7. UIコマンドと入力
 
 | コマンド | 有効条件 | 動作 |

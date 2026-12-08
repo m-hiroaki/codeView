@@ -757,3 +757,9 @@ Windows実機が未確保という環境条件だけで、macOS上の共通実�
 - 実装計画 P14-01 〜 P14-04 に従い、既存の `Presentation`（[MainWindow.Markdown.cs](src/codeView/Presentation/MainWindow.Markdown.cs)）内で `.md` / `.markdown` プレビュー時の左右余白および読み幅調整を実装した（[Issue #55](https://github.com/m-hiroaki/codeView/issues/55)）。
 - `MarkdownViewer` 内の `PART_ScrollViewer` は全幅のまま維持して縦スクロールバーを右端へ保ちつつ、内側の `PART_ContentPresenter.Padding` を `MarkdownPreview.Bounds.Width` に応じて動的に更新する（最大読み幅 `920` DIP、左右最小余白 `24` DIP、上 `12` DIP・下 `24` DIP）。これにより広いウィンドウや全画面表示時は左右対称の余白が入り、左右余白上のホイールスクロールや狭いウィンドウ・サイドバー併用時の最小余白維持も両立した。
 - `MarkdownPreviewTests`（`ComputeContentPadding` の正常・境界・異常値 16 ケース）、全体単体テスト・Python `tools` テスト・`CodeViewPerformanceProbe` ビルド（0 警告）を確認し、`GuiReferenceChecks`（`markdown-wide-view-centers-readable-column`）および `tools/check_reference_search.py` を追加して両 OS CI で検証する。
+
+## 2026-12-08：ヘッダー右上の切替ボタン配色・アクティブ表示統一
+
+- `ButtonStyles.axaml` の `InkButton` テーマで `^.quiet`（文字色 `#AAB4C2`／ホバー `#E5E8EE`）が `^.primary`（背景 `#91AAFF`・文字 `#101216`）より後ろに定義されていたため、「目次」「シンボル」ボタンを表示状態にすると水色背景に薄灰色文字が重なり視認性が落ちていた不具合、および「検索」「Trail」ボタンが表示状態連動の `primary` クラスを持たず色が変わらない不整合（[Issue #57](https://github.com/m-hiroaki/codeView/issues/57)）を修正した。
+- `ButtonStyles.axaml` で `^.quiet` を `^.primary` より前に移動し、`^.primary` およびその `^:pointerover`・`^:pressed` すべてに `Foreground="#101216"` を明示した上で、`MainWindow.axaml` の `ChromeSearch` に `Classes.primary="{Binding SearchPanel.IsVisible}"`、`TrailButton` に `Classes.primary="{Binding IsTrailVisible}"` を追加して 4 ボタンのアクティブ表示を統一した。
+- `HeaderToggleButtonStyleTests`（正常系およびスタイル順序逆転・ホバー/押下時文字色欠落・バインディング欠落/誤指定を検出する異常系 3 件）、全体単体テスト・Python `tools` テスト・`CodeViewPerformanceProbe` ビルド（0 警告）を確認し、`GuiReferenceChecks`（`header-toggle-buttons-show-readable-active-state`）および `tools/check_reference_search.py` を追加して両 OS CI で検証する。

@@ -76,14 +76,16 @@
                        HorizontalAlignment="Left" VerticalAlignment="Center" Margin="4,0,8,0" TextTrimming="LeadingCharacterEllipsis"
                        WindowDecorationProperties.ElementRole="User"
                        FontSize="12" FontWeight="Medium" />
-            <Button Classes="ink quiet" x:Name="ChromeSearch" Grid.Column="2" Content="{resources:UiText Search}" Click="ToggleChromeSearchClicked"
+            <Button Classes="ink quiet" Classes.primary="{Binding SearchPanel.IsVisible}"
+                    x:Name="ChromeSearch" Grid.Column="2" Content="{resources:UiText Search}" Click="ToggleChromeSearchClicked"
                     IsEnabled="{Binding CanSearchWorkspace}" WindowDecorationProperties.ElementRole="User"
                     Margin="0,0,6,0" />
             <Button Classes="ink quiet" x:Name="SymbolsButton" Grid.Column="3" Content="{resources:UiText Symbols}"
                     IsVisible="{Binding SymbolsPanel.CanToggle}" WindowDecorationProperties.ElementRole="User" Margin="0,0,6,0" />
             <Button Classes="ink quiet" x:Name="MarkdownContentsButton" Grid.Column="4" Content="{resources:UiText Contents}"
                     IsVisible="False" WindowDecorationProperties.ElementRole="User" Margin="0,0,6,0" />
-            <Button Classes="ink quiet" x:Name="TrailButton" Grid.Column="5" Content="Trail" Click="ToggleTrailClicked"
+            <Button Classes="ink quiet" Classes.primary="{Binding IsTrailVisible}"
+                    x:Name="TrailButton" Grid.Column="5" Content="Trail" Click="ToggleTrailClicked"
                     WindowDecorationProperties.ElementRole="User" Margin="0,0,6,0"
                     AutomationProperties.Name="{resources:UiText TrailToggle}" />
         </Grid>

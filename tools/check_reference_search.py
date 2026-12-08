@@ -123,6 +123,7 @@ CHECKS = [
     'markdown-find-previous-navigates-matches', 'markdown-find-omits-hidden-link-target',
     'markdown-find-escape-preserves-preview', 'markdown-source-find-retains-original-search',
     'markdown-contents-visible-beside-document-by-default', 'markdown-contents-shares-right-column-with-results',
+    'header-toggle-buttons-show-readable-active-state',
     'right-sidebar-height-splitter-redistributes-space', 'markdown-contents-kept-when-search-results-closed',
     'right-sidebar-height-restored-after-reopening', 'right-sidebar-height-splitter-keeps-both-panes-usable',
     'markdown-contents-button-keeps-search-results', 'markdown-contents-closing-right-column-restores-document-width',
