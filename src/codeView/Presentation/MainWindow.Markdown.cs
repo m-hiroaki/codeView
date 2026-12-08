@@ -204,6 +204,7 @@ internal sealed partial class MarkdownPreview : Border
     internal const double TopPadding = 12;
     internal const double BottomPadding = 24;
     private ContentPresenter? _contentPresenter;
+    private double _availableWidth;
 
     public MarkdownPreview() => AvaloniaXamlLoader.Load(this);
 
@@ -218,14 +219,30 @@ internal sealed partial class MarkdownPreview : Border
     internal void AttachContentPresenter(ContentPresenter? presenter)
     {
         _contentPresenter = presenter;
-        var width = Bounds.Width > 0 ? Bounds.Width : (Parent as Control)?.Bounds.Width ?? 0;
+        var width = _availableWidth > 0 ? _availableWidth
+            : Bounds.Width > 0 ? Bounds.Width
+            : (Parent as Control)?.Bounds.Width ?? 0;
         UpdateContentPadding(width);
+    }
+
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        if (double.IsFinite(availableSize.Width) && availableSize.Width > 0)
+        {
+            _availableWidth = availableSize.Width;
+            UpdateContentPadding(availableSize.Width);
+        }
+        return base.MeasureOverride(availableSize);
     }
 
     protected override void OnSizeChanged(SizeChangedEventArgs e)
     {
         base.OnSizeChanged(e);
-        UpdateContentPadding(e.NewSize.Width);
+        if (e.NewSize.Width > 0)
+        {
+            _availableWidth = e.NewSize.Width;
+            UpdateContentPadding(e.NewSize.Width);
+        }
     }
 
     private void UpdateContentPadding(double viewportWidth)

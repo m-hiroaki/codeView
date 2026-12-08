@@ -1729,13 +1729,18 @@ internal sealed partial class GuiPerformanceProbe
         require(surface.Bounds.Width > width, "markdown-contents-closing-right-column-restores-document-width");
         var presenter = viewer.GetVisualDescendants().OfType<ContentPresenter>().First(c => c.Name == "PART_ContentPresenter");
         var expectedPadding = MarkdownPreview.ComputeContentPadding(surface.Bounds.Width);
-        require(presenter.Padding == expectedPadding && Math.Abs(viewer.Bounds.Width - surface.Bounds.Width) < 1
+        var rendered = viewer.Content as Control;
+        var wideColumnValid = presenter.Padding == expectedPadding
+            && Math.Abs(viewer.Bounds.Width - surface.Bounds.Width) < 1
             && presenter.Padding.Left == presenter.Padding.Right
             && presenter.Padding.Left >= MarkdownPreview.MinHorizontalPadding
             && (surface.Bounds.Width <= MarkdownPreview.MaxReadableWidth + MarkdownPreview.MinHorizontalPadding * 2 + 2
                 || presenter.Padding.Left > MarkdownPreview.MinHorizontalPadding)
-            && viewer.Content is Control rendered && rendered.Bounds.Width <= MarkdownPreview.MaxReadableWidth + 1,
-            "markdown-wide-view-centers-readable-column");
+            && rendered is not null && rendered.Bounds.Width <= MarkdownPreview.MaxReadableWidth + 1;
+        if (!wideColumnValid)
+            throw new InvalidOperationException(
+                $"markdown-wide-view-centers-readable-column: surfaceW={surface.Bounds.Width}, viewerW={viewer.Bounds.Width}, pad={presenter.Padding}, expected={expectedPadding}, renderedW={rendered?.Bounds.Width}");
+        require(wideColumnValid, "markdown-wide-view-centers-readable-column");
         Press(viewer, Key.T, modifier);
         await Frame(ct);
         require(pane.IsVisible && list.IsKeyboardFocusWithin, "markdown-contents-shortcut-opens-and-focuses");
