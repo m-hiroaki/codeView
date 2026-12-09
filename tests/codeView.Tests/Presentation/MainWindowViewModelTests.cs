@@ -34,20 +34,28 @@ internal sealed class MainWindowViewModelTests
             {
                 Assert.That(view.IsWelcomeVisible, Is.True);
                 Assert.That(view.HasRecentItems, Is.True);
-                await view.ReopenRecentAsync(view.RecentItems[0]);
+                Assert.That(view.HasRecentFolders, Is.True);
+                Assert.That(view.HasRecentFiles, Is.True);
+                Assert.That(view.RecentFolders.Select(item => item.FullPath), Is.EqualTo(new[] { workspace }));
+                Assert.That(view.RecentFiles.Select(item => item.FullPath), Is.EqualTo(new[] { source }));
+                await view.ReopenRecentAsync(view.RecentFiles[0]);
                 await view.PendingWork;
                 Assert.That(view.HasDocument, Is.True);
                 view.CloseFile();
                 File.Delete(source);
-                await view.ReopenRecentAsync(view.RecentItems[0]);
+                await view.ReopenRecentAsync(view.RecentFiles[0]);
                 await view.PendingWork;
                 Assert.That(view.HasDocument, Is.False);
                 Assert.That(view.RecentItems.Select(item => item.FullPath), Does.Contain(source));
                 view.CloseFile();
                 await view.RemoveRecentAsync(source);
                 Assert.That(view.RecentItems.Select(item => item.FullPath), Is.EqualTo(new[] { workspace }));
+                Assert.That(view.HasRecentFiles, Is.False);
+                Assert.That(view.HasRecentFolders, Is.True);
                 await view.RemoveRecentAsync(null);
                 Assert.That(view.HasRecentItems, Is.False);
+                Assert.That(view.HasRecentFolders, Is.False);
+                Assert.That(view.HasRecentFiles, Is.False);
                 Assert.That(await history.LoadAsync(default), Is.Empty);
             });
         }

@@ -775,3 +775,10 @@ Windows実機が未確保という環境条件だけで、macOS上の共通実�
 - F1 で意味解析（C# Roslyn / C・C++ clangd）による参照検索を実行した際、`MainWindowViewModel.FindSymbolAsync` が識別子名を抽出せず `SearchPanelViewModel.StartSemanticAsync` を呼び、`StartSemanticAsync` 内でも `Query` を更新していなかったため、検索結果自体は新しいシンボルに更新される一方、検索窓（`SearchQuery`）に前回の検索語が残る不具合（[Issue #61](https://github.com/m-hiroaki/codeView/issues/61)）を修正した。
 - `MainWindowViewModel.FindSymbolAsync` に共通の `TryExtractIdentifier` ヘルパーを切り出し、意味解析分岐でも対象シンボル名（識別子を抽出できない位置では空文字 `""`）を取得して `SearchPanel.StartSemanticAsync` へ渡すようにした。`StartSemanticAsync` 成功時に `Query` を更新することで、通常検索・簡易参照検索と検索窓の表示を一致させた（アーキテクチャおよび公開 API 変更なし）。
 - `SearchPanelTests`（`StartSemanticAsync` の正常系・空語/null クリア・停止/ワークスペース未開放境界）、`ReferenceSearchTests`（連続参照検索での上書き）、`SemanticNavigationViewModelTests`、`GuiSemanticChecks` / `GuiReferenceChecks`（UI の `SearchQuery.Text` 更新検証）、および `docs/detailed-design/06-navigation.md`・`docs/usecase-sequences.md` を更新した。
+
+## 2026-12-09：起動画面の最近開いたフォルダ・ファイル分離表示実装
+
+- 実装計画 P16-01 〜 P16-04 に従い、既存の `Settings`・`Presentation`・`Resources`（`RecentHistoryStore.cs`・`MainWindowViewModel.cs`・`MainWindow.axaml`・`UiStrings.resx`）で起動画面の最近開いた履歴をフォルダとファイルに分離し、それぞれ最大 5 件（合計最大 10 件）を横 2 カラムで表示する機能を実装した。
+- `RecentHistoryStore` は `MaximumItemsPerKind = 5`・`MaximumItems = 10` とし、`NormalizeItems` でフォルダ・ファイルごとに `OpenedAt` 降順・パス重複排除で独立保持するようにした。JSON スキーマは既存の `SchemaVersion = 1` を維持し、旧仕様で保存された最大 6 件の履歴ファイルもエラーにせず読み込み・正規化できるようにした。
+- `MainWindowViewModel` では既存のプローブ互換のため `RecentItems`・`HasRecentItems` を維持しつつ `RecentFolders` / `RecentFiles`・`HasRecentFolders` / `HasRecentFiles` を追加し、`MainWindow.axaml` では横 2 カラム（片方のみ履歴があるときは 1 カラム中央表示、最小幅 680 DIP に収まるレイアウト）と単一の「履歴を消去」ボタンを構成した。
+- `RecentHistoryStoreTests`（種別ごとの独立上限 5 件保持・旧 v1 6 件履歴の後方互換読込・上限超過拒否）および `MainWindowViewModelTests`（`RecentFolders` / `RecentFiles` の更新・個別削除・全消去）を追加し、`README.md`・`docs/detailed-design/02-runtime-ui.md`・`docs/implementation-plan.md` を更新した。

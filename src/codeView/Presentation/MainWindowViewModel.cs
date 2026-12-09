@@ -89,7 +89,11 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     public bool HasTabs => Tabs.Count > 0;
     public bool IsWelcomeVisible => !HasTabs && !HasWorkspace;
     public IReadOnlyList<RecentItem> RecentItems { get; private set; } = [];
+    public IReadOnlyList<RecentItem> RecentFolders { get; private set; } = [];
+    public IReadOnlyList<RecentItem> RecentFiles { get; private set; } = [];
     public bool HasRecentItems => RecentItems.Count > 0;
+    public bool HasRecentFolders => RecentFolders.Count > 0;
+    public bool HasRecentFiles => RecentFiles.Count > 0;
     internal Task RecentWork => _recentWork;
     public bool CanSaveSettings => !_stopping && !_pumping && !_savingSettings && _settingsForSave is { CanSave: true };
     public AvaloniaList<TabViewModel> Tabs { get; } = [];
@@ -586,7 +590,10 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             var items = await Task.Run(update);
             if (_stopping) return;
             RecentItems = items;
-            Changed(nameof(RecentItems), nameof(HasRecentItems));
+            RecentFolders = items.Where(item => item.IsFolder).Take(RecentHistoryStore.MaximumItemsPerKind).ToArray();
+            RecentFiles = items.Where(item => !item.IsFolder).Take(RecentHistoryStore.MaximumItemsPerKind).ToArray();
+            Changed(nameof(RecentItems), nameof(RecentFolders), nameof(RecentFiles),
+                nameof(HasRecentItems), nameof(HasRecentFolders), nameof(HasRecentFiles));
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException

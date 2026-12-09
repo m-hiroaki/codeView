@@ -36,7 +36,8 @@ internal sealed record RecentItem(string FullPath, bool IsFolder, DateTimeOffset
 
 internal sealed class RecentHistoryStore(string path)
 {
-    internal const int MaximumItems = 6;
+    internal const int MaximumItemsPerKind = 5;
+    internal const int MaximumItems = MaximumItemsPerKind * 2;
     internal const int MaximumBytes = 64 * 1024;
     private const int SchemaVersion = 1;
     private readonly string _directory = Path.GetDirectoryName(Path.GetFullPath(path))!;
@@ -46,18 +47,29 @@ internal sealed class RecentHistoryStore(string path)
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
     public async Task<IReadOnlyList<RecentItem>> LoadAsync(CancellationToken ct) =>
-        (await ReadAsync(ct).ConfigureAwait(false)).Items;
+        NormalizeItems((await ReadAsync(ct).ConfigureAwait(false)).Items);
 
     public Task<IReadOnlyList<RecentItem>> RecordAsync(IReadOnlyList<RecentItem> opened,
         IReadOnlyList<string> openSources, string workspace, CancellationToken ct) =>
-        UpdateAsync(old => opened.Reverse().Concat(old).OrderByDescending(item => item.OpenedAt)
-            .Where(item => JsonEncodedText.Encode(item.FullPath).EncodedUtf8Bytes.Length <= MaximumBytes - 256)
-            .DistinctBy(item => item.FullPath, PathComparer).Take(MaximumItems).ToArray(), openSources, workspace, ct);
+        UpdateAsync(old => NormalizeItems(opened.Reverse().Concat(old)), openSources, workspace, ct);
 
     public Task<IReadOnlyList<RecentItem>> RemoveAsync(string? itemPath, IReadOnlyList<string> openSources,
         string workspace, CancellationToken ct) =>
-        UpdateAsync(old => itemPath is null ? [] : old.Where(item => !PathComparer.Equals(item.FullPath, itemPath)).ToArray(),
+        UpdateAsync(old => itemPath is null ? [] : NormalizeItems(old.Where(item => !PathComparer.Equals(item.FullPath, itemPath))),
             openSources, workspace, ct);
+
+    private static RecentItem[] NormalizeItems(IEnumerable<RecentItem> source)
+    {
+        var distinct = source
+            .OrderByDescending(item => item.OpenedAt)
+            .Where(item => JsonEncodedText.Encode(item.FullPath).EncodedUtf8Bytes.Length <= MaximumBytes - 256)
+            .DistinctBy(item => item.FullPath, PathComparer)
+            .ToArray();
+        return distinct.Where(item => item.IsFolder).Take(MaximumItemsPerKind)
+            .Concat(distinct.Where(item => !item.IsFolder).Take(MaximumItemsPerKind))
+            .OrderByDescending(item => item.OpenedAt)
+            .ToArray();
+    }
 
     private async Task<IReadOnlyList<RecentItem>> UpdateAsync(Func<RecentItem[], RecentItem[]> update,
         IReadOnlyList<string> openSources, string workspace, CancellationToken ct)

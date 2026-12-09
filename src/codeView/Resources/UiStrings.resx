@@ -477,6 +477,12 @@
   <data name="RebuildCppTags" xml:space="preserve">
     <value>タグを全件再作成</value>
   </data>
+  <data name="RecentFiles" xml:space="preserve">
+    <value>最近開いたファイル</value>
+  </data>
+  <data name="RecentFolders" xml:space="preserve">
+    <value>最近開いたフォルダ</value>
+  </data>
   <data name="RecentItems" xml:space="preserve">
     <value>最近開いたもの</value>
   </data>
