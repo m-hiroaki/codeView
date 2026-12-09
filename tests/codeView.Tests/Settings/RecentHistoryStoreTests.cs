@@ -84,6 +84,56 @@ internal sealed class RecentHistoryStoreTests
         Assert.That(new FileInfo(_path).Length, Is.LessThanOrEqualTo(RecentHistoryStore.MaximumBytes));
     }
 
+    [Test]
+    public async Task KeepsUpToFiveFoldersAndFiveFilesIndependently()
+    {
+        var folders = Enumerable.Range(0, 7)
+            .Select(index => Entry($"workspace{index}", index * 2) with { IsFolder = true }).ToArray();
+        var files = Enumerable.Range(0, 7)
+            .Select(index => Entry($"file{index}.cs", index * 2 + 1)).ToArray();
+
+        await _store.RecordAsync([.. folders, .. files], [], "", default);
+        var loaded = await _store.LoadAsync(default);
+        Assert.That(loaded, Has.Count.EqualTo(RecentHistoryStore.MaximumItems));
+        Assert.That(loaded.Where(item => item.IsFolder), Is.EqualTo(folders.Reverse().Take(RecentHistoryStore.MaximumItemsPerKind)));
+        Assert.That(loaded.Where(item => !item.IsFolder), Is.EqualTo(files.Reverse().Take(RecentHistoryStore.MaximumItemsPerKind)));
+
+        var newerFiles = Enumerable.Range(0, 6)
+            .Select(index => Entry($"newer{index}.cs", 100 + index)).ToArray();
+        await _store.RecordAsync(newerFiles, [], "", default);
+        var afterFiles = await _store.LoadAsync(default);
+        Assert.That(afterFiles.Where(item => item.IsFolder), Is.EqualTo(folders.Reverse().Take(RecentHistoryStore.MaximumItemsPerKind)));
+        Assert.That(afterFiles.Where(item => !item.IsFolder), Is.EqualTo(newerFiles.Reverse().Take(RecentHistoryStore.MaximumItemsPerKind)));
+
+        var newerFolders = Enumerable.Range(0, 6)
+            .Select(index => Entry($"newer-dir{index}", 200 + index) with { IsFolder = true }).ToArray();
+        await _store.RecordAsync(newerFolders, [], "", default);
+        var afterFolders = await _store.LoadAsync(default);
+        Assert.That(afterFolders.Where(item => item.IsFolder), Is.EqualTo(newerFolders.Reverse().Take(RecentHistoryStore.MaximumItemsPerKind)));
+        Assert.That(afterFolders.Where(item => !item.IsFolder), Is.EqualTo(newerFiles.Reverse().Take(RecentHistoryStore.MaximumItemsPerKind)));
+    }
+
+    [Test]
+    public async Task LoadsLegacyV1SixFileHistoryAndRejectsOverMaximumItems()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+        var legacyItems = Enumerable.Range(0, 6)
+            .Select(index => Entry($"legacy{index}.cs", index)).ToArray();
+        var legacyJson = "{\"version\":1,\"items\":[" + string.Join(",", legacyItems.Select(item =>
+            $"{{\"path\":{System.Text.Json.JsonSerializer.Serialize(item.FullPath)},\"kind\":\"file\",\"openedAt\":\"{item.OpenedAt:O}\"}}")) + "]}";
+        await File.WriteAllTextAsync(_path, legacyJson);
+
+        var loaded = await _store.LoadAsync(default);
+        Assert.That(loaded, Is.EqualTo(legacyItems.Reverse().Take(RecentHistoryStore.MaximumItemsPerKind)));
+
+        var oversizedItems = Enumerable.Range(0, RecentHistoryStore.MaximumItems + 1)
+            .Select(index => Entry($"over{index}.cs", index)).ToArray();
+        var oversizedJson = "{\"version\":1,\"items\":[" + string.Join(",", oversizedItems.Select(item =>
+            $"{{\"path\":{System.Text.Json.JsonSerializer.Serialize(item.FullPath)},\"kind\":\"file\",\"openedAt\":\"{item.OpenedAt:O}\"}}")) + "]}";
+        await File.WriteAllTextAsync(_path, oversizedJson);
+        Assert.ThrowsAsync<InvalidDataException>(async () => await _store.LoadAsync(default));
+    }
+
     private RecentItem Entry(string path, int seconds) => new(Path.Combine(_root.FullName, path), false,
         DateTimeOffset.UnixEpoch.AddSeconds(seconds));
 }

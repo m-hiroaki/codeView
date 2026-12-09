@@ -1107,3 +1107,25 @@ C/C++の参照検索（F1）・簡易定義ジャンプ（F12）および大文�
 - [x] **P15-02：`UiStrings.resx`・`PlantUmlPreview.cs`・`MainWindow.axaml`・`MainWindow.MarkdownLightbox.cs`・`MainWindow.Markdown.cs` にライトボックスを実装する**（2026-12-08）。
 - [x] **P15-03：正常・異常・境界の単体テストおよび GUI プローブ検証を追加する**（2026-12-08）。`MarkdownLightboxTests` と `GuiReferenceChecks`（`markdown-lightbox-opens-zooms-and-closes-on-mermaid`・`markdown-lightbox-opens-local-image-and-closes-via-button`）・`tools/check_reference_search.py` を追加した。
 - [x] **P15-04：`README.md`・`docs/development-log.md` を更新し、ビルド・単体／Python テスト・両 OS CI で検証する**（2026-12-08）。
+
+## 追加機能：起動画面の最近開いたフォルダ・ファイル分離表示（各最大5件・横2カラム）（2026-12-09）
+
+起動画面の「最近開いたもの」で、ファイルを開き続けても最近開いたフォルダが押し出されず目的の項目を素早く再開できるよう、履歴をフォルダとファイルに分離し、それぞれ最大 5 件（合計最大 10 件）を横 2 カラムで表示する。変更は既存の `Settings`・`Presentation`・`Resources` 内で完結させ、保存形式 `SchemaVersion = 1` の後方互換とレイヤ構造を維持する。
+
+### 設計方針
+
+- **保持件数と保存互換（`RecentHistoryStore`）**:
+  - `MaximumItemsPerKind = 5`、`MaximumItems = 10` とし、フォルダ最大 5 件・ファイル最大 5 件をそれぞれ `OpenedAt` 降順・パス重複排除で独立保持する。
+  - JSON スキーマは既存の `SchemaVersion = 1`（`items` 配列の各要素に `kind: "file" | "folder"`）を維持する。旧仕様で保存された最大 6 件の履歴ファイル（例：ファイルのみ 6 件）も `ReadAsync` でエラーにせず読み込み、表示・次回保存時に種別ごと最大 5 件へ正規化する。
+- **ViewModel と既存プローブ互換（`MainWindowViewModel`）**:
+  - 既存の `RecentItems`・`HasRecentItems` を維持しつつ、`RecentFolders` / `RecentFiles` と `HasRecentFolders` / `HasRecentFiles` を公開する。
+- **横 2 カラム UI レイアウト（`MainWindow.axaml`）**:
+  - `RecentHistoryPanel` 上部のヘッダ（「最近開いたもの」＋「履歴を消去」）の下に、左カラム「最近開いたフォルダ」（`RecentFoldersList`）・右カラム「最近開いたファイル」（`RecentFilesList`）を横並び配置する。
+  - 片方のみ履歴があるときは存在する 1 カラムのみ中央寄せで表示し、両方 0 件時はパネル全体を非表示にする。セクション見出しで種別が明示されるため、各行左端の種別ラベルは省略し、名前・短縮パス・日付＋個別削除 `×` ボタンを最小ウィンドウサイズ（`680×460`）でも切れない幅で表示する。
+
+### 実装・検証タスク
+
+- [x] **P16-01：設計書と実装計画へ最近開いたフォルダ・ファイル分離表示の仕様を反映する**（2026-12-09）。`docs/detailed-design/02-runtime-ui.md`・`docs/implementation-plan.md` に仕様と後方互換方針を追記した。
+- [x] **P16-02：`RecentHistoryStore`・`MainWindowViewModel` で種別ごと最大 5 件保持と後方互換正規化を実装する**（2026-12-09）。`MaximumItemsPerKind = 5`・`MaximumItems = 10`・`NormalizeItems` と `RecentFolders` / `RecentFiles` / `HasRecentFolders` / `HasRecentFiles` を実装した。
+- [x] **P16-03：`UiStrings.resx`・`MainWindow.axaml` に横 2 カラム表示（片方のみ時は 1 カラム中央表示）を実装する**（2026-12-09）。`RecentFolders` / `RecentFiles` 文言と `RecentFoldersSection` / `RecentFilesSection` の横 2 カラムレイアウトを実装した。
+- [x] **P16-04：正常・異常・境界・後方互換の単体テストを実行し、ビルドとテスト通過を確認してドキュメントを更新する**（2026-12-09）。`RecentHistoryStoreTests`・`MainWindowViewModelTests` を追加・更新し、`README.md`・`docs/development-log.md`・本計画を更新した。
