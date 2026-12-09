@@ -114,6 +114,23 @@ internal sealed class ReferenceSearchTests
         Assert.That(view.SearchPanel.IsRunning, Is.False);
     });
 
+    [Test]
+    public void ConsecutiveReferenceSearchesReplacePreviousSearchQueryAndResults() => WithView(
+        "class FirstTarget {} class SecondTarget { SecondTarget? field; }", async (view, _, _) =>
+    {
+        view.SearchPanel.Query = "OldKeyword";
+        await view.SearchPanel.StartAsync();
+
+        await view.FindReferencesAsync(8, 8, 0);
+        Assert.That(view.SearchPanel.Query, Is.EqualTo("FirstTarget"));
+        Assert.That(view.SearchPanel.Rows, Has.Count.EqualTo(1));
+
+        await view.FindReferencesAsync(29, 29, 0);
+        Assert.That(view.SearchPanel.Query, Is.EqualTo("SecondTarget"));
+        Assert.That(view.SearchPanel.Rows, Has.Count.EqualTo(2));
+        Assert.That(view.SearchPanel.Rows.Select(row => row.Match), Is.All.EqualTo("SecondTarget"));
+    });
+
     private static void WithView(string text, Func<MainWindowViewModel, string, string, Task> run) => SingleThreadTestContext.Run(async () =>
     {
         var root = Path.Combine(Path.GetTempPath(), "codeview-references-" + Guid.NewGuid().ToString("N"));

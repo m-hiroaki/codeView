@@ -86,11 +86,15 @@ internal sealed class SearchPanelViewModel(Func<SearchCoordinator> coordinator, 
 
     public Task StartAsync() => StartCoreAsync(UiStrings.WorkspaceSearchDescription, definitions: false);
 
-    internal Task StartSemanticAsync(bool definitions, Func<WorkspaceSearchRequest, CancellationToken, WorkspaceSearchSession> worker)
+    internal Task StartSemanticAsync(bool definitions, Func<WorkspaceSearchRequest, CancellationToken, WorkspaceSearchSession> worker,
+        string? query = null)
     {
         if (_stopping || workspace()?.CanSearch != true) return Task.CompletedTask;
         _coordinator ??= coordinator();
-        return Adopt(_coordinator.StartSemantic(definitions, worker),
+        var accepted = _coordinator.StartSemantic(definitions, worker);
+        if (accepted.Status == OperationStatus.Success)
+            Query = query ?? "";
+        return Adopt(accepted,
             definitions ? UiStrings.SemanticDefinition : UiStrings.SemanticReferencesDescription, definitions, !definitions);
     }
 

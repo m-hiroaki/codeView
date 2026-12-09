@@ -192,7 +192,8 @@ internal sealed partial class GuiPerformanceProbe
             _editor.Select(3, 3);
             _window.FindControl<MenuItem>("FindReferencesMenu")!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             await _viewModel.PendingWork.WaitAsync(ct);
-            Require(panel.Query == "日本語" && panel.Rows.Count == 3 && panel.Rows.All(panel.CanActivate), "unicode-selection-and-word-boundaries");
+            Require(panel.Query == "日本語" && _window.FindControl<TextBox>("SearchQuery")!.Text == "日本語"
+                && panel.Rows.Count == 3 && panel.Rows.All(panel.CanActivate), "unicode-selection-and-word-boundaries");
             // Two matches in unicode.cs and one in the CP932 comment.
             await _viewModel.OpenFilesAsync([body], OpenOrigin.Menu);
             await Frame(ct);

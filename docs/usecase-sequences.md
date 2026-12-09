@@ -364,7 +364,7 @@ sequenceDiagram
 
     alt 意味解析が有効（C# Roslyn / C・C++ clangd）
         VM->>Ops: PrepareSemanticSearch(file, offset, revision, definitions: true)
-        VM->>PanelVM: StartSemanticAsync(definitions: true, worker)
+        VM->>PanelVM: StartSemanticAsync(definitions: true, worker, semanticQuery)
         PanelVM->>Coord: StartSemantic(definitions: true, worker)
         Coord->>Nav: SemanticSearchWorker.Start(...)
         Nav->>Nav: RoslynNavigation.SearchAsync(...) / ClangdNavigation.SearchAsync(...)
@@ -411,7 +411,7 @@ sequenceDiagram
 
     alt 意味解析が有効（C# Roslyn / C・C++ clangd）
         VM->>Ops: PrepareSemanticSearch(file, offset, revision, definitions: false)
-        VM->>PanelVM: StartSemanticAsync(definitions: false, worker)
+        VM->>PanelVM: StartSemanticAsync(definitions: false, worker, semanticQuery)
         PanelVM->>Coord: StartSemantic(definitions: false, worker)
         Coord->>Nav: SemanticSearchWorker.Start(...)
         Nav->>Nav: RoslynNavigation.SearchAsync(...) / ClangdNavigation.SearchAsync(...)

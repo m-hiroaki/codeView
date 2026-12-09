@@ -230,6 +230,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             || selectionLength > document.TextLength - selectionStart)
         { SetStatus(UiStrings.NavigationIdentifierLimit); return; }
         var center = selectionLength > 0 ? selectionStart : caret;
+        var isCSharp = string.Equals(Path.GetExtension(FilePath), ".cs", StringComparison.OrdinalIgnoreCase);
         var cpp = definitions && CppDeclarationScanner.IncludesPath(FilePath);
         if (!cpp && operations.UsesSemanticNavigation(FilePath) && operations.CurrentFile is { } file)
         {
@@ -238,27 +239,22 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
                 SetStatus(UiStrings.RoslynProjectRequired);
                 return;
             }
+            var semanticQuery = TryExtractIdentifier(document, caret, selectionStart, selectionLength, isCSharp, out var extracted, out _, out _)
+                || (isCSharp && TryExtractIdentifier(document, caret, selectionStart, selectionLength, isCSharp: false, out extracted, out _, out _))
+                ? extracted : "";
             var searching = UiStrings.SemanticSearching;
             SetStatus(searching);
             if (definitions)
-                await StartDefinitionAsync(() => SearchPanel.StartSemanticAsync(true, worker));
+                await StartDefinitionAsync(() => SearchPanel.StartSemanticAsync(true, worker, semanticQuery));
             else
-                await SearchPanel.StartSemanticAsync(false, worker);
+                await SearchPanel.StartSemanticAsync(false, worker, semanticQuery);
             if (Status == searching) SetStatus("");
             return;
         }
         if (selectionLength > IdentifierExtractor.MaximumChars + 1)
         { SetStatus(UiStrings.NavigationIdentifierLimit); return; }
-        var origin = Math.Max(0, center - IdentifierExtractor.MaximumChars - 2);
-        var end = (int)Math.Min(document.TextLength, (long)center + IdentifierExtractor.MaximumChars + 2);
-        var context = document.GetText(origin, end - origin);
-        var isCSharp = string.Equals(Path.GetExtension(FilePath), ".cs", StringComparison.OrdinalIgnoreCase);
         if (definitions && !isCSharp && !cpp) { SetStatus(UiStrings.SimpleDefinitionUnsupported); return; }
-        // Selection is authoritative even if the native caret is at its other end.
-        var localCaret = selectionLength > 0 ? selectionStart - origin : caret - origin;
-        if (!IdentifierExtractor.TryExtract(context, localCaret, selectionLength > 0 ? selectionStart - origin : localCaret,
-                selectionLength, isCSharp, out var name, out var start, out var length)
-            || (start == 0 && origin > 0) || (start + length == context.Length && end < document.TextLength))
+        if (!TryExtractIdentifier(document, caret, selectionStart, selectionLength, isCSharp, out var name, out var context, out var start))
         { SetStatus(UiStrings.NavigationIdentifierRequired); return; }
         if (!definitions)
         {
@@ -272,6 +268,27 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             ? operations.PrepareCppDefinitions(operations.CurrentFile, center, ViewEpoch, CppDefinitionSearch.QualifierAt(context, start))
             : null;
         await StartDefinitionAsync(() => SearchPanel.StartDefinitionsAsync(name, cpp, cppWorker));
+    }
+
+    private static bool TryExtractIdentifier(TextDocument document, int caret, int selectionStart, int selectionLength,
+        bool isCSharp, out string name, out string context, out int start)
+    {
+        if (selectionLength > IdentifierExtractor.MaximumChars + 1)
+        {
+            name = ""; context = ""; start = 0;
+            return false;
+        }
+        var center = selectionLength > 0 ? selectionStart : caret;
+        var origin = Math.Max(0, center - IdentifierExtractor.MaximumChars - 2);
+        var end = (int)Math.Min(document.TextLength, (long)center + IdentifierExtractor.MaximumChars + 2);
+        context = document.GetText(origin, end - origin);
+        // Selection is authoritative even if the native caret is at its other end.
+        var localCaret = selectionLength > 0 ? selectionStart - origin : caret - origin;
+        if (!IdentifierExtractor.TryExtract(context, localCaret, selectionLength > 0 ? selectionStart - origin : localCaret,
+                selectionLength, isCSharp, out name, out start, out var length)
+            || (start == 0 && origin > 0) || (start + length == context.Length && end < document.TextLength))
+            return false;
+        return true;
     }
 
     private async Task StartDefinitionAsync(Func<Task> startSearch)
