@@ -395,6 +395,66 @@ internal sealed class SearchPanelTests
         Assert.That(pauseMs, Is.LessThanOrEqualTo(100));
     });
 
+    [Test]
+    public void StartSemanticUpdatesQueryFromPreviousSearchAndClearsWhenBlankOrNull() => SingleThreadTestContext.Run(async () =>
+    {
+        using var operations = await Open(new SourceAccess());
+        var panel = new SearchPanelViewModel(() => operations.Searches, () => operations.Workspace, YieldAsync)
+        {
+            Query = "OldKeyword"
+        };
+        panel.RefreshWorkspace();
+        await panel.StartAsync();
+
+        await panel.StartSemanticAsync(definitions: false, SemanticWorker, "NewSymbol");
+        Assert.Multiple(() =>
+        {
+            Assert.That(panel.Query, Is.EqualTo("NewSymbol"));
+            Assert.That(panel.IsVisible, Is.True);
+            Assert.That(panel.HasUnappliedConditions, Is.False);
+            Assert.That(panel.CanStart, Is.True);
+        });
+
+        await panel.StartSemanticAsync(definitions: false, SemanticWorker, "");
+        Assert.Multiple(() =>
+        {
+            Assert.That(panel.Query, Is.Empty);
+            Assert.That(panel.CanStart, Is.False);
+        });
+
+        panel.Query = "OldKeyword";
+        await panel.StartSemanticAsync(definitions: false, SemanticWorker, null);
+        Assert.Multiple(() =>
+        {
+            Assert.That(panel.Query, Is.Empty);
+            Assert.That(panel.CanStart, Is.False);
+        });
+
+        panel.Query = "PreservedAfterStop";
+        panel.Stop();
+        await panel.StartSemanticAsync(definitions: false, SemanticWorker, "Ignored");
+        Assert.That(panel.Query, Is.EqualTo("PreservedAfterStop"));
+
+        operations.CloseWorkspace();
+        var detached = new SearchPanelViewModel(() => operations.Searches, () => operations.Workspace, YieldAsync)
+        {
+            Query = "DetachedQuery"
+        };
+        detached.RefreshWorkspace();
+        await detached.StartSemanticAsync(definitions: false, SemanticWorker, "Ignored");
+        Assert.That(detached.Query, Is.EqualTo("DetachedQuery"));
+
+        static WorkspaceSearchSession SemanticWorker(WorkspaceSearchRequest _, CancellationToken __) => new(session =>
+        {
+            var terminal = new SearchCompletion(SearchEndReason.Completed, null, null, 0, 0, 0,
+                new SearchProgress(), new Dictionary<ErrorCode, long>(), Array.Empty<OperationError>(),
+                new SemanticSearchSummary("", false, null));
+            session.Finish(terminal);
+            session.Writer.TryComplete();
+            return terminal;
+        });
+    });
+
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
         var timeout = Task.Delay(TimeSpan.FromSeconds(5));

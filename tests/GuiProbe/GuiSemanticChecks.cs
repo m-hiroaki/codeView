@@ -107,10 +107,14 @@ internal sealed class GuiSemanticChecks(Window _window, MainWindowViewModel _vie
                 $"semantic-{extension}-f12-selects-original-definition");
             var repeatedDefinition = measure ? (await JumpAsync(caller, target, symbol)).Total : (double?)null;
             await OpenAndSelectAsync(caller, symbol);
+            panel.Query = "StaleKeyword";
+            await Frame(ct);
             var watch = Stopwatch.StartNew();
             await SendKeyAsync(Key.F1);
             var repeats = watch.Elapsed.TotalMilliseconds;
-            require(panel.IsVisible && panel.Description.Contains("意味解析") && panel.Rows.Count == 1
+            var searchQueryBox = _window.FindControl<TextBox>("SearchQuery")!;
+            require(panel.IsVisible && panel.Query == symbol && searchQueryBox.Text == symbol
+                && panel.Description.Contains("意味解析") && panel.Rows.Count == 1
                 && panel.Rows[0].FullPath == caller && panel.CanActivate(panel.Rows[0]),
                 $"semantic-{extension}-f1-finds-symbol-reference");
             timings.Add(new { Language = extension, elapsed.First, elapsed.Total,

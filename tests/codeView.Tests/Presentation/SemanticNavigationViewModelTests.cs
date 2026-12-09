@@ -213,8 +213,10 @@ internal sealed class SemanticNavigationViewModelTests
                 Assert.That(selections.Single(), Is.EqualTo(((long)(await File.ReadAllTextAsync(target)).LastIndexOf("Run", StringComparison.Ordinal), 3)));
 
                 await view.OpenFilesAsync([caller], OpenOrigin.Menu);
+                view.SearchPanel.Query = "StaleKeyword";
                 await view.FindReferencesAsync(caret, caret, 0).WaitAsync(deadline.Token);
                 Assert.That(view.SearchPanel.IsVisible, Is.True);
+                Assert.That(view.SearchPanel.Query, Is.EqualTo("Run"));
                 Assert.That(view.SearchPanel.Description, Does.Contain("意味解析"));
                 Assert.That(view.SearchPanel.Rows.Select(row => row.FullPath).Distinct(), Is.EqualTo(new[] { caller }));
                 if (csharp)
@@ -222,6 +224,7 @@ internal sealed class SemanticNavigationViewModelTests
                     var whitespace = text.LastIndexOf(' ');
                     await view.FindDefinitionsAsync(whitespace, whitespace, 0).WaitAsync(deadline.Token);
                     Assert.That(view.SearchPanel.Summary, Does.Contain("定義が見つかりません"));
+                    Assert.That(view.SearchPanel.Query, Is.Empty);
                     Assert.That(view.SearchPanel.Rows, Is.Empty);
                     Assert.That(view.FilePath, Is.EqualTo(caller));
                 }
