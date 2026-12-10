@@ -790,3 +790,10 @@ Windows実機が未確保という環境条件だけで、macOS上の共通実�
 - [MainWindow.axaml](src/codeView/Presentation/MainWindow.axaml)・[MainWindow.axaml.cs](src/codeView/Presentation/MainWindow.axaml.cs)・[UiStrings.resx](src/codeView/Resources/UiStrings.resx) で有効なドラッグ中に非ヒットテスト（`IsHitTestVisible="False"`）の `FileDropOverlay` を表示し、`DragLeave`・`Drop`・`Deactivated`・`Closing` で確実に非表示化するとともに、ドロップ受理時に `MarkdownLightboxOverlay` が開いていれば自動で閉じるようにした。
 - `FileDropInputTests`・`MainWindowDropTests`（混在転送・`null` ファイル項目・256 件 + 補助項目境界・257 ファイル項目未読拒否）と `GuiReferenceChecks`（`drop-overlay-shows-on-drag-and-ignores-nonfile-items`・`markdown-lightbox-closes-on-accepted-file-drop`）・`tools/check_reference_search.py`・`docs/detailed-design/02-runtime-ui.md` を更新した。
 
+## 2026-12-10：Markdown プレビュー右クリックからのエクスプローラー／Finder 表示対応
+
+- Markdown プレビュー表示中（[MainWindow.Markdown.cs](src/codeView/Presentation/MainWindow.Markdown.cs)）に右クリックメニューから「エクスプローラーで表示」（macOS では「Finder で表示」）を実行できるよう対応した（[Issue #66](https://github.com/m-hiroaki/codeView/issues/66)）。
+- `MarkView.Avalonia.MarkdownViewer` が論理ツリー接続時に `ContextFlyout` へ構築する標準コンテキストメニュー（コピー・リンクコピー・全選択等）をそのまま保持しつつ、`_markdownSurface.Child = preview` 接続後に `ConfigureMarkdownContextFlyout` を呼び出し、既存項目の末尾へ区切り線と `MarkdownContextRevealInFileManager`（既存の `RevealInFileManagerClicked` → `MainWindowViewModel.RevealInFileManagerAsync` → `FileManagerLauncher.RevealAsync` 経路を共用、`Opening` 時に有効状態を同期）を追加した。
+- `EditorContextMenuTests`（`ConfigureMarkdownContextFlyout` の既存項目保持・クリック発火・空フライアウト時の先頭区切り線省略・冪等性・無効状態・引数検証）、`GuiReferenceChecks`（`markdown-context-menu-reveals-active-file`）、`tools/check_reference_search.py`、`docs/detailed-design/02-runtime-ui.md` を更新した。
+
+

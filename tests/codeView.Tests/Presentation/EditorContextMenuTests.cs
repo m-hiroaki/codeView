@@ -1,4 +1,6 @@
 using System.Xml.Linq;
+using Avalonia.Controls;
+using Avalonia.Interactivity;
 using AvaloniaEdit.Document;
 using CodeView.Navigation;
 using CodeView.Presentation;
@@ -334,6 +336,85 @@ internal sealed class EditorContextMenuTests
             "EditorContextCopy",
             "EditorContextRevealInFileManager",
         }));
+    }
+
+    [Test]
+    public void ConfigureMarkdownContextFlyoutAppendsSeparatorAndRevealItemToExistingItems()
+    {
+        var flyout = new MenuFlyout();
+        var copy = new MenuItem { Header = "Copy" };
+        var selectAll = new MenuItem { Header = "Select all" };
+        flyout.Items.Add(copy);
+        flyout.Items.Add(selectAll);
+        var clicks = 0;
+
+        var revealItem = MainWindow.ConfigureMarkdownContextFlyout(
+            flyout,
+            "エクスプローラーで表示",
+            () => true,
+            (_, _) => clicks++);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(flyout.Items.Count, Is.EqualTo(4));
+            Assert.That(flyout.Items[0], Is.SameAs(copy));
+            Assert.That(flyout.Items[1], Is.SameAs(selectAll));
+            Assert.That(flyout.Items[2], Is.TypeOf<Separator>());
+            Assert.That(flyout.Items[3], Is.SameAs(revealItem));
+            Assert.That(revealItem.Name, Is.EqualTo(MainWindow.MarkdownContextRevealItemName));
+            Assert.That(revealItem.Header, Is.EqualTo("エクスプローラーで表示"));
+            Assert.That(revealItem.IsEnabled, Is.True);
+        });
+
+        revealItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Assert.That(clicks, Is.EqualTo(1));
+    }
+
+    [Test]
+    public void ConfigureMarkdownContextFlyoutOmitsLeadingSeparatorOnEmptyFlyoutAndIsIdempotent()
+    {
+        var flyout = new MenuFlyout();
+        var canReveal = false;
+
+        var first = MainWindow.ConfigureMarkdownContextFlyout(
+            flyout,
+            "Finder で表示",
+            () => canReveal,
+            (_, _) => { });
+        var second = MainWindow.ConfigureMarkdownContextFlyout(
+            flyout,
+            "Finder で表示",
+            () => canReveal,
+            (_, _) => { });
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(flyout.Items.Count, Is.EqualTo(1));
+            Assert.That(second, Is.SameAs(first));
+            Assert.That(first.IsEnabled, Is.False);
+        });
+    }
+
+    [Test]
+    public void ConfigureMarkdownContextFlyoutValidatesArguments()
+    {
+        var flyout = new MenuFlyout();
+
+        Assert.Multiple(() =>
+        {
+            Assert.Throws<ArgumentNullException>(() =>
+                MainWindow.ConfigureMarkdownContextFlyout(null!, "表示", () => true, (_, _) => { }));
+            Assert.Throws<ArgumentNullException>(() =>
+                MainWindow.ConfigureMarkdownContextFlyout(flyout, null!, () => true, (_, _) => { }));
+            Assert.Throws<ArgumentException>(() =>
+                MainWindow.ConfigureMarkdownContextFlyout(flyout, "", () => true, (_, _) => { }));
+            Assert.Throws<ArgumentException>(() =>
+                MainWindow.ConfigureMarkdownContextFlyout(flyout, "   ", () => true, (_, _) => { }));
+            Assert.Throws<ArgumentNullException>(() =>
+                MainWindow.ConfigureMarkdownContextFlyout(flyout, "表示", null!, (_, _) => { }));
+            Assert.Throws<ArgumentNullException>(() =>
+                MainWindow.ConfigureMarkdownContextFlyout(flyout, "表示", () => true, null!));
+        });
     }
 
     private static string FindRepositoryRoot()
