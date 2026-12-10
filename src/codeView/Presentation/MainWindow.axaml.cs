@@ -29,6 +29,7 @@ namespace CodeView.Presentation;
 internal sealed partial class MainWindow : Window
 {
     private readonly MainWindowViewModel _viewModel;
+    private readonly Border _fileDropOverlay;
     private bool _allowClose;
     private bool _closing;
     private ClipboardCopyCoordinator? _copies;
@@ -40,6 +41,7 @@ internal sealed partial class MainWindow : Window
 #endif
         _viewModel = viewModel;
         AvaloniaXamlLoader.Load(this);
+        _fileDropOverlay = this.FindControl<Border>("FileDropOverlay")!;
 #if CODEVIEW_PERFORMANCE_PROBE
         GuiPerformanceProbe.Checkpoint("window-xaml-loaded");
 #endif
@@ -236,6 +238,7 @@ internal sealed partial class MainWindow : Window
         DragDrop.SetAllowDrop(editor.TextArea, true);
         AddHandler(DragDrop.DragEnterEvent, FileDragOver, RoutingStrategies.Bubble, handledEventsToo: true);
         AddHandler(DragDrop.DragOverEvent, FileDragOver, RoutingStrategies.Bubble, handledEventsToo: true);
+        AddHandler(DragDrop.DragLeaveEvent, FileDragLeave, RoutingStrategies.Bubble, handledEventsToo: true);
         AddHandler(DragDrop.DropEvent, FileDropped, RoutingStrategies.Bubble, handledEventsToo: true);
 #if CODEVIEW_PERFORMANCE_PROBE
         GuiPerformanceProbe.Checkpoint("probe-attach-start");
@@ -331,6 +334,7 @@ internal sealed partial class MainWindow : Window
             checkingTrailClose = false;
             if (!canClose) return;
             _closing = true;
+            HideFileDropOverlay();
             SetBracketFoldings(editor, null);
             _stickyCancellation?.Cancel();
             _symbolsCancellation?.Cancel();
@@ -525,6 +529,7 @@ internal sealed partial class MainWindow : Window
         {
             pressedAlt = null;
             menu.Close();
+            HideFileDropOverlay();
         };
         AddHandler(PointerPressedEvent, (_, args) =>
         {
@@ -956,21 +961,40 @@ internal sealed partial class MainWindow : Window
         close();
     }
 
+    private void SetFileDropOverlayVisible(bool visible)
+    {
+        if (_fileDropOverlay.IsVisible != visible) _fileDropOverlay.IsVisible = visible;
+    }
+
+    private void HideFileDropOverlay() => SetFileDropOverlayVisible(false);
+
     private void FileDragOver(object? sender, DragEventArgs args)
     {
         args.Handled = true;
-        try { args.DragEffects = !_closing && FileDropInput.CanOfferCopy(args.DataTransfer, args.DragEffects)
-            ? DragDropEffects.Copy : DragDropEffects.None; }
+        try
+        {
+            var canOffer = !_closing && FileDropInput.CanOfferCopy(args.DataTransfer, args.DragEffects);
+            args.DragEffects = canOffer ? DragDropEffects.Copy : DragDropEffects.None;
+            SetFileDropOverlayVisible(canOffer);
+        }
         catch (Exception)
         {
             args.DragEffects = DragDropEffects.None;
+            HideFileDropOverlay();
             FailAndClose();
         }
+    }
+
+    private void FileDragLeave(object? sender, DragEventArgs args)
+    {
+        args.Handled = true;
+        HideFileDropOverlay();
     }
 
     private async void FileDropped(object? sender, DragEventArgs args)
     {
         args.Handled = true;
+        HideFileDropOverlay();
         await RunAsync(() =>
         {
             var allowed = args.DragEffects;
@@ -978,7 +1002,11 @@ internal sealed partial class MainWindow : Window
             if (_closing || (allowed & DragDropEffects.Copy) == 0 || !args.DataTransfer.Contains(DataFormat.File))
                 return Task.CompletedTask;
             // Validate the full transfer here so a delivered over-limit drop can report its reason.
-            return _viewModel.OpenDropAsync(args.DataTransfer, () => args.DragEffects = DragDropEffects.Copy);
+            return _viewModel.OpenDropAsync(args.DataTransfer, () =>
+            {
+                args.DragEffects = DragDropEffects.Copy;
+                CloseMarkdownLightbox(restoreFocus: false);
+            });
         });
     }
 

@@ -55,29 +55,71 @@ internal sealed class FileDropInputTests
     public void TextAndEmptyInputNeverBecomeOpenRequests()
     {
         var data = new DataTransfer();
+        Assert.That(FileDropInput.CanOfferCopy(data, DragDropEffects.Copy), Is.False);
         Assert.That(FileDropInput.Read(data).Error!.Code, Is.EqualTo(ErrorCode.InvalidPath));
         data.Add(DataTransferItem.CreateText("/tmp/not-a-file-drop.cs"));
         Assert.That(FileDropInput.CanOfferCopy(data, DragDropEffects.Copy), Is.False);
         Assert.That(FileDropInput.Read(data).Error!.Code, Is.EqualTo(ErrorCode.InvalidPath));
-        data.Add(DataTransferItem.CreateFile(StorageItem(new Uri(Path.Combine(Path.GetTempPath(), "valid.cs")))));
+    }
+
+    [Test]
+    public void NonFileMetadataItemsAlongsideFilesAreIgnoredWithoutReadingAsPaths()
+    {
+        var first = Path.Combine(Path.GetTempPath(), "first.cs");
+        var second = Path.Combine(Path.GetTempPath(), "second.cs");
+        var customFormat = DataFormat.CreateStringApplicationFormat("shell-idlist");
+        var metadata = new DataTransferItem();
+        metadata.Set(customFormat, "not-a-file-path");
+
+        var data = new DataTransfer();
+        data.Add(DataTransferItem.CreateFile(StorageItem(new Uri(first))));
+        data.Add(DataTransferItem.CreateText("/tmp/ignored-text-item.cs"));
+        data.Add(DataTransferItem.CreateFile(StorageItem(new Uri(second))));
+        data.Add(metadata);
+
+        Assert.That(FileDropInput.CanOfferCopy(data, DragDropEffects.Copy), Is.True);
+        var result = FileDropInput.Read(data);
+        Assert.That(result.Status, Is.EqualTo(OperationStatus.Success));
+        Assert.That(result.Value, Is.EqualTo(new[] { first, second }));
+    }
+
+    [Test]
+    public void NullStorageItemInsideFileItemRejectsWholeDrop()
+    {
+        var valid = Path.Combine(Path.GetTempPath(), "valid.cs");
+        var data = Files(valid);
+        var emptyFile = new DataTransferItem();
+        emptyFile.Set<IStorageItem>(DataFormat.File, () => null!);
+        data.Add(emptyFile);
+
+        Assert.That(FileDropInput.CanOfferCopy(data, DragDropEffects.Copy), Is.True);
         Assert.That(FileDropInput.Read(data).Error!.Code, Is.EqualTo(ErrorCode.InvalidPath));
     }
 
-    [TestCase(255, true)]
-    [TestCase(256, true)]
-    [TestCase(257, false)]
-    public void ItemLimitIsCheckedBeforeReadingValues(int count, bool accepted)
+    [TestCase(255, false, true)]
+    [TestCase(256, false, true)]
+    [TestCase(256, true, true)]
+    [TestCase(257, false, false)]
+    [TestCase(257, true, false)]
+    public void ItemLimitCountsOnlyFileItemsBeforeReadingValues(int fileCount, bool includeNonFileMetadata, bool accepted)
     {
         var reads = 0;
         var data = new DataTransfer();
-        for (var index = 0; index < count; index++)
+        for (var index = 0; index < fileCount; index++)
         {
             var item = new DataTransferItem();
             item.Set<IStorageItem>(DataFormat.File, () => { reads++; return StorageItem(new Uri(Path.Combine(Path.GetTempPath(), "source.cs"))); });
             data.Add(item);
         }
-        Assert.That(FileDropInput.Read(data).Status, Is.EqualTo(accepted ? OperationStatus.Success : OperationStatus.Failure));
-        Assert.That(reads, Is.EqualTo(accepted ? count : 0));
+        if (includeNonFileMetadata)
+            data.Add(DataTransferItem.CreateText("explorer-metadata"));
+
+        Assert.That(FileDropInput.CanOfferCopy(data, DragDropEffects.Copy), Is.EqualTo(accepted));
+        Assert.That(reads, Is.Zero);
+        var result = FileDropInput.Read(data);
+        Assert.That(result.Status, Is.EqualTo(accepted ? OperationStatus.Success : OperationStatus.Failure));
+        if (!accepted) Assert.That(result.Error!.Code, Is.EqualTo(ErrorCode.QueueFull));
+        Assert.That(reads, Is.EqualTo(accepted ? fileCount : 0));
     }
 
     [TestCase(-1, true)]

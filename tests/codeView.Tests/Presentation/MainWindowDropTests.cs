@@ -79,15 +79,59 @@ internal sealed class MainWindowDropTests
             text.Add(DataTransferItem.CreateText(file));
             await view.OpenDropAsync(text);
             Assert.That(view.Document, Is.SameAs(body));
-            var large = new DataTransfer();
-            for (var index = 0; index < 257; index++) large.Add(DataTransferItem.CreateText("ignored"));
-            await view.OpenDropAsync(large);
+            Assert.That(view.Status, Does.Contain("ローカル"));
+
+            var manyTextItems = new DataTransfer();
+            for (var index = 0; index < 257; index++) manyTextItems.Add(DataTransferItem.CreateText("ignored"));
+            await view.OpenDropAsync(manyTextItems);
+            Assert.That(view.Document, Is.SameAs(body));
+            Assert.That(view.Status, Does.Contain("ローカル"));
+
+            var reads = 0;
+            var tooManyFiles = new DataTransfer();
+            for (var index = 0; index < 257; index++)
+            {
+                var item = new DataTransferItem();
+                item.Set<IStorageItem>(DataFormat.File, () => { reads++; return FileDropInputTests.StorageItem(new Uri(file)); });
+                tooManyFiles.Add(item);
+            }
+            await view.OpenDropAsync(tooManyFiles);
+            Assert.That(reads, Is.Zero);
             Assert.That(view.Status, Does.Contain("上限"));
             Assert.That(view.Document!.Text, Is.EqualTo("class Body { }"));
             Assert.That(operations.Startup.OutstandingCount, Is.Zero);
             Assert.That(await File.ReadAllTextAsync(file), Is.EqualTo("class Body { }"));
         }
         finally { view.Stop(); await view.PendingWork; Directory.Delete(root, true); }
+    });
+
+    [Test]
+    public void DropAcceptsFilesWithTrailingNonFileMetadata() => SingleThreadTestContext.Run(async () =>
+    {
+        var root = Directory.CreateTempSubdirectory("codeview-drop-mixed-");
+        var file = Path.Combine(root.FullName, "mixed.cs");
+        await File.WriteAllTextAsync(file, "class Mixed { }");
+        var source = new SourceAccess();
+        using var operations = new AppOperations(new FileReader(source), new AvaloniaEditDocumentAdapter(), new DirectoryReader(source));
+        var view = new MainWindowViewModel(operations, new SettingsStore(new(
+            Path.Combine(root.FullName, "portable.json"), Path.Combine(root.FullName, "user.json"))), YieldAsync);
+        try
+        {
+            await view.InitializeAsync([]);
+            var data = FileDropInputTests.Files(file);
+            data.Add(DataTransferItem.CreateText("preferred-drop-effect"));
+            var accepted = false;
+            await view.OpenDropAsync(data, () => accepted = true);
+            Assert.That(accepted, Is.True);
+            Assert.That(view.FilePath, Is.EqualTo(file));
+            Assert.That(view.Document!.Text, Is.EqualTo("class Mixed { }"));
+        }
+        finally
+        {
+            view.Stop();
+            await view.PendingWork;
+            root.Delete(recursive: true);
+        }
     });
 
     [Test]

@@ -782,3 +782,11 @@ Windows実機が未確保という環境条件だけで、macOS上の共通実�
 - `RecentHistoryStore` は `MaximumItemsPerKind = 5`・`MaximumItems = 10` とし、`NormalizeItems` でフォルダ・ファイルごとに `OpenedAt` 降順・パス重複排除で独立保持するようにした。JSON スキーマは既存の `SchemaVersion = 1` を維持し、旧仕様で保存された最大 6 件の履歴ファイルもエラーにせず読み込み・正規化できるようにした。
 - `MainWindowViewModel` では既存のプローブ互換のため `RecentItems`・`HasRecentItems` を維持しつつ `RecentFolders` / `RecentFiles`・`HasRecentFolders` / `HasRecentFiles` を追加し、`MainWindow.axaml` では横 2 カラム（片方のみ履歴があるときは 1 カラム中央表示、最小幅 680 DIP に収まるレイアウト）と単一の「履歴を消去」ボタンを構成した。
 - `RecentHistoryStoreTests`（種別ごとの独立上限 5 件保持・旧 v1 6 件履歴の後方互換読込・上限超過拒否）および `MainWindowViewModelTests`（`RecentFolders` / `RecentFiles` の更新・個別削除・全消去）を追加し、`README.md`・`docs/detailed-design/02-runtime-ui.md`・`docs/implementation-plan.md` を更新した。
+
+## 2026-12-10：ドラッグアンドドロップの非ファイル補助項目対応とウィンドウ内ドロップフィードバック改善
+
+- 実 OS（特に Windows Explorer）からのファイル／フォルダのドラッグアンドドロップ時に `Avalonia.Win32.OleDataObjectToDataTransferWrapper.ProvideItems` 等が付随 OLE 形式を非ファイル項目として `IDataTransfer.Items` に含めるため、`FileDropInput` が全体を `InvalidPath` として拒否していた不具合およびウィンドウ内ドロップ体験を修正した（[Issue #65](https://github.com/m-hiroaki/codeView/issues/65)；起動画面ヒントおよび macOS Dock / `Info.plist` 対応はスコープ外）。
+- [FileDropInput.cs](src/codeView/Presentation/FileDropInput.cs) の `CanOfferCopy` と `Read` で `item.Contains(DataFormat.File)` を満たす項目のみを対象に件数上限（256 件）検査・パス抽出を行うようにし、非ファイル補助項目は件数にもパスにも含めず無視する一方、ファイル形式項目内の `null`・非ローカル URI・`\0`・文字数超過は従来どおり全体を拒否する境界を維持した。
+- [MainWindow.axaml](src/codeView/Presentation/MainWindow.axaml)・[MainWindow.axaml.cs](src/codeView/Presentation/MainWindow.axaml.cs)・[UiStrings.resx](src/codeView/Resources/UiStrings.resx) で有効なドラッグ中に非ヒットテスト（`IsHitTestVisible="False"`）の `FileDropOverlay` を表示し、`DragLeave`・`Drop`・`Deactivated`・`Closing` で確実に非表示化するとともに、ドロップ受理時に `MarkdownLightboxOverlay` が開いていれば自動で閉じるようにした。
+- `FileDropInputTests`・`MainWindowDropTests`（混在転送・`null` ファイル項目・256 件 + 補助項目境界・257 ファイル項目未読拒否）と `GuiReferenceChecks`（`drop-overlay-shows-on-drag-and-ignores-nonfile-items`・`markdown-lightbox-closes-on-accepted-file-drop`）・`tools/check_reference_search.py`・`docs/detailed-design/02-runtime-ui.md` を更新した。
+

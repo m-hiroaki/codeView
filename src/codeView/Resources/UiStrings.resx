@@ -183,6 +183,9 @@
   <data name="DropLocalItemsRequired" xml:space="preserve">
     <value>ローカルのファイルまたはフォルダをドロップしてください。</value>
   </data>
+  <data name="DropToOpen" xml:space="preserve">
+    <value>ドロップしてファイルまたはフォルダを開く</value>
+  </data>
   <data name="DuplicateTabLabel" xml:space="preserve">
     <value>{0} — {1}</value>
   </data>
