@@ -695,5 +695,20 @@
                 </StackPanel>
             </Border>
         </Grid>
+        <Border x:Name="FileDropOverlay" Grid.Row="0" Grid.RowSpan="3"
+                IsVisible="False" IsHitTestVisible="False"
+                Background="#99101216" Padding="16">
+            <Border CornerRadius="12" BorderBrush="{StaticResource ReadingAccent}" BorderThickness="2"
+                    Background="#1F171B21">
+                <Border HorizontalAlignment="Center" VerticalAlignment="Center"
+                        Padding="24,14" CornerRadius="10"
+                        Background="#EB171B21" BorderBrush="{StaticResource ReadingAccent}" BorderThickness="1"
+                        BoxShadow="0 8 24 0 #70000000">
+                    <TextBlock x:Name="FileDropOverlayLabel" Text="{resources:UiText DropToOpen}"
+                               FontSize="15" FontWeight="SemiBold"
+                               Foreground="{StaticResource ReadingForeground}" />
+                </Border>
+            </Border>
+        </Border>
     </Grid>
 </Window>

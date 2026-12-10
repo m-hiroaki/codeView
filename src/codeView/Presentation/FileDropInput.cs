@@ -8,16 +8,35 @@ namespace CodeView.Presentation;
 /// <summary>Extracts paths during the drop callback; never retains native transfer/storage objects.</summary>
 internal static class FileDropInput
 {
-    public static bool CanOfferCopy(IDataTransfer data, DragDropEffects allowedEffects) =>
-        (allowedEffects & DragDropEffects.Copy) != 0
-        && data.Items.Count is > 0 and <= StartupOpenQueue.MaxPaths
-        && data.Contains(DataFormat.File);
+    public static bool CanOfferCopy(IDataTransfer data, DragDropEffects allowedEffects)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        if ((allowedEffects & DragDropEffects.Copy) == 0 || !data.Contains(DataFormat.File))
+            return false;
+
+        var fileCount = 0;
+        foreach (var item in data.Items)
+        {
+            if (!item.Contains(DataFormat.File)) continue;
+            if (++fileCount > StartupOpenQueue.MaxPaths) return false;
+        }
+        return fileCount > 0;
+    }
 
     public static OperationResult<IReadOnlyList<string>> Read(IDataTransfer data)
     {
         ArgumentNullException.ThrowIfNull(data);
-        // Read only the native file format while the drop callback owns the data.
-        return ReadPaths(data.Items, item => item.TryGetFile());
+        // Native OS drops (e.g. Windows Explorer) can append non-file metadata items alongside files.
+        // Inspect only items carrying DataFormat.File while rejecting malformed file entries atomically.
+        var fileItems = new List<IDataTransferItem>();
+        foreach (var item in data.Items)
+        {
+            if (!item.Contains(DataFormat.File)) continue;
+            if (fileItems.Count == StartupOpenQueue.MaxPaths) return Fail(ErrorCode.QueueFull);
+            fileItems.Add(item);
+        }
+        if (fileItems.Count == 0) return Fail(ErrorCode.InvalidPath);
+        return ReadPaths(fileItems, item => item.TryGetFile());
     }
 
     internal static OperationResult<IReadOnlyList<string>> ReadPaths<T>(IReadOnlyList<T> items, Func<T, IStorageItem?> getItem)
@@ -35,8 +54,8 @@ internal static class FileDropInput
             paths.Add(path);
         }
         return OperationResult<IReadOnlyList<string>>.Success(paths.AsReadOnly());
-
-        static OperationResult<IReadOnlyList<string>> Fail(ErrorCode code) =>
-            OperationResult<IReadOnlyList<string>>.Failure(new(code));
     }
+
+    private static OperationResult<IReadOnlyList<string>> Fail(ErrorCode code) =>
+        OperationResult<IReadOnlyList<string>>.Failure(new(code));
 }

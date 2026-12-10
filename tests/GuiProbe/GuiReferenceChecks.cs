@@ -1131,9 +1131,13 @@ internal sealed partial class GuiPerformanceProbe
         var path = Path.Combine(firstRoot, "日本語 空白 #.txt");
         const string content = "first line\r\n本文";
         await File.WriteAllTextAsync(path, content, ct);
+        var overlayDropPath = Path.Combine(secondRoot, "overlay-drop.cs");
+        await File.WriteAllTextAsync(overlayDropPath, "class OverlayDrop {}\n", ct);
         inputs.Add(path, hash(path));
+        inputs.Add(overlayDropPath, hash(overlayDropPath));
         var storage = _window.StorageProvider;
         using var file = await storage.TryGetFileFromPathAsync(new Uri(path)) ?? throw new IOException(path);
+        using var overlayFile = await storage.TryGetFileFromPathAsync(new Uri(overlayDropPath)) ?? throw new IOException(overlayDropPath);
         using var first = await storage.TryGetFolderFromPathAsync(new Uri(firstRoot)) ?? throw new IOException(firstRoot);
         using var second = await storage.TryGetFolderFromPathAsync(new Uri(secondRoot)) ?? throw new IOException(secondRoot);
 
@@ -1155,7 +1159,9 @@ internal sealed partial class GuiPerformanceProbe
         var move = await DropAsync(DragDropEffects.Move, DataTransferItem.CreateFile(file));
         require(move.Handled && move.DragEffects == DragDropEffects.None && ReferenceEquals(existing, _editor.Document),
             "drop-move-only-rejected");
-        var mixed = await DropAsync(DragDropEffects.Copy, DataTransferItem.CreateFile(first), DataTransferItem.CreateText("invalid"));
+        var invalidFile = new DataTransferItem();
+        invalidFile.Set<IStorageItem>(DataFormat.File, () => null!);
+        var mixed = await DropAsync(DragDropEffects.Copy, DataTransferItem.CreateFile(first), invalidFile);
         require(mixed.Handled && mixed.DragEffects == DragDropEffects.None && _viewModel.WorkspacePath == workspace
             && ReferenceEquals(existing, _editor.Document), "drop-mixed-invalid-rejected-atomically");
 
@@ -1170,6 +1176,55 @@ internal sealed partial class GuiPerformanceProbe
         require(accepted.Handled && accepted.DragEffects == DragDropEffects.Copy && _viewModel.WorkspacePath == firstRoot
             && _viewModel.FilePath == path && _editor.Document.Text == content && _editor.IsReadOnly
             && _viewModel.Status.Contains("後続のフォルダ1件"), "drop-file-and-first-folder-open-read-only");
+
+        var dropOverlay = _window.FindControl<Border>("FileDropOverlay")!;
+        var searchQuery = _window.FindControl<TextBox>("SearchQuery")!;
+        var wasSearchVisible = _viewModel.SearchPanel.IsVisible;
+        if (!wasSearchVisible && _viewModel.CanSearchWorkspace) _viewModel.SearchPanel.IsVisible = true;
+        await Frame(ct);
+
+        using var fileAndMetadata = new DataTransfer();
+        fileAndMetadata.Add(DataTransferItem.CreateFile(overlayFile));
+        fileAndMetadata.Add(DataTransferItem.CreateText("explorer-metadata"));
+
+        var dragEnter = new DragEventArgs(DragDrop.DragEnterEvent, fileAndMetadata, _editor.TextArea, new Point(12, 12), KeyModifiers.None)
+        { DragEffects = DragDropEffects.Copy };
+        _editor.TextArea.RaiseEvent(dragEnter);
+        await Frame(ct);
+        var overlayShownOnEnter = dragEnter.Handled && dragEnter.DragEffects == DragDropEffects.Copy
+            && dropOverlay.IsVisible && !dropOverlay.IsHitTestVisible;
+
+        var dragOverSearch = new DragEventArgs(DragDrop.DragOverEvent, fileAndMetadata, searchQuery, new Point(12, 12), KeyModifiers.None)
+        { DragEffects = DragDropEffects.Copy };
+        searchQuery.RaiseEvent(dragOverSearch);
+        await Frame(ct);
+        var overlayShownOverSearch = dragOverSearch.Handled && dragOverSearch.DragEffects == DragDropEffects.Copy
+            && dropOverlay.IsVisible;
+
+        var dragLeave = new DragEventArgs(DragDrop.DragLeaveEvent, fileAndMetadata, searchQuery, new Point(12, 12), KeyModifiers.None);
+        searchQuery.RaiseEvent(dragLeave);
+        await Frame(ct);
+        var overlayHiddenOnLeave = !dropOverlay.IsVisible;
+
+        using var textOnly = new DataTransfer();
+        textOnly.Add(DataTransferItem.CreateText("not-a-file"));
+        var textDragOver = new DragEventArgs(DragDrop.DragOverEvent, textOnly, _editor.TextArea, new Point(12, 12), KeyModifiers.None)
+        { DragEffects = DragDropEffects.Copy };
+        _editor.TextArea.RaiseEvent(textDragOver);
+        await Frame(ct);
+        var textDragRejected = textDragOver.Handled && textDragOver.DragEffects == DragDropEffects.None && !dropOverlay.IsVisible;
+
+        var dropOnSearch = new DragEventArgs(DragDrop.DropEvent, fileAndMetadata, searchQuery, new Point(12, 12), KeyModifiers.None)
+        { DragEffects = DragDropEffects.Copy };
+        searchQuery.RaiseEvent(dropOnSearch);
+        await _viewModel.PendingWork.WaitAsync(ct);
+        await Frame(ct);
+        if (!wasSearchVisible) _viewModel.SearchPanel.IsVisible = false;
+        await Frame(ct);
+        require(overlayShownOnEnter && overlayShownOverSearch && overlayHiddenOnLeave && textDragRejected
+            && dropOnSearch.Handled && dropOnSearch.DragEffects == DragDropEffects.Copy
+            && !dropOverlay.IsVisible && _viewModel.FilePath == overlayDropPath,
+            "drop-overlay-shows-on-drag-and-ignores-nonfile-items");
     }
 
     private async Task CheckSingleFileDisplayAsync(string root, Dictionary<string, string> inputs, Func<string, string> hash,
@@ -1955,6 +2010,25 @@ internal sealed partial class GuiPerformanceProbe
         await Frame(ct);
         require(localOpened && !overlay.IsVisible && lightboxImage.Source is null && surface.IsVisible && viewer.IsFocused,
             "markdown-lightbox-opens-local-image-and-closes-via-button");
+
+        ClickTarget(localImage);
+        await Frame(ct);
+        var reopenedForDrop = overlay.IsVisible && lightboxImage.Source is not null;
+        using var storageDoc = await _window.StorageProvider.TryGetFileFromPathAsync(new Uri(docPath))
+            ?? throw new IOException(docPath);
+        using var dropData = new DataTransfer();
+        dropData.Add(DataTransferItem.CreateFile(storageDoc));
+        dropData.Add(DataTransferItem.CreateText("explorer-metadata"));
+        var dropArgs = new DragEventArgs(DragDrop.DropEvent, dropData, overlay, new Point(12, 12), KeyModifiers.None)
+        {
+            DragEffects = DragDropEffects.Copy
+        };
+        overlay.RaiseEvent(dropArgs);
+        await _viewModel.PendingWork.WaitAsync(ct);
+        await Frame(ct);
+        require(reopenedForDrop && dropArgs.Handled && dropArgs.DragEffects == DragDropEffects.Copy
+            && !overlay.IsVisible && lightboxImage.Source is null && surface.IsVisible,
+            "markdown-lightbox-closes-on-accepted-file-drop");
 
         void Raise(Control target, PointerEventArgs args)
         {
