@@ -132,7 +132,7 @@ CHECKS = [
     'markdown-contents-escape-hides',
     'markdown-contents-shortcut-also-hides', 'markdown-wide-view-centers-readable-column', 'markdown-contents-hidden-without-headings',
     'markdown-lightbox-opens-zooms-and-closes-on-mermaid', 'markdown-lightbox-opens-local-image-and-closes-via-button',
-    'markdown-lightbox-closes-on-accepted-file-drop',
+    'markdown-lightbox-closes-on-accepted-file-drop', 'markdown-context-menu-reveals-active-file',
     'symbols-default-visible-with-hierarchy', 'symbols-filter-narrows-rows', 'symbols-escape-clears-filter',
     'symbols-escape-hides-and-focuses-editor', 'symbols-shortcut-opens-and-focuses-filter',
     'symbols-click-jumps-and-keeps-panel', 'symbols-enter-jumps-to-selected',

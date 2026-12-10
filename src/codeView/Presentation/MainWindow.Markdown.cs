@@ -17,6 +17,7 @@ namespace CodeView.Presentation;
 internal sealed partial class MainWindow
 {
     private const int MaximumMarkdownChars = 128 * 1024;
+    internal const string MarkdownContextRevealItemName = "MarkdownContextRevealInFileManager";
     private bool _markdownPreviewRequested;
     private CancellationTokenSource? _markdownLifetime;
     private Control _sourceSurface = null!;
@@ -187,6 +188,7 @@ internal sealed partial class MainWindow
             InitializeMarkdownFont(viewer);
             StartMarkdownContents(viewer);
             AttachMarkdownLightboxTriggers(viewer);
+            AttachMarkdownContextMenu(viewer);
             _viewModel.InFileSearch.SetRenderedMarkdown(true);
             RefreshMarkdownFind();
             _markdownViewMenu.Header = UiStrings.ShowSource;
@@ -197,6 +199,52 @@ internal sealed partial class MainWindow
         {
             ShowMarkdownPreview(false);
         }
+    }
+
+    private void AttachMarkdownContextMenu(MarkdownViewer viewer)
+    {
+        if (viewer.ContextFlyout is not MenuFlyout flyout)
+        {
+            flyout = new MenuFlyout();
+            viewer.ContextFlyout = flyout;
+        }
+        ConfigureMarkdownContextFlyout(
+            flyout,
+            _viewModel.RevealInFileManagerMenuLabel,
+            () => !_closing && _viewModel.CanRevealInFileManager,
+            RevealInFileManagerClicked);
+    }
+
+    internal static MenuItem ConfigureMarkdownContextFlyout(
+        MenuFlyout flyout,
+        string revealLabel,
+        Func<bool> canReveal,
+        EventHandler<RoutedEventArgs> onRevealClick)
+    {
+        ArgumentNullException.ThrowIfNull(flyout);
+        ArgumentException.ThrowIfNullOrWhiteSpace(revealLabel);
+        ArgumentNullException.ThrowIfNull(canReveal);
+        ArgumentNullException.ThrowIfNull(onRevealClick);
+
+        if (flyout.Items.OfType<MenuItem>()
+            .FirstOrDefault(item => item.Name == MarkdownContextRevealItemName) is { } existing)
+        {
+            return existing;
+        }
+
+        if (flyout.Items.Count > 0)
+            flyout.Items.Add(new Separator());
+
+        var revealItem = new MenuItem
+        {
+            Name = MarkdownContextRevealItemName,
+            Header = revealLabel,
+            IsEnabled = canReveal()
+        };
+        revealItem.Click += onRevealClick;
+        flyout.Opening += (_, _) => revealItem.IsEnabled = canReveal();
+        flyout.Items.Add(revealItem);
+        return revealItem;
     }
 }
 

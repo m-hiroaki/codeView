@@ -2030,6 +2030,44 @@ internal sealed partial class GuiPerformanceProbe
             && !overlay.IsVisible && lightboxImage.Source is null && surface.IsVisible,
             "markdown-lightbox-closes-on-accepted-file-drop");
 
+        viewer.RaiseEvent(new ContextRequestedEventArgs());
+        await Frame(ct);
+        var markdownFlyout = viewer.ContextFlyout as MenuFlyout;
+        var openedOnContext = markdownFlyout is { IsOpen: true };
+        var flyoutItems = markdownFlyout?.Items.Cast<object>().ToArray() ?? [];
+        var revealItem = flyoutItems.OfType<MenuItem>()
+            .FirstOrDefault(item => item.Name == MainWindow.MarkdownContextRevealItemName);
+        var hasCopyItem = flyoutItems.OfType<MenuItem>()
+            .Any(item => item.Classes.Contains("markdown-context-copy"));
+        var revealIndex = revealItem is null ? -1 : Array.IndexOf(flyoutItems, revealItem);
+        var expectedLabel = OperatingSystem.IsMacOS() ? UiStrings.RevealInFinder : UiStrings.RevealInExplorer;
+        var revealedPaths = new List<string>();
+        var previousReveal = _viewModel.RevealFileInOsAsync;
+        _viewModel.RevealFileInOsAsync = (revealPath, _) =>
+        {
+            revealedPaths.Add(revealPath);
+            return Task.FromResult(FileManagerRevealResult.Success);
+        };
+        try
+        {
+            if (revealItem is not null)
+            {
+                revealItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                await _viewModel.PendingWork.WaitAsync(ct);
+            }
+        }
+        finally
+        {
+            _viewModel.RevealFileInOsAsync = previousReveal;
+            markdownFlyout?.Hide();
+        }
+        await Frame(ct);
+        require(openedOnContext && markdownFlyout is { IsOpen: false } && hasCopyItem && revealItem is not null
+            && revealIndex > 0 && flyoutItems[revealIndex - 1] is Separator
+            && string.Equals(revealItem.Header?.ToString(), expectedLabel, StringComparison.Ordinal)
+            && revealItem.IsEnabled && revealedPaths.SequenceEqual(new[] { docPath }),
+            "markdown-context-menu-reveals-active-file");
+
         void Raise(Control target, PointerEventArgs args)
         {
             _scriptedRowPointer = args;
