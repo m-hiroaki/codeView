@@ -796,4 +796,9 @@ Windows実機が未確保という環境条件だけで、macOS上の共通実�
 - `MarkView.Avalonia.MarkdownViewer` が論理ツリー接続時に `ContextFlyout` へ構築する標準コンテキストメニュー（コピー・リンクコピー・全選択等）をそのまま保持しつつ、`_markdownSurface.Child = preview` 接続後に `ConfigureMarkdownContextFlyout` を呼び出し、既存項目の末尾へ区切り線と `MarkdownContextRevealInFileManager`（既存の `RevealInFileManagerClicked` → `MainWindowViewModel.RevealInFileManagerAsync` → `FileManagerLauncher.RevealAsync` 経路を共用、`Opening` 時に有効状態を同期）を追加した。
 - `EditorContextMenuTests`（`ConfigureMarkdownContextFlyout` の既存項目保持・クリック発火・空フライアウト時の先頭区切り線省略・冪等性・無効状態・引数検証）、`GuiReferenceChecks`（`markdown-context-menu-reveals-active-file`）、`tools/check_reference_search.py`、`docs/detailed-design/02-runtime-ui.md` を更新した。
 
+## 2026-12-10：Semantic navigation validation CI からの macos-15-intel 除外
+
+- Intel Mac 向けの CI 実行が不要であるため、[.github/workflows/semantic-navigation-validation.yml](.github/workflows/semantic-navigation-validation.yml) の `strategy.matrix.os` から `macos-15-intel` を除外し、他のワークフローと統一した `windows-2025`・`macos-15` の 2 構成へ変更した（[Issue #69](https://github.com/m-hiroaki/codeView/issues/69)）。
+- 製品コード、`build-mac.sh`、および既存単体テストは変更していない。
+
 
