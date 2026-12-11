@@ -55,6 +55,7 @@ CHECKS = [
     'symbol-jump-syncs-file-tree-selection',
     'tree-parent-disabled-without-workspace', 'missing-workspace-guidance',
     'syntax-long-line-stays-plain', 'syntax-closed-tab-result-discarded',
+    'syntax-colored-immediately-on-open-and-tab-switch',
     'reload-external-update-keeps-open-snapshot', 'reload-wrong-encoding-keeps-document',
     'reload-cp932-replaces-document', 'reload-deleted-file-keeps-document-and-caret',
     'reload-shorter-document-clamps-caret',

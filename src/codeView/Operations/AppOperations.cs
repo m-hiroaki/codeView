@@ -4,12 +4,24 @@ using CodeView.Contracts;
 using CodeView.Documents;
 using CodeView.Files;
 using CodeView.Navigation;
+using CodeView.Resources;
 using CodeView.Search;
 using CodeView.Settings;
 
 namespace CodeView.Operations;
 
-internal sealed record LoadedFile(SourcePath Path, SourceStamp Stamp, string EncodingName, DocumentHandle Document);
+internal sealed record LoadedFile(SourcePath Path, SourceStamp Stamp, string EncodingName, DocumentHandle Document)
+{
+    private SyntaxHighlightResult? _syntax;
+    private SyntaxHighlightContinuation? _syntaxContinuation;
+    internal SyntaxHighlightResult? Syntax => Volatile.Read(ref _syntax);
+    internal void CacheSyntax(SyntaxHighlightResult result, SyntaxHighlightContinuation? continuation = null)
+    {
+        Volatile.Write(ref _syntaxContinuation, result.IsComplete ? null : continuation);
+        Volatile.Write(ref _syntax, result);
+    }
+    internal SyntaxHighlightContinuation? TakeSyntaxContinuation() => Interlocked.Exchange(ref _syntaxContinuation, null);
+}
 
 internal sealed class AppOperations(FileReader reader, IDocumentAdapter documents, DirectoryReader directories,
     string? semanticCacheDirectory = null, string? semanticAppDirectory = null, string? cppCacheDirectory = null) : IDisposable
@@ -20,8 +32,10 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
     private bool _stopping;
     private readonly SemaphoreSlim _treeSlot = new(1, 1);
     private SemaphoreSlim? _inFileSearchSlot;
-    private SemaphoreSlim? _syntaxSlot;
-    private BundledGrammars? _grammars;
+    private readonly SemaphoreSlim _syntaxSlot = new(1, 1);
+    private SyntaxGrammarCache? _grammarCache;
+    private int _clearGrammarCache;
+    internal int CachedGrammarCount => _grammarCache?.Count ?? 0;
     private readonly OperationIdentity _workspaceEpoch = new();
     private readonly OperationIdentity _requestIds = new();
     private readonly OperationIdentity _workspaceSearchEpoch = new();
@@ -112,19 +126,56 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         finally { slot.Release(); }
     }
 
-    internal async Task<(SyntaxHighlighting? Highlighting, string Status)> HighlightAsync(
-        DocumentHandle document, string scope, CancellationToken ct)
+    internal void ClearSyntaxGrammarCache()
     {
-        var slot = _syntaxSlot ??= new(1, 1);
-        await slot.WaitAsync(ct);
+        Volatile.Write(ref _clearGrammarCache, 1);
+        if (!_syntaxSlot.Wait(0)) return;
+        try
+        {
+            Volatile.Write(ref _clearGrammarCache, 0);
+            _grammarCache?.Clear();
+            _grammarCache = null;
+        }
+        finally { _syntaxSlot.Release(); }
+    }
+
+    private SyntaxGrammarCache AcquireGrammarCacheLocked()
+    {
+        if (Interlocked.Exchange(ref _clearGrammarCache, 0) != 0)
+        {
+            _grammarCache?.Clear();
+            _grammarCache = null;
+        }
+        return _grammarCache ??= new(new BundledGrammars());
+    }
+
+    private void ReleaseSyntaxSlot()
+    {
+        try
+        {
+            if (Interlocked.Exchange(ref _clearGrammarCache, 0) != 0)
+            {
+                _grammarCache?.Clear();
+                _grammarCache = null;
+            }
+        }
+        finally { _syntaxSlot.Release(); }
+    }
+
+    internal async Task<(SyntaxHighlighting? Highlighting, string Status)> HighlightAsync(
+        DocumentHandle document, string scope, SyntaxHighlightContinuation? continuation, CancellationToken ct)
+    {
+        await _syntaxSlot.WaitAsync(ct);
         try
         {
             ct.ThrowIfCancellationRequested();
             using var lease = documents.AcquireReadView(document);
-            var grammars = _grammars ??= new();
-            return await Task.Run(() => SyntaxHighlighting.Read(lease, scope, grammars, ct));
+            var cache = AcquireGrammarCacheLocked();
+            var (highlighting, status, _, _) = await Task.Run(() =>
+                SyntaxHighlighting.Read(lease, scope, cache, ct, totalTimeout: null, continuation: continuation, allowPartialOnTimeout: false));
+            return (highlighting, status);
         }
-        finally { slot.Release(); }
+        finally { ReleaseSyntaxSlot(); }
     }
 
     public Task PendingSearchWork => _retiredLanguageServers.IsCompletedSuccessfully && _roslynPreparation.IsCompletedSuccessfully
@@ -330,6 +381,8 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         _workspaceEpoch.Advance();
         _workspaceSearchEpoch.Advance();
         List<Exception>? failures = null;
+        try { ClearSyntaxGrammarCache(); }
+        catch (Exception error) { (failures ??= []).Add(error); }
         try { _resultNavigator?.Clear(); }
         catch (Exception error) { (failures ??= []).Add(error); }
         try { _searches?.InvalidateWorkspace(); }
@@ -388,7 +441,45 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         if (read.Status != OperationStatus.Success)
             return OperationResult<LoadedFile>.Failure(read.Error!);
         ct.ThrowIfCancellationRequested();
-        return OperationResult<LoadedFile>.Success(new(path, prepared.Stamp, prepared.Encoding.WebName, builder.Complete(ct)));
+        var document = builder.Complete(ct);
+        try
+        {
+            var file = new LoadedFile(path, prepared.Stamp, prepared.Encoding.WebName, document);
+            PreHighlightDocument(file, ct);
+            return OperationResult<LoadedFile>.Success(file);
+        }
+        catch
+        {
+            document.Dispose();
+            throw;
+        }
+    }
+
+    private void PreHighlightDocument(LoadedFile file, CancellationToken ct)
+    {
+        if (BundledGrammars.ScopeForPath(file.Path.FullPath) is not { } scope) return;
+        if (file.Document.Length > SyntaxHighlighting.MaximumChars)
+        {
+            file.CacheSyntax(new(null, UiStrings.SyntaxSourceLimit));
+            return;
+        }
+        if (!SyntaxHighlighting.ShouldPreHighlight(file.Path.FullPath, file.Document.Length)) return;
+
+        var started = TimeProvider.System.GetTimestamp();
+        if (!_syntaxSlot.Wait(SyntaxHighlighting.PreHighlightTimeout, ct)) return;
+        try
+        {
+            var remaining = SyntaxHighlighting.PreHighlightTimeout - TimeProvider.System.GetElapsedTime(started);
+            if (remaining <= TimeSpan.Zero) return;
+            using var lease = documents.AcquireReadView(file.Document);
+            var cache = AcquireGrammarCacheLocked();
+            var (highlighting, status, continuation, timedOut) = SyntaxHighlighting.Read(
+                lease, scope, cache, ct, remaining, allowPartialOnTimeout: true);
+            if (!timedOut) file.CacheSyntax(new(highlighting, status, IsComplete: true));
+            else if (highlighting is not null && continuation is not null)
+                file.CacheSyntax(new(highlighting, "", IsComplete: false), continuation);
+        }
+        finally { ReleaseSyntaxSlot(); }
     }
 
     public void CloseFile()
@@ -407,6 +498,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         Attempt(() => _tabs?.Dispose());
         Attempt(CloseWorkspace);
         Attempt(CloseFile);
+        Attempt(ClearSyntaxGrammarCache);
         // Cancelled workers still need the semaphore to release their slot.
         if (failures is not null) throw new AggregateException(failures);
 

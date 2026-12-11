@@ -1189,6 +1189,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     public void CloseTab(TabViewModel tab)
     {
         if (_stopping || !_tabManager.Close(tab.State)) return;
+        if (_tabManager.Tabs.Count == 0) operations.ClearSyntaxGrammarCache();
         SyncTabs();
         DisplayActiveTab();
     }
@@ -1236,27 +1237,40 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
 #endif
         if (_stopping || !canColorize || file is null
             || SyntaxChanged is null || BundledGrammars.ScopeForPath(file.Path.FullPath) is not { } scope) return;
+        if (file.Syntax is { } cached)
+        {
+            ApplySyntaxSafely(cached.Highlighting, cached.Status);
+            if (cached.IsComplete) return;
+        }
         var request = new CancellationTokenSource();
         _syntaxRequest = request;
-        _ = ObserveSyntaxAsync(file.Document, scope, request);
+        _ = ObserveSyntaxAsync(file, scope, request);
     }
 
-    private async Task ObserveSyntaxAsync(DocumentHandle document, string scope, CancellationTokenSource request)
+    private async Task ObserveSyntaxAsync(LoadedFile file, string scope, CancellationTokenSource request)
     {
-        try { await TrackManualAsync(HighlightAsync(document, scope, request)); }
-        catch (Exception error)
-        {
-            if (_stopping)
-            {
-                RecordSyntaxFailure(error);
-                return;
-            }
+        try { await TrackManualAsync(HighlightAsync(file, scope, request)); }
+        catch (Exception error) { HandleSyntaxFailure(error); }
+    }
 
-            try { SetStatus(UiStrings.UnexpectedSyntaxFailure); }
-            catch (Exception notificationError) { error = new AggregateException(error, notificationError); }
+    private void ApplySyntaxSafely(SyntaxHighlighting? highlighting, string status)
+    {
+        try { SetSyntax(highlighting, status); }
+        catch (Exception error) { HandleSyntaxFailure(error); }
+    }
+
+    private void HandleSyntaxFailure(Exception error)
+    {
+        if (_stopping)
+        {
             RecordSyntaxFailure(error);
-            FatalFailure?.Invoke();
+            return;
         }
+
+        try { SetStatus(UiStrings.UnexpectedSyntaxFailure); }
+        catch (Exception notificationError) { error = new AggregateException(error, notificationError); }
+        RecordSyntaxFailure(error);
+        FatalFailure?.Invoke();
     }
 
     private void RecordSyntaxFailure(Exception error)
@@ -1265,13 +1279,13 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         _ = _syntaxFailure.Exception;
     }
 
-    private async Task HighlightAsync(DocumentHandle document, string scope, CancellationTokenSource request)
+    private async Task HighlightAsync(LoadedFile file, string scope, CancellationTokenSource request)
     {
         try
         {
-            // Let the ordinary text attach and render before loading any grammar.
-            await Task.Delay(TimeSpan.FromMilliseconds(150), request.Token);
-            var result = await operations.HighlightAsync(document, scope, request.Token);
+            var continuation = file.TakeSyntaxContinuation();
+            var result = await operations.HighlightAsync(file.Document, scope, continuation, request.Token);
+            file.CacheSyntax(new(result.Highlighting, result.Status, IsComplete: true));
             if (ReferenceEquals(_syntaxRequest, request) && !request.IsCancellationRequested)
                 SetSyntax(result.Highlighting, result.Status);
         }

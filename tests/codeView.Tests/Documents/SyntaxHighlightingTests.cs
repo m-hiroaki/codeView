@@ -107,6 +107,192 @@ public sealed class SyntaxHighlightingTests
         Assert.That(lease.ReadRange(0, (int)lease.Length), Is.EqualTo(empty ? "" : "int value;"));
     }
 
+    [TestCase("sample.cs", 0, true)]
+    [TestCase("sample.cs", SyntaxHighlighting.MaximumChars, true)]
+    [TestCase("sample.cs", SyntaxHighlighting.MaximumChars + 1, false)]
+    [TestCase("sample.c", 1024, true)]
+    [TestCase("sample.h", 1024, true)]
+    [TestCase("README.md", SyntaxHighlighting.MarkdownPreviewMaximumChars, false)]
+    [TestCase("README.markdown", SyntaxHighlighting.MarkdownPreviewMaximumChars + 1, true)]
+    [TestCase("notes.txt", 128, false)]
+    [TestCase("sample.cs", -1, false)]
+    [TestCase("", 128, false)]
+    public void ShouldPreHighlightAppliesSizeExtensionAndMarkdownPreviewBoundaries(
+        string path, long length, bool expected) =>
+        Assert.That(SyntaxHighlighting.ShouldPreHighlight(path, length), Is.EqualTo(expected));
+
+    [Test]
+    public void GrammarCacheReusesTwoRecentGrammarsAndEvictsLeastRecentlyUsed()
+    {
+        var loadCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var catalog = new CountingGrammarCatalog(loadCounts);
+        var cache = new SyntaxGrammarCache(catalog, maxEntries: 2);
+
+        using var cDoc = new DocumentHandle(new TextDocument("int cValue = 1;"), null);
+        using var cLease = cDoc.AcquireReadView();
+        using var cppDoc = new DocumentHandle(new TextDocument("template<class T> struct Box {};"), null);
+        using var cppLease = cppDoc.AcquireReadView();
+        using var csDoc = new DocumentHandle(new TextDocument("class Sample {}"), null);
+        using var csLease = csDoc.AcquireReadView();
+
+        var firstC = SyntaxHighlighting.Read(cLease, "source.c", cache, default);
+        var firstCpp = SyntaxHighlighting.Read(cppLease, "source.cpp", cache, default);
+        var secondC = SyntaxHighlighting.Read(cLease, "source.c", cache, default);
+        var secondCpp = SyntaxHighlighting.Read(cppLease, "source.cpp", cache, default);
+        var firstCs = SyntaxHighlighting.Read(csLease, "source.cs", cache, default);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(firstC.Highlighting, Is.Not.Null);
+            Assert.That(firstCpp.Highlighting, Is.Not.Null);
+            Assert.That(secondC.Highlighting, Is.Not.Null);
+            Assert.That(secondCpp.Highlighting, Is.Not.Null);
+            Assert.That(firstCs.Highlighting, Is.Not.Null);
+            Assert.That(loadCounts["source.c"], Is.EqualTo(1));
+            Assert.That(loadCounts["source.cpp"], Is.EqualTo(1));
+            Assert.That(loadCounts["source.cs"], Is.EqualTo(1));
+            Assert.That(cache.Count, Is.EqualTo(2));
+            // source.cpp was touched just before source.cs, so source.c (LRU) was evicted.
+            Assert.That(cache.Contains("source.c"), Is.False);
+            Assert.That(cache.Contains("source.cpp"), Is.True);
+            Assert.That(cache.Contains("source.cs"), Is.True);
+            Assert.That(SyntaxHighlighting.Read(cLease, "source.c", cache, default).Highlighting, Is.Not.Null);
+            Assert.That(loadCounts["source.c"], Is.EqualTo(2));
+            Assert.That(cache.Contains("source.c"), Is.True);
+            Assert.That(cache.Contains("source.cpp"), Is.False);
+            Assert.That(cache.Contains("source.cs"), Is.True);
+            Assert.That(cache.GetOrLoad("source.codeview-missing"), Is.Null);
+            Assert.That(cache.Contains("source.codeview-missing"), Is.False);
+        });
+
+        cache.Clear();
+        Assert.That(cache.Count, Is.Zero);
+        Assert.That(() => new SyntaxGrammarCache(catalog, 0), Throws.TypeOf<ArgumentOutOfRangeException>());
+    }
+
+    [Test]
+    public void ReadWithCacheReportsTimedOutOnlyWhenBudgetExpires()
+    {
+        var clock = new TestClock();
+        var catalog = new RegistryWithLoadAction(() => clock.Timestamp += TimeSpan.FromMilliseconds(200).Ticks);
+        var cache = new SyntaxGrammarCache(catalog);
+        using var cDoc = new DocumentHandle(new TextDocument("int value;"), null);
+        using var cLease = cDoc.AcquireReadView();
+
+        var timedOutResult = SyntaxHighlighting.Read(
+            cLease, "source.c", cache, default, SyntaxHighlighting.PreHighlightTimeout, timeProvider: clock);
+        Assert.That(timedOutResult.Highlighting, Is.Null);
+        Assert.That(timedOutResult.TimedOut, Is.True);
+        Assert.That(timedOutResult.Status, Does.Contain("処理時間上限"));
+
+        using var longDoc = new DocumentHandle(
+            new TextDocument("int value;\n" + new string(' ', SyntaxHighlighting.MaximumLineChars + 1)), null);
+        using var longLease = longDoc.AcquireReadView();
+        var longLineResult = SyntaxHighlighting.Read(
+            longLease, "source.c", new SyntaxGrammarCache(new BundledGrammars()), default, SyntaxHighlighting.PreHighlightTimeout);
+        Assert.That(longLineResult.Highlighting, Is.Null);
+        Assert.That(longLineResult.TimedOut, Is.False);
+        Assert.That(longLineResult.Status, Does.Contain("長行"));
+    }
+
+    [Test]
+    public void ProgressivePreHighlightProducesPrefixAndResumesIdenticallyToFullRead()
+    {
+        const string source =
+            "/* block comment\r\n" +
+            " * still comment */\r\n" +
+            "int sample(int x) {\r\n" +
+            "    if (x > 0) {\n" +
+            "        const char *label = \"hello\";\r\n" +
+            "        return x;\n" +
+            "    }\r\n" +
+            "    return 0;\n" +
+            "}";
+        using var document = new DocumentHandle(new TextDocument(source), null);
+        using var lease = document.AcquireReadView();
+        var cache = new SyntaxGrammarCache(new BundledGrammars());
+
+        var full = SyntaxHighlighting.Read(lease, "source.c", cache, default);
+        Assert.That(full.Highlighting, Is.Not.Null);
+
+        // Warm grammar already cached; each FinishLine makes 2 GetTimestamp calls plus 1 chunk check (and 1 at remaining).
+        // Advance 15ms per GetTimestamp call so line 2 (\r\n) finishes under 120ms and chunk check pauses cleanly on \r\n.
+        var clock = new SteppingClock(TimeSpan.FromMilliseconds(15));
+        var partial = SyntaxHighlighting.Read(
+            lease, "source.c", cache, default,
+            totalTimeout: SyntaxHighlighting.PreHighlightTimeout,
+            allowPartialOnTimeout: true,
+            timeProvider: clock);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(partial.Highlighting, Is.Not.Null);
+            Assert.That(partial.TimedOut, Is.True);
+            Assert.That(partial.Status, Is.Empty);
+            Assert.That(partial.Continuation, Is.Not.Null);
+            Assert.That(partial.Continuation!.AfterCr, Is.True, "Expected pause right after '\\r' of '\\r\\n'.");
+            Assert.That(partial.Highlighting!.Spans, Is.Not.Empty);
+            Assert.That(partial.Highlighting.Spans.Count, Is.LessThan(full.Highlighting!.Spans.Count));
+            Assert.That(partial.Highlighting.Brackets.Pairs, Is.Empty);
+        });
+
+        var resumed = SyntaxHighlighting.Read(
+            lease, "source.c", cache, default,
+            continuation: partial.Continuation,
+            allowPartialOnTimeout: false);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(resumed.TimedOut, Is.False);
+            Assert.That(resumed.Continuation, Is.Null);
+            Assert.That(resumed.Highlighting, Is.Not.Null);
+            Assert.That(resumed.Highlighting!.Spans, Is.EqualTo(full.Highlighting!.Spans));
+            Assert.That(resumed.Highlighting.Brackets.Pairs, Is.EqualTo(full.Highlighting.Brackets.Pairs));
+        });
+
+        // A permanent error after the pause boundary must discard all colors instead of returning partial spans.
+        var withTailError = source + "\n" + new string(' ', SyntaxHighlighting.MaximumLineChars + 1);
+        using var brokenDoc = new DocumentHandle(new TextDocument(withTailError), null);
+        using var brokenLease = brokenDoc.AcquireReadView();
+        var pauseBroken = SyntaxHighlighting.Read(
+            brokenLease, "source.c", cache, default,
+            totalTimeout: SyntaxHighlighting.PreHighlightTimeout,
+            allowPartialOnTimeout: true,
+            timeProvider: new SteppingClock(TimeSpan.FromMilliseconds(15)));
+        Assert.That(pauseBroken.Continuation, Is.Not.Null);
+        var failedResume = SyntaxHighlighting.Read(
+            brokenLease, "source.c", cache, default,
+            continuation: pauseBroken.Continuation,
+            allowPartialOnTimeout: false);
+        Assert.Multiple(() =>
+        {
+            Assert.That(failedResume.Highlighting, Is.Null);
+            Assert.That(failedResume.TimedOut, Is.False);
+            Assert.That(failedResume.Status, Does.Contain("長行"));
+        });
+    }
+
+    private sealed class SteppingClock(TimeSpan step) : TimeProvider
+    {
+        private long _timestamp;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => _timestamp += step.Ticks;
+    }
+
+    private sealed class CountingGrammarCatalog(Dictionary<string, int> counts) : IRegistryOptions
+    {
+        private readonly BundledGrammars _catalog = new();
+        public IRawGrammar? GetGrammar(string scopeName)
+        {
+            counts[scopeName] = counts.GetValueOrDefault(scopeName) + 1;
+            return _catalog.GetGrammar(scopeName);
+        }
+
+        public IRawTheme? GetTheme(string scopeName) => _catalog.GetTheme(scopeName);
+        public ICollection<string>? GetInjections(string scopeName) => _catalog.GetInjections(scopeName);
+        public IRawTheme GetDefaultTheme() => _catalog.GetDefaultTheme();
+    }
+
     private sealed class TestClock : TimeProvider
     {
         public long Timestamp { get; set; }
