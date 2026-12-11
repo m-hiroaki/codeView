@@ -277,6 +277,39 @@ internal sealed class MainWindowTabTests
         Assert.That(handle.ActiveReadLeases, Is.Zero);
     });
 
+    [Test]
+    public void SourceFilesPreHighlightAndReuseCachedSyntaxAcrossTabsUntilAllTabsClose() => WithView(async fixture =>
+    {
+        File.WriteAllText(fixture.First, "class First { string value = \"one\"; }");
+        File.WriteAllText(fixture.Second, "class Second { string value = \"two\"; }");
+        var view = fixture.View;
+        var syntaxUpdates = new List<SyntaxHighlighting?>();
+        view.SyntaxChanged += highlighting => syntaxUpdates.Add(highlighting);
+
+        await view.InitializeAsync([fixture.First]);
+
+        Assert.That(syntaxUpdates, Is.Not.Empty);
+        var firstSyntax = syntaxUpdates[^1];
+        Assert.That(firstSyntax, Is.Not.Null);
+        Assert.That(firstSyntax!.Spans, Is.Not.Empty);
+        Assert.That(view.SelectedTab!.State.File!.Syntax?.Highlighting, Is.SameAs(firstSyntax));
+        Assert.That(view.SelectedTab.State.File.Syntax!.IsComplete, Is.True);
+        Assert.That(fixture.Operations.CachedGrammarCount, Is.EqualTo(1));
+
+        await view.OpenFilesAsync([fixture.Second], OpenOrigin.Menu);
+        var secondSyntax = syntaxUpdates[^1];
+        Assert.That(secondSyntax, Is.Not.Null);
+        Assert.That(secondSyntax, Is.Not.SameAs(firstSyntax));
+
+        syntaxUpdates.Clear();
+        view.SelectedTab = view.Tabs[0];
+        Assert.That(syntaxUpdates.Count(item => item is not null), Is.EqualTo(1));
+        Assert.That(syntaxUpdates[^1], Is.SameAs(firstSyntax));
+
+        while (view.HasTabs) view.CloseFile();
+        Assert.That(fixture.Operations.CachedGrammarCount, Is.Zero);
+    });
+
     private static void WithView(Func<Fixture, Task> run) => SingleThreadTestContext.Run(async () =>
     {
         using var fixture = new Fixture();
@@ -291,6 +324,7 @@ internal sealed class MainWindowTabTests
         public string Second => Path.Combine(Root, "second.cs");
         public DelaySource Source { get; } = new();
         public MainWindowViewModel View { get; }
+        public AppOperations Operations => _operations;
         private readonly AppOperations _operations;
         public Fixture()
         {

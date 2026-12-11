@@ -816,4 +816,20 @@ Windows実機が未確保という環境条件だけで、macOS上の共通実�
   - [docs/codeView-icon.png](docs/codeView-icon.png)：[README.md](README.md) 表示用（`1024 x 1024` RGBA PNG）
 - アーキテクチャ、製品コード、および [README.md](README.md) 参照パスの変更は不要で、単体テスト・ビルドスクリプト検証・`Windows Native AOT publish validation` での ICO 埋め込み確認を実施する。
 
+## 2026-12-11：ソースファイル表示時の構文ハイライト段階的先行適用・タブキャッシュ実装
+
+- ソースファイルを開いたりタブを切り替えた際、構文色が遅れて適用されて一瞬プレーンテキストが表示されるちらつきを解消するため、ワーカー読込時の段階的先行色付け・タブ単位キャッシュ・直近 2 言語 LRU 文法キャッシュ・待機 0ms バックグラウンド再開を実装した（[Issue #75](https://github.com/m-hiroaki/codeView/issues/75)）。
+- **変更内容**:
+  - [SyntaxHighlighting.cs](src/codeView/Documents/SyntaxHighlighting.cs)：直近最大 2 言語を保持する `SyntaxGrammarCache`（スコープ単位の `Registry` 保持で個別追い出し可能）と、タイムアウト時に行境界（`\r\n` 分割状態 `AfterCr` 含む）・`IStateStack`・中間トークン列を保持して途中再開できる `SyntaxHighlightContinuation`（`PreHighlightTimeout = 120ms`）を追加した。不変プレフィックス適用時は括弧情報を空のまま返し、全文完了時に `Brackets` と併せて確定させる。
+  - [AppOperations.cs](src/codeView/Operations/AppOperations.cs)：内部レコード `LoadedFile` に `SyntaxHighlightResult` と単回取得の `TakeSyntaxContinuation()` を保持し（公開 API・依存方向は不変）、`BuildDocument` 内で `PreHighlightDocument` を実行して `LoadedFile` へ格納する。`CloseWorkspace`・`Dispose`・全タブ閉鎖時に `ClearSyntaxGrammarCache()` で文法キャッシュを解放する。
+  - [MainWindowViewModel.cs](src/codeView/Presentation/MainWindowViewModel.cs)・[MainWindow.BracketFolding.cs](src/codeView/Presentation/MainWindow.BracketFolding.cs)：固定 `150ms` 待機を撤廃し、`RefreshSyntax` でキャッシュ済み色情報を同期的かつ例外安全境界（`ApplySyntaxSafely`）付きで即時適用する。未完了プレフィックスの場合は待機 0ms で残りをバックグラウンド再開する。またキャッシュ適用時の折りたたみ復元が効くよう `SetBracketFoldings` で事前に `RestoreBracketFoldings` を呼ぶようにした。
+- **ローカル実測値（macOS arm64、Release `codeView.dll`）**:
+  - `MainWindow.Markdown.cs`（約 350 行 / 14,907 文字、C# 初回）：`107.02 ms` で全文先行完了（1,283 スパン、Phase 2 = `0.00 ms`）。
+  - `GuiReferenceChecks.cs`（約 2,650 行 / 160,744 文字、C# 既存文法キャッシュあり）：Phase 1 `120.60 ms` で先頭 `552` 行・`4,015` スパンを即時表示し、Phase 2 `363.36 ms` で全 `17,756` スパンを途中再開完了。
+  - 生成 C ファイル（5,000 行 / 461,679 文字）：初回文法ロード込み Phase 1 `120.11 ms` で先頭 `238` 行・`4,046` スパン（2 本目以降は `120.22 ms` で先頭 `351` 行・`5,967` スパン）、Phase 2 再開で全 `85,000` スパン完了。
+  - 2 言語 LRU 文法キャッシュ保持によるマネージドヒープ増分（`GC.GetTotalMemory(true)`）：基準 `121.96 MiB` → 1 言語目 `125.96 MiB`（`+4.00 MiB`）→ 2 言語目 `128.14 MiB`（`+6.18 MiB`）。
+- **テスト・ドキュメント**:
+  - [SyntaxHighlightingTests.cs](tests/codeView.Tests/Documents/SyntaxHighlightingTests.cs)（`ShouldPreHighlight` 境界 10 ケース・`SyntaxGrammarCache` LRU/追い出し・タイムアウト/`\r\n` 跨ぎ段階再開の完全一致・再開後エラー破棄）・[MainWindowTabTests.cs](tests/codeView.Tests/Presentation/MainWindowTabTests.cs)（先行適用・タブ切替再利用・全タブ閉鎖時クリア）を追加。
+  - [GuiReferenceChecks.cs](tests/GuiProbe/GuiReferenceChecks.cs) / [check_reference_search.py](tools/check_reference_search.py) に `syntax-colored-immediately-on-open-and-tab-switch` を追加し、[04-documents-tabs.md](docs/detailed-design/04-documents-tabs.md) を更新した。
+
 

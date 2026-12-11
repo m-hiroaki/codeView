@@ -46,6 +46,7 @@ internal sealed partial class MainWindow
             return;
         }
 
+        if (_bracketFolding is null) RestoreBracketFoldings(editor);
         var regions = FindBracketFoldings(document, brackets).ToArray();
         if (_bracketFolding is null && regions.Length == 0) return;
         (_bracketFolding ??= InstallBracketFolding(editor)).UpdateFoldings(regions, -1);

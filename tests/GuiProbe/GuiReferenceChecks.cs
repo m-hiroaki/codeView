@@ -479,6 +479,40 @@ internal sealed partial class GuiPerformanceProbe
             Require(!_viewModel.HasDocument && !textView.LineTransformers.OfType<SyntaxColorizer>().Any()
                 && !_window.FindControl<MenuItem>("RevealInFileManagerMenu")!.IsEnabled,
                 "syntax-closed-tab-result-discarded");
+            var immediateSyntax = Path.Combine(root, "immediate-syntax.cs");
+            await File.WriteAllTextAsync(immediateSyntax, "class ImmediateSyntax { string text = \"ready\"; }", ct);
+            before.Add(immediateSyntax, Hash(immediateSyntax));
+            await _viewModel.OpenFilesAsync([immediateSyntax], OpenOrigin.Menu);
+            var attachedImmediately = textView.LineTransformers.OfType<SyntaxColorizer>().Count() == 1;
+            await Frame(ct);
+            textView.EnsureVisualLines();
+            var coloredFirstFrame = textView.VisualLines.SelectMany(line => line.Elements)
+                .Select(element => element.TextRunProperties.ForegroundBrush?.ToString()).Distinct().Count() > 1;
+            await _viewModel.OpenFilesAsync([unicode], OpenOrigin.Menu);
+            _viewModel.SelectedTab = _viewModel.Tabs[0];
+            var attachedOnTabReturn = textView.LineTransformers.OfType<SyntaxColorizer>().Count() == 1;
+            var largeSyntax = Path.Combine(root, "immediate-large-syntax.cs");
+            var largeLines = string.Concat(Enumerable.Range(0, 1000)
+                .Select(i => $"class LargeItem{i}\n{{\n    string value = \"ready\";\n}}\n"));
+            await File.WriteAllTextAsync(largeSyntax, largeLines, ct);
+            before.Add(largeSyntax, Hash(largeSyntax));
+            await _viewModel.OpenFilesAsync([largeSyntax], OpenOrigin.Menu);
+            var largeAttachedImmediately = textView.LineTransformers.OfType<SyntaxColorizer>().Count() == 1;
+            await Frame(ct);
+            textView.EnsureVisualLines();
+            var largeColoredFirstFrame = textView.VisualLines.SelectMany(line => line.Elements)
+                .Select(element => element.TextRunProperties.ForegroundBrush?.ToString()).Distinct().Count() > 1;
+            await _viewModel.PendingWork.WaitAsync(ct);
+            await Frame(ct);
+            var largeCompletedWithFolds = textView.LineTransformers.OfType<SyntaxColorizer>().Count() == 1
+                && _viewModel.SelectedTab!.State.File!.Syntax?.IsComplete == true
+                && ((MainWindow)_window).ActiveBracketFolding?.AllFoldings.Any() == true;
+            Require(attachedImmediately && coloredFirstFrame && attachedOnTabReturn
+                && largeAttachedImmediately && largeColoredFirstFrame && largeCompletedWithFolds,
+                "syntax-colored-immediately-on-open-and-tab-switch");
+            while (_viewModel.HasTabs) _viewModel.CloseFile();
+            await _viewModel.PendingWork.WaitAsync(ct);
+            await Frame(ct);
             await CheckReloadAsync(root, before, Hash, Require, ct);
             await CheckTreeAsync(root, before, Hash, Require, ct);
             await CheckTabsAsync(root, before, Hash, Require, ct);
