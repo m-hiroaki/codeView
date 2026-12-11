@@ -801,4 +801,11 @@ Windows実機が未確保という環境条件だけで、macOS上の共通実�
 - Intel Mac 向けの CI 実行が不要であるため、[.github/workflows/semantic-navigation-validation.yml](.github/workflows/semantic-navigation-validation.yml) の `strategy.matrix.os` から `macos-15-intel` を除外し、他のワークフローと統一した `windows-2025`・`macos-15` の 2 構成へ変更した（[Issue #69](https://github.com/m-hiroaki/codeView/issues/69)）。
 - 製品コード、`build-mac.sh`、および既存単体テストは変更していない。
 
+## 2026-12-11：Markdown ファイル表示時の原文テキスト一瞬表示（ちらつき）修正
+
+- `.md` / `.markdown` ファイルを開いたりタブを切り替えた際、一瞬原文テキスト（`SourceSurface` / `TextEditor`）が表示された直後にレンダリング済み Markdown が表示されるちらつきを修正した（[Issue #71](https://github.com/m-hiroaki/codeView/issues/71)）。
+- 原因は、[MainWindow.Markdown.cs](src/codeView/Presentation/MainWindow.Markdown.cs) の `Document` 変更ハンドラでプレビュー対象ファイルに対しても先に `ShowMarkdownPreview(false)` を同期実行して `_sourceSurface.IsVisible = true` に戻したうえで、`ShowMarkdownPreview(true)` を `DispatcherPriority.Background`（`Render` より後）に遅延させていた点にある。
+- `PlanMarkdownDocumentTransition`・`ResetMarkdownPreview`・`FocusActiveDocument`・`ShouldFocusMarkdownPreview` を整理し、プレビュー対象 Markdown への遷移時は `_sourceSurface` を再表示せず非表示のまま維持し、同期的な `RevealSource` / `SelectSearchRange` の後かつ `Render` より先に走る `DispatcherPriority.Normal` でプレビューへ切り替えるようにした。あわせて [MainWindow.axaml.cs](src/codeView/Presentation/MainWindow.axaml.cs) で `SelectSearchRange` 発火時の即時 `ShowMarkdownPreview(false)`、非表示中エディタへの `RestoreViewport` 抑止、および `FocusActiveDocument` によるフォーカス引き継ぎを実装した（アーキテクチャ・公開 API 変更なし）。
+- [MarkdownPreviewTests.cs](tests/codeView.Tests/Presentation/MarkdownPreviewTests.cs)（遷移計画・`Normal` 優先度順位・フォーカス引き継ぎ判定の正常系・境界値・異常系 12 ケース）、[GuiReferenceChecks.cs](tests/GuiProbe/GuiReferenceChecks.cs) / [check_reference_search.py](tools/check_reference_search.py)（`markdown-open-avoids-source-surface-flicker`）、および [04-documents-tabs.md](docs/detailed-design/04-documents-tabs.md) を更新した。
+
 

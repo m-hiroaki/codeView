@@ -19,6 +19,8 @@ internal sealed partial class MainWindow
     private const int MaximumMarkdownChars = 128 * 1024;
     internal const string MarkdownContextRevealItemName = "MarkdownContextRevealInFileManager";
     private bool _markdownPreviewRequested;
+    private bool _markdownPreviewFocusRequested;
+    private long _markdownPreviewGeneration;
     private CancellationTokenSource? _markdownLifetime;
     private Control _sourceSurface = null!;
     private Border _markdownSurface = null!;
@@ -58,18 +60,23 @@ internal sealed partial class MainWindow
         _viewModel.PropertyChanged += (_, change) =>
         {
             if (change.PropertyName != nameof(MainWindowViewModel.Document)) return;
-            ShowMarkdownPreview(false);
+            var hadDocumentFocus = _sourceSurface.IsKeyboardFocusWithin || _markdownSurface.IsKeyboardFocusWithin;
             var document = _viewModel.Document;
             var path = _viewModel.FilePath;
-            _markdownViewMenu.IsEnabled = document is not null && CanPreviewMarkdown(path, document.TextLength);
-            if (!_markdownViewMenu.IsEnabled) return;
+            var transition = PlanMarkdownDocumentTransition(path, document?.TextLength);
+            _markdownViewMenu.IsEnabled = transition.CanPreview;
+            ResetMarkdownPreview(revealSource: transition.RevealSourceImmediately);
+            if (!transition.CanPreview) return;
+            var generation = _markdownPreviewGeneration;
             _markdownPreviewRequested = true;
-            // Allow the normal document attachment and caret restoration to finish first.
+            _markdownPreviewFocusRequested = hadDocumentFocus;
+            // Allow the normal document attachment, caret restoration, and synchronous source-reveal requests to finish before Render.
             Dispatcher.UIThread.Post(() =>
             {
-                if (!_closing && _markdownPreviewRequested && ReferenceEquals(document, _viewModel.Document))
+                if (!_closing && _markdownPreviewRequested && generation == _markdownPreviewGeneration
+                    && ReferenceEquals(document, _viewModel.Document))
                     ShowMarkdownPreview(true);
-            }, DispatcherPriority.Background);
+            }, transition.PreviewPriority);
         };
     }
 
@@ -97,6 +104,20 @@ internal sealed partial class MainWindow
         else viewer.Find(query, options);
     }
 
+    internal readonly record struct MarkdownDocumentTransition(
+        bool CanPreview,
+        bool RevealSourceImmediately,
+        DispatcherPriority PreviewPriority);
+
+    internal static MarkdownDocumentTransition PlanMarkdownDocumentTransition(string? path, int? documentLength)
+    {
+        var canPreview = documentLength is { } length && CanPreviewMarkdown(path, length);
+        return new(canPreview, RevealSourceImmediately: !canPreview, DispatcherPriority.Normal);
+    }
+
+    internal static bool ShouldFocusMarkdownPreview(bool focusRequested, bool sourceHasFocus, bool hasFocusedElement) =>
+        focusRequested || sourceHasFocus || !hasFocusedElement;
+
     internal static KeyGesture CreateMarkdownViewGesture(KeyModifiers modifier) =>
         new(Key.P, modifier);
 
@@ -121,32 +142,60 @@ internal sealed partial class MainWindow
             this.FindControl<TextEditor>("Editor")!.TextArea.Focus();
     }
 
+    private void FocusActiveDocument()
+    {
+        if (VisibleMarkdownViewer is { } preview)
+            preview.Focus();
+        else if (_markdownPreviewRequested)
+            _markdownPreviewFocusRequested = true;
+        else if (_viewModel.HasDocument)
+            this.FindControl<TextEditor>("Editor")!.TextArea.Focus();
+    }
+
+    private void ResetMarkdownPreview(bool revealSource)
+    {
+        _markdownPreviewGeneration = checked(_markdownPreviewGeneration + 1);
+        _markdownPreviewRequested = false;
+        _markdownPreviewFocusRequested = false;
+        CloseMarkdownLightbox(restoreFocus: false);
+        ResetMarkdownContents();
+        _viewModel.SymbolsPanel.SetMarkdownPreview(false);
+        if (VisibleMarkdownViewer is { } previous) previous.ClearFind();
+        _markdownSurface.IsVisible = false;
+        _sourceSurface.IsVisible = revealSource;
+        _markdownSurface.Child = null;
+        _markdownFind = default;
+        _viewModel.InFileSearch.SetRenderedMarkdown(false);
+        _markdownLifetime?.Cancel();
+        _markdownLifetime?.Dispose();
+        _markdownLifetime = null;
+        _markdownViewMenu.Header = UiStrings.ShowMarkdown;
+    }
+
     private void ShowMarkdownPreview(bool show)
     {
-        _markdownPreviewRequested = false;
+        var focusRequested = _markdownPreviewFocusRequested;
         if (!show)
         {
-            CloseMarkdownLightbox(restoreFocus: false);
-            ResetMarkdownContents();
-            _viewModel.SymbolsPanel.SetMarkdownPreview(false);
-            if (VisibleMarkdownViewer is { } previous) previous.ClearFind();
-            _markdownSurface.IsVisible = false;
-            _sourceSurface.IsVisible = true;
-            _markdownSurface.Child = null;
-            _markdownFind = default;
-            _viewModel.InFileSearch.SetRenderedMarkdown(false);
-            _markdownLifetime?.Cancel();
-            _markdownLifetime?.Dispose();
-            _markdownLifetime = null;
-            _markdownViewMenu.Header = UiStrings.ShowMarkdown;
+            ResetMarkdownPreview(revealSource: true);
             return;
         }
 
-        if (_markdownSurface.IsVisible || _viewModel.Document is not { } document
-            || !CanPreviewMarkdown(_viewModel.FilePath, document.TextLength))
+        _markdownPreviewRequested = false;
+        _markdownPreviewFocusRequested = false;
+        if (_markdownSurface.IsVisible)
             return;
+        if (_viewModel.Document is not { } document
+            || !CanPreviewMarkdown(_viewModel.FilePath, document.TextLength))
+        {
+            ResetMarkdownPreview(revealSource: true);
+            return;
+        }
 
-        var focusPreview = _sourceSurface.IsKeyboardFocusWithin || FocusManager?.GetFocusedElement() is null;
+        var focusPreview = ShouldFocusMarkdownPreview(
+            focusRequested,
+            _sourceSurface.IsKeyboardFocusWithin,
+            FocusManager?.GetFocusedElement() is not null);
         var path = _viewModel.FilePath;
         var lifetime = new CancellationTokenSource();
         _markdownLifetime = lifetime;
