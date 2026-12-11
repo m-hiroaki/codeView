@@ -1,6 +1,6 @@
 # codeView
 
-<img src="docs/codeView-icon.png" width="96" height="96" alt="codeView アプリアイコン">
+<img src="docs/codeView-icon.png" width="200" height="200" alt="codeView アプリアイコン">
 
 codeViewは、WindowsとmacOSでソースコードを読むための軽量な読み取り専用ビューアです。
 ファイルツリーとタブでコードを開き、検索・定義ジャンプ・参照検索・ジャンプ履歴で読み進められます。
