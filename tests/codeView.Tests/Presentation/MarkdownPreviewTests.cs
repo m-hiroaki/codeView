@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Input;
+using Avalonia.Threading;
 using CodeView.Presentation;
 using MarkView.Avalonia;
 
@@ -57,6 +58,41 @@ internal sealed class MarkdownPreviewTests
     [TestCase(null, 128, false)]
     public void PreviewRequiresMarkdownWithinTheDocumentBudget(string? path, int length, bool expected) =>
         Assert.That(MainWindow.CanPreviewMarkdown(path, length), Is.EqualTo(expected));
+
+    [TestCase("README.md", 0, true, false)]
+    [TestCase("README.MARKDOWN", 128 * 1024, true, false)]
+    [TestCase("README.markdown", 128 * 1024 + 1, false, true)]
+    [TestCase("Program.cs", 128, false, true)]
+    [TestCase("README.md.txt", 128, false, true)]
+    [TestCase("README.md", -1, false, true)]
+    [TestCase("README.md", null, false, true)]
+    [TestCase(null, 128, false, true)]
+    public void PlanMarkdownDocumentTransitionKeepsSourceHiddenAndDispatchesBeforeRender(
+        string? path, int? length, bool expectedPreview, bool expectedRevealSourceImmediately)
+    {
+        var transition = MainWindow.PlanMarkdownDocumentTransition(path, length);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(transition.CanPreview, Is.EqualTo(expectedPreview));
+            Assert.That(transition.RevealSourceImmediately, Is.EqualTo(expectedRevealSourceImmediately));
+            Assert.That(transition.PreviewPriority, Is.EqualTo(DispatcherPriority.Normal));
+            Assert.That(transition.PreviewPriority, Is.GreaterThan(DispatcherPriority.Render));
+            Assert.That(transition.PreviewPriority, Is.GreaterThan(DispatcherPriority.Loaded));
+            Assert.That(transition.PreviewPriority, Is.GreaterThan(DispatcherPriority.Background));
+            Assert.That(transition.PreviewPriority, Is.LessThan(DispatcherPriority.Send));
+        });
+    }
+
+    [TestCase(true, false, true, true)]
+    [TestCase(false, true, true, true)]
+    [TestCase(false, false, false, true)]
+    [TestCase(false, false, true, false)]
+    public void ShouldFocusMarkdownPreviewPreservesExistingExternalFocusUnlessDocumentWasFocused(
+        bool focusRequested, bool sourceHasFocus, bool hasFocusedElement, bool expected) =>
+        Assert.That(
+            MainWindow.ShouldFocusMarkdownPreview(focusRequested, sourceHasFocus, hasFocusedElement),
+            Is.EqualTo(expected));
 
     [Test]
     public void ResolvesLocalMarkdownLinksWithEscapingAndFragments()

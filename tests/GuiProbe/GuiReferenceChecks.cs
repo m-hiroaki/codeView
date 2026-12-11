@@ -1705,6 +1705,42 @@ internal sealed partial class GuiPerformanceProbe
             && _viewModel.InFileSearch.Matches.Count == 1, "markdown-source-find-retains-original-search");
         Press(input, Key.Escape);
 
+        var sourceSurface = _window.FindControl<Grid>("SourceSurface")!;
+        var noFlickerPath = Path.Combine(root, "no-flicker.md");
+        await File.WriteAllTextAsync(noFlickerPath, "# No Flicker\n\nRendered immediately before paint.\n", ct);
+        inputs.Add(noFlickerPath, hash(noFlickerPath));
+        var sourceHiddenOnAttach = false;
+        var previewReadyAtRender = false;
+        var renderChecked = false;
+        void OnDocumentChanged(object? _, System.ComponentModel.PropertyChangedEventArgs change)
+        {
+            if (change.PropertyName != nameof(MainWindowViewModel.Document)
+                || _viewModel.FilePath != noFlickerPath
+                || _viewModel.Document is null)
+                return;
+            sourceHiddenOnAttach = !sourceSurface.IsVisible;
+            Dispatcher.UIThread.Post(() =>
+            {
+                previewReadyAtRender = surface.IsVisible
+                    && surface.Child is MarkdownPreview { Child: MarkdownViewer }
+                    && !sourceSurface.IsVisible;
+                renderChecked = true;
+            }, DispatcherPriority.Render);
+        }
+        _viewModel.PropertyChanged += OnDocumentChanged;
+        try
+        {
+            await _viewModel.OpenFilesAsync([noFlickerPath], OpenOrigin.Menu);
+            await WaitUntilAsync(() => renderChecked);
+            await Frame(ct);
+            require(sourceHiddenOnAttach && previewReadyAtRender && surface.IsVisible && !sourceSurface.IsVisible,
+                "markdown-open-avoids-source-surface-flicker");
+        }
+        finally
+        {
+            _viewModel.PropertyChanged -= OnDocumentChanged;
+        }
+
         async Task WaitUntilAsync(Func<bool> ready)
         {
             for (var tick = 0; tick < 100 && !ready(); tick++)

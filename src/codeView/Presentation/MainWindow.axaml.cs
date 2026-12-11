@@ -110,7 +110,7 @@ internal sealed partial class MainWindow : Window
             Run(() =>
             {
                 viewModel.CycleTab(key.KeyModifiers.HasFlag(KeyModifiers.Shift) ? -1 : 1);
-                if (viewModel.HasDocument) this.FindControl<TextEditor>("Editor")!.TextArea.Focus();
+                if (viewModel.HasDocument) FocusActiveDocument();
             });
         }, RoutingStrategies.Tunnel);
         AddHandler(PointerPressedEvent, (_, _) => viewModel.RecordUserInteraction(), RoutingStrategies.Tunnel, handledEventsToo: true);
@@ -260,7 +260,7 @@ internal sealed partial class MainWindow : Window
         };
         viewModel.RestoreViewport += (horizontal, vertical, epoch) => Dispatcher.UIThread.Post(() =>
         {
-            if (_closing || !viewModel.HasDocument || viewModel.ViewEpoch != epoch) return;
+            if (_closing || !viewModel.HasDocument || viewModel.ViewEpoch != epoch || !_sourceSurface.IsVisible) return;
 #if CODEVIEW_PERFORMANCE_PROBE
             if (GuiPerformanceProbe.HasInteractiveDocument) return;
 #endif
@@ -271,6 +271,7 @@ internal sealed partial class MainWindow : Window
         }, DispatcherPriority.Loaded);
         viewModel.SelectSearchRange += (offset, length) =>
         {
+            ShowMarkdownPreview(false);
             var epoch = viewModel.ViewEpoch;
             Dispatcher.UIThread.Post(() =>
             {
@@ -1170,7 +1171,7 @@ internal sealed partial class MainWindow : Window
         await _viewModel.ActivateTreeRowAsync(row);
         if (!_closing && _viewModel.InteractionEpoch == interaction && row.IsFile
             && _viewModel.FileTree.IsCurrentRow(row) && _viewModel.HasDocument && _viewModel.FilePath == row.Node.Entry.Path.FullPath)
-            this.FindControl<TextEditor>("Editor")!.TextArea.Focus();
+            FocusActiveDocument();
     }
 
     private async void TreeDisclosureClicked(object? sender, RoutedEventArgs args)
@@ -1245,7 +1246,7 @@ internal sealed partial class MainWindow : Window
     {
         Run(() =>
         {
-            if (ReferenceEquals(args.Source, sender) && _viewModel.HasDocument) this.FindControl<TextEditor>("Editor")!.TextArea.Focus();
+            if (ReferenceEquals(args.Source, sender) && _viewModel.HasDocument) FocusActiveDocument();
         });
     }
     private void CloseTabClicked(object? sender, RoutedEventArgs args)
