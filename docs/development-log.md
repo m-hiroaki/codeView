@@ -808,4 +808,12 @@ Windows実機が未確保という環境条件だけで、macOS上の共通実�
 - `PlanMarkdownDocumentTransition`・`ResetMarkdownPreview`・`FocusActiveDocument`・`ShouldFocusMarkdownPreview` を整理し、プレビュー対象 Markdown への遷移時は `_sourceSurface` を再表示せず非表示のまま維持し、同期的な `RevealSource` / `SelectSearchRange` の後かつ `Render` より先に走る `DispatcherPriority.Normal` でプレビューへ切り替えるようにした。あわせて [MainWindow.axaml.cs](src/codeView/Presentation/MainWindow.axaml.cs) で `SelectSearchRange` 発火時の即時 `ShowMarkdownPreview(false)`、非表示中エディタへの `RestoreViewport` 抑止、および `FocusActiveDocument` によるフォーカス引き継ぎを実装した（アーキテクチャ・公開 API 変更なし）。
 - [MarkdownPreviewTests.cs](tests/codeView.Tests/Presentation/MarkdownPreviewTests.cs)（遷移計画・`Normal` 優先度順位・フォーカス引き継ぎ判定の正常系・境界値・異常系 12 ケース）、[GuiReferenceChecks.cs](tests/GuiProbe/GuiReferenceChecks.cs) / [check_reference_search.py](tools/check_reference_search.py)（`markdown-open-avoids-source-surface-flicker`）、および [04-documents-tabs.md](docs/detailed-design/04-documents-tabs.md) を更新した。
 
+## 2026-12-11：アプリおよび README のアイコン刷新
+
+- アプリケーションアイコンと README ヘッダーアイコンを新デザインへ差し替えた（[Issue #73](https://github.com/m-hiroaki/codeView/issues/73)）。
+  - [build/codeView.icns](build/codeView.icns)：macOS アプリバンドル（`Contents/Resources/codeView.icns`）用（`1,403,871` バイト・9 チャンク）
+  - [build/codeView.ico](build/codeView.ico)：Windows 実行ファイル埋め込み用（`129,081` バイト・16〜256px PNG 7 サイズ）
+  - [docs/codeView-icon.png](docs/codeView-icon.png)：[README.md](README.md) 表示用（`1024 x 1024` RGBA PNG）
+- アーキテクチャ、製品コード、および [README.md](README.md) 参照パスの変更は不要で、単体テスト・ビルドスクリプト検証・`Windows Native AOT publish validation` での ICO 埋め込み確認を実施する。
+
 
