@@ -4,8 +4,8 @@
         <SolidColorBrush x:Key="InkButtonAccent" Color="{DynamicResource SystemAccentColor}" />
         <ControlTheme x:Key="InkButton" TargetType="Button">
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Foreground" Value="#E5E8EE" />
-            <Setter Property="BorderBrush" Value="#303640" />
+            <Setter Property="Foreground" Value="{DynamicResource InkButtonForeground}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource InkButtonBorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="999" />
             <Setter Property="Padding" Value="12,3" />
@@ -37,29 +37,29 @@
                 </ControlTemplate>
             </Setter>
             <Style Selector="^:pointerover">
-                <Setter Property="Background" Value="#202630" />
+                <Setter Property="Background" Value="{DynamicResource InkButtonHoverBackground}" />
             </Style>
             <Style Selector="^:pressed">
-                <Setter Property="Background" Value="#2B3441" />
+                <Setter Property="Background" Value="{DynamicResource InkButtonPressedBackground}" />
             </Style>
             <Style Selector="^.quiet">
-                <Setter Property="Foreground" Value="#AAB4C2" />
+                <Setter Property="Foreground" Value="{DynamicResource InkButtonQuietForeground}" />
                 <Setter Property="BorderThickness" Value="0" />
                 <Style Selector="^:pointerover">
-                    <Setter Property="Foreground" Value="#E5E8EE" />
+                    <Setter Property="Foreground" Value="{DynamicResource InkButtonForeground}" />
                 </Style>
             </Style>
             <Style Selector="^.primary">
                 <Setter Property="Background" Value="{DynamicResource InkButtonAccent}" />
-                <Setter Property="Foreground" Value="#101216" />
+                <Setter Property="Foreground" Value="{DynamicResource InkButtonPrimaryForeground}" />
                 <Setter Property="BorderThickness" Value="0" />
                 <Style Selector="^:pointerover">
-                    <Setter Property="Background" Value="#A8BBFF" />
-                    <Setter Property="Foreground" Value="#101216" />
+                    <Setter Property="Background" Value="{DynamicResource InkButtonPrimaryHoverBackground}" />
+                    <Setter Property="Foreground" Value="{DynamicResource InkButtonPrimaryForeground}" />
                 </Style>
                 <Style Selector="^:pressed">
-                    <Setter Property="Background" Value="#7E97F0" />
-                    <Setter Property="Foreground" Value="#101216" />
+                    <Setter Property="Background" Value="{DynamicResource InkButtonPrimaryPressedBackground}" />
+                    <Setter Property="Foreground" Value="{DynamicResource InkButtonPrimaryForeground}" />
                 </Style>
             </Style>
             <Style Selector="^.icon">

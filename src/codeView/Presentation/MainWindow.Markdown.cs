@@ -152,6 +152,15 @@ internal sealed partial class MainWindow
             this.FindControl<TextEditor>("Editor")!.TextArea.Focus();
     }
 
+    private void RefreshMarkdownTheme()
+    {
+        if (VisibleMarkdownViewer is null) return;
+        var hadFocus = _markdownSurface.IsKeyboardFocusWithin;
+        ResetMarkdownPreview(revealSource: false);
+        ShowMarkdownPreview(true);
+        if (hadFocus) VisibleMarkdownViewer?.Focus();
+    }
+
     private void ResetMarkdownPreview(bool revealSource)
     {
         _markdownPreviewGeneration = checked(_markdownPreviewGeneration + 1);

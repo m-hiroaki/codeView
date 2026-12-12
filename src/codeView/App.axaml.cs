@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using Avalonia.Styling;
 using CodeView.Presentation;
 using CodeView.Files;
 using CodeView.Documents;
@@ -11,6 +12,8 @@ namespace CodeView;
 
 internal sealed partial class App : Application
 {
+    private static readonly TimeSpan ThemePreloadWait = TimeSpan.FromMilliseconds(50);
+
     public override void Initialize()
     {
 #if CODEVIEW_PERFORMANCE_PROBE
@@ -57,6 +60,15 @@ internal sealed partial class App : Application
             var operations = new AppOperations(new FileReader(source), documents, new DirectoryReader(source), semanticCacheDirectory,
                 cppCacheDirectory: cppCacheDirectory);
             var settings = new SettingsStore(locations);
+            var preloadLifetime = new CancellationTokenSource();
+            var preloadedSettings = Task.Run(() => settings.LoadAsync(preloadLifetime.Token), preloadLifetime.Token);
+            try { preloadedSettings.Wait(ThemePreloadWait); }
+            catch (AggregateException) { }
+            var initialTheme = preloadedSettings.IsCompletedSuccessfully
+                ? preloadedSettings.Result.Snapshot.Theme
+                : AppTheme.Dark;
+            RequestedThemeVariant = initialTheme == AppTheme.Light ? ThemeVariant.Light : ThemeVariant.Dark;
+            operations.SetSyntaxTheme(initialTheme == AppTheme.Light);
 #if CODEVIEW_PERFORMANCE_PROBE || CODEVIEW_SEMANTIC_PROBE
             var recentHistory = (Environment.GetEnvironmentVariable("CODEVIEW_CHROME_CAPTURE") == "1"
                 || Environment.GetEnvironmentVariable("CODEVIEW_WELCOME_STARTUP") == "1")
@@ -71,7 +83,10 @@ internal sealed partial class App : Application
                 trailDirectory = Environment.GetEnvironmentVariable("CODEVIEW_GUI_TRAIL_STORE") ?? trailReport + ".trails";
 #endif
             desktop.MainWindow = new MainWindow(new MainWindowViewModel(operations, settings, recentHistory: recentHistory,
-                readingTrailStore: new ReadingTrailStore(trailDirectory)), desktop.Args ?? []);
+                readingTrailStore: new ReadingTrailStore(trailDirectory),
+                preloadedSettings: preloadedSettings,
+                preloadedSettingsLifetime: preloadLifetime,
+                initialTheme: initialTheme), desktop.Args ?? []);
         }
 
         base.OnFrameworkInitializationCompleted();

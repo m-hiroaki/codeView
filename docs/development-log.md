@@ -832,4 +832,18 @@ Windows実機が未確保という環境条件だけで、macOS上の共通実�
   - [SyntaxHighlightingTests.cs](tests/codeView.Tests/Documents/SyntaxHighlightingTests.cs)（`ShouldPreHighlight` 境界 10 ケース・`SyntaxGrammarCache` LRU/追い出し・タイムアウト/`\r\n` 跨ぎ段階再開の完全一致・再開後エラー破棄）・[MainWindowTabTests.cs](tests/codeView.Tests/Presentation/MainWindowTabTests.cs)（先行適用・タブ切替再利用・全タブ閉鎖時クリア）を追加。
   - [GuiReferenceChecks.cs](tests/GuiProbe/GuiReferenceChecks.cs) / [check_reference_search.py](tools/check_reference_search.py) に `syntax-colored-immediately-on-open-and-tab-switch` を追加し、[04-documents-tabs.md](docs/detailed-design/04-documents-tabs.md) を更新した。
 
+## 2026-12-12：ライトテーマ対応とダーク／ライト切替・起動時ちらつき防止実装
+
+- 実装計画 P17-01 〜 P17-05 に従い、従来のダークテーマ（既定）に加えて Gemini スタイルのライトテーマを選択・永続化できる機能を実装した。既存の `Settings`・`Documents`・`Operations`・`Presentation`・`Resources` のレイヤ構造と公開 API・読み取り専用契約を維持している。
+- **設定保存と起動時ちらつき防止**:
+  - [SettingsSnapshot.cs](src/codeView/Settings/SettingsSnapshot.cs)・[SettingsValidator.cs](src/codeView/Settings/SettingsValidator.cs)・[SettingsStore.cs](src/codeView/Settings/SettingsStore.cs) に `AppTheme`（`Dark` / `Light`、既定 `Dark`）と省略可能項目 `"theme"`（`"dark"` / `"light"`、ダーク時は省略）を追加した。
+  - [App.axaml.cs](src/codeView/App.axaml.cs) で `MainWindow` 生成前に `SettingsStore.LoadAsync` を先行開始して最大 `50 ms` 待機し、完了済みの場合はウィンドウ生成前に `RequestedThemeVariant` と `AppOperations.SetSyntaxTheme` を適用することで初回フレームからのライト描画と初期画面 PNG デコード回避を実現した。同一 `Task<SettingsLoadResult>` を [MainWindowViewModel.cs](src/codeView/Presentation/MainWindowViewModel.cs) へ渡して二重 I/O を防いでいる。
+- **配色・構文色・カスタム描画・切替 UI**:
+  - [App.axaml](src/codeView/App.axaml) に `Light` パレットと `ThemeDictionaries`（`Dark` / `Light`）を定義し、[ButtonStyles.axaml](src/codeView/Presentation/ButtonStyles.axaml) および [MainWindow.axaml](src/codeView/Presentation/MainWindow.axaml) を `{DynamicResource}` 参照へ統一した。「表示 → テーマ（ダーク／ライト）」サブメニューとヘッダー右端の `☀`／`☾` ワンクリック切替ボタン（`ThemeToggleButton`）を追加した。
+  - [BundledGrammars.cs](src/codeView/Documents/BundledGrammars.cs) で `ThemeName.LightPlus` / `ThemeName.DarkPlus` に対応し、[AppOperations.cs](src/codeView/Operations/AppOperations.cs) の `SetSyntaxTheme` で文法キャッシュおよび開いている全タブの構文色キャッシュをクリアしてアクティブタブを再ハイライトする。
+  - [BracketColorizer.cs](src/codeView/Presentation/BracketColorizer.cs)・[InFileMatchRenderer.cs](src/codeView/Presentation/InFileMatchRenderer.cs)・[IdentifierScrollMarkers.cs](src/codeView/Presentation/IdentifierScrollMarkers.cs)・[TrailTimelineGlyph.cs](src/codeView/Presentation/TrailTimelineGlyph.cs)・[MainWindow.Markdown.cs](src/codeView/Presentation/MainWindow.Markdown.cs)・[MainWindow.MarkdownLightbox.cs](src/codeView/Presentation/MainWindow.MarkdownLightbox.cs) をライト／ダーク双方の配色に対応させ、初期画面のライト背景は画像なしの縦グラデーション（`#FFFFFF` → `#F4F8FD` → `#EDF3FA`）とした。
+- **テスト・検証制約**:
+  - [ThemeSettingsTests.cs](tests/codeView.Tests/Presentation/ThemeSettingsTests.cs)（設定検証の正常・異常・境界、再起動永続化と既存設定の併存、保存失敗フォールバック、先行読込タスク再利用と早期手動切替優先、`BundledGrammars`・`BracketColorizer` のテーマ切替）を追加し、[HeaderToggleButtonStyleTests.cs](tests/codeView.Tests/Presentation/HeaderToggleButtonStyleTests.cs) を動的リソース参照に合わせて更新した。
+  - 作業環境のサンドボックスから `/Users/hiroaki/.nuget/packages` へアクセスできないため、ローカルでの `dotnet build` / `dotnet test` 実行は未実施であり、プッシュ後の GitHub Actions CI および手元環境で最終ビルド・テストを確認する。
+
 

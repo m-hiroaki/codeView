@@ -9,21 +9,7 @@
         x:Class="CodeView.Presentation.MainWindow"
         x:DataType="vm:MainWindowViewModel"
         Title="{Binding WindowTitle}" Width="1180" Height="800" MinWidth="680" MinHeight="460"
-        Background="{StaticResource ReadingBackground}" ExtendClientAreaToDecorationsHint="True" ExtendClientAreaTitleBarHeightHint="40">
-    <Window.Resources>
-        <SolidColorBrush x:Key="ReadingBackground" Color="#101216" />
-        <SolidColorBrush x:Key="PanelBackground" Color="#171B21" />
-        <SolidColorBrush x:Key="ReadingForeground" Color="#E5E8EE" />
-        <SolidColorBrush x:Key="MutedForeground" Color="#AAB4C2" />
-        <SolidColorBrush x:Key="ReadingAccent" Color="{DynamicResource SystemAccentColor}" />
-        <SolidColorBrush x:Key="WarningForeground" Color="#E6C88C" />
-        <SolidColorBrush x:Key="SystemControlHighlightListAccentLowBrush" Color="#262C36" />
-        <SolidColorBrush x:Key="SystemControlHighlightListAccentMediumBrush" Color="#303744" />
-        <SolidColorBrush x:Key="SystemControlHighlightListAccentHighBrush" Color="#363F4D" />
-        <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundChecked" Color="#101216" />
-        <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundCheckedPointerOver" Color="#101216" />
-        <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundCheckedPressed" Color="#101216" />
-    </Window.Resources>
+        Background="{DynamicResource ReadingBackground}" ExtendClientAreaToDecorationsHint="True" ExtendClientAreaTitleBarHeightHint="40">
     <Window.Styles>
         <Style Selector="Menu#MainMenu > MenuItem">
             <Setter Property="Padding" Value="12,2" />
@@ -36,22 +22,22 @@
             <Setter Property="Background" Value="Transparent" />
         </Style>
         <Style Selector="GridSplitter.reading-splitter:pointerover, GridSplitter.reading-splitter:focus-visible">
-            <Setter Property="Background" Value="{StaticResource ReadingAccent}" />
+            <Setter Property="Background" Value="{DynamicResource ReadingAccent}" />
         </Style>
         <Style Selector="Button.ink.welcome-action">
             <Setter Property="Padding" Value="16,8" />
         </Style>
         <Style Selector="vm|BracketFoldingMargin">
-            <Setter Property="FoldingMarkerBrush" Value="#8893A2" />
-            <Setter Property="SelectedFoldingMarkerBackgroundBrush" Value="{StaticResource SystemControlHighlightListAccentLowBrush}" />
-            <Setter Property="SelectedFoldingMarkerBrush" Value="{StaticResource MutedForeground}" />
+            <Setter Property="FoldingMarkerBrush" Value="{DynamicResource FoldingMarkerBrush}" />
+            <Setter Property="SelectedFoldingMarkerBackgroundBrush" Value="{DynamicResource SystemControlHighlightListAccentLowBrush}" />
+            <Setter Property="SelectedFoldingMarkerBrush" Value="{DynamicResource MutedForeground}" />
         </Style>
         <Style Selector="rendering|TextView">
             <Setter Property="CurrentLineBackground">
                 <LinearGradientBrush StartPoint="0,0" EndPoint="2,0">
                     <GradientStop Offset="0" Color="{DynamicResource SystemAccentColor}" />
                     <GradientStop Offset="0.95" Color="{DynamicResource SystemAccentColor}" />
-                    <GradientStop Offset="1" Color="#1B2236" />
+                    <GradientStop Offset="1" Color="{DynamicResource CurrentLineTailColor}" />
                 </LinearGradientBrush>
             </Setter>
             <Setter Property="CurrentLineBorder">
@@ -66,9 +52,9 @@
             </Style>
         </ControlTheme>
     </Window.WindowDecorationsTheme>
-    <Grid x:Name="MainLayout" Background="{StaticResource ReadingBackground}" RowDefinitions="Auto,*,Auto">
+    <Grid x:Name="MainLayout" Background="{DynamicResource ReadingBackground}" RowDefinitions="Auto,*,Auto">
         <StackPanel x:Name="ChromeStack">
-        <Grid x:Name="ChromeHeader" Height="40" ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto" Background="{StaticResource ReadingBackground}"
+        <Grid x:Name="ChromeHeader" Height="40" ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto" Background="{DynamicResource ReadingBackground}"
               WindowDecorationProperties.ElementRole="TitleBar">
             <Button Classes="ink quiet icon" x:Name="ChromeMenuButton" Content="☰" AutomationProperties.Name="{resources:UiText Menu}" ToolTip.Tip="{resources:UiText Menu}"
                     Width="32" Height="28" Margin="4,0" WindowDecorationProperties.ElementRole="User" />
@@ -88,8 +74,14 @@
                     x:Name="TrailButton" Grid.Column="5" Content="Trail" Click="ToggleTrailClicked"
                     WindowDecorationProperties.ElementRole="User" Margin="0,0,6,0"
                     AutomationProperties.Name="{resources:UiText TrailToggle}" />
+            <Button Classes="ink quiet icon" x:Name="ThemeToggleButton" Grid.Column="6"
+                    Content="{Binding ThemeToggleGlyph}" Click="ToggleThemeClicked"
+                    ToolTip.Tip="{Binding ThemeToggleTooltip}"
+                    AutomationProperties.Name="{Binding ThemeToggleTooltip}"
+                    Width="28" Height="28" Margin="0,0,6,0"
+                    WindowDecorationProperties.ElementRole="User" />
         </Grid>
-        <Menu x:Name="MainMenu" Height="26" Background="{StaticResource PanelBackground}" IsVisible="False"
+        <Menu x:Name="MainMenu" Height="26" Background="{DynamicResource PanelBackground}" IsVisible="False"
               AutomationProperties.Name="{resources:UiText MainMenu}">
             <MenuItem Header="{resources:UiText File}">
                 <MenuItem x:Name="OpenMenu" Header="{resources:UiText OpenFileMenu}" Click="OpenClicked" />
@@ -127,6 +119,12 @@
                           IsChecked="{Binding SymbolsPanel.IsRequested, Mode=TwoWay}" IsEnabled="{Binding SymbolsPanel.CanToggle}" />
                 <MenuItem x:Name="StickyScrollMenu" Header="{resources:UiText StickyScroll}" ToggleType="CheckBox"
                           IsChecked="{Binding StickyScrollEnabled, Mode=OneWay}" Click="ToggleStickyScrollClicked" />
+                <MenuItem x:Name="ThemeMenu" Header="{resources:UiText Theme}">
+                    <MenuItem x:Name="DarkThemeMenu" Header="{resources:UiText ThemeDark}" ToggleType="Radio" GroupName="AppTheme"
+                              IsChecked="{Binding IsDarkTheme, Mode=OneWay}" Tag="Dark" Click="SelectThemeClicked" />
+                    <MenuItem x:Name="LightThemeMenu" Header="{resources:UiText ThemeLight}" ToggleType="Radio" GroupName="AppTheme"
+                              IsChecked="{Binding IsLightTheme, Mode=OneWay}" Tag="Light" Click="SelectThemeClicked" />
+                </MenuItem>
                 <MenuItem Header="{resources:UiText SearchResultsPanel}" ToggleType="CheckBox" IsChecked="{Binding SearchPanel.IsVisible, Mode=TwoWay}" />
                 <MenuItem x:Name="HideSearchMenu" Header="{resources:UiText CloseSearchResultsPanel}" IsEnabled="{Binding SearchPanel.IsVisible}" Click="HideSearchClicked" />
             </MenuItem>
@@ -152,10 +150,10 @@
         </Menu>
         </StackPanel>
         <Grid x:Name="DocumentLayout" Grid.Row="1" ColumnDefinitions="0,*,0">
-            <Border x:Name="FileTreePane" Margin="0,0,6,0" Background="{StaticResource PanelBackground}" IsVisible="{Binding IsTreeVisible}">
+            <Border x:Name="FileTreePane" Margin="0,0,6,0" Background="{DynamicResource PanelBackground}" IsVisible="{Binding IsTreeVisible}">
                 <Grid RowDefinitions="Auto,Auto,*">
                     <Grid Margin="10,8" ColumnDefinitions="*,Auto,Auto">
-                        <TextBlock Text="{resources:UiText File}" FontSize="12" Foreground="{StaticResource MutedForeground}" VerticalAlignment="Center"
+                        <TextBlock Text="{resources:UiText File}" FontSize="12" Foreground="{DynamicResource MutedForeground}" VerticalAlignment="Center"
                                    TextTrimming="CharacterEllipsis" Margin="0,0,4,0" />
                         <Button x:Name="OpenParentWorkspaceButton" Classes="ink" Grid.Column="1" Content="↑" FontSize="11" Padding="6,3" MinWidth="24"
                                 Margin="0,0,4,0" IsEnabled="{Binding CanOpenParentWorkspace}" Click="OpenParentWorkspaceClicked"
@@ -163,7 +161,7 @@
                         <Button x:Name="ReloadTreeButton" Classes="ink" Grid.Column="2" Content="{resources:UiText ReloadTree}" FontSize="11" Padding="7,3"
                                 Click="RefreshTreeClicked" ToolTip.Tip="{resources:UiText ReloadTreeTooltip}" />
                     </Grid>
-                    <TextBlock Grid.Row="1" Text="{Binding FileTree.Notice}" TextWrapping="Wrap" Margin="10,0,10,3" FontSize="11" Foreground="{StaticResource WarningForeground}" />
+                    <TextBlock Grid.Row="1" Text="{Binding FileTree.Notice}" TextWrapping="Wrap" Margin="10,0,10,3" FontSize="11" Foreground="{DynamicResource WarningForeground}" />
                     <ListBox Grid.Row="2" x:Name="FileTreeList" ItemsSource="{Binding FileTree.Rows}"
                              SelectedItem="{Binding FileTree.SelectedRow, Mode=TwoWay}" SelectionMode="Single"
                              Background="Transparent" BorderThickness="0" Padding="0"
@@ -189,9 +187,9 @@
                                             AutomationProperties.Name="{resources:UiText ToggleTreeNode}" />
                                     <TextBlock x:Name="TreeFileIcon" Text="{Binding FileIcon}" IsVisible="{Binding IsFile}"
                                                HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"
-                                               FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource MutedForeground}" />
-                                    <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource ReadingForeground}" />
-                                    <TextBlock Grid.Column="2" Text="{Binding Detail}" FontSize="10" Margin="6,0,4,0" VerticalAlignment="Center" Foreground="{StaticResource MutedForeground}" />
+                                               FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource MutedForeground}" />
+                                    <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource ReadingForeground}" />
+                                    <TextBlock Grid.Column="2" Text="{Binding Detail}" FontSize="10" Margin="6,0,4,0" VerticalAlignment="Center" Foreground="{DynamicResource MutedForeground}" />
                                 </Grid>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
@@ -202,7 +200,7 @@
                           ResizeDirection="Columns" ResizeBehavior="CurrentAndNext" Focusable="True"
                           IsVisible="{Binding IsTreeVisible}" AutomationProperties.Name="{resources:UiText ResizeFileTree}" />
             <Grid Grid.Column="1" RowDefinitions="Auto,Auto,*">
-                <ListBox x:Name="TabList" Foreground="{StaticResource MutedForeground}" MinHeight="28" IsVisible="{Binding HasTabs}" ItemsSource="{Binding Tabs}"
+                <ListBox x:Name="TabList" Foreground="{DynamicResource MutedForeground}" MinHeight="28" IsVisible="{Binding HasTabs}" ItemsSource="{Binding Tabs}"
                          SelectedItem="{Binding SelectedTab, Mode=TwoWay}" SelectionMode="Single"
                          SelectionChanged="TabSelectionChanged"
                          Background="Transparent" BorderThickness="0" Padding="0"
@@ -231,17 +229,17 @@
                         <DataTemplate x:DataType="vm:TabViewModel">
                             <Grid ColumnDefinitions="*,Auto,Auto" ToolTip.Tip="{Binding FullPath}" MinHeight="28">
                                 <TextBlock Text="{Binding Label}" MaxWidth="230" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="12" />
-                                <TextBlock Grid.Column="1" Text="{Binding StatusText}" Margin="6,0" Foreground="{StaticResource WarningForeground}" FontSize="10" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1" Text="{Binding StatusText}" Margin="6,0" Foreground="{DynamicResource WarningForeground}" FontSize="10" VerticalAlignment="Center" />
                                 <Button Classes="ink quiet icon" Grid.Column="2" Content="×" Click="CloseTabClicked" Focusable="False"
                                         Width="24" Height="24"
                                         AutomationProperties.Name="{resources:UiText CloseTab}" />
                                 <Border Classes="tab-indicator" Grid.ColumnSpan="3" Height="2" VerticalAlignment="Bottom"
-                                        IsHitTestVisible="False" Background="{StaticResource ReadingAccent}" />
+                                        IsHitTestVisible="False" Background="{DynamicResource ReadingAccent}" />
                             </Grid>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>
-                <Border x:Name="InFileSearchBar" Grid.Row="1" Background="{StaticResource PanelBackground}" Padding="8,5" IsVisible="{Binding InFileSearch.IsVisible}">
+                <Border x:Name="InFileSearchBar" Grid.Row="1" Background="{DynamicResource PanelBackground}" Padding="8,5" IsVisible="{Binding InFileSearch.IsVisible}">
                     <StackPanel Spacing="4">
                         <Grid ColumnDefinitions="*,Auto,Auto,Auto">
                             <TextBox x:Name="InFileQuery" Text="{Binding InFileSearch.Query, Mode=TwoWay}"
@@ -257,7 +255,7 @@
                                       IsChecked="{Binding InFileSearch.UseRegex, Mode=TwoWay}" />
                         </StackPanel>
                         <TextBlock Text="{x:Static vm:SearchMessages.RegexLimits}" IsVisible="{Binding InFileSearch.ShowRegexLimits}"
-                                   Foreground="{StaticResource WarningForeground}" FontSize="10" TextWrapping="Wrap" />
+                                   Foreground="{DynamicResource WarningForeground}" FontSize="10" TextWrapping="Wrap" />
                         <TextBlock Text="{Binding InFileSearch.Summary}" TextWrapping="Wrap" />
                     </StackPanel>
                 </Border>
@@ -266,7 +264,7 @@
                                IsVisible="{Binding HasDocument}"
                                Document="{Binding Document}" IsReadOnly="True" ShowLineNumbers="True"
                                WordWrap="False" FontFamily="Menlo,Consolas,monospace" FontSize="{x:Static vm:MainWindow.DefaultDocumentFontSize}"
-                               Background="{StaticResource ReadingBackground}" Foreground="{StaticResource ReadingForeground}" LineNumbersForeground="{StaticResource MutedForeground}"
+                               Background="{DynamicResource ReadingBackground}" Foreground="{DynamicResource ReadingForeground}" LineNumbersForeground="{DynamicResource MutedForeground}"
                                HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
                 <editor:TextEditor.Options>
                     <editor:TextEditorOptions EnableHyperlinks="False" EnableEmailHyperlinks="False" EnableTextDragDrop="False" HighlightCurrentLine="True" />
@@ -284,19 +282,19 @@
                 </editor:TextEditor.ContextMenu>
             </editor:TextEditor>
             <Border x:Name="StickyScrollHeader" IsVisible="False" IsHitTestVisible="False"
-                    VerticalAlignment="Top" ClipToBounds="True" Background="{StaticResource PanelBackground}">
+                    VerticalAlignment="Top" ClipToBounds="True" Background="{DynamicResource PanelBackground}">
                 <StackPanel>
                     <Grid x:Name="StickyScrollTypeRow" ColumnDefinitions="0,*">
                         <TextBlock x:Name="StickyScrollTypeNumber" Margin="0,0,16,0" TextAlignment="Right" VerticalAlignment="Center"
-                                   Foreground="{StaticResource MutedForeground}" />
+                                   Foreground="{DynamicResource MutedForeground}" />
                         <TextBlock x:Name="StickyScrollTypeCode" Grid.Column="1" VerticalAlignment="Center"
-                                   Foreground="{StaticResource ReadingForeground}" TextTrimming="CharacterEllipsis" />
+                                   Foreground="{DynamicResource ReadingForeground}" TextTrimming="CharacterEllipsis" />
                     </Grid>
                     <Grid x:Name="StickyScrollMethodRow" ColumnDefinitions="0,*">
                         <TextBlock x:Name="StickyScrollMethodNumber" Margin="0,0,16,0" TextAlignment="Right" VerticalAlignment="Center"
-                                   Foreground="{StaticResource MutedForeground}" />
+                                   Foreground="{DynamicResource MutedForeground}" />
                         <TextBlock x:Name="StickyScrollMethodCode" Grid.Column="1" VerticalAlignment="Center"
-                                   Foreground="{StaticResource ReadingForeground}" TextTrimming="CharacterEllipsis" />
+                                   Foreground="{DynamicResource ReadingForeground}" TextTrimming="CharacterEllipsis" />
                     </Grid>
                 </StackPanel>
             </Border>
@@ -306,12 +304,12 @@
         <Border x:Name="GoToLineBar" Grid.Row="2" IsVisible="False"
                 HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,12,8" Width="284"
                 Padding="10,8" CornerRadius="8"
-                Background="{StaticResource PanelBackground}"
-                BorderBrush="{StaticResource SystemControlHighlightListAccentMediumBrush}" BorderThickness="1"
-                BoxShadow="0 4 12 0 #55000000">
+                Background="{DynamicResource PanelBackground}"
+                BorderBrush="{DynamicResource SystemControlHighlightListAccentMediumBrush}" BorderThickness="1"
+                BoxShadow="{DynamicResource PopupShadow}">
             <StackPanel Spacing="6">
                 <Grid ColumnDefinitions="*,Auto">
-                    <TextBlock x:Name="GoToLineHint" FontSize="11" Foreground="{StaticResource MutedForeground}"
+                    <TextBlock x:Name="GoToLineHint" FontSize="11" Foreground="{DynamicResource MutedForeground}"
                                VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                     <Button x:Name="GoToLineClose" Grid.Column="1" Classes="ink quiet icon" Content="×"
                             Width="24" Height="24" Click="HideGoToLineClicked"
@@ -324,16 +322,16 @@
                             Content="{resources:UiText GoToLineAction}" Click="SubmitGoToLineClicked" />
                 </Grid>
                 <TextBlock x:Name="GoToLineError" IsVisible="False" FontSize="11"
-                           Foreground="{StaticResource WarningForeground}" TextWrapping="Wrap" />
+                           Foreground="{DynamicResource WarningForeground}" TextWrapping="Wrap" />
             </StackPanel>
         </Border>
         <Border Grid.Row="2" x:Name="WelcomeBackground" IsVisible="{Binding IsWelcomeVisible}" IsHitTestVisible="False" />
         <StackPanel Grid.Row="2" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12"
                     IsVisible="{Binding !HasDocument}">
             <TextBlock x:Name="WelcomeTitle" IsVisible="{Binding IsWelcomeVisible}" FontSize="60" Margin="0,0,0,8"
-                       Foreground="{StaticResource ReadingForeground}" HorizontalAlignment="Center" AutomationProperties.Name="codeView"><Run Text="code" FontWeight="Light" /><Run Text="View" FontWeight="Bold" Foreground="{StaticResource ReadingAccent}" /></TextBlock>
+                       Foreground="{DynamicResource ReadingForeground}" HorizontalAlignment="Center" AutomationProperties.Name="codeView"><Run Text="code" FontWeight="Light" /><Run Text="View" FontWeight="Bold" Foreground="{DynamicResource ReadingAccent}" /></TextBlock>
             <TextBlock IsVisible="{Binding !IsWelcomeVisible}" Text="codeView" FontSize="28"
-                       Foreground="{StaticResource MutedForeground}" HorizontalAlignment="Center" />
+                       Foreground="{DynamicResource MutedForeground}" HorizontalAlignment="Center" />
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8">
                 <Button Classes="ink" Classes.primary="{Binding !SearchPanel.IsVisible}" Classes.welcome-action="{Binding IsWelcomeVisible}"
                         x:Name="EmptyOpenFileButton" Content="{resources:UiText OpenFile}" Click="OpenClicked" />
@@ -353,9 +351,9 @@
                                         <TextBlock Text="{Binding Name}" FontSize="12" FontWeight="SemiBold"
                                                    MaxWidth="116" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                         <TextBlock Grid.Column="1" Text="{Binding ShortPath}" FontSize="11"
-                                                   Foreground="{StaticResource MutedForeground}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                   Foreground="{DynamicResource MutedForeground}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                         <TextBlock Grid.Column="2" Text="{Binding DateLabel}" FontSize="11"
-                                                   Foreground="{StaticResource MutedForeground}" VerticalAlignment="Center" />
+                                                   Foreground="{DynamicResource MutedForeground}" VerticalAlignment="Center" />
                                     </Grid>
                                 </Button>
                                 <Button Grid.Column="1" Classes="ink quiet icon" Content="×" Width="28" Height="28"
@@ -364,19 +362,19 @@
                         </DataTemplate>
                     </StackPanel.Resources>
                     <Grid ColumnDefinitions="*,Auto" Margin="8,0,0,6">
-                        <TextBlock Text="{resources:UiText RecentItems}" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource MutedForeground}" />
+                        <TextBlock Text="{resources:UiText RecentItems}" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource MutedForeground}" />
                         <Button Classes="ink quiet" Grid.Column="1" Content="{resources:UiText ClearRecent}" FontSize="11" Padding="6,3" Click="ClearRecentClicked" />
                     </Grid>
                     <StackPanel Orientation="Horizontal" Spacing="16" HorizontalAlignment="Center">
                         <StackPanel x:Name="RecentFoldersSection" IsVisible="{Binding HasRecentFolders}" Width="312">
                             <TextBlock Text="{resources:UiText RecentFolders}" Margin="8,0,0,4" FontSize="11" FontWeight="SemiBold"
-                                       Foreground="{StaticResource MutedForeground}" />
+                                       Foreground="{DynamicResource MutedForeground}" />
                             <ItemsControl x:Name="RecentFoldersList" ItemsSource="{Binding RecentFolders}"
                                           ItemTemplate="{StaticResource RecentItemTemplate}" />
                         </StackPanel>
                         <StackPanel x:Name="RecentFilesSection" IsVisible="{Binding HasRecentFiles}" Width="312">
                             <TextBlock Text="{resources:UiText RecentFiles}" Margin="8,0,0,4" FontSize="11" FontWeight="SemiBold"
-                                       Foreground="{StaticResource MutedForeground}" />
+                                       Foreground="{DynamicResource MutedForeground}" />
                             <ItemsControl x:Name="RecentFilesList" ItemsSource="{Binding RecentFiles}"
                                           ItemTemplate="{StaticResource RecentItemTemplate}" />
                         </StackPanel>
@@ -387,8 +385,8 @@
         </StackPanel>
             </Grid>
             <Grid x:Name="RightSidebarLayout" Grid.Column="2" Margin="6,0,0,0" RowDefinitions="0,*">
-                <Border x:Name="TrailPane" IsVisible="{Binding IsTrailVisible}" Background="{StaticResource PanelBackground}"
-                        CornerRadius="14" Padding="12" Margin="3,3,4,5" BoxShadow="0 2 6 0 #40000000" ClipToBounds="True">
+                <Border x:Name="TrailPane" IsVisible="{Binding IsTrailVisible}" Background="{DynamicResource PanelBackground}"
+                        CornerRadius="14" Padding="12" Margin="3,3,4,5" BoxShadow="{DynamicResource CardShadow}" ClipToBounds="True">
                     <Grid RowDefinitions="Auto,Auto,*" RowSpacing="8">
                         <Grid ColumnDefinitions="*,Auto">
                             <TextBlock Text="{resources:UiText TrailTitle}" FontWeight="SemiBold" VerticalAlignment="Center" />
@@ -396,7 +394,7 @@
                                     AutomationProperties.Name="{resources:UiText TrailHide}" />
                         </Grid>
                         <StackPanel Grid.Row="1" Spacing="6">
-                            <TextBlock Text="{Binding TrailStatus}" Foreground="{StaticResource MutedForeground}" TextWrapping="Wrap" FontSize="11" />
+                            <TextBlock Text="{Binding TrailStatus}" Foreground="{DynamicResource MutedForeground}" TextWrapping="Wrap" FontSize="11" />
                             <WrapPanel ItemSpacing="6">
                                 <Button x:Name="TrailRecordButton" Classes="ink primary" Content="{Binding TrailRecordLabel}" Click="ToggleTrailRecordingClicked" />
                                 <Button x:Name="TrailSaveButton" Classes="ink" Content="{resources:UiText TrailSave}" Click="SaveTrailClicked" IsEnabled="{Binding CanSaveTrail}" />
@@ -412,7 +410,7 @@
                                     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                                 </Style>
                                 <Style Selector="Border.trail-row"><Setter Property="Background" Value="Transparent" /></Style>
-                                <Style Selector="Border.trail-row.trail-current"><Setter Property="Background" Value="#232D49" /></Style>
+                                <Style Selector="Border.trail-row.trail-current"><Setter Property="Background" Value="{DynamicResource TrailCurrentRowBackground}" /></Style>
                             </ListBox.Styles>
                             <ListBox.ItemTemplate>
                                 <DataTemplate x:DataType="vm:TrailRow">
@@ -432,9 +430,9 @@
                                             <StackPanel Grid.Column="1" Margin="0,4,4,4" Spacing="2">
                                                 <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" FontWeight="Medium" />
                                                 <TextBlock Text="{Binding Path}" TextTrimming="LeadingCharacterEllipsis"
-                                                           Foreground="{StaticResource MutedForeground}" FontSize="10" />
-                                                <TextBlock TextTrimming="CharacterEllipsis" Foreground="{StaticResource MutedForeground}" FontSize="11">
-                                                    <Run Text="{Binding Details}" /> <Run Text="{Binding CurrentLabel}" Foreground="{StaticResource ReadingAccent}" />
+                                                           Foreground="{DynamicResource MutedForeground}" FontSize="10" />
+                                                <TextBlock TextTrimming="CharacterEllipsis" Foreground="{DynamicResource MutedForeground}" FontSize="11">
+                                                    <Run Text="{Binding Details}" /> <Run Text="{Binding CurrentLabel}" Foreground="{DynamicResource ReadingAccent}" />
                                                 </TextBlock>
                                             </StackPanel>
                                             <Button Grid.Column="2" Classes="ink quiet icon trail-delete" Content="×" Width="24" Height="24"
@@ -451,11 +449,11 @@
                 </Border>
                 <Grid x:Name="RightSidebar" Grid.Row="1" RowDefinitions="0,0,0">
                 <Border x:Name="SymbolsPane" IsVisible="{Binding SymbolsPanel.IsVisible}" Padding="10,8"
-                        Background="{StaticResource PanelBackground}" ClipToBounds="True">
+                        Background="{DynamicResource PanelBackground}" ClipToBounds="True">
                     <Grid RowDefinitions="Auto,Auto,Auto,*" RowSpacing="6">
                         <Grid ColumnDefinitions="*,Auto">
                             <TextBlock Text="{resources:UiText Symbols}" FontSize="12" FontWeight="SemiBold"
-                                       Foreground="{StaticResource ReadingForeground}" VerticalAlignment="Center" />
+                                       Foreground="{DynamicResource ReadingForeground}" VerticalAlignment="Center" />
                             <Button x:Name="HideSymbolsButton" Classes="ink quiet icon" Grid.Column="1" Content="×" Width="28" Height="28"
                                     AutomationProperties.Name="{resources:UiText HideSymbols}" />
                         </Grid>
@@ -464,7 +462,7 @@
                                  AutomationProperties.Name="{resources:UiText FilterSymbols}" />
                         <TextBlock x:Name="SymbolsStatus" Grid.Row="2" Text="{Binding SymbolsPanel.StatusMessage}"
                                    IsVisible="{Binding SymbolsPanel.HasStatusMessage}"
-                                   Foreground="{StaticResource MutedForeground}" FontSize="11" TextWrapping="Wrap" />
+                                   Foreground="{DynamicResource MutedForeground}" FontSize="11" TextWrapping="Wrap" />
                         <ListBox Grid.Row="3" x:Name="SymbolsList" ItemsSource="{Binding SymbolsPanel.Rows}"
                                  SelectedItem="{Binding SymbolsPanel.SelectedRow, Mode=TwoWay}" SelectionMode="Single"
                                  Focusable="True" Background="Transparent" BorderThickness="0" Padding="0"
@@ -483,18 +481,18 @@
                                     <Grid ColumnDefinitions="46,*,Auto,Auto" Margin="{Binding Indent}" ToolTip.Tip="{Binding Tooltip}"
                                           AutomationProperties.Name="{Binding AccessibleName}">
                                         <TextBlock Text="{Binding KindLabel}" FontFamily="Menlo,Consolas,monospace" FontSize="10"
-                                                   Foreground="{StaticResource MutedForeground}" VerticalAlignment="Center" />
+                                                   Foreground="{DynamicResource MutedForeground}" VerticalAlignment="Center" />
                                         <TextBlock Grid.Column="1" Text="{Binding DisplayName}" FontSize="12"
-                                                   Foreground="{StaticResource ReadingForeground}" TextTrimming="CharacterEllipsis"
+                                                   Foreground="{DynamicResource ReadingForeground}" TextTrimming="CharacterEllipsis"
                                                    VerticalAlignment="Center" />
                                         <Border x:Name="SymbolLineCountBadge" Grid.Column="2" IsVisible="{Binding HasLineCount}"
-                                                Background="#1F2530" CornerRadius="4" Padding="5,1" Margin="6,0,0,0"
+                                                Background="{DynamicResource BadgeBackground}" CornerRadius="4" Padding="5,1" Margin="6,0,0,0"
                                                 VerticalAlignment="Center">
                                             <TextBlock Text="{Binding LineCountLabel}" FontSize="10"
-                                                       Foreground="{StaticResource MutedForeground}" VerticalAlignment="Center" />
+                                                       Foreground="{DynamicResource MutedForeground}" VerticalAlignment="Center" />
                                         </Border>
                                         <TextBlock Grid.Column="3" Text="{Binding LineLabel}" FontSize="10" Margin="6,0,2,0"
-                                                   Foreground="{StaticResource MutedForeground}" VerticalAlignment="Center" />
+                                                   Foreground="{DynamicResource MutedForeground}" VerticalAlignment="Center" />
                                     </Grid>
                                 </DataTemplate>
                             </ListBox.ItemTemplate>
@@ -502,9 +500,9 @@
                     </Grid>
                 </Border>
                 <Border x:Name="MarkdownContentsPane" IsVisible="False" Padding="10,8"
-                        Background="{StaticResource PanelBackground}" ClipToBounds="True">
+                        Background="{DynamicResource PanelBackground}" ClipToBounds="True">
                     <Grid RowDefinitions="Auto,*,Auto" RowSpacing="6">
-                        <TextBlock Text="{resources:UiText Contents}" FontWeight="SemiBold" Foreground="{StaticResource ReadingForeground}" />
+                        <TextBlock Text="{resources:UiText Contents}" FontWeight="SemiBold" Foreground="{DynamicResource ReadingForeground}" />
                         <ListBox Grid.Row="1" x:Name="MarkdownContentsList" Focusable="True" AutomationProperties.Name="{resources:UiText MarkdownContentsName}"
                                  Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                             <ListBox.Styles>
@@ -522,21 +520,21 @@
                             </ListBox.ItemTemplate>
                         </ListBox>
                         <TextBlock Grid.Row="2" Text="{resources:UiText MarkdownContentsKeys}"
-                                   Foreground="{StaticResource MutedForeground}" FontSize="10" TextWrapping="Wrap" />
+                                   Foreground="{DynamicResource MutedForeground}" FontSize="10" TextWrapping="Wrap" />
                     </Grid>
                 </Border>
                 <Border Grid.Row="1" Height="1" VerticalAlignment="Center" IsHitTestVisible="False"
-                        Background="{StaticResource SystemControlHighlightListAccentMediumBrush}"
+                        Background="{DynamicResource SystemControlHighlightListAccentMediumBrush}"
                         IsVisible="{Binding #RightSidebarHeightSplitter.IsVisible}" />
                 <GridSplitter x:Name="RightSidebarHeightSplitter" Grid.Row="1" Classes="reading-splitter"
                               HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Height="8"
                               ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" Focusable="True"
                               IsVisible="False" AutomationProperties.Name="目次と検索結果の高さを調整" />
-                <Border x:Name="SearchResultsPane" Grid.Row="2" Background="{StaticResource PanelBackground}"
+                <Border x:Name="SearchResultsPane" Grid.Row="2" Background="{DynamicResource PanelBackground}"
                         IsVisible="{Binding SearchPanel.IsVisible}" Padding="10,8" ClipToBounds="True">
                 <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,*">
                     <Grid ColumnDefinitions="*,Auto">
-                        <TextBlock Text="{resources:UiText SearchResults}" FontSize="12" Foreground="{StaticResource MutedForeground}" VerticalAlignment="Center" />
+                        <TextBlock Text="{resources:UiText SearchResults}" FontSize="12" Foreground="{DynamicResource MutedForeground}" VerticalAlignment="Center" />
                         <Button x:Name="HideSearchButton" Classes="ink quiet icon" Grid.Column="1" Content="×" Width="28" Height="28"
                                 Click="HideSearchClicked" AutomationProperties.Name="{resources:UiText HideSearch}" />
                     </Grid>
@@ -556,18 +554,18 @@
                         <CheckBox FontSize="11" Content="{resources:UiText Regex}" IsChecked="{Binding SearchPanel.UseRegex, Mode=TwoWay}" />
                     </WrapPanel>
                     <StackPanel Grid.Row="4" Spacing="2" Margin="0,3,0,5">
-                        <TextBlock Text="{x:Static vm:SearchMessages.RegexLimits}" IsVisible="{Binding SearchPanel.UseRegex}" Foreground="{StaticResource WarningForeground}"
+                        <TextBlock Text="{x:Static vm:SearchMessages.RegexLimits}" IsVisible="{Binding SearchPanel.UseRegex}" Foreground="{DynamicResource WarningForeground}"
                                    FontSize="10" TextTrimming="CharacterEllipsis" ToolTip.Tip="{x:Static vm:SearchMessages.RegexLimits}" />
-                        <TextBlock x:Name="SearchDescription" Text="{Binding SearchPanel.Description}" Foreground="{StaticResource MutedForeground}" FontSize="11"
+                        <TextBlock x:Name="SearchDescription" Text="{Binding SearchPanel.Description}" Foreground="{DynamicResource MutedForeground}" FontSize="11"
                                    TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding SearchPanel.Description}" />
                         <TextBlock x:Name="AppliedSearchConditions" Text="{Binding SearchPanel.AppliedConditions}" IsVisible="{Binding SearchPanel.HasAppliedConditions}"
                                    TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding SearchPanel.AppliedConditions}"
-                                   Foreground="{StaticResource MutedForeground}" FontSize="10" />
+                                   Foreground="{DynamicResource MutedForeground}" FontSize="10" />
                         <TextBlock x:Name="UnappliedSearchConditions" Text="{resources:UiText SearchConditionsChanged}"
-                                   IsVisible="{Binding SearchPanel.HasUnappliedConditions}" TextWrapping="Wrap" Foreground="{StaticResource WarningForeground}" FontSize="10" />
-                        <TextBlock Text="{Binding SearchPanel.Summary}" Foreground="{StaticResource ReadingForeground}" FontSize="11"
+                                   IsVisible="{Binding SearchPanel.HasUnappliedConditions}" TextWrapping="Wrap" Foreground="{DynamicResource WarningForeground}" FontSize="10" />
+                        <TextBlock Text="{Binding SearchPanel.Summary}" Foreground="{DynamicResource ReadingForeground}" FontSize="11"
                                    TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding SearchPanel.Summary}" />
-                        <TextBlock Text="{Binding SearchPanel.Progress}" Foreground="{StaticResource MutedForeground}" FontSize="10"
+                        <TextBlock Text="{Binding SearchPanel.Progress}" Foreground="{DynamicResource MutedForeground}" FontSize="10"
                                    IsVisible="{Binding SearchPanel.Progress, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                                    TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding SearchPanel.Progress}" />
                     </StackPanel>
@@ -589,16 +587,16 @@
                                         </StackPanel>
                                     </ToolTip.Tip>
                                     <TextBlock x:Name="ResultFileName" Text="{Binding FileName}" TextTrimming="CharacterEllipsis"
-                                               Foreground="{StaticResource ReadingForeground}" FontSize="12" FontWeight="SemiBold" />
+                                               Foreground="{DynamicResource ReadingForeground}" FontSize="12" FontWeight="SemiBold" />
                                     <TextBlock x:Name="ResultCoordinates" Grid.Column="1" Text="{Binding Coordinates}"
-                                               Foreground="{StaticResource MutedForeground}" FontSize="11" />
+                                               Foreground="{DynamicResource MutedForeground}" FontSize="11" />
                                     <TextBlock Grid.Row="1" Text="{Binding ParentFolder}" TextTrimming="CharacterEllipsis"
-                                               Foreground="{StaticResource MutedForeground}" FontSize="10" />
+                                               Foreground="{DynamicResource MutedForeground}" FontSize="10" />
                                     <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding File.Status}" IsVisible="{Binding !File.IsCommitted}"
-                                               Foreground="{StaticResource WarningForeground}" FontSize="10" />
+                                               Foreground="{DynamicResource WarningForeground}" FontSize="10" />
                                     <TextBlock x:Name="ResultPreview" Grid.Row="2" Grid.ColumnSpan="2" TextTrimming="CharacterEllipsis"
-                                               FontFamily="Menlo,Consolas,monospace" FontSize="12" Foreground="{StaticResource MutedForeground}">
-                                        <Run Text="{Binding PreviewBefore}" /><Run Text="{Binding Match}" Foreground="{StaticResource ReadingAccent}" FontWeight="Bold" /><Run Text="{Binding After}" />
+                                               FontFamily="Menlo,Consolas,monospace" FontSize="12" Foreground="{DynamicResource MutedForeground}">
+                                        <Run Text="{Binding PreviewBefore}" /><Run Text="{Binding Match}" Foreground="{DynamicResource ReadingAccent}" FontWeight="Bold" /><Run Text="{Binding After}" />
                                     </TextBlock>
                                 </Grid>
                             </DataTemplate>
@@ -612,33 +610,33 @@
                           ResizeDirection="Columns" ResizeBehavior="PreviousAndCurrent" Focusable="True"
                           IsVisible="False" AutomationProperties.Name="{resources:UiText ResizeRightSidebar}" />
         </Grid>
-        <Border Grid.Row="2" x:Name="StatusBar" Background="{StaticResource ReadingBackground}" Padding="12,5">
+        <Border Grid.Row="2" x:Name="StatusBar" Background="{DynamicResource ReadingBackground}" Padding="12,5">
             <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto" MinHeight="24">
                 <TextBlock x:Name="ReadOnlyStatus" Text="{resources:UiText ReadOnly}" FontSize="11" Margin="0,0,12,0"
-                           VerticalAlignment="Center" Foreground="{StaticResource MutedForeground}" />
+                           VerticalAlignment="Center" Foreground="{DynamicResource MutedForeground}" />
                 <TextBlock x:Name="DocumentStatus" Grid.Column="1" Text="{Binding Status}" MaxLines="1" TextTrimming="CharacterEllipsis"
                            IsVisible="{Binding Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
-                           VerticalAlignment="Center" FontSize="11" Foreground="{StaticResource MutedForeground}">
+                           VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource MutedForeground}">
                     <ToolTip.Tip>
                         <TextBlock Text="{Binding Status}" TextWrapping="Wrap" MaxWidth="480" />
                     </ToolTip.Tip>
                 </TextBlock>
                 <TextBlock Grid.Column="2" Text="{Binding SyntaxStatus}" MaxLines="1" TextTrimming="CharacterEllipsis" MaxWidth="180" Margin="12,0,0,0"
                            IsVisible="{Binding SyntaxStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
-                           ToolTip.Tip="{Binding SyntaxStatus}" VerticalAlignment="Center" FontSize="11" Foreground="{StaticResource WarningForeground}" />
+                           ToolTip.Tip="{Binding SyntaxStatus}" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource WarningForeground}" />
                 <TextBlock x:Name="IdentifierStatus" Grid.Column="3" IsVisible="False" Text="{resources:UiText IdentifierLimit}"
-                           Margin="12,0,0,0" VerticalAlignment="Center" FontSize="11" Foreground="{StaticResource MutedForeground}" />
+                           Margin="12,0,0,0" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource MutedForeground}" />
                 <Button Classes="ink quiet" x:Name="CaretPositionButton" Grid.Column="4" MinHeight="20" Padding="6,1" Margin="6,0"
                         VerticalAlignment="Center"
                         IsVisible="{Binding Position, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                         IsEnabled="{Binding HasDocument}"
                         Click="ToggleGoToLineClicked"
                         AutomationProperties.Name="{resources:UiText GoToLine}">
-                    <TextBlock x:Name="CaretPositionStatus" Foreground="{StaticResource MutedForeground}"
+                    <TextBlock x:Name="CaretPositionStatus" Foreground="{DynamicResource MutedForeground}"
                                Text="{Binding Position}" FontSize="11" VerticalAlignment="Center" />
                 </Button>
                 <TextBlock Grid.Column="6" Text="{Binding TrailStatusBar}" IsVisible="{Binding IsTrailRecording}"
-                           Foreground="{StaticResource ReadingAccent}" FontSize="11" Margin="8,0,0,0" VerticalAlignment="Center" />
+                           Foreground="{DynamicResource ReadingAccent}" FontSize="11" Margin="8,0,0,0" VerticalAlignment="Center" />
                 <Button Classes="ink quiet" x:Name="ActiveEncoding" MinHeight="20" Grid.Column="5" Content="{Binding EncodingLabel}" FontSize="11" Padding="6,1"
                         IsEnabled="{Binding CanReopenEncoding}" ToolTip.Tip="{resources:UiText ReopenEncoding}">
                     <Button.Flyout>
@@ -656,18 +654,18 @@
             </Grid>
         </Border>
         <Grid x:Name="MarkdownLightboxOverlay" Grid.Row="0" Grid.RowSpan="3"
-              IsVisible="False" Background="#D60D1017" Focusable="True" ClipToBounds="True"
+              IsVisible="False" Background="{DynamicResource LightboxOverlayBackdrop}" Focusable="True" ClipToBounds="True"
               AutomationProperties.Name="{resources:UiText MarkdownLightboxName}">
             <Canvas x:Name="MarkdownLightboxStage" Background="Transparent" ClipToBounds="True">
                 <Border x:Name="MarkdownLightboxCard" CornerRadius="8" BorderThickness="1"
-                        BoxShadow="0 8 32 0 #80000000">
+                        BoxShadow="{DynamicResource PopupShadow}">
                     <Image x:Name="MarkdownLightboxImage" Stretch="Fill" />
                 </Border>
             </Canvas>
             <Border x:Name="MarkdownLightboxToolbar" HorizontalAlignment="Center" VerticalAlignment="Bottom"
                     Margin="0,0,0,20" Padding="8,5" CornerRadius="999"
-                    Background="#E6141922" BorderBrush="#303640" BorderThickness="1"
-                    BoxShadow="0 6 20 0 #70000000">
+                    Background="{DynamicResource LightboxToolbarBackground}" BorderBrush="{DynamicResource LightboxToolbarBorder}" BorderThickness="1"
+                    BoxShadow="{DynamicResource PopupShadow}">
                 <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                     <Button x:Name="MarkdownLightboxZoomOutButton" Classes="ink quiet" Content="−"
                             MinWidth="28" Padding="8,3"
@@ -675,19 +673,19 @@
                             AutomationProperties.Name="{resources:UiText MarkdownLightboxZoomOut}" />
                     <TextBlock x:Name="MarkdownLightboxZoomLabel" Text="100%" MinWidth="50"
                                TextAlignment="Center" VerticalAlignment="Center"
-                               FontSize="12" Foreground="{StaticResource ReadingForeground}" />
+                               FontSize="12" Foreground="{DynamicResource ReadingForeground}" />
                     <Button x:Name="MarkdownLightboxZoomInButton" Classes="ink quiet" Content="＋"
                             MinWidth="28" Padding="8,3"
                             ToolTip.Tip="{resources:UiText MarkdownLightboxZoomIn}"
                             AutomationProperties.Name="{resources:UiText MarkdownLightboxZoomIn}" />
-                    <Border Width="1" Height="16" Background="#303640" Margin="4,0" VerticalAlignment="Center" />
+                    <Border Width="1" Height="16" Background="{DynamicResource LightboxToolbarBorder}" Margin="4,0" VerticalAlignment="Center" />
                     <Button x:Name="MarkdownLightboxFitButton" Classes="ink quiet"
                             Content="{resources:UiText MarkdownLightboxFit}"
                             ToolTip.Tip="{resources:UiText MarkdownLightboxFitTooltip}" />
                     <Button x:Name="MarkdownLightboxActualSizeButton" Classes="ink quiet"
                             Content="{resources:UiText MarkdownLightboxActualSize}"
                             ToolTip.Tip="{resources:UiText MarkdownLightboxActualSizeTooltip}" />
-                    <Border Width="1" Height="16" Background="#303640" Margin="4,0" VerticalAlignment="Center" />
+                    <Border Width="1" Height="16" Background="{DynamicResource LightboxToolbarBorder}" Margin="4,0" VerticalAlignment="Center" />
                     <Button x:Name="MarkdownLightboxCloseButton" Classes="ink quiet icon" Content="×"
                             Width="28" Height="28"
                             ToolTip.Tip="{resources:UiText MarkdownLightboxCloseTooltip}"
@@ -697,16 +695,16 @@
         </Grid>
         <Border x:Name="FileDropOverlay" Grid.Row="0" Grid.RowSpan="3"
                 IsVisible="False" IsHitTestVisible="False"
-                Background="#99101216" Padding="16">
-            <Border CornerRadius="12" BorderBrush="{StaticResource ReadingAccent}" BorderThickness="2"
-                    Background="#1F171B21">
+                Background="{DynamicResource DropOverlayBackdrop}" Padding="16">
+            <Border CornerRadius="12" BorderBrush="{DynamicResource ReadingAccent}" BorderThickness="2"
+                    Background="{DynamicResource DropOverlayInnerBackground}">
                 <Border HorizontalAlignment="Center" VerticalAlignment="Center"
                         Padding="24,14" CornerRadius="10"
-                        Background="#EB171B21" BorderBrush="{StaticResource ReadingAccent}" BorderThickness="1"
-                        BoxShadow="0 8 24 0 #70000000">
+                        Background="{DynamicResource DropOverlayCardBackground}" BorderBrush="{DynamicResource ReadingAccent}" BorderThickness="1"
+                        BoxShadow="{DynamicResource PopupShadow}">
                     <TextBlock x:Name="FileDropOverlayLabel" Text="{resources:UiText DropToOpen}"
                                FontSize="15" FontWeight="SemiBold"
-                               Foreground="{StaticResource ReadingForeground}" />
+                               Foreground="{DynamicResource ReadingForeground}" />
                 </Border>
             </Border>
         </Border>

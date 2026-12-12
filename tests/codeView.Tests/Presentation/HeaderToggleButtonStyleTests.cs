@@ -28,12 +28,12 @@ internal sealed class HeaderToggleButtonStyleTests
                 <Styles.Resources>
                     <ControlTheme x:Key="InkButton" TargetType="Button">
                         <Style Selector="^.primary">
-                            <Setter Property="Foreground" Value="#101216" />
-                            <Style Selector="^:pointerover"><Setter Property="Foreground" Value="#101216" /></Style>
-                            <Style Selector="^:pressed"><Setter Property="Foreground" Value="#101216" /></Style>
+                            <Setter Property="Foreground" Value="{DynamicResource InkButtonPrimaryForeground}" />
+                            <Style Selector="^:pointerover"><Setter Property="Foreground" Value="{DynamicResource InkButtonPrimaryForeground}" /></Style>
+                            <Style Selector="^:pressed"><Setter Property="Foreground" Value="{DynamicResource InkButtonPrimaryForeground}" /></Style>
                         </Style>
                         <Style Selector="^.quiet">
-                            <Setter Property="Foreground" Value="#AAB4C2" />
+                            <Setter Property="Foreground" Value="{DynamicResource InkButtonQuietForeground}" />
                         </Style>
                     </ControlTheme>
                 </Styles.Resources>
@@ -44,12 +44,12 @@ internal sealed class HeaderToggleButtonStyleTests
                 <Styles.Resources>
                     <ControlTheme x:Key="InkButton" TargetType="Button">
                         <Style Selector="^.quiet">
-                            <Setter Property="Foreground" Value="#AAB4C2" />
+                            <Setter Property="Foreground" Value="{DynamicResource InkButtonQuietForeground}" />
                         </Style>
                         <Style Selector="^.primary">
-                            <Setter Property="Foreground" Value="#101216" />
-                            <Style Selector="^:pointerover"><Setter Property="Background" Value="#A8BBFF" /></Style>
-                            <Style Selector="^:pressed"><Setter Property="Foreground" Value="#101216" /></Style>
+                            <Setter Property="Foreground" Value="{DynamicResource InkButtonPrimaryForeground}" />
+                            <Style Selector="^:pointerover"><Setter Property="Background" Value="{DynamicResource InkButtonPrimaryHoverBackground}" /></Style>
+                            <Style Selector="^:pressed"><Setter Property="Foreground" Value="{DynamicResource InkButtonPrimaryForeground}" /></Style>
                         </Style>
                     </ControlTheme>
                 </Styles.Resources>
@@ -60,12 +60,12 @@ internal sealed class HeaderToggleButtonStyleTests
                 <Styles.Resources>
                     <ControlTheme x:Key="InkButton" TargetType="Button">
                         <Style Selector="^.quiet">
-                            <Setter Property="Foreground" Value="#AAB4C2" />
+                            <Setter Property="Foreground" Value="{DynamicResource InkButtonQuietForeground}" />
                         </Style>
                         <Style Selector="^.primary">
-                            <Setter Property="Foreground" Value="#101216" />
-                            <Style Selector="^:pointerover"><Setter Property="Foreground" Value="#101216" /></Style>
-                            <Style Selector="^:pressed"><Setter Property="Foreground" Value="#E5E8EE" /></Style>
+                            <Setter Property="Foreground" Value="{DynamicResource InkButtonPrimaryForeground}" />
+                            <Style Selector="^:pointerover"><Setter Property="Foreground" Value="{DynamicResource InkButtonPrimaryForeground}" /></Style>
+                            <Style Selector="^:pressed"><Setter Property="Foreground" Value="{DynamicResource InkButtonForeground}" /></Style>
                         </Style>
                     </ControlTheme>
                 </Styles.Resources>
@@ -122,16 +122,17 @@ internal sealed class HeaderToggleButtonStyleTests
         if (quietIndex > primaryIndex)
             errors.Add("^.quiet must appear before ^.primary so active primary Foreground overrides quiet.");
 
+        const string primaryForeground = "{DynamicResource InkButtonPrimaryForeground}";
         var primary = styles[primaryIndex];
-        if (!HasSetter(primary, "Foreground", "#101216"))
-            errors.Add("^.primary must set Foreground=\"#101216\".");
+        if (!HasSetter(primary, "Foreground", primaryForeground))
+            errors.Add($"^.primary must set Foreground=\"{primaryForeground}\".");
 
         foreach (var state in new[] { "^:pointerover", "^:pressed" })
         {
             var nested = primary.Elements(AvaloniaNs + "Style")
                 .FirstOrDefault(e => e.Attribute("Selector")?.Value == state);
-            if (nested is null || !HasSetter(nested, "Foreground", "#101216"))
-                errors.Add($"^.primary nested {state} must set Foreground=\"#101216\".");
+            if (nested is null || !HasSetter(nested, "Foreground", primaryForeground))
+                errors.Add($"^.primary nested {state} must set Foreground=\"{primaryForeground}\".");
         }
 
         return errors;

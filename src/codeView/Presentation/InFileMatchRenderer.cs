@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Media;
 using Avalonia.Media.TextFormatting;
+using Avalonia.Styling;
 using AvaloniaEdit.Document;
 using AvaloniaEdit.Rendering;
 using CodeView.Contracts;
@@ -11,19 +12,23 @@ namespace CodeView.Presentation;
 internal sealed class InFileMatchRenderer(InFileSearchViewModel search) : IBackgroundRenderer
 {
     internal static readonly IBrush Highlight = new SolidColorBrush(Color.FromArgb(110, 219, 165, 49));
+    internal static readonly IBrush LightHighlight = new SolidColorBrush(Color.FromArgb(115, 255, 213, 79));
     private static readonly IBrush IdentifierHighlight = new SolidColorBrush(Color.FromArgb(82, 145, 170, 255));
+    private static readonly IBrush LightIdentifierHighlight = new SolidColorBrush(Color.FromArgb(72, 26, 115, 232));
     public KnownLayer Layer => KnownLayer.Background;
 
     public void Draw(TextView view, DrawingContext context)
     {
         if (!view.VisualLinesValid || view.VisualLines.Count == 0) return;
+        var light = view.ActualThemeVariant == ThemeVariant.Light;
         using var clip = context.PushClip(new Rect(view.Bounds.Size));
-        DrawIdentifiers(view, context);
-        DrawMatches(search.Matches, Highlight, view, context, view.VisualLines[0].FirstDocumentLine.Offset,
+        DrawIdentifiers(view, context, light ? LightIdentifierHighlight : IdentifierHighlight);
+        DrawMatches(search.Matches, light ? LightHighlight : Highlight, view, context,
+            view.VisualLines[0].FirstDocumentLine.Offset,
             view.VisualLines[^1].LastDocumentLine.EndOffset);
     }
 
-    private void DrawIdentifiers(TextView view, DrawingContext context)
+    private void DrawIdentifiers(TextView view, DrawingContext context, IBrush brush)
     {
         var matches = search.IdentifierMatches;
         if (matches.Count == 0) return;
@@ -44,7 +49,7 @@ internal sealed class InFileMatchRenderer(InFileSearchViewModel search) : IBackg
                     end = line.FirstDocumentLine.Offset
                         + line.GetRelativeOffset(textLine.GetCharacterHitFromDistance(right + 2).FirstCharacterIndex);
             }
-            DrawMatches(matches, IdentifierHighlight, view, context, start, end);
+            DrawMatches(matches, brush, view, context, start, end);
         }
     }
 

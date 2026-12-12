@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Styling;
 using Avalonia.VisualTree;
 using AvaloniaEdit;
 using AvaloniaEdit.Document;
@@ -14,6 +15,7 @@ internal sealed class IdentifierScrollMarkers : Control
 {
     private const int BucketCount = 256;
     private static readonly IBrush Marker = new SolidColorBrush(Color.FromRgb(145, 170, 255));
+    private static readonly IBrush LightMarker = new SolidColorBrush(Color.FromRgb(26, 115, 232));
     private bool[]? _buckets;
     private TextEditor? _editor;
     private Track? _track;
@@ -23,6 +25,8 @@ internal sealed class IdentifierScrollMarkers : Control
     internal Rect? TrackBounds => _trackBounds;
     internal bool HasMarkerAt(int line, int totalLines) => _buckets?[BucketForLine(line, totalLines)] == true;
 #endif
+
+    public IdentifierScrollMarkers() => ActualThemeVariantChanged += (_, _) => InvalidateVisual();
 
     internal void Update(TextEditor editor, TextDocument? document, IReadOnlyList<TextRange> matches)
     {
@@ -75,6 +79,7 @@ internal sealed class IdentifierScrollMarkers : Control
     public override void Render(DrawingContext context)
     {
         if (_trackBounds is not { Height: >= 2, Width: >= 2 } track || _buckets is null) return;
+        var brush = ActualThemeVariant == ThemeVariant.Light ? LightMarker : Marker;
         using var clip = context.PushClip(track);
         var previous = double.NegativeInfinity;
         for (var index = 0; index < BucketCount; index++)
@@ -82,7 +87,7 @@ internal sealed class IdentifierScrollMarkers : Control
             if (!_buckets[index]) continue;
             var y = track.Y + index * (track.Height - 2) / (BucketCount - 1);
             if (y - previous < 2 && index != BucketCount - 1) continue;
-            context.DrawRectangle(Marker, null, new Rect(track.X, y, 2, 2));
+            context.DrawRectangle(brush, null, new Rect(track.X, y, 2, 2));
             previous = y;
         }
     }

@@ -33,7 +33,7 @@ internal static class SettingsValidator
             {
                 if (!properties.Add(property.Name))
                     return Invalid();
-                hasUnknown |= property.Name is not ("schemaVersion" or "excludedDirectoryNames" or "stickyScrollEnabled");
+                hasUnknown |= property.Name is not ("schemaVersion" or "excludedDirectoryNames" or "stickyScrollEnabled" or "theme");
             }
 
             if (root.TryGetProperty("schemaVersion", out var version) &&
@@ -47,8 +47,22 @@ internal static class SettingsValidator
                 stickyScrollEnabled = stickyScroll.GetBoolean();
             }
 
+            var theme = AppTheme.Dark;
+            if (root.TryGetProperty("theme", out var themeProperty))
+            {
+                if (themeProperty.ValueKind != JsonValueKind.String) return Invalid();
+                switch (themeProperty.GetString())
+                {
+                    case "dark": theme = AppTheme.Dark; break;
+                    case "light": theme = AppTheme.Light; break;
+                    default: return Invalid();
+                }
+            }
+
             if (!root.TryGetProperty("excludedDirectoryNames", out var names))
-                return new(stickyScrollEnabled ? SettingsSnapshot.Default : new(SettingsSnapshot.Default.ExcludedDirectoryNames, false),
+                return new(stickyScrollEnabled && theme == AppTheme.Dark
+                    ? SettingsSnapshot.Default
+                    : new(SettingsSnapshot.Default.ExcludedDirectoryNames, stickyScrollEnabled, theme),
                     true, !hasUnknown);
             if (names.ValueKind != JsonValueKind.Array || names.GetArrayLength() > MaxNames)
                 return Invalid();
@@ -66,7 +80,7 @@ internal static class SettingsValidator
                     values.Add(name);
             }
 
-            return new(new SettingsSnapshot(values, stickyScrollEnabled), true, !hasUnknown);
+            return new(new SettingsSnapshot(values, stickyScrollEnabled, theme), true, !hasUnknown);
         }
         catch (JsonException)
         {

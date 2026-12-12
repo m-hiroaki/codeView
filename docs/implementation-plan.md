@@ -1129,3 +1129,33 @@ C/C++の参照検索（F1）・簡易定義ジャンプ（F12）および大文�
 - [x] **P16-02：`RecentHistoryStore`・`MainWindowViewModel` で種別ごと最大 5 件保持と後方互換正規化を実装する**（2026-12-09）。`MaximumItemsPerKind = 5`・`MaximumItems = 10`・`NormalizeItems` と `RecentFolders` / `RecentFiles` / `HasRecentFolders` / `HasRecentFiles` を実装した。
 - [x] **P16-03：`UiStrings.resx`・`MainWindow.axaml` に横 2 カラム表示（片方のみ時は 1 カラム中央表示）を実装する**（2026-12-09）。`RecentFolders` / `RecentFiles` 文言と `RecentFoldersSection` / `RecentFilesSection` の横 2 カラムレイアウトを実装した。
 - [x] **P16-04：正常・異常・境界・後方互換の単体テストを実行し、ビルドとテスト通過を確認してドキュメントを更新する**（2026-12-09）。`RecentHistoryStoreTests`・`MainWindowViewModelTests` を追加・更新し、`README.md`・`docs/development-log.md`・本計画を更新した。
+
+## 追加機能：ライトテーマ対応とダーク／ライト切替（2026-12-12）
+
+従来のダークテーマに加えて、Gemini アプリのような明るく視認性の高いライトテーマを選択できるようにする。既存の `Settings`・`Documents`・`Operations`・`Presentation`・`Resources` のレイヤ構造と公開 API・読み取り専用契約を維持したまま実装し、既定テーマは従来の `ダーク` を維持する。
+
+### 設計方針
+
+- **テーマ種別と設定保存（`Settings`）**:
+  - `SettingsSnapshot` に `AppTheme`（`Dark` / `Light`、既定 `Dark`）を追加し、専用設定 JSON の省略可能プロパティ `"theme": "dark" | "light"` として保存・復元する（`Dark` は省略し旧版との互換性を維持）。
+  - 不正値（型違い・未知文字列・大文字混在）は既定値へフォールバックし、除外フォルダ名や `stickyScrollEnabled` など既存項目を損なわない。
+- **起動直後のちらつき（ライト設定時の一瞬のダーク表示）防止（`App.axaml.cs`）**:
+  - `App.OnFrameworkInitializationCompleted()` で `MainWindow` 生成前に `SettingsStore.LoadAsync` を先行開始し、ローカル SSD の高速読み込みに対して最大 `50 ms` まで待機する。
+  - 時間内に完了した場合は `MainWindow` 生成前に `Application.RequestedThemeVariant` と構文ハイライトのテーマを確定し、初回フレームからライトテーマで描画する（あわせてライト時は初期画面の背景 PNG デコードも回避する）。
+  - 同一の `Task<SettingsLoadResult>` を `MainWindowViewModel` へ渡すことで二重 I/O を防ぎ、`50 ms` を超えた場合は既定 `Dark` で起動を止めずに `InitializeAsync` 完了時に非同期反映する。
+- **カラーシステム・構文色・カスタム描画・初期画面（`Documents` / `Operations` / `Presentation`）**:
+  - `App.axaml` の `FluentTheme.Palettes` と `ResourceDictionary.ThemeDictionaries`（`Dark` / `Light`）へ画面共通の色・影・ボタン・オーバーレイトークンを集約し、`MainWindow.axaml`・`ButtonStyles.axaml` を `{DynamicResource}` 参照へ統一する。
+  - 構文ハイライト（`BundledGrammars`）は `ThemeName.DarkPlus` / `ThemeName.LightPlus` を切り替え、テーマ変更時は `AppOperations.SetSyntaxTheme` で文法キャッシュと各タブの色キャッシュを破棄してアクティブタブを再ハイライトする。
+  - 括弧色分け（`BracketColorizer`）・検索／識別子ハイライト（`InFileMatchRenderer`）・縦スクロールマーカー（`IdentifierScrollMarkers`）・Reading Trail タイムライン（`TrailTimelineGlyph`）・Markdown プレビューおよびライトボックス（`MainWindow.Markdown.cs` / `MainWindow.MarkdownLightbox.cs`）をライト／ダーク双方の配色へ対応させる。
+  - 初期画面の背景はダーク時は従来の `welcome-background.png` を維持し、ライト時は画像なしのクリーンな縦グラデーション（`#FFFFFF` → `#F4F8FD` → `#EDF3FA`）を描画する。
+- **切替 UI（`MainWindow.axaml`）**:
+  - 「表示」メニュー配下に `テーマ > ダーク / ライト` のラジオサブメニューを追加する。
+  - ヘッダー右端（`TrailButton` の右）にワンクリック切替ボタン（ダーク時は `☀`、ライト時は `☾`）を配置する。
+
+### 実装・検証タスク
+
+- [x] **P17-01：設計書と実装計画へライトテーマ対応・起動ちらつき対策の仕様を反映する**（2026-12-12）。`docs/implementation-plan.md`・`docs/detailed-design/02-runtime-ui.md`・`docs/detailed-design/07-settings-distribution.md` にカラー体系、切替 UI、設定契約、起動ちらつき防止手順を追記した。
+- [x] **P17-02：`Settings`・`Documents`・`Operations` にテーマ設定と構文テーマ切替を実装する**（2026-12-12）。`AppTheme`、`SettingsValidator` / `SettingsStore` の `"theme"` 読み書き、`BundledGrammars` の `LightPlus` / `DarkPlus` 対応、`AppOperations.SetSyntaxTheme` を実装した。
+- [x] **P17-03：`App.axaml`・`ButtonStyles.axaml`・`MainWindow.axaml`・`UiStrings.resx` を `ThemeDictionaries` と切替 UI へ更新する**（2026-12-12）。`ThemeDictionaries` 定義、表示メニューのサブメニュー、ヘッダー右上の `☀` / `☾` ボタン、ボタンおよびオーバーレイの動的リソース化を実装した。
+- [x] **P17-04：`App.axaml.cs`・`MainWindowViewModel`・`MainWindow`・各カスタム描画のライトテーマ対応と起動ちらつき対策を実装する**（2026-12-12）。先行設定読込（最大 50 ms 待機＋タスク再利用）、テーマ切替と永続化、初期画面のライトグラデーション、括弧・検索・識別子・Trail・Markdown／ライトボックスの再描画を接続した。
+- [x] **P17-05：正常・異常・境界の単体テストを追加・更新し、ドキュメントを更新する**（2026-12-12）。`ThemeSettingsTests`・`HeaderToggleButtonStyleTests` を追加・更新し、`README.md`・`docs/development-log.md`・本計画を更新した（ローカルサンドボックス制約により `dotnet build` / `dotnet test` は CI・手元端末で最終確認）。
