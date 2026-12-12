@@ -84,5 +84,12 @@
         </FluentTheme>
         <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml" />
         <StyleInclude Source="avares://codeView/Presentation/ButtonStyles.axaml" />
+        <Style Selector="ContextMenu MenuItem, MenuFlyoutPresenter MenuItem">
+            <Setter Property="FontSize" Value="12" />
+        </Style>
+        <Style Selector="MenuItem /template/ ContentControl#PART_ToggleIconPresenter">
+            <Setter Property="Width" Value="11" />
+            <Setter Property="Height" Value="11" />
+        </Style>
     </Application.Styles>
 </Application>
