@@ -235,10 +235,12 @@ internal sealed partial class GuiPerformanceProbe
                 || fileButton.TranslatePoint(default, welcome) is not { } fileTop
                 || folderTop.Y >= fileTop.Y)
                 throw new InvalidOperationException("Welcome background, icon, title or actions are unavailable.");
-            var panel = _window.FindControl<StackPanel>("RecentHistoryPanel")!;
-            if (panel.IsEffectivelyVisible
-                && (panel.TranslatePoint(new Point(panel.Bounds.Width, panel.Bounds.Height), welcome) is not { } historyEdge
-                    || !new Rect(welcome.Bounds.Size).Contains(historyEdge)))
+            var historyScroll = _window.FindControl<ScrollViewer>("RecentHistoryScroll")!;
+            if (historyScroll.IsEffectivelyVisible
+                && (historyScroll.TranslatePoint(new Point(historyScroll.Bounds.Width, historyScroll.Bounds.Height), welcome) is not { } historyEdge
+                    || historyEdge.X <= 0 || historyEdge.Y <= 0
+                    || historyEdge.X > welcome.Bounds.Width + 0.5
+                    || historyEdge.Y > welcome.Bounds.Height + 0.5))
                 throw new InvalidOperationException("Recent history is clipped by the welcome area.");
         }
 

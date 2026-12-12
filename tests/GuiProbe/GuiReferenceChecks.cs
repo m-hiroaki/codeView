@@ -898,16 +898,27 @@ internal sealed partial class GuiPerformanceProbe
         require(lastClose.Handled && _window.IsVisible && !_viewModel.HasTabs && !_viewModel.HasDocument
             && !_editor.TextArea.IsEffectivelyVisible && !list.IsEffectivelyVisible && _window.Title == "codeView",
             "tabs-close-shortcut-clears-last-tab");
-        var openFile = _window.FindControl<Button>("EmptyOpenFileButton")!;
-        var openFolder = _window.FindControl<Button>("EmptyOpenFolderButton")!;
-        require(openFile is { IsEffectivelyVisible: true, IsEnabled: true, Content: "ファイルを開く" }
-            && openFolder is { IsEffectivelyVisible: true, IsEnabled: true, Content: "フォルダを開く" },
+        var openFile = _window.FindControl<Button>("WorkspaceEmptyOpenFileButton")!;
+        var openFolder = _window.FindControl<Button>("WorkspaceEmptyOpenFolderButton")!;
+        var searchWorkspace = _window.FindControl<Button>("WorkspaceEmptySearchButton")!;
+        require(openFile is { IsEffectivelyVisible: true, IsEnabled: true }
+            && openFolder is { IsEffectivelyVisible: true, IsEnabled: true }
+            && searchWorkspace is { IsEffectivelyVisible: true, IsEnabled: true }
+            && string.Equals(Avalonia.Automation.AutomationProperties.GetName(openFile), UiStrings.OpenFile, StringComparison.Ordinal)
+            && string.Equals(Avalonia.Automation.AutomationProperties.GetName(openFolder), UiStrings.OpenFolder, StringComparison.Ordinal)
+            && openFile.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == UiStrings.OpenFile)
+            && openFolder.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text == UiStrings.OpenFolder),
             "empty-view-offers-file-and-folder");
         var fileRing = openFile.GetVisualDescendants().OfType<Border>().Single(border => border.Name == "FocusRing");
         var folderRing = openFolder.GetVisualDescendants().OfType<Border>().Single(border => border.Name == "FocusRing");
-        require(openFile.Background is Avalonia.Media.ISolidColorBrush { Color: var fill }
-            && fill == Avalonia.Media.Color.Parse("#91AAFF") && openFile.BorderThickness == default
-            && openFolder.BorderThickness == new Thickness(1) && !fileRing.IsVisible && !folderRing.IsVisible,
+        var primaryButton = _window.FindControl<Button>("GoToLineSubmit")!;
+        require(openFile.Background is Avalonia.Media.ISolidColorBrush { Color: var fileFill }
+            && fileFill == Avalonia.Media.Color.Parse("#15181E")
+            && openFolder.Background is Avalonia.Media.ISolidColorBrush { Color: var folderFill }
+            && folderFill == Avalonia.Media.Color.Parse("#15181E")
+            && openFile.BorderThickness == new Thickness(1) && openFolder.BorderThickness == new Thickness(1)
+            && primaryButton.Classes.Contains("primary")
+            && !fileRing.IsVisible && !folderRing.IsVisible,
             "ink-open-buttons-show-primary-and-secondary");
         require(openFile.Focus(NavigationMethod.Tab) && fileRing.IsVisible
             && openFolder.Focus(NavigationMethod.Tab) && folderRing.IsVisible && !fileRing.IsVisible,

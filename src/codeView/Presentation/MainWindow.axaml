@@ -364,8 +364,13 @@
         <Border Grid.Row="2" x:Name="WelcomeBackground" IsVisible="{Binding IsWelcomeVisible}" IsHitTestVisible="False"
                 Background="{DynamicResource WelcomeBackground}" />
         <Grid Grid.Row="2" x:Name="WelcomeView" IsVisible="{Binding IsWelcomeVisible}"
-              ColumnDefinitions="36*,Auto,64*" MaxWidth="1100" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+              MaxWidth="1100" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
               Margin="44,16">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="36*" MinWidth="228" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="64*" />
+            </Grid.ColumnDefinitions>
             <StackPanel Grid.Column="0" VerticalAlignment="Center" HorizontalAlignment="Stretch" MaxWidth="288">
                 <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,20">
                     <Image x:Name="WelcomeAppIcon" Source="avares://codeView/Assets/welcome-icon.png"
@@ -400,55 +405,59 @@
             </StackPanel>
             <Border Grid.Column="1" Width="1" Background="{DynamicResource WelcomeDividerBrush}"
                     Margin="40,48" VerticalAlignment="Stretch" IsHitTestVisible="False" />
-            <Grid Grid.Column="2" x:Name="RecentHistoryHost" IsVisible="False" VerticalAlignment="Center" Margin="16,0,0,0">
-                <StackPanel x:Name="RecentHistoryPanel" IsVisible="{Binding HasRecentItems}" HorizontalAlignment="Stretch">
-                    <StackPanel.Resources>
-                        <DataTemplate x:Key="RecentItemTemplate" x:DataType="settings:RecentItem">
-                            <Border Classes="recent-row" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource WelcomeDividerBrush}">
-                                <Grid ColumnDefinitions="*,Auto">
-                                    <Button Classes="ink quiet welcome-recent-item" HorizontalAlignment="Stretch"
-                                            HorizontalContentAlignment="Stretch" ToolTip.Tip="{Binding FullPath}"
-                                            AutomationProperties.Name="{Binding FullPath}" Click="OpenRecentClicked">
-                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="14">
-                                            <TextBlock Text="{Binding Name}" FontSize="12" FontWeight="SemiBold"
-                                                       MaxWidth="160" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
-                                                       Foreground="{DynamicResource ReadingForeground}" />
-                                            <TextBlock Grid.Column="1" Text="{Binding ShortPath}" FontSize="11"
-                                                       Foreground="{DynamicResource WelcomeMutedForeground}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                            <TextBlock Grid.Column="2" Text="{Binding DateLabel}" FontSize="11"
-                                                       Foreground="{DynamicResource WelcomeSubtleForeground}" VerticalAlignment="Center" />
-                                        </Grid>
-                                    </Button>
-                                    <Button Grid.Column="1" Classes="ink quiet icon recent-remove" Content="×" Width="24" Height="24"
-                                            ToolTip.Tip="{resources:UiText RemoveRecent}" AutomationProperties.Name="{resources:UiText RemoveRecent}" Click="RemoveRecentClicked" />
-                                </Grid>
-                            </Border>
-                        </DataTemplate>
-                    </StackPanel.Resources>
-                    <Grid ColumnDefinitions="*,Auto" Margin="8,0,2,8">
-                        <TextBlock Text="{resources:UiText RecentFolders}" IsVisible="{Binding HasRecentFolders}"
-                                   VerticalAlignment="Center" FontSize="11" FontWeight="SemiBold"
-                                   Foreground="{DynamicResource WelcomeMutedForeground}" />
-                        <TextBlock Text="{resources:UiText RecentFiles}" IsVisible="{Binding !HasRecentFolders}"
-                                   VerticalAlignment="Center" FontSize="11" FontWeight="SemiBold"
-                                   Foreground="{DynamicResource WelcomeMutedForeground}" />
-                        <Button Classes="ink quiet" Grid.Column="1" Content="{resources:UiText ClearRecent}" FontSize="11" Padding="8,3" MinHeight="24" Click="ClearRecentClicked" />
-                    </Grid>
-                    <StackPanel x:Name="RecentFoldersSection" IsVisible="{Binding HasRecentFolders}">
-                        <ItemsControl x:Name="RecentFoldersList" ItemsSource="{Binding RecentFolders}"
-                                      ItemTemplate="{StaticResource RecentItemTemplate}" />
+            <Grid Grid.Column="2" x:Name="RecentHistoryHost" IsVisible="False" VerticalAlignment="Stretch" Margin="16,0,0,0">
+                <ScrollViewer x:Name="RecentHistoryScroll" IsVisible="{Binding HasRecentItems}"
+                              VerticalAlignment="Center"
+                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel x:Name="RecentHistoryPanel" HorizontalAlignment="Stretch">
+                        <StackPanel.Resources>
+                            <DataTemplate x:Key="RecentItemTemplate" x:DataType="settings:RecentItem">
+                                <Border Classes="recent-row" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource WelcomeDividerBrush}">
+                                    <Grid ColumnDefinitions="*,Auto">
+                                        <Button Classes="ink quiet welcome-recent-item" HorizontalAlignment="Stretch"
+                                                HorizontalContentAlignment="Stretch" ToolTip.Tip="{Binding FullPath}"
+                                                AutomationProperties.Name="{Binding FullPath}" Click="OpenRecentClicked">
+                                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="14">
+                                                <TextBlock Text="{Binding Name}" FontSize="12" FontWeight="SemiBold"
+                                                           MaxWidth="160" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource ReadingForeground}" />
+                                                <TextBlock Grid.Column="1" Text="{Binding ShortPath}" FontSize="11"
+                                                           Foreground="{DynamicResource WelcomeMutedForeground}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="2" Text="{Binding DateLabel}" FontSize="11"
+                                                           Foreground="{DynamicResource WelcomeSubtleForeground}" VerticalAlignment="Center" />
+                                            </Grid>
+                                        </Button>
+                                        <Button Grid.Column="1" Classes="ink quiet icon recent-remove" Content="×" Width="24" Height="24"
+                                                ToolTip.Tip="{resources:UiText RemoveRecent}" AutomationProperties.Name="{resources:UiText RemoveRecent}" Click="RemoveRecentClicked" />
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </StackPanel.Resources>
+                        <Grid ColumnDefinitions="*,Auto" Margin="8,0,2,8">
+                            <TextBlock Text="{resources:UiText RecentFolders}" IsVisible="{Binding HasRecentFolders}"
+                                       VerticalAlignment="Center" FontSize="11" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource WelcomeMutedForeground}" />
+                            <TextBlock Text="{resources:UiText RecentFiles}" IsVisible="{Binding !HasRecentFolders}"
+                                       VerticalAlignment="Center" FontSize="11" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource WelcomeMutedForeground}" />
+                            <Button Classes="ink quiet" Grid.Column="1" Content="{resources:UiText ClearRecent}" FontSize="11" Padding="8,3" MinHeight="24" Click="ClearRecentClicked" />
+                        </Grid>
+                        <StackPanel x:Name="RecentFoldersSection" IsVisible="{Binding HasRecentFolders}">
+                            <ItemsControl x:Name="RecentFoldersList" ItemsSource="{Binding RecentFolders}"
+                                          ItemTemplate="{StaticResource RecentItemTemplate}" />
+                        </StackPanel>
+                        <StackPanel x:Name="RecentFilesSection" IsVisible="{Binding HasRecentFiles}">
+                            <TextBlock Text="{resources:UiText RecentFiles}" IsVisible="{Binding HasRecentFolders}"
+                                       Margin="8,24,0,8" FontSize="11" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource WelcomeMutedForeground}" />
+                            <ItemsControl x:Name="RecentFilesList" ItemsSource="{Binding RecentFiles}"
+                                          ItemTemplate="{StaticResource RecentItemTemplate}" />
+                        </StackPanel>
                     </StackPanel>
-                    <StackPanel x:Name="RecentFilesSection" IsVisible="{Binding HasRecentFiles}">
-                        <TextBlock Text="{resources:UiText RecentFiles}" IsVisible="{Binding HasRecentFolders}"
-                                   Margin="8,24,0,8" FontSize="11" FontWeight="SemiBold"
-                                   Foreground="{DynamicResource WelcomeMutedForeground}" />
-                        <ItemsControl x:Name="RecentFilesList" ItemsSource="{Binding RecentFiles}"
-                                      ItemTemplate="{StaticResource RecentItemTemplate}" />
-                    </StackPanel>
-                </StackPanel>
+                </ScrollViewer>
                 <TextBlock x:Name="RecentHistoryEmptyText" IsVisible="{Binding !HasRecentItems}"
                            Text="{resources:UiText WelcomeRecentEmpty}" FontSize="12"
-                           Foreground="{DynamicResource WelcomeSubtleForeground}" HorizontalAlignment="Left" Margin="8,0" TextWrapping="Wrap" />
+                           Foreground="{DynamicResource WelcomeSubtleForeground}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0" TextWrapping="Wrap" />
             </Grid>
         </Grid>
         <Grid Grid.Row="2" x:Name="EmptyWorkspaceView" IsVisible="{Binding IsEmptyWorkspaceVisible}"
