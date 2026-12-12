@@ -842,8 +842,8 @@ Windows実機が未確保という環境条件だけで、macOS上の共通実�
   - [App.axaml](src/codeView/App.axaml) に `Light` パレットと `ThemeDictionaries`（`Dark` / `Light`）を定義し、[ButtonStyles.axaml](src/codeView/Presentation/ButtonStyles.axaml) および [MainWindow.axaml](src/codeView/Presentation/MainWindow.axaml) を `{DynamicResource}` 参照へ統一した。「表示 → テーマ（ダーク／ライト）」サブメニューとヘッダー右端の `☀`／`☾` ワンクリック切替ボタン（`ThemeToggleButton`）を追加した。
   - [BundledGrammars.cs](src/codeView/Documents/BundledGrammars.cs) で `ThemeName.LightPlus` / `ThemeName.DarkPlus` に対応し、[AppOperations.cs](src/codeView/Operations/AppOperations.cs) の `SetSyntaxTheme` で文法キャッシュおよび開いている全タブの構文色キャッシュをクリアしてアクティブタブを再ハイライトする。
   - [BracketColorizer.cs](src/codeView/Presentation/BracketColorizer.cs)・[InFileMatchRenderer.cs](src/codeView/Presentation/InFileMatchRenderer.cs)・[IdentifierScrollMarkers.cs](src/codeView/Presentation/IdentifierScrollMarkers.cs)・[TrailTimelineGlyph.cs](src/codeView/Presentation/TrailTimelineGlyph.cs)・[MainWindow.Markdown.cs](src/codeView/Presentation/MainWindow.Markdown.cs)・[MainWindow.MarkdownLightbox.cs](src/codeView/Presentation/MainWindow.MarkdownLightbox.cs) をライト／ダーク双方の配色に対応させ、初期画面のライト背景は画像なしの縦グラデーション（`#FFFFFF` → `#F4F8FD` → `#EDF3FA`）とした。
-- **テスト・検証制約**:
+- **テスト・スクリーンショット・検証結果**:
   - [ThemeSettingsTests.cs](tests/codeView.Tests/Presentation/ThemeSettingsTests.cs)（設定検証の正常・異常・境界、再起動永続化と既存設定の併存、保存失敗フォールバック、先行読込タスク再利用と早期手動切替優先、`BundledGrammars`・`BracketColorizer` のテーマ切替）を追加し、[HeaderToggleButtonStyleTests.cs](tests/codeView.Tests/Presentation/HeaderToggleButtonStyleTests.cs) を動的リソース参照に合わせて更新した。
-  - 作業環境のサンドボックスから `/Users/hiroaki/.nuget/packages` へアクセスできないため、ローカルでの `dotnet build` / `dotnet test` 実行は未実施であり、プッシュ後の GitHub Actions CI および手元環境で最終ビルド・テストを確認する。
+  - 実アプリのダーク／ライト両テーマのスクリーンショット（[screenshot-dark.png](docs/screenshot-dark.png)・[screenshot-light.png](docs/screenshot-light.png)）を [README.md](README.md) に追加し、ビルド・Dispose 順序修正後にローカルの `dotnet test codeView.slnx --configuration Release --no-build`（合計 1,638 件: 合格 1,612・失敗 0・スキップ 26）、`python3 -m unittest discover -s tools -p "test_*.py"`（131 件合格）、および `dotnet build src/codeView/codeView.csproj -c Release -p:CodeViewPerformanceProbe=true --no-restore`（0 警告）を確認した。
 
 
