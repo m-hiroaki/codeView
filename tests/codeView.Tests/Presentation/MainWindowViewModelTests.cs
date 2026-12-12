@@ -135,6 +135,93 @@ internal sealed class MainWindowViewModelTests
     });
 
     [Test]
+    public void WelcomeRecentBoundariesCoverEmptySingleKindAndMaxItemsPerKind() => SingleThreadTestContext.Run(async () =>
+    {
+        var root = Directory.CreateTempSubdirectory("codeview-welcome-bounds-");
+        var historyPath = Path.Combine(root.FullName, "user", "codeview.recent.json");
+        var history = new RecentHistoryStore(historyPath);
+        try
+        {
+            var access = new SourceAccess();
+            using var operations = new AppOperations(new(access), new AvaloniaEditDocumentAdapter(), new(access));
+            var settings = new SettingsStore(new(
+                Path.Combine(root.FullName, "portable.json"), Path.Combine(root.FullName, "user.json")));
+            var view = new MainWindowViewModel(operations, settings, YieldTreeAsync, recentHistory: history);
+            try
+            {
+                // 境界値: 履歴0件
+                await view.InitializeAsync([]);
+                await view.PendingWork;
+                Assert.That(view.IsWelcomeVisible, Is.True);
+                Assert.That(view.HasRecentItems, Is.False);
+                Assert.That(view.HasRecentFolders, Is.False);
+                Assert.That(view.HasRecentFiles, Is.False);
+
+                // 境界値: フォルダのみ
+                var firstFolder = root.CreateSubdirectory("folder-0").FullName;
+                await view.OpenFilesAsync([firstFolder], OpenOrigin.Menu);
+                await view.PendingWork;
+                Assert.That(view.HasRecentItems, Is.True);
+                Assert.That(view.HasRecentFolders, Is.True);
+                Assert.That(view.HasRecentFiles, Is.False);
+
+                // 異常系: 初期画面が非表示の間の ReopenRecentAsync は無視される
+                var folderItem = view.RecentFolders[0];
+                await view.ReopenRecentAsync(folderItem);
+                await view.PendingWork;
+                Assert.That(view.IsWelcomeVisible, Is.False);
+                Assert.That(view.IsEmptyWorkspaceVisible, Is.True);
+
+                // 境界値: フォルダ6件・ファイル6件を開いても種別ごと最大5件（合計10件）に制限される
+                for (var i = 1; i <= RecentHistoryStore.MaximumItemsPerKind; i++)
+                {
+                    var dir = root.CreateSubdirectory($"folder-{i}").FullName;
+                    await view.OpenFilesAsync([dir], OpenOrigin.Menu);
+                    await view.PendingWork;
+                }
+                for (var i = 0; i <= RecentHistoryStore.MaximumItemsPerKind; i++)
+                {
+                    var file = Path.Combine(root.FullName, $"file-{i}.cs");
+                    await File.WriteAllTextAsync(file, $"class C{i} {{}}");
+                    await view.OpenFilesAsync([file], OpenOrigin.Menu);
+                    await view.PendingWork;
+                    view.CloseFile();
+                }
+                view.CloseWorkspace();
+                Assert.That(view.IsWelcomeVisible, Is.True);
+                Assert.That(view.RecentFolders, Has.Count.EqualTo(RecentHistoryStore.MaximumItemsPerKind));
+                Assert.That(view.RecentFiles, Has.Count.EqualTo(RecentHistoryStore.MaximumItemsPerKind));
+                Assert.That(view.RecentItems, Has.Count.EqualTo(RecentHistoryStore.MaximumItems));
+
+                // 境界値: フォルダ履歴をすべて削除するとファイルのみになる
+                foreach (var folder in view.RecentFolders.ToArray())
+                    await view.RemoveRecentAsync(folder.FullPath);
+                Assert.That(view.HasRecentFolders, Is.False);
+                Assert.That(view.HasRecentFiles, Is.True);
+                Assert.That(view.HasRecentItems, Is.True);
+
+                // 異常系: 停止後は ReopenRecentAsync / RemoveRecentAsync を無視する
+                var remainingFile = view.RecentFiles[0];
+                view.Stop();
+                await view.PendingWork;
+                await view.ReopenRecentAsync(remainingFile);
+                await view.RemoveRecentAsync(remainingFile.FullPath);
+                Assert.That(view.HasDocument, Is.False);
+                Assert.That(view.RecentFiles, Has.Count.EqualTo(RecentHistoryStore.MaximumItemsPerKind));
+            }
+            finally
+            {
+                view.Stop();
+                await view.PendingWork;
+            }
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    });
+
+    [Test]
     public void SavedExclusionsApplyOnNextStartupAndUnchangedSettingsDoNotWrite() => SingleThreadTestContext.Run(async () =>
     {
         var root = Directory.CreateTempSubdirectory("codeview-save-restart-").FullName;
