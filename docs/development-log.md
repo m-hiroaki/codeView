@@ -852,4 +852,10 @@ Windows実機が未確保という環境条件だけで、macOS上の共通実�
 - 静的 XAML 検証として [MainMenuStyleTests.cs](tests/codeView.Tests/Presentation/MainMenuStyleTests.cs)（正常系・異常系・境界値 8 件）を追加し、実 GUI 検証として [GuiReferenceChecks.cs](tests/GuiProbe/GuiReferenceChecks.cs) および [check_reference_search.py](tools/check_reference_search.py) に `chrome-menu-submenu-matches-bar-font-size`（メニュー項目・`PART_HeaderPresenter`・`PART_InputGestureText`・入れ子サブメニュー項目の `12 DIP` 確認）を追加し、[02-runtime-ui.md](docs/detailed-design/02-runtime-ui.md) を更新した。
 - ローカル検証結果：`dotnet test codeView.slnx --configuration Release`（合計 1,646 件: 合格 1,620・失敗 0・スキップ 26）、`python3 -m unittest discover -s tools -p "test_*.py"`（131 件合格）、`dotnet build src/codeView/codeView.csproj -c Release -p:CodeViewPerformanceProbe=true --no-restore`（0 警告）。実 GUI チェック（`chrome-menu-submenu-matches-bar-font-size`）は `GuiReferenceChecks` の CI 専用ガードに従い GitHub Actions の `Reference search GUI validation`（Windows / macOS）で確認する。
 
+## 2026-12-12：右クリックメニューの文字サイズとメニュー内チェックアイコンサイズ調整
+
+- [App.axaml](src/codeView/App.axaml) の `<Application.Styles>` に `ContextMenu MenuItem, MenuFlyoutPresenter MenuItem`（`FontSize="12"`）および `MenuItem /template/ ContentControl#PART_ToggleIconPresenter`（`Width="11"` / `Height="11"`）を追加し、右クリックメニュー・フライアウトメニューの文字サイズをメニューバー（`12 DIP`）へ統一するとともにチェック／ラジオアイコンの視覚バランスを調整した（[Issue #81](https://github.com/m-hiroaki/codeView/issues/81)）。
+- レビュー指摘に基づき、[MainMenuStyleTests.cs](tests/codeView.Tests/Presentation/MainMenuStyleTests.cs) に `App.axaml` の上記 2 ルールに対する正常系・異常系・境界値テスト（14 件）を追加し、[02-runtime-ui.md](docs/detailed-design/02-runtime-ui.md) を更新した。
+- ローカル検証結果：`dotnet test codeView.slnx --configuration Release --no-build`（合計 1,660 件: 合格 1,634・失敗 0・スキップ 26、`MainMenuStyleTests` 22 件含む）、`python3 -m unittest discover -s tools -p "test_*.py"`（131 件合格）、`dotnet build src/codeView/codeView.csproj -c Release -p:CodeViewPerformanceProbe=true --no-restore`（0 警告）。
+
 
