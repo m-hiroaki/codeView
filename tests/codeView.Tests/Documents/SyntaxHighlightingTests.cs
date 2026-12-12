@@ -272,6 +272,157 @@ public sealed class SyntaxHighlightingTests
         });
     }
 
+    [Test]
+    public void ColdGrammarLoadStillPreHighlightsFirstLineOrSmallDocument()
+    {
+        var singleLineClock = new TestClock();
+        var slowSingleCatalog = new RegistryWithLoadAction(() => singleLineClock.Timestamp += TimeSpan.FromMilliseconds(200).Ticks);
+        using var shortDoc = new DocumentHandle(new TextDocument("class Immediate { string s = \"ok\"; }"), null);
+        using var shortLease = shortDoc.AcquireReadView();
+
+        var full = SyntaxHighlighting.Read(shortLease, "source.cs", new SyntaxGrammarCache(new BundledGrammars()), default);
+        Assert.That(full.Highlighting, Is.Not.Null);
+
+        var strictTimeout = SyntaxHighlighting.Read(
+            shortLease, "source.cs", new SyntaxGrammarCache(slowSingleCatalog), default,
+            totalTimeout: SyntaxHighlighting.PreHighlightTimeout, allowPartialOnTimeout: false, timeProvider: singleLineClock);
+        Assert.Multiple(() =>
+        {
+            Assert.That(strictTimeout.Highlighting, Is.Null);
+            Assert.That(strictTimeout.TimedOut, Is.True);
+        });
+
+        var preHighlightShort = SyntaxHighlighting.Read(
+            shortLease, "source.cs", new SyntaxGrammarCache(slowSingleCatalog), default,
+            totalTimeout: SyntaxHighlighting.PreHighlightTimeout, allowPartialOnTimeout: true, timeProvider: singleLineClock);
+        Assert.Multiple(() =>
+        {
+            Assert.That(preHighlightShort.TimedOut, Is.False);
+            Assert.That(preHighlightShort.Continuation, Is.Null);
+            Assert.That(preHighlightShort.Highlighting, Is.Not.Null);
+            Assert.That(preHighlightShort.Highlighting!.Spans, Is.EqualTo(full.Highlighting!.Spans));
+        });
+
+        // Multi-line: even if budget expires before line 1 begins, line 1 is colored and resumes cleanly.
+        const string multiSource = "class First { int a = 1; }\nclass Second { int b = 2; }\n";
+        using var multiDoc = new DocumentHandle(new TextDocument(multiSource), null);
+        using var multiLease = multiDoc.AcquireReadView();
+        var fullMulti = SyntaxHighlighting.Read(multiLease, "source.cs", new SyntaxGrammarCache(new BundledGrammars()), default);
+        var stalledAfterLoadClock = new SteppingClock(TimeSpan.FromMilliseconds(150));
+        var coldPartial = SyntaxHighlighting.Read(
+            multiLease, "source.cs", new SyntaxGrammarCache(new BundledGrammars()), default,
+            totalTimeout: SyntaxHighlighting.PreHighlightTimeout, allowPartialOnTimeout: true, timeProvider: stalledAfterLoadClock);
+        Assert.Multiple(() =>
+        {
+            Assert.That(coldPartial.TimedOut, Is.True);
+            Assert.That(coldPartial.Highlighting, Is.Not.Null);
+            Assert.That(coldPartial.Highlighting!.Spans, Is.Not.Empty);
+            Assert.That(coldPartial.Highlighting.Spans.Count, Is.LessThan(fullMulti.Highlighting!.Spans.Count));
+            Assert.That(coldPartial.Continuation, Is.Not.Null);
+        });
+
+        var resumedMulti = SyntaxHighlighting.Read(
+            multiLease, "source.cs", new SyntaxGrammarCache(new BundledGrammars()), default,
+            continuation: coldPartial.Continuation, allowPartialOnTimeout: false);
+        Assert.Multiple(() =>
+        {
+            Assert.That(resumedMulti.TimedOut, Is.False);
+            Assert.That(resumedMulti.Highlighting, Is.Not.Null);
+            Assert.That(resumedMulti.Highlighting!.Spans, Is.EqualTo(fullMulti.Highlighting!.Spans));
+        });
+
+        // Abnormal: oversized line 1 and cancelled token still fail without returning partial spans.
+        using var longFirstLineDoc = new DocumentHandle(new TextDocument(new string('x', SyntaxHighlighting.MaximumLineChars + 1)), null);
+        using var longFirstLineLease = longFirstLineDoc.AcquireReadView();
+        var longFirstResult = SyntaxHighlighting.Read(
+            longFirstLineLease, "source.cs", new SyntaxGrammarCache(new BundledGrammars()), default,
+            totalTimeout: SyntaxHighlighting.PreHighlightTimeout, allowPartialOnTimeout: true);
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        Assert.Multiple(() =>
+        {
+            Assert.That(longFirstResult.Highlighting, Is.Null);
+            Assert.That(longFirstResult.TimedOut, Is.False);
+            Assert.That(longFirstResult.Status, Does.Contain("長行"));
+            Assert.That(() => SyntaxHighlighting.Read(
+                shortLease, "source.cs", new SyntaxGrammarCache(new BundledGrammars()), cts.Token,
+                totalTimeout: SyntaxHighlighting.PreHighlightTimeout, allowPartialOnTimeout: true),
+                Throws.TypeOf<OperationCanceledException>());
+        });
+    }
+
+    [Test]
+    public void PreHighlightPausesCleanlyWhenBudgetExpiresBetweenLines()
+    {
+        const string lfSource = "class First\n{\n    int a = 1;\n}\nclass Second\n{\n    int b = 2;\n}\n";
+        using var lfDoc = new DocumentHandle(new TextDocument(lfSource), null);
+        using var lfLease = lfDoc.AcquireReadView();
+        var fullLf = SyntaxHighlighting.Read(lfLease, "source.cs", new SyntaxGrammarCache(new BundledGrammars()), default);
+
+        var partialLf = SyntaxHighlighting.Read(
+            lfLease, "source.cs", new SyntaxGrammarCache(new BundledGrammars()), default,
+            totalTimeout: SyntaxHighlighting.PreHighlightTimeout, allowPartialOnTimeout: true,
+            timeProvider: new SteppingClock(TimeSpan.FromMilliseconds(25)));
+        Assert.Multiple(() =>
+        {
+            Assert.That(partialLf.TimedOut, Is.True);
+            Assert.That(partialLf.Highlighting, Is.Not.Null);
+            Assert.That(partialLf.Highlighting!.Spans, Is.Not.Empty);
+            Assert.That(partialLf.Highlighting.Spans.Count, Is.LessThan(fullLf.Highlighting!.Spans.Count));
+            Assert.That(partialLf.Continuation, Is.Not.Null);
+        });
+
+        var resumedLf = SyntaxHighlighting.Read(
+            lfLease, "source.cs", new SyntaxGrammarCache(new BundledGrammars()), default,
+            continuation: partialLf.Continuation, allowPartialOnTimeout: false);
+        Assert.Multiple(() =>
+        {
+            Assert.That(resumedLf.TimedOut, Is.False);
+            Assert.That(resumedLf.Highlighting, Is.Not.Null);
+            Assert.That(resumedLf.Highlighting!.Spans, Is.EqualTo(fullLf.Highlighting!.Spans));
+            Assert.That(resumedLf.Highlighting.Brackets.Pairs, Is.EqualTo(fullLf.Highlighting.Brackets.Pairs));
+        });
+
+        const string crlfTrailingSource = "class First { int a = 1; }\r\nclass Second { int b = 2; }";
+        using var crlfDoc = new DocumentHandle(new TextDocument(crlfTrailingSource), null);
+        using var crlfLease = crlfDoc.AcquireReadView();
+        var fullCrlf = SyntaxHighlighting.Read(crlfLease, "source.cs", new SyntaxGrammarCache(new BundledGrammars()), default);
+
+        var partialCrlf = SyntaxHighlighting.Read(
+            crlfLease, "source.cs", new SyntaxGrammarCache(new BundledGrammars()), default,
+            totalTimeout: SyntaxHighlighting.PreHighlightTimeout, allowPartialOnTimeout: true,
+            timeProvider: new SteppingClock(TimeSpan.FromMilliseconds(25)));
+        Assert.Multiple(() =>
+        {
+            Assert.That(partialCrlf.TimedOut, Is.True);
+            Assert.That(partialCrlf.Highlighting, Is.Not.Null);
+            Assert.That(partialCrlf.Highlighting!.Spans, Is.Not.Empty);
+            Assert.That(partialCrlf.Continuation, Is.Not.Null);
+        });
+
+        var resumedCrlf = SyntaxHighlighting.Read(
+            crlfLease, "source.cs", new SyntaxGrammarCache(new BundledGrammars()), default,
+            continuation: partialCrlf.Continuation, allowPartialOnTimeout: false);
+        Assert.Multiple(() =>
+        {
+            Assert.That(resumedCrlf.TimedOut, Is.False);
+            Assert.That(resumedCrlf.Highlighting, Is.Not.Null);
+            Assert.That(resumedCrlf.Highlighting!.Spans, Is.EqualTo(fullCrlf.Highlighting!.Spans));
+            Assert.That(resumedCrlf.Highlighting.Brackets.Pairs, Is.EqualTo(fullCrlf.Highlighting.Brackets.Pairs));
+        });
+
+        var strictTimeout = SyntaxHighlighting.Read(
+            lfLease, "source.cs", new SyntaxGrammarCache(new BundledGrammars()), default,
+            totalTimeout: SyntaxHighlighting.PreHighlightTimeout, allowPartialOnTimeout: false,
+            timeProvider: new SteppingClock(TimeSpan.FromMilliseconds(25)));
+        Assert.Multiple(() =>
+        {
+            Assert.That(strictTimeout.Highlighting, Is.Null);
+            Assert.That(strictTimeout.Continuation, Is.Null);
+            Assert.That(strictTimeout.TimedOut, Is.True);
+        });
+    }
+
     private sealed class SteppingClock(TimeSpan step) : TimeProvider
     {
         private long _timestamp;

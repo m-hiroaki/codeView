@@ -37,4 +37,46 @@ internal sealed class DocumentFontTests
     [TestCase(0, 1e20, 24, 0)]
     public void AccumulatesWheelNotches(double pending, double delta, int steps, double remainder) =>
         Assert.That(MainWindow.AccumulateDocumentFontWheel(pending, delta), Is.EqualTo((steps, remainder)));
+
+    [TestCase(false, false, true, 1, 1, 5, 5, true)]
+    [TestCase(true, false, true, 1, 1, 5, 5, false)]
+    [TestCase(false, true, true, 1, 1, 5, 5, false)]
+    [TestCase(false, false, false, 1, 1, 5, 5, false)]
+    [TestCase(false, false, true, 1, 2, 5, 5, false)]
+    [TestCase(false, false, true, 1, 1, 5, 6, false)]
+    public void ShouldRestoreFontViewportEnforcesDocumentWindowAndInteractionGuards(
+        bool closing, bool markdownVisible, bool documentMatches,
+        long savedView, long currentView, long savedInteraction, long currentInteraction, bool expected) =>
+        Assert.That(MainWindow.ShouldRestoreFontViewport(
+            closing, markdownVisible, documentMatches, savedView, currentView, savedInteraction, currentInteraction),
+            Is.EqualTo(expected));
+
+    [TestCase(true, true, true)]
+    [TestCase(false, true, false)]
+    [TestCase(true, false, false)]
+    [TestCase(false, false, false)]
+    public void IsFontViewportLayoutReadyRequiresValidMeasureAndArrange(bool measureValid, bool arrangeValid, bool expected) =>
+        Assert.That(MainWindow.IsFontViewportLayoutReady(measureValid, arrangeValid), Is.EqualTo(expected));
+
+    [TestCase(0, 0, 0, 0, false)]
+    [TestCase(0, 0, 0, 120, true)]
+    [TestCase(0, 0, 50, 0, true)]
+    [TestCase(0, 400, 0, 0, true)]
+    public void NeedsDeferredViewportRestoreSkipsZeroDeltaAtCurrentOffset(
+        double currentHorizontal, double currentVertical, double targetHorizontal, double targetVertical, bool expected) =>
+        Assert.That(MainWindow.NeedsDeferredViewportRestore(currentHorizontal, currentVertical, targetHorizontal, targetVertical),
+            Is.EqualTo(expected));
+
+    [TestCase(false, true, true, 1, 1, 5, 5, true)]
+    [TestCase(true, true, true, 1, 1, 5, 5, false)]
+    [TestCase(false, false, true, 1, 1, 5, 5, false)]
+    [TestCase(false, true, false, 1, 1, 5, 5, false)]
+    [TestCase(false, true, true, 1, 2, 5, 5, false)]
+    [TestCase(false, true, true, 1, 1, 5, 6, false)]
+    public void ShouldRestorePendingViewportIgnoresStaleCallbacksAfterUserAction(
+        bool closing, bool hasDocument, bool sourceVisible,
+        long savedView, long currentView, long savedInteraction, long currentInteraction, bool expected) =>
+        Assert.That(MainWindow.ShouldRestorePendingViewport(
+            closing, hasDocument, sourceVisible, savedView, currentView, savedInteraction, currentInteraction),
+            Is.EqualTo(expected));
 }
