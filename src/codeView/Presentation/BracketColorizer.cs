@@ -7,7 +7,7 @@ using CodeView.Documents;
 
 namespace CodeView.Presentation;
 
-internal sealed class BracketColorizer(TextDocument document, BracketHighlighting brackets)
+internal sealed class BracketColorizer(TextDocument document, BracketHighlighting brackets, bool lightTheme = false)
     : DocumentColorizingTransformer, IBackgroundRenderer
 {
     internal static readonly ImmutableSolidColorBrush[] Colors =
@@ -16,12 +16,24 @@ internal sealed class BracketColorizer(TextDocument document, BracketHighlightin
         new ImmutableSolidColorBrush(Color.Parse("#DA70D6")),
         new ImmutableSolidColorBrush(Color.Parse("#87CEFA"))
     ];
+    internal static readonly ImmutableSolidColorBrush[] LightColors =
+    [
+        new ImmutableSolidColorBrush(Color.Parse("#B07D00")),
+        new ImmutableSolidColorBrush(Color.Parse("#A437A0")),
+        new ImmutableSolidColorBrush(Color.Parse("#0550AE"))
+    ];
     private static readonly IPen[] Pens = Colors.Select(brush => (IPen)new ImmutablePen(brush, 0.5)).ToArray();
+    private static readonly IPen[] LightPens = LightColors.Select(brush => (IPen)new ImmutablePen(brush, 0.5)).ToArray();
+
+    internal bool IsLightTheme => lightTheme;
+    internal ImmutableSolidColorBrush[] ActiveColors => lightTheme ? LightColors : Colors;
+    private IPen[] ActivePens => lightTheme ? LightPens : Pens;
     public KnownLayer Layer => KnownLayer.Background;
 
     protected override void ColorizeLine(DocumentLine line)
     {
         if (!ReferenceEquals(CurrentContext.Document, document)) return;
+        var palette = ActiveColors;
         brackets.Visit(line.Offset, line.EndOffset, pair =>
         {
             ColorBracket(pair.Open, pair.Depth);
@@ -30,7 +42,7 @@ internal sealed class BracketColorizer(TextDocument document, BracketHighlightin
         void ColorBracket(int offset, int depth)
         {
             if (offset >= line.Offset && offset < line.EndOffset)
-                ChangeLinePart(offset, offset + 1, element => element.TextRunProperties.SetForegroundBrush(Colors[depth % Colors.Length]));
+                ChangeLinePart(offset, offset + 1, element => element.TextRunProperties.SetForegroundBrush(palette[depth % palette.Length]));
         }
     }
 
@@ -39,6 +51,7 @@ internal sealed class BracketColorizer(TextDocument document, BracketHighlightin
         if (!ReferenceEquals(view.Document, document) || !view.VisualLinesValid || view.VisualLines.Count == 0) return;
         var lines = view.VisualLines;
         var viewport = view.Bounds.Size;
+        var pens = ActivePens;
         using var clip = context.PushClip(new Rect(viewport));
         var start = 0;
         for (var end = 1; end < lines.Count; end++)
@@ -66,7 +79,7 @@ internal sealed class BracketColorizer(TextDocument document, BracketHighlightin
                     : pair.CloseLine <= tail ? Y(runEnd, true) : bottomEdge;
                 var x = pair.Indent * view.WideSpaceWidth - view.HorizontalOffset + 1;
                 if (GetVisibleGuide(x, top, bottom, viewport) is { } guide)
-                    context.DrawLine(Pens[pair.Depth % Colors.Length], guide.Start, guide.End);
+                    context.DrawLine(pens[pair.Depth % pens.Length], guide.Start, guide.End);
             });
         }
 

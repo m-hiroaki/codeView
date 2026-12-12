@@ -110,6 +110,7 @@ internal sealed class SettingsStore(SettingsLocations locations, ISourceAccess? 
             foreach (var name in snapshot.ExcludedDirectoryNames) writer.WriteStringValue(name);
             writer.WriteEndArray();
             if (!snapshot.StickyScrollEnabled) writer.WriteBoolean("stickyScrollEnabled", false);
+            if (snapshot.Theme == AppTheme.Light) writer.WriteString("theme", "light");
             writer.WriteEndObject();
         }
         var json = bytes.ToArray();

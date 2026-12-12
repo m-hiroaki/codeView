@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.Styling;
 using Avalonia.VisualTree;
 using CodeView.Resources;
 using MarkView.Avalonia;
@@ -145,6 +146,8 @@ internal sealed partial class MainWindow
     private static readonly Cursor LightboxPanCursor = new(StandardCursorType.SizeAll);
     private static readonly IBrush DarkCardBackground = new SolidColorBrush(Color.Parse("#141922"));
     private static readonly IBrush DarkCardBorder = new SolidColorBrush(Color.Parse("#303640"));
+    private static readonly IBrush LightCardBackground = Brushes.White;
+    private static readonly IBrush LightCardBorder = new SolidColorBrush(Color.Parse("#D0D7DE"));
     private static readonly IBrush PlantUmlCardBorder = new SolidColorBrush(Color.Parse("#D0D7DE"));
 
     private Grid _lightboxOverlay = null!;
@@ -153,6 +156,7 @@ internal sealed partial class MainWindow
     private Image _lightboxImage = null!;
     private TextBlock _lightboxZoomLabel = null!;
 
+    private MarkdownLightboxKind _lightboxKind;
     private Size _lightboxImageSize;
     private double _lightboxCardPadding = 16;
     private double _lightboxZoom = 1.0;
@@ -401,24 +405,30 @@ internal sealed partial class MainWindow
     {
         if (_closing || source.Size is not { Width: > 0, Height: > 0 } size) return;
         ResetLightboxPointerState();
+        _lightboxKind = kind;
         _lightboxImageSize = size;
         _lightboxCardPadding = kind == MarkdownLightboxKind.LocalImage ? 8 : 16;
         _lightboxCard.Padding = new Thickness(_lightboxCardPadding);
-        if (kind == MarkdownLightboxKind.PlantUml)
-        {
-            _lightboxCard.Background = Brushes.White;
-            _lightboxCard.BorderBrush = PlantUmlCardBorder;
-        }
-        else
-        {
-            _lightboxCard.Background = DarkCardBackground;
-            _lightboxCard.BorderBrush = DarkCardBorder;
-        }
+        ApplyLightboxCardTheme();
 
         _lightboxImage.Source = source;
         _lightboxOverlay.IsVisible = true;
         FitLightboxToViewport();
         _lightboxOverlay.Focus();
+    }
+
+    private void ApplyLightboxCardTheme()
+    {
+        if (_lightboxCard is null) return;
+        if (_lightboxKind == MarkdownLightboxKind.PlantUml)
+        {
+            _lightboxCard.Background = Brushes.White;
+            _lightboxCard.BorderBrush = PlantUmlCardBorder;
+            return;
+        }
+        var light = _viewModel.IsLightTheme || ActualThemeVariant == ThemeVariant.Light;
+        _lightboxCard.Background = light ? LightCardBackground : DarkCardBackground;
+        _lightboxCard.BorderBrush = light ? LightCardBorder : DarkCardBorder;
     }
 
     internal void CloseMarkdownLightbox(bool restoreFocus)

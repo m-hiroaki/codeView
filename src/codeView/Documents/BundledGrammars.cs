@@ -6,10 +6,12 @@ using TextMateSharp.Themes;
 namespace CodeView.Documents;
 
 /// <summary>Offline grammar candidate. Construction and unsupported paths do not initialize assets.</summary>
-internal sealed class BundledGrammars : IRegistryOptions
+internal sealed class BundledGrammars(bool lightTheme = false) : IRegistryOptions
 {
-    private readonly Lazy<RegistryOptions> _options = new(() => new RegistryOptions(ThemeName.DarkPlus));
+    private readonly Lazy<RegistryOptions> _options = new(() =>
+        new RegistryOptions(lightTheme ? ThemeName.LightPlus : ThemeName.DarkPlus));
 
+    internal bool IsLightTheme { get; } = lightTheme;
     internal bool IsInitialized => _options.IsValueCreated;
 
     internal static string? ScopeForPath(string path)

@@ -14,6 +14,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Platform.Storage;
+using Avalonia.Styling;
 using AvaloniaEdit;
 using AvaloniaEdit.Document;
 using AvaloniaEdit.Editing;
@@ -28,6 +29,18 @@ namespace CodeView.Presentation;
 
 internal sealed partial class MainWindow : Window
 {
+    private static readonly LinearGradientBrush LightWelcomeBackground = new()
+    {
+        StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
+        EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
+        GradientStops =
+        [
+            new GradientStop(Color.Parse("#FFFFFF"), 0.0),
+            new GradientStop(Color.Parse("#F4F8FD"), 0.55),
+            new GradientStop(Color.Parse("#EDF3FA"), 1.0)
+        ]
+    };
+
     private readonly MainWindowViewModel _viewModel;
     private readonly Border _fileDropOverlay;
     private bool _allowClose;
@@ -42,10 +55,13 @@ internal sealed partial class MainWindow : Window
         _viewModel = viewModel;
         AvaloniaXamlLoader.Load(this);
         _fileDropOverlay = this.FindControl<Border>("FileDropOverlay")!;
+        if (viewModel.IsLightTheme)
+            this.FindControl<Border>("WelcomeBackground")!.Background = LightWelcomeBackground;
 #if CODEVIEW_PERFORMANCE_PROBE
         GuiPerformanceProbe.Checkpoint("window-xaml-loaded");
 #endif
         DataContext = viewModel;
+        ApplyTheme(viewModel.Theme);
         ConfigureChrome();
         ConfigureMainMenu();
         ConfigureResizablePanels(viewModel);
@@ -188,7 +204,7 @@ internal sealed partial class MainWindow : Window
             if (syntaxColorizer is not null) textView.LineTransformers.Add(syntaxColorizer);
             if (highlighting is not null && viewModel.Document is { } bracketDocument)
             {
-                bracketColorizer = new(bracketDocument, highlighting.Brackets);
+                bracketColorizer = new(bracketDocument, highlighting.Brackets, viewModel.IsLightTheme);
                 textView.LineTransformers.Add(bracketColorizer);
                 textView.BackgroundRenderers.Add(bracketColorizer);
             }
@@ -231,6 +247,16 @@ internal sealed partial class MainWindow : Window
                 searchRenderer = null;
             }
         }
+        viewModel.PropertyChanged += (_, change) =>
+        {
+            if (change.PropertyName != nameof(MainWindowViewModel.Theme)) return;
+            ApplyTheme(viewModel.Theme);
+            if (searchRenderer is not null)
+                editor.TextArea.TextView.InvalidateLayer(searchRenderer.Layer);
+            identifierMarkers.InvalidateVisual();
+            RefreshMarkdownTheme();
+            ApplyLightboxCardTheme();
+        };
         viewModel.InFileSearch.FatalFailure += FailAndClose;
         // Text drag/drop is disabled in editor options. Its detach handler sets a local false,
         // so explicitly allow file drops to bubble from the text area to this window.
@@ -351,7 +377,7 @@ internal sealed partial class MainWindow : Window
                 pending = Task.WhenAll(pending, GuiPerformanceProbe.PendingCopyWork);
 #endif
                 return pending;
-            }, Program.MarkFailed, beforeStop: viewModel.PendingStickySettings);
+            }, Program.MarkFailed, beforeStop: viewModel.PendingPreferenceSettings);
 #if CODEVIEW_PERFORMANCE_PROBE
             GuiPerformanceProbe.ConfirmRowShutdown(viewModel);
 #endif
@@ -437,6 +463,12 @@ internal sealed partial class MainWindow : Window
         await OpenPickerSelectionAsync(selected);
     }
 
+    private static void ApplyTheme(AppTheme theme)
+    {
+        if (Application.Current is { } app)
+            app.RequestedThemeVariant = theme == AppTheme.Light ? ThemeVariant.Light : ThemeVariant.Dark;
+    }
+
     private void ConfigureWelcomeBackground()
     {
         var background = this.FindControl<Border>("WelcomeBackground")!;
@@ -449,25 +481,38 @@ internal sealed partial class MainWindow : Window
             background.Background = null;
             bitmap?.Dispose();
         };
-        ScheduleLoad();
+        UpdateWelcomeBackground();
 
         void OnPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs change)
         {
-            if (change.PropertyName == nameof(MainWindowViewModel.IsWelcomeVisible)) ScheduleLoad();
+            if (change.PropertyName is nameof(MainWindowViewModel.IsWelcomeVisible) or nameof(MainWindowViewModel.Theme))
+                UpdateWelcomeBackground();
         }
 
-        void ScheduleLoad()
+        void UpdateWelcomeBackground()
         {
+            if (_viewModel.IsLightTheme)
+            {
+                background.Background = LightWelcomeBackground;
+                return;
+            }
+            if (bitmap is not null)
+            {
+                background.Background = new ImageBrush(bitmap) { Stretch = Stretch.Fill };
+                return;
+            }
+            background.Background = null;
             if (attempted || !_viewModel.IsWelcomeVisible) return;
             Dispatcher.UIThread.Post(() =>
             {
-                if (_closing || attempted || !_viewModel.IsWelcomeVisible) return;
+                if (_closing || attempted || !_viewModel.IsWelcomeVisible || !_viewModel.IsDarkTheme) return;
                 attempted = true;
                 try
                 {
                     using var stream = AssetLoader.Open(new Uri("avares://codeView/Assets/welcome-background.png"));
                     bitmap = new Bitmap(stream);
-                    background.Background = new ImageBrush(bitmap) { Stretch = Stretch.Fill };
+                    if (!_closing && _viewModel.IsDarkTheme)
+                        background.Background = new ImageBrush(bitmap) { Stretch = Stretch.Fill };
                 }
                 catch (Exception error) when (error is IOException or ArgumentException or InvalidOperationException)
                 {
@@ -1256,6 +1301,12 @@ internal sealed partial class MainWindow : Window
         {
             if (sender is Button { DataContext: TabViewModel tab }) _viewModel.CloseTab(tab);
         });
+    }
+    private async void ToggleThemeClicked(object? sender, RoutedEventArgs args) => await RunAsync(_viewModel.ToggleThemeAsync);
+    private async void SelectThemeClicked(object? sender, RoutedEventArgs args)
+    {
+        if (sender is MenuItem { Tag: string tag } && Enum.TryParse<AppTheme>(tag, out var theme))
+            await RunAsync(() => _viewModel.SetThemeAsync(theme));
     }
     private void ExitClicked(object? sender, RoutedEventArgs args) => Close();
 }

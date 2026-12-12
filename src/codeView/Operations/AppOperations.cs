@@ -21,6 +21,11 @@ internal sealed record LoadedFile(SourcePath Path, SourceStamp Stamp, string Enc
         Volatile.Write(ref _syntax, result);
     }
     internal SyntaxHighlightContinuation? TakeSyntaxContinuation() => Interlocked.Exchange(ref _syntaxContinuation, null);
+    internal void ClearSyntaxCache()
+    {
+        Volatile.Write(ref _syntaxContinuation, null);
+        Volatile.Write(ref _syntax, null);
+    }
 }
 
 internal sealed class AppOperations(FileReader reader, IDocumentAdapter documents, DirectoryReader directories,
@@ -35,6 +40,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
     private readonly SemaphoreSlim _syntaxSlot = new(1, 1);
     private SyntaxGrammarCache? _grammarCache;
     private int _clearGrammarCache;
+    private bool _lightSyntaxTheme;
     internal int CachedGrammarCount => _grammarCache?.Count ?? 0;
     private readonly OperationIdentity _workspaceEpoch = new();
     private readonly OperationIdentity _requestIds = new();
@@ -126,6 +132,18 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         finally { slot.Release(); }
     }
 
+    internal void SetSyntaxTheme(bool lightTheme)
+    {
+        if (Volatile.Read(ref _lightSyntaxTheme) == lightTheme) return;
+        Volatile.Write(ref _lightSyntaxTheme, lightTheme);
+        ClearSyntaxGrammarCache();
+        if (_tabs is { } tabs)
+        {
+            foreach (var tab in tabs.Tabs)
+                tab.File?.ClearSyntaxCache();
+        }
+    }
+
     internal void ClearSyntaxGrammarCache()
     {
         Volatile.Write(ref _clearGrammarCache, 1);
@@ -146,7 +164,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
             _grammarCache?.Clear();
             _grammarCache = null;
         }
-        return _grammarCache ??= new(new BundledGrammars());
+        return _grammarCache ??= new(new BundledGrammars(Volatile.Read(ref _lightSyntaxTheme)));
     }
 
     private void ReleaseSyntaxSlot()

@@ -155,7 +155,7 @@ SearchResultsはスライス中の行をStageし、Publishで1回のAddRange通�
 
 右サイドバーの上段スロットは Markdown プレビュー時の目次パネルと、C#・C・C++ ソース表示時のシンボルパネルで共用（排他表示）し、下段の検索結果パネルと同時表示する場合は高さ調整用スプリッタで上下に分割する。シンボルパネルは既定オンとし、セッション中の開閉状態を維持する（非対応ファイルや Markdown プレビュー時は自動で非表示にする）。Windows `Ctrl+L` ／ macOS `Cmd+L`、ヘッダーの「シンボル」ボタン、「表示 → シンボル」で開閉し、パネルを閉じている間はシンボル走査を実行しない。詳細は [06の11節](06-navigation.md#11-ファイル内シンボル一覧右サイドバー) を参照する。
 
-ヘッダー右上のパネル切替ボタン 4 種（検索 `ChromeSearch`・シンボル `SymbolsButton`・目次 `MarkdownContentsButton`・Trail `TrailButton`）は、いずれも `InkButton` テーマの `ink quiet` を基本とし、対応パネルの表示中は `primary` アクティブ配色（背景 `#91AAFF`・文字色 `#101216`、ホバー・押下時も高コントラスト文字色 `#101216` を維持）へ統一し、非表示時は `quiet` 配色（文字色 `#AAB4C2`）とする（`ButtonStyles.axaml` 内で `^.quiet` を `^.primary` より先に定義する）。
+ヘッダー右上のパネル切替ボタン 4 種（検索 `ChromeSearch`・シンボル `SymbolsButton`・目次 `MarkdownContentsButton`・Trail `TrailButton`）は、いずれも `InkButton` テーマの `ink quiet` を基本とし、対応パネルの表示中は `primary` アクティブ配色（`InkButtonPrimaryBackground`・`InkButtonPrimaryForeground`、ホバー・押下時も高コントラスト文字色を維持）へ統一し、非表示時は `quiet` 配色とする（`ButtonStyles.axaml` 内で `^.quiet` を `^.primary` より先に定義し、ダーク／ライト双方の `ThemeDictionaries` トークンを `{DynamicResource}` で参照する）。さらに `TrailButton` の右隣にテーマ切替ボタン（`ThemeToggleButton`：ダーク時は `☀`、ライト時は `☾`）を配置する。
 
 ## 7. UIコマンドと入力
 
@@ -194,7 +194,7 @@ WindowsとmacOSで同じAvalonia `Menu` を使用する。☰を押すか、Alt�
 
 タブも作業フォルダもない状態の本文領域を初期画面とする。中央に `codeView` を置き、`code` は細い明色、`View` は太い既存アクセント色で表示する。単一の見出しとして読み上げられるようにし、サブコピーは置かない。「ファイルを開く」と「フォルダを開く」は既存の操作を使う。ショートカットを表示する場合は実際の割り当てに合わせる。作業フォルダだけを開いた状態や読込中・失敗タブの案内は既存の状態に従う。
 
-背景は、架空のコードを四隅に配置し、あらかじめぼかして中央の透明度を高くした静止画像をローカル資産として同梱する。タイトル・ボタン・履歴行を読みやすくし、画像はクリックと読み上げの対象から外す。画像のデコードは初期画面を使うときだけに限り、表示後はウィンドウのリサイズに合わせて拡縮する。実行時にぼかしを計算する案より描画負荷が小さく、固定画像の配布サイズとデコード後メモリが増える。画像表示が準備中または失敗した場合も、初期画面の操作は使える。
+背景は、ダークテーマ時は架空のコードを四隅に配置しあらかじめぼかして中央の透明度を高くした静止画像をローカル資産として同梱し、ライトテーマ時は画像なしのクリーンな縦グラデーション（`#FFFFFF` → `#F4F8FD` → `#EDF3FA`）を描画する。タイトル・ボタン・履歴行を読みやすくし、画像はクリックと読み上げの対象から外す。ダーク背景画像のデコードはダークテーマで初期画面を使うときだけに限り、ライトテーマ起動時は画像デコードを省く。表示後はウィンドウのリサイズに合わせて拡縮し、画像表示が準備中または失敗した場合も、初期画面の操作は使える。
 
 「最近開いたもの」は、開く操作が成功したフォルダとファイルを種別ごとに分けて、それぞれ新しい順に最大 5 件（合計最大 10 件）表示する。起動画面では上部の見出しと全消去ボタンの下に、左「最近開いたフォルダ」・右「最近開いたファイル」の横 2 カラムで並べ、片方のみ履歴がある場合は存在する 1 カラムのみ中央に表示する。各行には名前、短いパス、最終利用日、個別削除ボタンを示す。クリックまたはEnterで既存の開く処理へ渡す。名前が同じ項目はパスで区別し、省略したパスはツールチップで表示する。履歴0件なら見出しと一覧を折りたたむ。先にタイトルと開くボタンを描画し、起動後の2回目のアニメーションコールバックで履歴表示を許可する。初期表示では履歴先の存在確認やフォルダ列挙を省き、選択した項目だけを通常の開く処理で確認する。移動済み・外部ドライブ未接続などでは理由を表示し、利用者が履歴から削除できるようにする。
 
@@ -328,6 +328,22 @@ WindowsとmacOSで同じAvalonia `Menu` を使用する。☰を押すか、Alt�
 - **競合制御と安全境界**:
   - 世代カウンター `_treeRevealGeneration` を保持し、手動でのツリー展開・折りたたみ・行実行および作業フォルダ切替／閉鎖ごとにインクリメントする。同期の継続判定（`!_stopping && IsTreeVisible && 同一Workspace && 同一Tab && 世代一致`）を満たさない場合は進行中の同期を中断する。
   - 対象ファイルが除外フォルダ・シンボリックリンクフォルダ配下・削除済み等でツリー上に現れない場合はエラー通知を出さず静かに終了する。
+
+### 7.12 ライトテーマ対応・切替 UI と起動時ちらつき防止
+
+既存の `Settings`・`Documents`・`Operations`・`Presentation`・`Resources` のレイヤ構造を維持したまま、従来のダークテーマに加えてライトテーマを選択可能とする（既定値は `AppTheme.Dark`）。
+
+- **切替 UI と永続化**:
+  - 「表示」メニュー配下に `テーマ > ダーク / ライト`（`ThemeMenu` / `DarkThemeMenu` / `LightThemeMenu`）のラジオ項目を設け、ヘッダー右端（`TrailButton` の右）にワンクリック切替ボタン `ThemeToggleButton`（ダーク時は `☀`、ライト時は `☾`）を配置する。
+  - テーマ変更時は `MainWindowViewModel.SetThemeAsync` が即時表示を切り替え、`SettingsStore` へ `"theme"`（ライト時は `"light"`、ダーク時は省略）を非同期保存する。除外名や `stickyScrollEnabled` など他の設定値を保持し、保存失敗時はその場の表示を維持したままステータスへ通知する。
+- **起動時ちらつき防止（先行読込）**:
+  - `App.OnFrameworkInitializationCompleted()` で `MainWindow` 生成前に `SettingsStore.LoadAsync` を先行開始し、ローカル SSD の通常読込に対して最大 50 ms まで待機する。
+  - 50 ms 以内に完了した場合は `MainWindow` 生成前に `Application.RequestedThemeVariant` と `AppOperations.SetSyntaxTheme` を確定させ、初回フレームからライトテーマで描画する（ライト時の初期画面 PNG デコードも回避する）。
+  - 同一の `Task<SettingsLoadResult>` を `MainWindowViewModel` へ引き渡して二重 I/O を防ぐ。50 ms を超えた場合は起動を止めずに既定ダークでウィンドウを生成し、`InitializeAsync` 完了時に非同期適用する（ユーザーが開幕直後に手動切替した場合はユーザー操作を優先する）。
+- **配色・構文色・カスタム描画の連動**:
+  - `App.axaml` の `FluentTheme.Palettes` と `ResourceDictionary.ThemeDictionaries`（`Dark` / `Light`）に全画面トークンを集約し、`MainWindow.axaml`・`ButtonStyles.axaml` を `{DynamicResource}` 参照へ統一する。
+  - 構文ハイライト（`BundledGrammars`）は `ThemeName.DarkPlus` / `ThemeName.LightPlus` を切り替え、テーマ変更時に `AppOperations.SetSyntaxTheme` で文法キャッシュと各タブの色キャッシュを破棄してアクティブタブを再ハイライトする。
+  - 括弧色分け（`BracketColorizer`）・検索／識別子ハイライト（`InFileMatchRenderer`）・縦スクロールマーカー（`IdentifierScrollMarkers`）・Reading Trail タイムライン（`TrailTimelineGlyph`）・Markdown プレビューおよびライトボックス（PlantUML は常時白台紙、Mermaid／ローカル画像はテーマ連動）を即時再描画する。
 
 ## 8. 例外境界と終了
 

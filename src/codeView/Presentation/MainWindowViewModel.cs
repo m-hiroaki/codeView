@@ -14,7 +14,9 @@ using CodeView.Resources;
 namespace CodeView.Presentation;
 
 internal sealed partial class MainWindowViewModel(AppOperations operations, SettingsStore settingsStore, Func<Task>? treeYield = null,
-    TimeProvider? timeProvider = null, RecentHistoryStore? recentHistory = null, ReadingTrailStore? readingTrailStore = null) : INotifyPropertyChanged
+    TimeProvider? timeProvider = null, RecentHistoryStore? recentHistory = null, ReadingTrailStore? readingTrailStore = null,
+    Task<SettingsLoadResult>? preloadedSettings = null, CancellationTokenSource? preloadedSettingsLifetime = null,
+    AppTheme initialTheme = AppTheme.Dark) : INotifyPropertyChanged
 {
     private readonly ReadingTrailStore? _readingTrailStore = readingTrailStore;
     private static readonly CompositeFormat CursorPositionFormat = CompositeFormat.Parse(UiStrings.CursorPosition);
@@ -42,8 +44,10 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     private SettingsLoadResult? _settingsForSave;
     private bool _savingSettings;
     private bool _stickyPreferenceChanged;
+    private bool _themePreferenceChanged;
     private Task _settingsWrite = Task.CompletedTask;
     private Task _stickySettingsWrite = Task.CompletedTask;
+    private Task _themeSettingsWrite = Task.CompletedTask;
     private long _interactionEpoch;
     private long _treeRevealGeneration;
     private long _selectionInteractionEpoch = -1;
@@ -70,6 +74,11 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     public TextDocument? Document => _document;
     public bool HasDocument => _document is not null;
     public bool StickyScrollEnabled { get; private set; } = true;
+    public AppTheme Theme { get; private set; } = initialTheme;
+    public bool IsDarkTheme => Theme == AppTheme.Dark;
+    public bool IsLightTheme => Theme == AppTheme.Light;
+    public string ThemeToggleGlyph => Theme == AppTheme.Dark ? "☀" : "☾";
+    public string ThemeToggleTooltip => Theme == AppTheme.Dark ? UiStrings.SwitchToLightTheme : UiStrings.SwitchToDarkTheme;
     internal LoadedFile? StickyFile => _originalSourceOffsetsAvailable && operations.CurrentFile is { } file
         && file.Document.Length <= StickyScopeRanges.MaximumChars
         && (Path.GetExtension(file.Path.FullPath).Equals(".cs", StringComparison.OrdinalIgnoreCase)
@@ -159,7 +168,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     public string SyntaxStatus { get; private set; } = "";
     public event Action<SyntaxHighlighting?>? SyntaxChanged;
     public Task PendingWork => Task.WhenAll(new[] { _pump, _lateSettings, _syntaxFailure, _recentWork, _settingsWrite,
-        _stickySettingsWrite, operations.PendingTreeWork, operations.PendingTabWork, operations.PendingSearchWork,
+        _stickySettingsWrite, _themeSettingsWrite, operations.PendingTreeWork, operations.PendingTabWork, operations.PendingSearchWork,
         operations.PendingResultMoveWork, SearchPanel.PendingWork, InFileSearch.PendingWork }.Concat(_manualWork));
     public event PropertyChangedEventHandler? PropertyChanged;
     public event Action? FatalFailure;
@@ -513,7 +522,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             _recentWork = UpdateRecentAsync(recentStartupGate ?? Task.CompletedTask,
                 () => recentHistory.LoadAsync(_lifetime.Token), reportFailure: false);
         if (paths.Length > 0) Submit(paths, OpenOrigin.CommandLine);
-        var settingsTask = Task.Run(() => settingsStore.LoadAsync(_lifetime.Token), _lifetime.Token);
+        var settingsTask = preloadedSettings ?? Task.Run(() => settingsStore.LoadAsync(_lifetime.Token), _lifetime.Token);
         _lateSettings = ObserveLateSettingsAsync(settingsTask);
         SettingsLoadResult settings;
         using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2), timeProvider ?? TimeProvider.System))
@@ -521,7 +530,8 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         {
             try { settings = await settingsTask.WaitAsync(wait.Token); }
             catch (OperationCanceledException error) when (_lifetime.IsCancellationRequested
-                && (error.CancellationToken == wait.Token || error.CancellationToken == _lifetime.Token)) { return; }
+                && (error.CancellationToken == wait.Token || error.CancellationToken == _lifetime.Token
+                    || (preloadedSettingsLifetime is not null && error.CancellationToken == preloadedSettingsLifetime.Token))) { return; }
             catch (OperationCanceledException error) when (deadline.IsCancellationRequested && error.CancellationToken == wait.Token)
             {
                 // A worker TimeoutException is a fault, not the startup wait deadline.
@@ -533,6 +543,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         operations.Startup.CompleteSettings(settings);
         _settingsForSave = settings;
         if (!_stickyPreferenceChanged) SetStickyScroll(settings.Snapshot.StickyScrollEnabled);
+        if (!_themePreferenceChanged) SetTheme(settings.Snapshot.Theme);
         Changed(nameof(CanSaveSettings));
         await EnsurePumpAsync();
         // Keep the fallback notice visible after queued files finish loading instead
@@ -540,12 +551,14 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         if (!_stopping && settings.Warning is not null)
             SetStatus(string.Format(UiStrings.SettingsLoadFallback, Status).TrimStart());
         if (_stickyPreferenceChanged) await PersistStickyScrollAsync();
+        if (_themePreferenceChanged) await PersistThemeAsync();
     }
 
     private async Task ObserveLateSettingsAsync(Task<SettingsLoadResult> task)
     {
         try { _ = await task; }
-        catch (OperationCanceledException error) when (_lifetime.IsCancellationRequested && error.CancellationToken == _lifetime.Token) { }
+        catch (OperationCanceledException error) when ((_lifetime.IsCancellationRequested && error.CancellationToken == _lifetime.Token)
+            || (preloadedSettingsLifetime?.IsCancellationRequested == true && error.CancellationToken == preloadedSettingsLifetime.Token)) { }
         catch (Exception) when (!_stopping)
         {
             try { SetStatus(UiStrings.UnexpectedSettingsFailure); }
@@ -856,6 +869,31 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     }
 
     internal Task PendingStickySettings => _stickySettingsWrite;
+    internal Task PendingPreferenceSettings => Task.WhenAll(_stickySettingsWrite, _themeSettingsWrite);
+
+    internal Task ToggleThemeAsync() => SetThemeAsync(Theme == AppTheme.Dark ? AppTheme.Light : AppTheme.Dark);
+
+    internal Task SetThemeAsync(AppTheme theme)
+    {
+        if (_stopping) return Task.CompletedTask;
+        _themePreferenceChanged = true;
+        SetTheme(theme);
+        return _settingsForSave is null ? Task.CompletedTask : PersistThemeAsync();
+    }
+
+    private void SetTheme(AppTheme theme)
+    {
+        if (Theme == theme) return;
+        Theme = theme;
+        operations.SetSyntaxTheme(theme == AppTheme.Light);
+        Changed(nameof(Theme), nameof(IsDarkTheme), nameof(IsLightTheme),
+            nameof(ThemeToggleGlyph), nameof(ThemeToggleTooltip));
+        if (_displayedTab?.File is { } activeFile && _document is not null)
+        {
+            CancelSyntax();
+            RefreshSyntax(activeFile);
+        }
+    }
 
     private Task PersistStickyScrollAsync() => _stickySettingsWrite.IsCompleted
         ? _stickySettingsWrite = SaveLatestStickyScrollAsync() : _stickySettingsWrite;
@@ -870,10 +908,23 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         }
     }
 
-    private async Task SaveSettingsAsync(Task previous, string[]? names, bool? stickyScroll)
+    private Task PersistThemeAsync() => _themeSettingsWrite.IsCompleted
+        ? _themeSettingsWrite = SaveLatestThemeAsync() : _themeSettingsWrite;
+
+    private async Task SaveLatestThemeAsync()
+    {
+        while (!_stopping)
+        {
+            var theme = Theme;
+            await (_settingsWrite = SaveSettingsAsync(_settingsWrite, null, null, theme));
+            if (Theme == theme) return;
+        }
+    }
+
+    private async Task SaveSettingsAsync(Task previous, string[]? names, bool? stickyScroll, AppTheme? theme = null)
     {
         await previous;
-        if (stickyScroll is not null)
+        if (stickyScroll is not null || theme is not null)
         {
             while (!_stopping && (_pumping || !operations.PendingResultMoveWork.IsCompleted))
                 await Task.WhenAll(_pump, operations.PendingResultMoveWork);
@@ -887,13 +938,16 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         if (!loaded.CanSave)
         {
             if (stickyScroll.HasValue) SetStatus(UiStrings.StickyScrollSaveFailed);
+            else if (theme.HasValue) SetStatus(UiStrings.ThemeSaveFailed);
             return;
         }
-        var snapshot = names is null
-            ? new SettingsSnapshot(loaded.Snapshot.ExcludedDirectoryNames, stickyScroll!.Value)
-            : new SettingsSnapshot(names, loaded.Snapshot.StickyScrollEnabled);
-        if (stickyScroll == loaded.Snapshot.StickyScrollEnabled
-            || names is not null && loaded.Snapshot.ExcludedDirectoryNames.SequenceEqual(names, StringComparer.Ordinal)) return;
+        var snapshot = new SettingsSnapshot(
+            (IEnumerable<string>?)names ?? loaded.Snapshot.ExcludedDirectoryNames,
+            stickyScroll ?? loaded.Snapshot.StickyScrollEnabled,
+            theme ?? loaded.Snapshot.Theme);
+        if (snapshot.StickyScrollEnabled == loaded.Snapshot.StickyScrollEnabled
+            && snapshot.Theme == loaded.Snapshot.Theme
+            && snapshot.ExcludedDirectoryNames.SequenceEqual(loaded.Snapshot.ExcludedDirectoryNames, StringComparer.Ordinal)) return;
         _savingSettings = true;
         try
         {
@@ -908,6 +962,8 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             }
             else if (stickyScroll.HasValue)
                 SetStatus(UiStrings.StickyScrollSaveFailed);
+            else if (theme.HasValue)
+                SetStatus(UiStrings.ThemeSaveFailed);
             else if (saved.Error?.Code == ErrorCode.ChangedDuringRead)
                 SetStatus(UiStrings.SettingsSaveConflict);
             else
@@ -1327,6 +1383,11 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         Attempt(InFileSearch.Stop);
         Attempt(SearchPanel.Stop);
         Attempt(_lifetime.Cancel);
+        Attempt(() =>
+        {
+            if (preloadedSettings?.IsCompleted != true)
+                preloadedSettingsLifetime?.Cancel();
+        });
         Attempt(operations.Dispose);
         Attempt(SyncTabs);
         Attempt(() => DisplayActiveTab());

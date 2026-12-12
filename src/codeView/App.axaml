@@ -2,10 +2,84 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="CodeView.App"
              RequestedThemeVariant="Dark">
+    <Application.Resources>
+        <ResourceDictionary>
+            <SolidColorBrush x:Key="ReadingAccent" Color="{DynamicResource SystemAccentColor}" />
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="ReadingBackground" Color="#101216" />
+                    <SolidColorBrush x:Key="PanelBackground" Color="#171B21" />
+                    <SolidColorBrush x:Key="ReadingForeground" Color="#E5E8EE" />
+                    <SolidColorBrush x:Key="MutedForeground" Color="#AAB4C2" />
+                    <SolidColorBrush x:Key="WarningForeground" Color="#E6C88C" />
+                    <SolidColorBrush x:Key="SystemControlHighlightListAccentLowBrush" Color="#262C36" />
+                    <SolidColorBrush x:Key="SystemControlHighlightListAccentMediumBrush" Color="#303744" />
+                    <SolidColorBrush x:Key="SystemControlHighlightListAccentHighBrush" Color="#363F4D" />
+                    <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundChecked" Color="#101216" />
+                    <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundCheckedPointerOver" Color="#101216" />
+                    <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundCheckedPressed" Color="#101216" />
+                    <SolidColorBrush x:Key="InkButtonForeground" Color="#E5E8EE" />
+                    <SolidColorBrush x:Key="InkButtonBorderBrush" Color="#303640" />
+                    <SolidColorBrush x:Key="InkButtonHoverBackground" Color="#202630" />
+                    <SolidColorBrush x:Key="InkButtonPressedBackground" Color="#2B3441" />
+                    <SolidColorBrush x:Key="InkButtonQuietForeground" Color="#AAB4C2" />
+                    <SolidColorBrush x:Key="InkButtonPrimaryForeground" Color="#101216" />
+                    <SolidColorBrush x:Key="InkButtonPrimaryHoverBackground" Color="#A8BBFF" />
+                    <SolidColorBrush x:Key="InkButtonPrimaryPressedBackground" Color="#7E97F0" />
+                    <Color x:Key="CurrentLineTailColor">#1B2236</Color>
+                    <SolidColorBrush x:Key="FoldingMarkerBrush" Color="#8893A2" />
+                    <SolidColorBrush x:Key="TrailCurrentRowBackground" Color="#232D49" />
+                    <SolidColorBrush x:Key="BadgeBackground" Color="#1F2530" />
+                    <SolidColorBrush x:Key="DropOverlayBackdrop" Color="#99101216" />
+                    <SolidColorBrush x:Key="DropOverlayInnerBackground" Color="#1F171B21" />
+                    <SolidColorBrush x:Key="DropOverlayCardBackground" Color="#EB171B21" />
+                    <SolidColorBrush x:Key="LightboxOverlayBackdrop" Color="#D60D1017" />
+                    <SolidColorBrush x:Key="LightboxToolbarBackground" Color="#E6141922" />
+                    <SolidColorBrush x:Key="LightboxToolbarBorder" Color="#303640" />
+                    <BoxShadows x:Key="CardShadow">0 2 6 0 #40000000</BoxShadows>
+                    <BoxShadows x:Key="PopupShadow">0 4 12 0 #55000000</BoxShadows>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="ReadingBackground" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="PanelBackground" Color="#F0F4F9" />
+                    <SolidColorBrush x:Key="ReadingForeground" Color="#1F2328" />
+                    <SolidColorBrush x:Key="MutedForeground" Color="#5F6368" />
+                    <SolidColorBrush x:Key="WarningForeground" Color="#9A6700" />
+                    <SolidColorBrush x:Key="SystemControlHighlightListAccentLowBrush" Color="#E6EEF8" />
+                    <SolidColorBrush x:Key="SystemControlHighlightListAccentMediumBrush" Color="#D3E3FD" />
+                    <SolidColorBrush x:Key="SystemControlHighlightListAccentHighBrush" Color="#C2D7FA" />
+                    <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundChecked" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundCheckedPointerOver" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundCheckedPressed" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="InkButtonForeground" Color="#1F2328" />
+                    <SolidColorBrush x:Key="InkButtonBorderBrush" Color="#D0D7DE" />
+                    <SolidColorBrush x:Key="InkButtonHoverBackground" Color="#E3EAF2" />
+                    <SolidColorBrush x:Key="InkButtonPressedBackground" Color="#D3DFEC" />
+                    <SolidColorBrush x:Key="InkButtonQuietForeground" Color="#5F6368" />
+                    <SolidColorBrush x:Key="InkButtonPrimaryForeground" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="InkButtonPrimaryHoverBackground" Color="#1557B0" />
+                    <SolidColorBrush x:Key="InkButtonPrimaryPressedBackground" Color="#174EA6" />
+                    <Color x:Key="CurrentLineTailColor">#E8F0FE</Color>
+                    <SolidColorBrush x:Key="FoldingMarkerBrush" Color="#6E7781" />
+                    <SolidColorBrush x:Key="TrailCurrentRowBackground" Color="#DDE8FB" />
+                    <SolidColorBrush x:Key="BadgeBackground" Color="#E4EAF1" />
+                    <SolidColorBrush x:Key="DropOverlayBackdrop" Color="#80EEF3F9" />
+                    <SolidColorBrush x:Key="DropOverlayInnerBackground" Color="#33FFFFFF" />
+                    <SolidColorBrush x:Key="DropOverlayCardBackground" Color="#F2FFFFFF" />
+                    <SolidColorBrush x:Key="LightboxOverlayBackdrop" Color="#C8EEF3F9" />
+                    <SolidColorBrush x:Key="LightboxToolbarBackground" Color="#F2FFFFFF" />
+                    <SolidColorBrush x:Key="LightboxToolbarBorder" Color="#D0D7DE" />
+                    <BoxShadows x:Key="CardShadow">0 2 6 0 #1A000000</BoxShadows>
+                    <BoxShadows x:Key="PopupShadow">0 4 12 0 #26000000</BoxShadows>
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+    </Application.Resources>
     <Application.Styles>
         <FluentTheme>
             <FluentTheme.Palettes>
                 <ColorPaletteResources x:Key="Dark" Accent="#91AAFF" />
+                <ColorPaletteResources x:Key="Light" Accent="#1A73E8" />
             </FluentTheme.Palettes>
         </FluentTheme>
         <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml" />

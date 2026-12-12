@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
+using Avalonia.Styling;
 
 namespace CodeView.Presentation;
 
@@ -21,9 +22,15 @@ internal sealed class TrailTimelineGlyph : Control
     private static readonly IBrush AccentHalo = new ImmutableSolidColorBrush(Color.Parse("#3391AAFF"));
     private static readonly IPen Line = new ImmutablePen(new ImmutableSolidColorBrush(Color.Parse("#566278")), 1);
     private static readonly IPen Outline = new ImmutablePen(new ImmutableSolidColorBrush(Color.Parse("#AAB4C2")), 1.25);
+    private static readonly IBrush LightAccent = new ImmutableSolidColorBrush(Color.Parse("#1A73E8"));
+    private static readonly IBrush LightAccentHalo = new ImmutableSolidColorBrush(Color.Parse("#2E1A73E8"));
+    private static readonly IPen LightLine = new ImmutablePen(new ImmutableSolidColorBrush(Color.Parse("#9AA6B8")), 1);
+    private static readonly IPen LightOutline = new ImmutablePen(new ImmutableSolidColorBrush(Color.Parse("#5F6368")), 1.25);
 
     static TrailTimelineGlyph() => AffectsRender<TrailTimelineGlyph>(DepthProperty, IsCurrentProperty,
         HasChildrenProperty, HasNextSiblingProperty, ContinuingBranchesProperty);
+
+    public TrailTimelineGlyph() => ActualThemeVariantChanged += (_, _) => InvalidateVisual();
 
     public int Depth { get => GetValue(DepthProperty); set => SetValue(DepthProperty, value); }
     public IReadOnlyList<int> ContinuingBranches { get => GetValue(ContinuingBranchesProperty); set => SetValue(ContinuingBranchesProperty, value); }
@@ -42,6 +49,11 @@ internal sealed class TrailTimelineGlyph : Control
 
     public override void Render(DrawingContext context)
     {
+        var light = ActualThemeVariant == ThemeVariant.Light;
+        var accent = light ? LightAccent : Accent;
+        var halo = light ? LightAccentHalo : AccentHalo;
+        var line = light ? LightLine : Line;
+        var outline = light ? LightOutline : Outline;
         var depth = Math.Max(0, Depth);
         var (dotX, parentX) = ComputeGeometry(depth);
         var dot = new Point(dotX, 12);
@@ -51,16 +63,16 @@ internal sealed class TrailTimelineGlyph : Control
             {
                 var branch = branches[i];
                 if (branch >= 0 && branch < depth)
-                    context.DrawLine(Line, new Point(LeftPadding + branch * Gap, 0), new Point(LeftPadding + branch * Gap, Bounds.Height));
+                    context.DrawLine(line, new Point(LeftPadding + branch * Gap, 0), new Point(LeftPadding + branch * Gap, Bounds.Height));
             }
         }
         if (parentX is { } parent)
         {
-            context.DrawLine(Line, new Point(parent, 0), new Point(parent, HasNextSibling ? Bounds.Height : dot.Y));
-            context.DrawLine(Line, new Point(parent, dot.Y), new Point(dot.X - 4, dot.Y));
+            context.DrawLine(line, new Point(parent, 0), new Point(parent, HasNextSibling ? Bounds.Height : dot.Y));
+            context.DrawLine(line, new Point(parent, dot.Y), new Point(dot.X - 4, dot.Y));
         }
-        if (HasChildren) context.DrawLine(Line, new Point(dot.X, dot.Y + 4), new Point(dot.X, Bounds.Height));
-        if (IsCurrent) context.DrawEllipse(AccentHalo, null, dot, 7, 7);
-        context.DrawEllipse(IsCurrent ? Accent : null, IsCurrent ? null : Outline, dot, 4, 4);
+        if (HasChildren) context.DrawLine(line, new Point(dot.X, dot.Y + 4), new Point(dot.X, Bounds.Height));
+        if (IsCurrent) context.DrawEllipse(halo, null, dot, 7, 7);
+        context.DrawEllipse(IsCurrent ? accent : null, IsCurrent ? null : outline, dot, 4, 4);
     }
 }
