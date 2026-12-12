@@ -145,5 +145,4 @@ build-windows.bat
 - [実装計画](docs/implementation-plan.md)
 - [実装・検証記録](docs/development-log.md)
 - [性能評価条件](docs/performance-plan.md)
-- [外観・操作モック](docs/mockup/README.md)
 - [開発ルール](AGENTS.md)
