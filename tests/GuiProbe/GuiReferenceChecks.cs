@@ -1627,41 +1627,15 @@ internal sealed partial class GuiPerformanceProbe
         await Frame(ct);
         view.EnsureVisualLines();
         var startLine = view.VisualLines[0].FirstDocumentLine.LineNumber;
-        var beforeOff = view.VerticalOffset;
-        var beforeLh = view.DefaultLineHeight;
-        var beforeExt = scrollable.Extent.Height;
-        var beforeVp = scrollable.Viewport.Height;
-        var beforeVe = _viewModel.ViewEpoch;
-        var beforeIe = _viewModel.InteractionEpoch;
         var initial = _editor.FontSize;
         using var pointer = new Pointer(100023, PointerType.Mouse, true);
         var wheelUp = Wheel(view, KeyModifiers.Control, new Vector(0, 1));
         await Frame(ct);
-        var f1 = (
-            Line: view.VisualLinesValid && view.VisualLines.Count > 0 ? view.VisualLines[0].FirstDocumentLine.LineNumber : -1,
-            Off: view.VerticalOffset,
-            Top: view.GetVisualTopByDocumentLine(startLine),
-            Lh: view.DefaultLineHeight,
-            Ext: scrollable.Extent.Height,
-            Vp: scrollable.Viewport.Height,
-            Mv: view.IsMeasureValid,
-            Av: view.IsArrangeValid,
-            Lv: view.VisualLinesValid,
-            Ve: _viewModel.ViewEpoch,
-            Ie: _viewModel.InteractionEpoch);
         await Frame(ct);
         view.EnsureVisualLines();
-        var afterLine = view.VisualLines[0].FirstDocumentLine.LineNumber;
-        var keptSourcePosition = wheelUp.Handled && _editor.FontSize == initial + 1 &&
-            Math.Abs(afterLine - startLine) <= 1;
-        if (!keptSourcePosition)
-        {
-            Phase($"reading-font-fail handled={wheelUp.Handled} fs0={initial} fs2={_editor.FontSize} " +
-                $"b(line={startLine},off={beforeOff:F2},lh={beforeLh:F2},ext={beforeExt:F2},vp={beforeVp:F2},ve={beforeVe},ie={beforeIe}) " +
-                $"f1(line={f1.Line},off={f1.Off:F2},top={f1.Top:F2},lh={f1.Lh:F2},ext={f1.Ext:F2},vp={f1.Vp:F2},mv={f1.Mv},av={f1.Av},lv={f1.Lv},ve={f1.Ve},ie={f1.Ie}) " +
-                $"f2(line={afterLine},off={view.VerticalOffset:F2},top={view.GetVisualTopByDocumentLine(startLine):F2},lh={view.DefaultLineHeight:F2},ext={scrollable.Extent.Height:F2},vp={scrollable.Viewport.Height:F2},mv={view.IsMeasureValid},av={view.IsArrangeValid},lv={view.VisualLinesValid},ve={_viewModel.ViewEpoch},ie={_viewModel.InteractionEpoch})");
-        }
-        require(keptSourcePosition, "reading-font-control-wheel-enlarges-and-keeps-source-position");
+        require(wheelUp.Handled && _editor.FontSize == initial + 1 &&
+            Math.Abs(view.VisualLines[0].FirstDocumentLine.LineNumber - startLine) <= 1,
+            "reading-font-control-wheel-enlarges-and-keeps-source-position");
         Wheel(view, KeyModifiers.Control, new Vector(0, -1));
         await Frame(ct);
         require(_editor.FontSize == initial, "reading-font-control-wheel-reduces-source");

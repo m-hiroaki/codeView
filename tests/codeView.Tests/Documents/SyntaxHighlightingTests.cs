@@ -351,6 +351,78 @@ public sealed class SyntaxHighlightingTests
         });
     }
 
+    [Test]
+    public void PreHighlightPausesCleanlyWhenBudgetExpiresBetweenLines()
+    {
+        const string lfSource = "class First\n{\n    int a = 1;\n}\nclass Second\n{\n    int b = 2;\n}\n";
+        using var lfDoc = new DocumentHandle(new TextDocument(lfSource), null);
+        using var lfLease = lfDoc.AcquireReadView();
+        var fullLf = SyntaxHighlighting.Read(lfLease, "source.cs", new SyntaxGrammarCache(new BundledGrammars()), default);
+
+        var partialLf = SyntaxHighlighting.Read(
+            lfLease, "source.cs", new SyntaxGrammarCache(new BundledGrammars()), default,
+            totalTimeout: SyntaxHighlighting.PreHighlightTimeout, allowPartialOnTimeout: true,
+            timeProvider: new SteppingClock(TimeSpan.FromMilliseconds(25)));
+        Assert.Multiple(() =>
+        {
+            Assert.That(partialLf.TimedOut, Is.True);
+            Assert.That(partialLf.Highlighting, Is.Not.Null);
+            Assert.That(partialLf.Highlighting!.Spans, Is.Not.Empty);
+            Assert.That(partialLf.Highlighting.Spans.Count, Is.LessThan(fullLf.Highlighting!.Spans.Count));
+            Assert.That(partialLf.Continuation, Is.Not.Null);
+        });
+
+        var resumedLf = SyntaxHighlighting.Read(
+            lfLease, "source.cs", new SyntaxGrammarCache(new BundledGrammars()), default,
+            continuation: partialLf.Continuation, allowPartialOnTimeout: false);
+        Assert.Multiple(() =>
+        {
+            Assert.That(resumedLf.TimedOut, Is.False);
+            Assert.That(resumedLf.Highlighting, Is.Not.Null);
+            Assert.That(resumedLf.Highlighting!.Spans, Is.EqualTo(fullLf.Highlighting!.Spans));
+            Assert.That(resumedLf.Highlighting.Brackets.Pairs, Is.EqualTo(fullLf.Highlighting.Brackets.Pairs));
+        });
+
+        const string crlfTrailingSource = "class First { int a = 1; }\r\nclass Second { int b = 2; }";
+        using var crlfDoc = new DocumentHandle(new TextDocument(crlfTrailingSource), null);
+        using var crlfLease = crlfDoc.AcquireReadView();
+        var fullCrlf = SyntaxHighlighting.Read(crlfLease, "source.cs", new SyntaxGrammarCache(new BundledGrammars()), default);
+
+        var partialCrlf = SyntaxHighlighting.Read(
+            crlfLease, "source.cs", new SyntaxGrammarCache(new BundledGrammars()), default,
+            totalTimeout: SyntaxHighlighting.PreHighlightTimeout, allowPartialOnTimeout: true,
+            timeProvider: new SteppingClock(TimeSpan.FromMilliseconds(25)));
+        Assert.Multiple(() =>
+        {
+            Assert.That(partialCrlf.TimedOut, Is.True);
+            Assert.That(partialCrlf.Highlighting, Is.Not.Null);
+            Assert.That(partialCrlf.Highlighting!.Spans, Is.Not.Empty);
+            Assert.That(partialCrlf.Continuation, Is.Not.Null);
+        });
+
+        var resumedCrlf = SyntaxHighlighting.Read(
+            crlfLease, "source.cs", new SyntaxGrammarCache(new BundledGrammars()), default,
+            continuation: partialCrlf.Continuation, allowPartialOnTimeout: false);
+        Assert.Multiple(() =>
+        {
+            Assert.That(resumedCrlf.TimedOut, Is.False);
+            Assert.That(resumedCrlf.Highlighting, Is.Not.Null);
+            Assert.That(resumedCrlf.Highlighting!.Spans, Is.EqualTo(fullCrlf.Highlighting!.Spans));
+            Assert.That(resumedCrlf.Highlighting.Brackets.Pairs, Is.EqualTo(fullCrlf.Highlighting.Brackets.Pairs));
+        });
+
+        var strictTimeout = SyntaxHighlighting.Read(
+            lfLease, "source.cs", new SyntaxGrammarCache(new BundledGrammars()), default,
+            totalTimeout: SyntaxHighlighting.PreHighlightTimeout, allowPartialOnTimeout: false,
+            timeProvider: new SteppingClock(TimeSpan.FromMilliseconds(25)));
+        Assert.Multiple(() =>
+        {
+            Assert.That(strictTimeout.Highlighting, Is.Null);
+            Assert.That(strictTimeout.Continuation, Is.Null);
+            Assert.That(strictTimeout.TimedOut, Is.True);
+        });
+    }
+
     private sealed class SteppingClock(TimeSpan step) : TimeProvider
     {
         private long _timestamp;
