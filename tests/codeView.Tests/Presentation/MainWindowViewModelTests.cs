@@ -106,6 +106,7 @@ internal sealed class MainWindowViewModelTests
             Assert.That(view.IsEmptyWorkspaceVisible, Is.False);
             Assert.That(view.OpenFolderShortcutLabel, Is.EqualTo(OperatingSystem.IsMacOS() ? "⌘⇧O" : "Ctrl+Shift+O"));
             Assert.That(view.OpenFileShortcutLabel, Is.EqualTo(OperatingSystem.IsMacOS() ? "⌘O" : "Ctrl+O"));
+            Assert.That(view.SearchWorkspaceShortcutLabel, Is.EqualTo(OperatingSystem.IsMacOS() ? "⌘⇧F" : "Ctrl+Shift+F"));
 
             await view.OpenFilesAsync([root.FullName], OpenOrigin.Menu);
             Assert.That(view.HasDocument, Is.False);

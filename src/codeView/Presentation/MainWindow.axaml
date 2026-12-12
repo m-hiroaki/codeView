@@ -455,17 +455,62 @@
                            Foreground="{DynamicResource WelcomeSubtleForeground}" HorizontalAlignment="Left" Margin="8,0" TextWrapping="Wrap" />
             </Grid>
         </Grid>
-        <StackPanel Grid.Row="2" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12"
-                    IsVisible="{Binding IsEmptyWorkspaceVisible}">
-            <TextBlock Text="codeView" FontSize="28"
-                       Foreground="{DynamicResource MutedForeground}" HorizontalAlignment="Center" />
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8">
-                <Button Classes="ink" Classes.primary="{Binding !SearchPanel.IsVisible}"
-                        x:Name="WorkspaceEmptyOpenFileButton" Content="{resources:UiText OpenFile}" Click="OpenClicked" />
-                <Button Classes="ink" x:Name="WorkspaceEmptyOpenFolderButton"
-                        Content="{resources:UiText OpenFolder}" Click="OpenFolderClicked" />
+        <Grid Grid.Row="2" x:Name="EmptyWorkspaceView" IsVisible="{Binding IsEmptyWorkspaceVisible}"
+              Background="{DynamicResource WelcomeBackground}">
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Width="288" Margin="32,20">
+                <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                    <Border Width="40" Height="40" CornerRadius="9"
+                            BorderThickness="1" BorderBrush="{DynamicResource WelcomeIconRimBrush}"
+                            ClipToBounds="True" VerticalAlignment="Center">
+                        <Image Source="avares://codeView/Assets/welcome-icon.png"
+                               Width="40" Height="40" Stretch="UniformToFill" />
+                    </Border>
+                    <TextBlock FontSize="26" VerticalAlignment="Center"
+                               Foreground="{DynamicResource ReadingForeground}" AutomationProperties.Name="codeView"><Run Text="code" FontWeight="Light" /><Run Text="View" FontWeight="Bold" Foreground="{DynamicResource ReadingForeground}" /></TextBlock>
+                </StackPanel>
+                <Border Height="1" Background="{DynamicResource WelcomeDividerBrush}"
+                        Margin="0,24" IsHitTestVisible="False" />
+                <StackPanel Spacing="12">
+                    <Button Classes="ink welcome-action" x:Name="WorkspaceEmptySearchButton"
+                            IsVisible="{Binding CanSearchWorkspace}" Click="ShowSearchClicked"
+                            AutomationProperties.Name="{resources:UiText WorkspaceSearchPlaceholder}">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
+                            <TextBlock Text="{resources:UiText WorkspaceSearchPlaceholder}" FontSize="13" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource ReadingForeground}" />
+                            <TextBlock Grid.Column="1" Text="{Binding SearchWorkspaceShortcutLabel}" FontSize="11"
+                                       FontWeight="Normal" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource WelcomeShortcutForeground}" />
+                        </Grid>
+                    </Button>
+                    <Button Classes="ink welcome-action" x:Name="WorkspaceEmptyOpenFileButton" Click="OpenClicked"
+                            AutomationProperties.Name="{resources:UiText OpenFile}">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
+                            <TextBlock Text="{resources:UiText OpenFile}" FontSize="13" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource ReadingForeground}" />
+                            <TextBlock Grid.Column="1" Text="{Binding OpenFileShortcutLabel}" FontSize="11"
+                                       FontWeight="Normal" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource WelcomeShortcutForeground}" />
+                        </Grid>
+                    </Button>
+                    <Button Classes="ink welcome-action" x:Name="WorkspaceEmptyOpenFolderButton" Click="OpenFolderClicked"
+                            AutomationProperties.Name="{resources:UiText OpenFolder}">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
+                            <TextBlock Text="{resources:UiText OpenFolder}" FontSize="13" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource ReadingForeground}" />
+                            <TextBlock Grid.Column="1" Text="{Binding OpenFolderShortcutLabel}" FontSize="11"
+                                       FontWeight="Normal" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource WelcomeShortcutForeground}" />
+                        </Grid>
+                    </Button>
+                </StackPanel>
+                <TextBlock Text="{resources:UiText EmptyWorkspaceHint}" IsVisible="{Binding HasWorkspace}"
+                           Margin="2,24,0,0" FontSize="11"
+                           Foreground="{DynamicResource WelcomeSubtleForeground}" TextWrapping="Wrap" />
+                <TextBlock Text="{resources:UiText WelcomeDropHint}" IsVisible="{Binding !HasWorkspace}"
+                           Margin="2,24,0,0" FontSize="11"
+                           Foreground="{DynamicResource WelcomeSubtleForeground}" TextWrapping="Wrap" />
             </StackPanel>
-        </StackPanel>
+        </Grid>
             </Grid>
             <Grid x:Name="RightSidebarLayout" Grid.Column="2" Margin="6,0,0,0" RowDefinitions="0,*">
                 <Border x:Name="TrailPane" IsVisible="{Binding IsTrailVisible}" Background="{DynamicResource PanelBackground}"

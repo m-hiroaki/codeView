@@ -58,8 +58,10 @@ internal sealed class UiStringsTests
         {
             CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
             Assert.That(UiStrings.WelcomeDropHint, Is.EqualTo("ドラッグ＆ドロップで直接開く"));
+            Assert.That(UiStrings.EmptyWorkspaceHint, Is.EqualTo("左のファイルツリーから選択、またはドラッグ＆ドロップで開く"));
             Assert.That(UiStrings.WelcomeRecentEmpty, Is.EqualTo("最近開いたフォルダやファイルはここに表示されます。"));
             Assert.That(new UiTextExtension(nameof(UiStrings.WelcomeDropHint)).ProvideValue(), Is.EqualTo(UiStrings.WelcomeDropHint));
+            Assert.That(new UiTextExtension(nameof(UiStrings.EmptyWorkspaceHint)).ProvideValue(), Is.EqualTo(UiStrings.EmptyWorkspaceHint));
             Assert.That(new UiTextExtension(nameof(UiStrings.WelcomeRecentEmpty)).ProvideValue(), Is.EqualTo(UiStrings.WelcomeRecentEmpty));
         }
         finally

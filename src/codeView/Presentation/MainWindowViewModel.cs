@@ -100,6 +100,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     public bool IsEmptyWorkspaceVisible => !HasDocument && !IsWelcomeVisible;
     public string OpenFolderShortcutLabel => OperatingSystem.IsMacOS() ? "⌘⇧O" : "Ctrl+Shift+O";
     public string OpenFileShortcutLabel => OperatingSystem.IsMacOS() ? "⌘O" : "Ctrl+O";
+    public string SearchWorkspaceShortcutLabel => OperatingSystem.IsMacOS() ? "⌘⇧F" : "Ctrl+Shift+F";
     public IReadOnlyList<RecentItem> RecentItems { get; private set; } = [];
     public IReadOnlyList<RecentItem> RecentFolders { get; private set; } = [];
     public IReadOnlyList<RecentItem> RecentFiles { get; private set; } = [];

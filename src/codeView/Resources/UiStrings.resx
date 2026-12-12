@@ -909,6 +909,9 @@
   <data name="WelcomeDropHint" xml:space="preserve">
     <value>ドラッグ＆ドロップで直接開く</value>
   </data>
+  <data name="EmptyWorkspaceHint" xml:space="preserve">
+    <value>左のファイルツリーから選択、またはドラッグ＆ドロップで開く</value>
+  </data>
   <data name="WelcomeRecentEmpty" xml:space="preserve">
     <value>最近開いたフォルダやファイルはここに表示されます。</value>
   </data>
