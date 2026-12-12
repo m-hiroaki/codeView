@@ -85,8 +85,12 @@ internal sealed partial class MainWindow
         _documentFontSize = editor.FontSize = next;
         _stickyType.Number.FontSize = _stickyType.Code.FontSize = next;
         _stickyMethod.Number.FontSize = _stickyMethod.Code.FontSize = next;
+        if (VisibleMarkdownViewer is null) editor.TextArea.TextView.InvalidateMeasure();
         if (VisibleMarkdownViewer is { } viewer) ApplyMarkdownFont(viewer);
     }
+
+    internal static bool IsFontViewportLayoutReady(bool measureValid, bool arrangeValid) =>
+        measureValid && arrangeValid;
 
     internal static bool ShouldRestoreFontViewport(bool closing, bool markdownVisible, bool documentMatches,
         long savedView, long currentView, long savedInteraction, long currentInteraction) =>
@@ -120,11 +124,13 @@ internal sealed partial class MainWindow
             view.HorizontalOffset / _documentFontSize);
         _fontLayoutRestore = (_, _) =>
         {
+            if (!_closing && !IsFontViewportLayoutReady(view.IsMeasureValid, view.IsArrangeValid)) return;
             var saved = _fontViewport;
             CancelFontViewportRestore(editor);
             if (saved is not { } anchor || !ShouldRestoreFontViewport(_closing, VisibleMarkdownViewer is not null,
                 ReferenceEquals(anchor.Document, editor.Document), anchor.View, _viewModel.ViewEpoch,
                 anchor.Interaction, _viewModel.InteractionEpoch)) return;
+            view.EnsureVisualLines();
             var scrollable = (IScrollable)view;
             scrollable.Offset = EditorViewport.Constrain(anchor.HorizontalUnits * _documentFontSize,
                 view.GetVisualTopByDocumentLine(anchor.Line), scrollable.Extent, scrollable.Viewport);

@@ -50,4 +50,11 @@ internal sealed class DocumentFontTests
         Assert.That(MainWindow.ShouldRestoreFontViewport(
             closing, markdownVisible, documentMatches, savedView, currentView, savedInteraction, currentInteraction),
             Is.EqualTo(expected));
+
+    [TestCase(true, true, true)]
+    [TestCase(false, true, false)]
+    [TestCase(true, false, false)]
+    [TestCase(false, false, false)]
+    public void IsFontViewportLayoutReadyRequiresValidMeasureAndArrange(bool measureValid, bool arrangeValid, bool expected) =>
+        Assert.That(MainWindow.IsFontViewportLayoutReady(measureValid, arrangeValid), Is.EqualTo(expected));
 }
