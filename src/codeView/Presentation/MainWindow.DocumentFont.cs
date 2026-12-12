@@ -2,7 +2,6 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
-using Avalonia.Threading;
 using AvaloniaEdit;
 using AvaloniaEdit.Document;
 using MarkView.Avalonia;
@@ -18,6 +17,7 @@ internal sealed partial class MainWindow
     private double _markdownUnscaledFontSize;
     private double _fontWheelRemainder;
     private (TextDocument Document, long View, long Interaction, int Line, double HorizontalUnits)? _fontViewport;
+    private EventHandler? _fontLayoutRestore;
 
     private void ConfigureDocumentFontSize(TextEditor editor, KeyModifiers modifier)
     {
@@ -88,6 +88,21 @@ internal sealed partial class MainWindow
         if (VisibleMarkdownViewer is { } viewer) ApplyMarkdownFont(viewer);
     }
 
+    internal static bool ShouldRestoreFontViewport(bool closing, bool markdownVisible, bool documentMatches,
+        long savedView, long currentView, long savedInteraction, long currentInteraction) =>
+        !closing && !markdownVisible && documentMatches
+        && savedView == currentView && savedInteraction == currentInteraction;
+
+    private void CancelFontViewportRestore(TextEditor editor)
+    {
+        if (_fontLayoutRestore is not null)
+        {
+            editor.TextArea.TextView.LayoutUpdated -= _fontLayoutRestore;
+            _fontLayoutRestore = null;
+        }
+        _fontViewport = null;
+    }
+
     private void KeepSourcePositionOnFontChange(TextEditor editor)
     {
         var view = editor.TextArea.TextView;
@@ -98,20 +113,23 @@ internal sealed partial class MainWindow
             _fontViewport = pending with { Interaction = interaction };
             return;
         }
+        CancelFontViewportRestore(editor);
+        if (!view.VisualLinesValid && view.Bounds.Height > 0) view.EnsureVisualLines();
         if (!view.VisualLinesValid || view.VisualLines.Count == 0) return;
         _fontViewport = (editor.Document, epoch, interaction, view.VisualLines[0].FirstDocumentLine.LineNumber,
             view.HorizontalOffset / _documentFontSize);
-        Dispatcher.UIThread.Post(() =>
+        _fontLayoutRestore = (_, _) =>
         {
             var saved = _fontViewport;
-            _fontViewport = null;
-            if (_closing || VisibleMarkdownViewer is not null || saved is not { } anchor
-                || !ReferenceEquals(anchor.Document, editor.Document) || anchor.View != _viewModel.ViewEpoch
-                || anchor.Interaction != _viewModel.InteractionEpoch) return;
+            CancelFontViewportRestore(editor);
+            if (saved is not { } anchor || !ShouldRestoreFontViewport(_closing, VisibleMarkdownViewer is not null,
+                ReferenceEquals(anchor.Document, editor.Document), anchor.View, _viewModel.ViewEpoch,
+                anchor.Interaction, _viewModel.InteractionEpoch)) return;
             var scrollable = (IScrollable)view;
             scrollable.Offset = EditorViewport.Constrain(anchor.HorizontalUnits * _documentFontSize,
                 view.GetVisualTopByDocumentLine(anchor.Line), scrollable.Extent, scrollable.Viewport);
-        }, DispatcherPriority.Loaded);
+        };
+        view.LayoutUpdated += _fontLayoutRestore;
     }
 
     private void InitializeMarkdownFont(MarkdownViewer viewer)

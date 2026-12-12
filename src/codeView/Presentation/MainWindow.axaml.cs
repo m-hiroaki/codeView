@@ -361,6 +361,7 @@ internal sealed partial class MainWindow : Window
             checkingTrailClose = false;
             if (!canClose) return;
             _closing = true;
+            CancelFontViewportRestore(editor);
             HideFileDropOverlay();
             SetBracketFoldings(editor, null);
             _stickyCancellation?.Cancel();

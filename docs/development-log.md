@@ -852,4 +852,12 @@ Windows実機が未確保という環境条件だけで、macOS上の共通実�
 - 静的 XAML 検証として [MainMenuStyleTests.cs](tests/codeView.Tests/Presentation/MainMenuStyleTests.cs)（正常系・異常系・境界値 8 件）を追加し、実 GUI 検証として [GuiReferenceChecks.cs](tests/GuiProbe/GuiReferenceChecks.cs) および [check_reference_search.py](tools/check_reference_search.py) に `chrome-menu-submenu-matches-bar-font-size`（メニュー項目・`PART_HeaderPresenter`・`PART_InputGestureText`・入れ子サブメニュー項目の `12 DIP` 確認）を追加し、[02-runtime-ui.md](docs/detailed-design/02-runtime-ui.md) を更新した。
 - ローカル検証結果：`dotnet test codeView.slnx --configuration Release`（合計 1,646 件: 合格 1,620・失敗 0・スキップ 26）、`python3 -m unittest discover -s tools -p "test_*.py"`（131 件合格）、`dotnet build src/codeView/codeView.csproj -c Release -p:CodeViewPerformanceProbe=true --no-restore`（0 警告）。実 GUI チェック（`chrome-menu-submenu-matches-bar-font-size`）は `GuiReferenceChecks` の CI 専用ガードに従い GitHub Actions の `Reference search GUI validation`（Windows / macOS）で確認する。
 
+## 2026-12-12：フォント拡縮後のスクロール復元および初回構文色先行適用のタイミング揺らぎ修正
+
+- Windows CI（`Reference search (windows-2025)`）で断続的に発生していた 2 件のタイミング依存揺らぎを解消した（[Issue #83](https://github.com/m-hiroaki/codeView/issues/83)）。
+  1. [MainWindow.DocumentFont.cs](src/codeView/Presentation/MainWindow.DocumentFont.cs) / [MainWindow.axaml.cs](src/codeView/Presentation/MainWindow.axaml.cs)：`KeepSourcePositionOnFontChange` の復元を `DispatcherPriority.Loaded` から `TextView.LayoutUpdated` のワンショットハンドラへ変更し、新しい `FontSize` が `DefaultLineHeight`・`Extent` へ反映された直後に先頭行・水平位置を復元するようにした（ウィンドウ終了時の購読解除 `CancelFontViewportRestore` と復元可否判定 `ShouldRestoreFontViewport` を追加）。
+  2. [SyntaxHighlighting.cs](src/codeView/Documents/SyntaxHighlighting.cs)：先行色付けモード（`allowPartialOnTimeout: true`）において、タイムアウト予算の計測をコールド文法読込完了後から開始し、仮に先頭行到達前に予算超過した場合でも 1 行目（`LineTimeout` 内）までは色付けして完了結果または `Continuation` 付きプレフィックスを返すようにした（`allowPartialOnTimeout: false` の挙動は維持）。
+- [DocumentFontTests.cs](tests/codeView.Tests/Presentation/DocumentFontTests.cs)（`ShouldRestoreFontViewportEnforcesDocumentWindowAndInteractionGuards` 6 ケース）および [SyntaxHighlightingTests.cs](tests/codeView.Tests/Documents/SyntaxHighlightingTests.cs)（`ColdGrammarLoadStillPreHighlightsFirstLineOrSmallDocument`）を追加し、[04-documents-tabs.md](docs/detailed-design/04-documents-tabs.md) を更新した。
+- ローカル検証結果：`dotnet test codeView.slnx --configuration Release --no-build`（合計 1,653 件: 合格 1,627・失敗 0・スキップ 26）、`python3 -m unittest discover -s tools -p "test_*.py"`（131 件合格）、`dotnet build src/codeView/codeView.csproj -c Release -p:CodeViewPerformanceProbe=true --no-restore`（0 警告）。
+
 

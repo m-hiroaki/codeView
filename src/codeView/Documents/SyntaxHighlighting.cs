@@ -125,12 +125,13 @@ internal sealed record SyntaxHighlighting(IReadOnlyList<SyntaxSpan> Spans, IRead
         try
         {
             var clock = timeProvider ?? TimeProvider.System;
-            var started = clock.GetTimestamp();
+            var started = allowPartialOnTimeout ? 0L : clock.GetTimestamp();
             var entry = cache.GetOrLoad(scope);
             ct.ThrowIfCancellationRequested();
-            if (clock.GetElapsedTime(started) >= budget)
+            if (!allowPartialOnTimeout && clock.GetElapsedTime(started) >= budget)
                 return (null, UiStrings.SyntaxTimeLimit, null, true);
             if (entry is null) return (null, UiStrings.SyntaxNoGrammar, null, false);
+            if (allowPartialOnTimeout) started = clock.GetTimestamp();
 
             var grammar = entry.Grammar;
             var theme = entry.Theme;
@@ -153,7 +154,7 @@ internal sealed record SyntaxHighlighting(IReadOnlyList<SyntaxSpan> Spans, IRead
             {
                 ct.ThrowIfCancellationRequested();
                 var remaining = budget - clock.GetElapsedTime(started);
-                if (remaining <= TimeSpan.Zero)
+                if (remaining <= TimeSpan.Zero && !(allowPartialOnTimeout && lineNumber == 0))
                 {
                     failure = UiStrings.SyntaxTimeLimit;
                     timedOut = true;
@@ -268,11 +269,11 @@ internal sealed record SyntaxHighlighting(IReadOnlyList<SyntaxSpan> Spans, IRead
             if (failure is null && line.Length > 0) FinishLine();
             ct.ThrowIfCancellationRequested();
             if (failure is not null) return (null, failure, null, timedOut);
-            if (clock.GetElapsedTime(started) >= budget)
+            if (!allowPartialOnTimeout && clock.GetElapsedTime(started) >= budget)
                 return (null, UiStrings.SyntaxTimeLimit, null, true);
             brackets.Complete();
             ct.ThrowIfCancellationRequested();
-            if (clock.GetElapsedTime(started) >= budget)
+            if (!allowPartialOnTimeout && clock.GetElapsedTime(started) >= budget)
                 return (null, UiStrings.SyntaxTimeLimit, null, true);
             return (new(spans, palette) { Brackets = brackets }, "", null, false);
         }
