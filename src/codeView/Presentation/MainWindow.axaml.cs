@@ -271,14 +271,8 @@ internal sealed partial class MainWindow : Window
         GuiPerformanceProbe.Attach(this, editor, viewModel, args.Length > 0);
         GuiPerformanceProbe.Checkpoint("probe-attach-end");
 #endif
-        long viewportScrollEpoch = 0;
-        var applyingViewportRestore = false;
         editor.TextArea.Caret.PositionChanged += (_, _) => viewModel.SetPosition(editor.TextArea.Caret.Line, editor.TextArea.Caret.Column);
-        editor.TextArea.TextView.ScrollOffsetChanged += (_, _) =>
-        {
-            if (!applyingViewportRestore) viewportScrollEpoch = checked(viewportScrollEpoch + 1);
-            viewModel.SetViewport(editor.TextArea.TextView.HorizontalOffset, editor.TextArea.TextView.VerticalOffset);
-        };
+        editor.TextArea.TextView.ScrollOffsetChanged += (_, _) => viewModel.SetViewport(editor.TextArea.TextView.HorizontalOffset, editor.TextArea.TextView.VerticalOffset);
         viewModel.RestoreCaret += (line, column) =>
         {
 #if CODEVIEW_PERFORMANCE_PROBE
@@ -291,23 +285,23 @@ internal sealed partial class MainWindow : Window
         };
         viewModel.RestoreViewport += (horizontal, vertical, epoch) =>
         {
+            var view = editor.TextArea.TextView;
+            if (!NeedsDeferredViewportRestore(view.HorizontalOffset, view.VerticalOffset, horizontal, vertical))
+            {
+                KeepStickyTargetVisible(editor);
+                return;
+            }
             var interaction = viewModel.InteractionEpoch;
-            var scrollEpoch = viewportScrollEpoch;
             Dispatcher.UIThread.Post(() =>
             {
                 if (!ShouldRestorePendingViewport(_closing, viewModel.HasDocument, _sourceSurface.IsVisible,
-                    epoch, viewModel.ViewEpoch, interaction, viewModel.InteractionEpoch, scrollEpoch, viewportScrollEpoch)) return;
+                    epoch, viewModel.ViewEpoch, interaction, viewModel.InteractionEpoch)) return;
 #if CODEVIEW_PERFORMANCE_PROBE
                 if (GuiPerformanceProbe.HasInteractiveDocument) return;
 #endif
                 // The candidate's ScrollTo*Offset methods are no-ops in 12.0.0.
                 var scrollable = (IScrollable)editor.TextArea.TextView;
-                applyingViewportRestore = true;
-                try
-                {
-                    scrollable.Offset = EditorViewport.Constrain(horizontal, vertical, scrollable.Extent, scrollable.Viewport);
-                }
-                finally { applyingViewportRestore = false; }
+                scrollable.Offset = EditorViewport.Constrain(horizontal, vertical, scrollable.Extent, scrollable.Viewport);
                 KeepStickyTargetVisible(editor);
             }, DispatcherPriority.Loaded);
         };
@@ -406,10 +400,14 @@ internal sealed partial class MainWindow : Window
 #endif
     }
 
+    internal static bool NeedsDeferredViewportRestore(double currentHorizontal, double currentVertical,
+        double targetHorizontal, double targetVertical) =>
+        currentHorizontal != targetHorizontal || currentVertical != targetVertical;
+
     internal static bool ShouldRestorePendingViewport(bool closing, bool hasDocument, bool sourceVisible,
-        long savedView, long currentView, long savedInteraction, long currentInteraction, long savedScroll, long currentScroll) =>
+        long savedView, long currentView, long savedInteraction, long currentInteraction) =>
         !closing && hasDocument && sourceVisible
-        && savedView == currentView && savedInteraction == currentInteraction && savedScroll == currentScroll;
+        && savedView == currentView && savedInteraction == currentInteraction;
 
     internal static async Task StopAndWaitAsync(Action stop, Func<Task> getPending, Action markFailed,
         TimeProvider? timeProvider = null, Task? beforeStop = null)
