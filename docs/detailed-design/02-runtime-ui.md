@@ -192,7 +192,7 @@ WindowsとmacOSで同じAvalonia `Menu` を使用する。☰を押すか、Alt�
 
 ### 7.3 初期画面の変更案
 
-タブも作業フォルダもない状態の本文領域を初期画面とし、Book & Ink の「扉と索引（Colophon Split）」2 カラム構成を採用する。左カラム（扉）の上部に 44×44 DIP のアプリアイコン（`Assets/welcome-icon.png`、ダーク時は 1px の縁取り `WelcomeIconRimBrush`）と横並びで `codeView`（`code` は Light、`View` は Bold、いずれも `ReadingForeground` 統一色、末尾ピリオドおよびサブコピーなし）を単一の見出しとして配置する。その下に統一された角丸・細い枠線の操作ボタンを上から「フォルダを開く」（右端に `⌘⇧O` / `Ctrl+Shift+O`）、「ファイルを開く」（右端に `⌘O` / `Ctrl+O`）の順で並べ、下端にドラッグ＆ドロップ案内（`WelcomeDropHint`）を添える。作業フォルダだけを開いた状態や読込中・失敗タブの空ワークスペース画面（`IsEmptyWorkspaceVisible`）も初期画面と同じ `WelcomeBackground`・アイコン＋`codeView`・1px 水平区切り線・統一ボタン（「フォルダ内を検索（`CanSearchWorkspace` 時）」「ファイルを開く」「フォルダを開く」＋各ショートカット）・案内文（`EmptyWorkspaceHint` / `WelcomeDropHint`）で統一する。
+タブも作業フォルダもない状態の本文領域を初期画面とし、Book & Ink の「扉と索引（Colophon Split）」2 カラム構成を採用する。左カラム（扉）の上部に 44×44 DIP のアプリアイコン（`Assets/welcome-icon.png`、ダーク時は 1px の縁取り `WelcomeIconRimBrush`）と横並びで `codeView`（`code` は Light、`View` は Bold、いずれも `ReadingForeground` 統一色、末尾ピリオドおよびサブコピーなし）を単一の見出しとして配置する。その下に統一された角丸・細い枠線の操作ボタンを上から「フォルダを開く」（右端に `⌘⇧O` / `Ctrl+Shift+O`）、「ファイルを開く」（右端に `⌘O` / `Ctrl+O`）の順で並べ、下端にドラッグ＆ドロップ案内（`WelcomeDropHint`）を添える。作業フォルダだけを開いた状態や読込中・失敗タブの空ワークスペース画面（`IsEmptyWorkspaceVisible`）は本文表示と同じ `ReadingBackground` 上に、初期画面と揃えたアイコン＋`codeView`・1px 水平区切り線・統一ボタン（「フォルダ内を検索（`CanSearchWorkspace` 時）」「ファイルを開く」「フォルダを開く」＋各ショートカット）・案内文（`EmptyWorkspaceHint` / `WelcomeDropHint`）を配置する。
 
 背景はダーク（`#101216`）・ライト（`#FAF9F6`）ともに単色ブラシ（`WelcomeBackground`）のみとし、背景画像の同梱および起動時の背景画像デコードを廃止する。左右カラムは 1px 縦区切り線（`WelcomeDividerBrush`）で仕切り、テーマ切替時は `ThemeDictionaries` トークンにより即時追従する。
 
