@@ -1637,9 +1637,8 @@ internal sealed partial class GuiPerformanceProbe
         using var pointer = new Pointer(100023, PointerType.Mouse, true);
         var wheelUp = Wheel(view, KeyModifiers.Control, new Vector(0, 1));
         await Frame(ct);
-        view.EnsureVisualLines();
         var f1 = (
-            Line: view.VisualLines[0].FirstDocumentLine.LineNumber,
+            Line: view.VisualLinesValid && view.VisualLines.Count > 0 ? view.VisualLines[0].FirstDocumentLine.LineNumber : -1,
             Off: view.VerticalOffset,
             Top: view.GetVisualTopByDocumentLine(startLine),
             Lh: view.DefaultLineHeight,

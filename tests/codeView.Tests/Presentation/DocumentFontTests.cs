@@ -57,4 +57,19 @@ internal sealed class DocumentFontTests
     [TestCase(false, false, false)]
     public void IsFontViewportLayoutReadyRequiresValidMeasureAndArrange(bool measureValid, bool arrangeValid, bool expected) =>
         Assert.That(MainWindow.IsFontViewportLayoutReady(measureValid, arrangeValid), Is.EqualTo(expected));
+
+    [TestCase(false, true, true, 1, 1, 5, 5, 9, 9, true)]
+    [TestCase(true, true, true, 1, 1, 5, 5, 9, 9, false)]
+    [TestCase(false, false, true, 1, 1, 5, 5, 9, 9, false)]
+    [TestCase(false, true, false, 1, 1, 5, 5, 9, 9, false)]
+    [TestCase(false, true, true, 1, 2, 5, 5, 9, 9, false)]
+    [TestCase(false, true, true, 1, 1, 5, 6, 9, 9, false)]
+    [TestCase(false, true, true, 1, 1, 5, 5, 9, 10, false)]
+    public void ShouldRestorePendingViewportIgnoresStaleCallbacksAfterUserActionOrScroll(
+        bool closing, bool hasDocument, bool sourceVisible,
+        long savedView, long currentView, long savedInteraction, long currentInteraction, long savedScroll, long currentScroll,
+        bool expected) =>
+        Assert.That(MainWindow.ShouldRestorePendingViewport(
+            closing, hasDocument, sourceVisible, savedView, currentView, savedInteraction, currentInteraction, savedScroll, currentScroll),
+            Is.EqualTo(expected));
 }
