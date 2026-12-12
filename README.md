@@ -7,6 +7,16 @@ codeViewは、WindowsとmacOSでソースコードを読むための軽量な読
 
 C/C++では、ビルド設定がなくてもフォルダの定義タグを作成してF12で検索できます。Native AOTビルドには、意味解析用のRoslynとclangdを同梱します。
 
+## スクリーンショット
+
+### ダークテーマ（既定）
+
+![codeView ダークテーマ画面](docs/screenshot-dark.png)
+
+### ライトテーマ
+
+![codeView ライトテーマ画面](docs/screenshot-light.png)
+
 ## 変更履歴
 
 ### v1.1
