@@ -88,10 +88,10 @@ internal sealed class ThemeSettingsTests
     [Test]
     public void PreloadedSettingsApplyInitialThemeWithoutDoubleLoadAndRespectEarlyUserToggle() => SingleThreadTestContext.Run(async () =>
     {
+        using var preloadCts = new CancellationTokenSource();
         using var fixture = new SettingsFixture();
         await File.WriteAllTextAsync(fixture.Locations.UserFile, """{"theme":"light"}""");
         var store = new SettingsStore(fixture.Locations);
-        using var preloadCts = new CancellationTokenSource();
         var preloaded = Task.Run(() => store.LoadAsync(preloadCts.Token), preloadCts.Token);
         var loaded = await preloaded;
 
@@ -137,7 +137,7 @@ internal sealed class ThemeSettingsTests
         var darkGrammars = new BundledGrammars();
         var lightGrammars = new BundledGrammars(lightTheme: true);
         var document = new TextDocument("void M() { }");
-        var brackets = BracketMatchIndex.Create(document.Text);
+        var brackets = new BracketHighlighting();
         var darkBrackets = new BracketColorizer(document, brackets, lightTheme: false);
         var lightBrackets = new BracketColorizer(document, brackets, lightTheme: true);
 

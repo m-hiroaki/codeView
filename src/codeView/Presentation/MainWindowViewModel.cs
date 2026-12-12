@@ -942,7 +942,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             return;
         }
         var snapshot = new SettingsSnapshot(
-            names ?? loaded.Snapshot.ExcludedDirectoryNames,
+            (IEnumerable<string>?)names ?? loaded.Snapshot.ExcludedDirectoryNames,
             stickyScroll ?? loaded.Snapshot.StickyScrollEnabled,
             theme ?? loaded.Snapshot.Theme);
         if (snapshot.StickyScrollEnabled == loaded.Snapshot.StickyScrollEnabled
@@ -1383,7 +1383,11 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         Attempt(InFileSearch.Stop);
         Attempt(SearchPanel.Stop);
         Attempt(_lifetime.Cancel);
-        Attempt(() => preloadedSettingsLifetime?.Cancel());
+        Attempt(() =>
+        {
+            if (preloadedSettings?.IsCompleted != true)
+                preloadedSettingsLifetime?.Cancel();
+        });
         Attempt(operations.Dispose);
         Attempt(SyncTabs);
         Attempt(() => DisplayActiveTab());
