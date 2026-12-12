@@ -1,5 +1,7 @@
 using System.Xml.Linq;
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
 using AvaloniaEdit.Document;
 using CodeView.Navigation;
@@ -414,6 +416,53 @@ internal sealed class EditorContextMenuTests
                 MainWindow.ConfigureMarkdownContextFlyout(flyout, "表示", null!, (_, _) => { }));
             Assert.Throws<ArgumentNullException>(() =>
                 MainWindow.ConfigureMarkdownContextFlyout(flyout, "表示", () => true, null!));
+        });
+    }
+
+    [TestCase(180, 120, 160, 110, 0.5, true)]
+    [TestCase(156.8, 131.2, 156.8, 131.2, 0.5, true)]
+    [TestCase(156.4, 131.2, 156.8, 131.2, 0.5, true)]
+    [TestCase(156.2, 131.2, 156.8, 131.2, 0.5, false)]
+    [TestCase(156.8, 130.5, 156.8, 131.2, 0.5, false)]
+    [TestCase(0, 100, 100, 100, 0.5, false)]
+    [TestCase(100, 100, 0, 100, 0.5, false)]
+    [TestCase(-10, 100, 100, 100, 0.5, false)]
+    [TestCase(100, 100, -10, 100, 0.5, false)]
+    [TestCase(double.NaN, 100, 100, 100, 0.5, false)]
+    [TestCase(double.PositiveInfinity, 100, 100, 100, 0.5, false)]
+    [TestCase(100, 100, 100, 100, -0.1, false)]
+    [TestCase(100, 100, 100, 100, double.NaN, false)]
+    public void DoesPopupFitContentValidatesNormalBoundaryAndAbnormalSizes(
+        double popupWidth, double popupHeight, double contentWidth, double contentHeight, double tolerance, bool expected)
+    {
+        var fits = EditorContextMenuLogic.DoesPopupFitContent(
+            new Size(popupWidth, popupHeight),
+            new Size(contentWidth, contentHeight),
+            tolerance);
+        Assert.That(fits, Is.EqualTo(expected));
+    }
+
+    [Test]
+    public void AvaloniaVersionIncludesPointerPopupResizeFix()
+    {
+        var minimumFixedVersion = new Version(12, 1, 5);
+        var loadedVersion = typeof(PopupRoot).Assembly.GetName().Version;
+        Assert.That(loadedVersion, Is.GreaterThanOrEqualTo(minimumFixedVersion));
+
+        var csprojPath = Path.Combine(FindRepositoryRoot(), "src", "codeView", "codeView.csproj");
+        var doc = XDocument.Load(csprojPath);
+        var packageVersions = doc.Descendants("PackageReference")
+            .Where(e => (string?)e.Attribute("Include") is "Avalonia.Desktop" or "Avalonia.Themes.Fluent")
+            .ToDictionary(
+                e => (string)e.Attribute("Include")!,
+                e => Version.Parse((string)e.Attribute("Version")!));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(packageVersions, Contains.Key("Avalonia.Desktop"));
+            Assert.That(packageVersions, Contains.Key("Avalonia.Themes.Fluent"));
+            Assert.That(packageVersions["Avalonia.Desktop"], Is.GreaterThanOrEqualTo(minimumFixedVersion));
+            Assert.That(packageVersions["Avalonia.Themes.Fluent"], Is.GreaterThanOrEqualTo(minimumFixedVersion));
         });
     }
 

@@ -29,6 +29,15 @@ internal static class EditorContextMenuLogic
     internal const int MaxWebSearchRawChars = 4096;
     private const string WebSearchUrlPrefix = "https://www.google.com/search?q=";
 
+    internal static bool DoesPopupFitContent(Size popupClientSize, Size contentDesiredSize, double tolerance = 0.5) =>
+        double.IsFinite(popupClientSize.Width) && double.IsFinite(popupClientSize.Height)
+        && double.IsFinite(contentDesiredSize.Width) && double.IsFinite(contentDesiredSize.Height)
+        && double.IsFinite(tolerance) && tolerance >= 0
+        && popupClientSize.Width > 0 && popupClientSize.Height > 0
+        && contentDesiredSize.Width > 0 && contentDesiredSize.Height > 0
+        && popupClientSize.Width + tolerance >= contentDesiredSize.Width
+        && popupClientSize.Height + tolerance >= contentDesiredSize.Height;
+
     internal static bool IsOffsetInsideSelection(int offset, int selectionStart, int selectionLength) =>
         selectionLength > 0 && offset >= selectionStart && offset <= selectionStart + selectionLength;
 
