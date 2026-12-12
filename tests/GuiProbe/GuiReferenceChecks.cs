@@ -2121,7 +2121,18 @@ internal sealed partial class GuiPerformanceProbe
             && !overlay.IsVisible && lightboxImage.Source is null && surface.IsVisible,
             "markdown-lightbox-closes-on-accepted-file-drop");
 
-        viewer.RaiseEvent(new ContextRequestedEventArgs());
+        var contextPointInViewer = new Point(
+            Math.Min(40, Math.Max(8, viewer.Bounds.Width / 2)),
+            Math.Min(40, Math.Max(8, viewer.Bounds.Height / 2)));
+        var contextWindowPoint = viewer.TranslatePoint(contextPointInViewer, _window)!.Value;
+        using (var contextPointer = new Pointer(100024, PointerType.Mouse, true))
+        {
+            var rightPressed = new PointerPressedEventArgs(viewer, contextPointer, _window, contextWindowPoint, 0,
+                new PointerPointProperties(RawInputModifiers.RightMouseButton, PointerUpdateKind.RightButtonPressed),
+                KeyModifiers.None);
+            viewer.RaiseEvent(new ContextRequestedEventArgs(rightPressed));
+        }
+        await Frame(ct);
         await Frame(ct);
         var markdownFlyout = viewer.ContextFlyout as MenuFlyout;
         var openedOnContext = markdownFlyout is { IsOpen: true };
@@ -2132,6 +2143,10 @@ internal sealed partial class GuiPerformanceProbe
             .Any(item => item.Classes.Contains("markdown-context-copy"));
         var revealIndex = revealItem is null ? -1 : Array.IndexOf(flyoutItems, revealItem);
         var expectedLabel = OperatingSystem.IsMacOS() ? UiStrings.RevealInFinder : UiStrings.RevealInExplorer;
+        var flyoutPresenter = revealItem?.FindAncestorOfType<MenuFlyoutPresenter>();
+        var flyoutPopupRoot = flyoutPresenter is not null ? TopLevel.GetTopLevel(flyoutPresenter) as PopupRoot : null;
+        var firstOpenFitsPopup = flyoutPopupRoot is not null && flyoutPresenter is not null
+            && EditorContextMenuLogic.DoesPopupFitContent(flyoutPopupRoot.ClientSize, flyoutPresenter.DesiredSize);
         var revealedPaths = new List<string>();
         var previousReveal = _viewModel.RevealFileInOsAsync;
         _viewModel.RevealFileInOsAsync = (revealPath, _) =>
@@ -2158,6 +2173,7 @@ internal sealed partial class GuiPerformanceProbe
             && string.Equals(revealItem.Header?.ToString(), expectedLabel, StringComparison.Ordinal)
             && revealItem.IsEnabled && revealedPaths.SequenceEqual(new[] { docPath }),
             "markdown-context-menu-reveals-active-file");
+        require(openedOnContext && firstOpenFitsPopup, "markdown-context-menu-first-open-fits-popup");
 
         void Raise(Control target, PointerEventArgs args)
         {

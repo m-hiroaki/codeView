@@ -2,7 +2,7 @@
 
 | File | Package or component | Pinned source |
 | --- | --- | --- |
-| Avalonia.txt | Avalonia 12.1.4 packages | [Avalonia license](https://github.com/AvaloniaUI/Avalonia/blob/2d79ba55fae1b1e71c69f93a668080c9029e6a31/licence.md) |
+| Avalonia.txt | Avalonia 12.1.6 packages | [Avalonia license](https://github.com/AvaloniaUI/Avalonia/blob/cf8e564674700348947e93ab19105f27afe859a9/licence.md) |
 | AvaloniaEdit.txt | Avalonia.AvaloniaEdit and AvaloniaEdit.TextMate 12.0.0 | [AvaloniaEdit license](https://github.com/AvaloniaUI/AvaloniaEdit/blob/86fdebec4cff7affb0e14c7885df71d28edce777/LICENSE) |
 | MicroCom.txt | MicroCom.Runtime 0.11.6 | [MicroCom license](https://github.com/kekekeks/MicroCom/blob/76785efcafd91b5902fd19dd11145f6dd655b7b4/LICENSE) |
 | Onigwrap.txt | Onigwrap 1.0.10 | [Onigwrap license](https://github.com/aikawayataro/Onigwrap/blob/f8a040b6ceede60530b9572e73a5cce5e867daba/LICENSE) |

@@ -289,7 +289,7 @@ WindowsとmacOSで同じAvalonia `Menu` を使用する。☰を押すか、Alt�
 
 - **配置と OS 別ラベル・有効条件**:
   - 「ファイル」メニューの「再読み込み」直後に `RevealInFileManagerMenu`、ソースコードの右クリックメニュー（`EditorContextMenu`）の区切り線の下に `EditorContextRevealInFileManager`、Markdown プレビューの右クリックメニュー（`MarkdownViewer.ContextFlyout`）の区切り線の末尾に `MarkdownContextRevealInFileManager` を配置する。
-  - Markdown プレビューでは、`MarkView.Avalonia` が論理ツリー接続時に設定する標準 `MenuFlyout`（コピー・Markdown コピー・リンクコピー・表コピー・画像保存・全選択等）を保持したまま末尾に区切り線と `MarkdownContextRevealInFileManager` を追加し、`Opening` ごとに `!_closing && CanRevealInFileManager` で有効状態を同期する。`MarkdownSurface.ContextMenu` は設定せず、`RevealInFileManagerClicked` によりソースコード／ファイルメニューと同じ起動・エラー処理経路を共用する。
+  - Markdown プレビューでは、`MarkView.Avalonia` が論理ツリー接続時に設定する標準 `MenuFlyout`（コピー・Markdown コピー・リンクコピー・表コピー・画像保存・全選択等）を保持したまま末尾に区切り線と `MarkdownContextRevealInFileManager` を追加し、`Opening` ごとに `!_closing && CanRevealInFileManager` で有効状態を同期する。`MarkdownSurface.ContextMenu` は設定せず、`RevealInFileManagerClicked` によりソースコード／ファイルメニューと同じ起動・エラー処理経路を共用する。また、`Avalonia.Desktop` / `Avalonia.Themes.Fluent` `12.1.6` を採用し、共有ジェスチャー列（`SharedSizeGroup="MenuItemIGT"`）の2パス目レイアウト確定後にもポインター配置の `MenuFlyout` / `ContextMenu` のポップアップ幅が適切に再調整され初回右クリックで見切れないようにする（実 GUI 検証 `markdown-context-menu-first-open-fits-popup` および `EditorContextMenuLogic.DoesPopupFitContent` で担保）。
   - 表示ラベルは `MainWindowViewModel.RevealInFileManagerMenuLabel` が macOS で `Finder で表示`、Windows 等で `エクスプローラーで表示` を返し、有効条件 `CanRevealInFileManager` はアクティブなタブが存在すること（`CanReload` と同一、`SyncTabs` で通知）とする。
 - **OS 別の安全な起動方式（`FileManagerLauncher`）**:
   - 対象パスにはタブ・パンくず表示と一致する `tab.Path.FullPath` を使用する。起動前に `FileManagerLauncher.FileOrLinkExists`（`File.Exists` と完全修飾・NUL 検査）で存在を確認する（シンボリックリンクの場合はリンク先が切れていてもリンク自体の存在を `true` とし、削除済み・ディレクトリ・不正パスは `false` として `NotFound` を返す）。
