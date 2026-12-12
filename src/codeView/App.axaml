@@ -45,7 +45,6 @@
                     <SolidColorBrush x:Key="WelcomeShortcutForeground" Color="#8690A0" />
                     <SolidColorBrush x:Key="WelcomeRowHoverBackground" Color="#181C24" />
                     <SolidColorBrush x:Key="WelcomeRowPressedBackground" Color="#212733" />
-                    <SolidColorBrush x:Key="WelcomeIconRimBrush" Color="#3A4252" />
                     <SolidColorBrush x:Key="WelcomeMutedForeground" Color="#99A3B3" />
                     <SolidColorBrush x:Key="WelcomeSubtleForeground" Color="#747E8F" />
                     <BoxShadows x:Key="CardShadow">0 2 6 0 #40000000</BoxShadows>
@@ -90,7 +89,6 @@
                     <SolidColorBrush x:Key="WelcomeShortcutForeground" Color="#8B867B" />
                     <SolidColorBrush x:Key="WelcomeRowHoverBackground" Color="#F2F0EA" />
                     <SolidColorBrush x:Key="WelcomeRowPressedBackground" Color="#EAE7DF" />
-                    <SolidColorBrush x:Key="WelcomeIconRimBrush" Color="#14000000" />
                     <SolidColorBrush x:Key="WelcomeMutedForeground" Color="#6E6B63" />
                     <SolidColorBrush x:Key="WelcomeSubtleForeground" Color="#8E8A80" />
                     <BoxShadows x:Key="CardShadow">0 2 6 0 #1A000000</BoxShadows>

@@ -367,13 +367,9 @@
               ColumnDefinitions="36*,Auto,64*" MaxWidth="1100" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
               Margin="44,16">
             <StackPanel Grid.Column="0" VerticalAlignment="Center" HorizontalAlignment="Stretch" MaxWidth="288">
-                <StackPanel Orientation="Horizontal" Spacing="14" VerticalAlignment="Center" Margin="0,0,0,36">
-                    <Border x:Name="WelcomeAppIconFrame" Width="44" Height="44" CornerRadius="10"
-                            BorderThickness="1" BorderBrush="{DynamicResource WelcomeIconRimBrush}"
-                            ClipToBounds="True" VerticalAlignment="Center">
-                        <Image x:Name="WelcomeAppIcon" Source="avares://codeView/Assets/welcome-icon.png"
-                               Width="44" Height="44" Stretch="UniformToFill" />
-                    </Border>
+                <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center" Margin="0,0,0,36">
+                    <Image x:Name="WelcomeAppIcon" Source="avares://codeView/Assets/welcome-icon.png"
+                           Width="52" Height="52" Stretch="Uniform" VerticalAlignment="Center" />
                     <TextBlock x:Name="WelcomeTitle" FontSize="30" VerticalAlignment="Center"
                                Foreground="{DynamicResource ReadingForeground}" AutomationProperties.Name="codeView"><Run Text="code" FontWeight="Light" /><Run Text="View" FontWeight="Bold" Foreground="{DynamicResource ReadingForeground}" /></TextBlock>
                 </StackPanel>
@@ -458,13 +454,9 @@
         <Grid Grid.Row="2" x:Name="EmptyWorkspaceView" IsVisible="{Binding IsEmptyWorkspaceVisible}"
               Background="{DynamicResource ReadingBackground}">
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Width="288" Margin="32,20">
-                <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                    <Border Width="40" Height="40" CornerRadius="9"
-                            BorderThickness="1" BorderBrush="{DynamicResource WelcomeIconRimBrush}"
-                            ClipToBounds="True" VerticalAlignment="Center">
-                        <Image Source="avares://codeView/Assets/welcome-icon.png"
-                               Width="40" Height="40" Stretch="UniformToFill" />
-                    </Border>
+                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <Image Source="avares://codeView/Assets/welcome-icon.png"
+                           Width="48" Height="48" Stretch="Uniform" VerticalAlignment="Center" />
                     <TextBlock FontSize="26" VerticalAlignment="Center"
                                Foreground="{DynamicResource ReadingForeground}" AutomationProperties.Name="codeView"><Run Text="code" FontWeight="Light" /><Run Text="View" FontWeight="Bold" Foreground="{DynamicResource ReadingForeground}" /></TextBlock>
                 </StackPanel>
