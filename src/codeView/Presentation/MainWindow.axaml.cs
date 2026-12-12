@@ -272,8 +272,7 @@ internal sealed partial class MainWindow : Window
         GuiPerformanceProbe.Checkpoint("probe-attach-end");
 #endif
         editor.TextArea.Caret.PositionChanged += (_, _) => viewModel.SetPosition(editor.TextArea.Caret.Line, editor.TextArea.Caret.Column);
-        editor.TextArea.TextView.ScrollOffsetChanged += (_, _) =>
-            viewModel.SetViewport(editor.TextArea.TextView.HorizontalOffset, editor.TextArea.TextView.VerticalOffset);
+        editor.TextArea.TextView.ScrollOffsetChanged += (_, _) => viewModel.SetViewport(editor.TextArea.TextView.HorizontalOffset, editor.TextArea.TextView.VerticalOffset);
         viewModel.RestoreCaret += (line, column) =>
         {
 #if CODEVIEW_PERFORMANCE_PROBE
@@ -284,17 +283,28 @@ internal sealed partial class MainWindow : Window
             editor.TextArea.Caret.Location = new TextLocation(line, column);
             editor.ScrollTo(line, column);
         };
-        viewModel.RestoreViewport += (horizontal, vertical, epoch) => Dispatcher.UIThread.Post(() =>
+        viewModel.RestoreViewport += (horizontal, vertical, epoch) =>
         {
-            if (_closing || !viewModel.HasDocument || viewModel.ViewEpoch != epoch || !_sourceSurface.IsVisible) return;
+            var view = editor.TextArea.TextView;
+            if (!NeedsDeferredViewportRestore(view.HorizontalOffset, view.VerticalOffset, horizontal, vertical))
+            {
+                KeepStickyTargetVisible(editor);
+                return;
+            }
+            var interaction = viewModel.InteractionEpoch;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!ShouldRestorePendingViewport(_closing, viewModel.HasDocument, _sourceSurface.IsVisible,
+                    epoch, viewModel.ViewEpoch, interaction, viewModel.InteractionEpoch)) return;
 #if CODEVIEW_PERFORMANCE_PROBE
-            if (GuiPerformanceProbe.HasInteractiveDocument) return;
+                if (GuiPerformanceProbe.HasInteractiveDocument) return;
 #endif
-            // The candidate's ScrollTo*Offset methods are no-ops in 12.0.0.
-            var scrollable = (IScrollable)editor.TextArea.TextView;
-            scrollable.Offset = EditorViewport.Constrain(horizontal, vertical, scrollable.Extent, scrollable.Viewport);
-            KeepStickyTargetVisible(editor);
-        }, DispatcherPriority.Loaded);
+                // The candidate's ScrollTo*Offset methods are no-ops in 12.0.0.
+                var scrollable = (IScrollable)editor.TextArea.TextView;
+                scrollable.Offset = EditorViewport.Constrain(horizontal, vertical, scrollable.Extent, scrollable.Viewport);
+                KeepStickyTargetVisible(editor);
+            }, DispatcherPriority.Loaded);
+        };
         viewModel.SelectSearchRange += (offset, length) =>
         {
             ShowMarkdownPreview(false);
@@ -361,6 +371,7 @@ internal sealed partial class MainWindow : Window
             checkingTrailClose = false;
             if (!canClose) return;
             _closing = true;
+            CancelFontViewportRestore(editor);
             HideFileDropOverlay();
             SetBracketFoldings(editor, null);
             _stickyCancellation?.Cancel();
@@ -388,6 +399,15 @@ internal sealed partial class MainWindow : Window
         GuiPerformanceProbe.Checkpoint("window-constructor-end");
 #endif
     }
+
+    internal static bool NeedsDeferredViewportRestore(double currentHorizontal, double currentVertical,
+        double targetHorizontal, double targetVertical) =>
+        currentHorizontal != targetHorizontal || currentVertical != targetVertical;
+
+    internal static bool ShouldRestorePendingViewport(bool closing, bool hasDocument, bool sourceVisible,
+        long savedView, long currentView, long savedInteraction, long currentInteraction) =>
+        !closing && hasDocument && sourceVisible
+        && savedView == currentView && savedInteraction == currentInteraction;
 
     internal static async Task StopAndWaitAsync(Action stop, Func<Task> getPending, Action markFailed,
         TimeProvider? timeProvider = null, Task? beforeStop = null)

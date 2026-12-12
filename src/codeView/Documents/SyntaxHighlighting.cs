@@ -125,12 +125,13 @@ internal sealed record SyntaxHighlighting(IReadOnlyList<SyntaxSpan> Spans, IRead
         try
         {
             var clock = timeProvider ?? TimeProvider.System;
-            var started = clock.GetTimestamp();
+            var started = allowPartialOnTimeout ? 0L : clock.GetTimestamp();
             var entry = cache.GetOrLoad(scope);
             ct.ThrowIfCancellationRequested();
-            if (clock.GetElapsedTime(started) >= budget)
+            if (!allowPartialOnTimeout && clock.GetElapsedTime(started) >= budget)
                 return (null, UiStrings.SyntaxTimeLimit, null, true);
             if (entry is null) return (null, UiStrings.SyntaxNoGrammar, null, false);
+            if (allowPartialOnTimeout) started = clock.GetTimestamp();
 
             var grammar = entry.Grammar;
             var theme = entry.Theme;
@@ -144,6 +145,7 @@ internal sealed record SyntaxHighlighting(IReadOnlyList<SyntaxSpan> Spans, IRead
             var offset = resuming ? continuation!.Offset : 0;
             var lineOffset = offset;
             var afterCr = resuming && continuation!.AfterCr;
+            var lineStartAfterCr = afterCr;
             var toSkip = offset;
             string? failure = null;
             var timedOut = false;
@@ -155,9 +157,17 @@ internal sealed record SyntaxHighlighting(IReadOnlyList<SyntaxSpan> Spans, IRead
                 var remaining = budget - clock.GetElapsedTime(started);
                 if (remaining <= TimeSpan.Zero)
                 {
-                    failure = UiStrings.SyntaxTimeLimit;
-                    timedOut = true;
-                    return false;
+                    if (allowPartialOnTimeout && lineNumber > 0)
+                    {
+                        paused = true;
+                        return false;
+                    }
+                    if (!allowPartialOnTimeout)
+                    {
+                        failure = UiStrings.SyntaxTimeLimit;
+                        timedOut = true;
+                        return false;
+                    }
                 }
 
                 lineNumber++;
@@ -229,6 +239,7 @@ internal sealed record SyntaxHighlighting(IReadOnlyList<SyntaxSpan> Spans, IRead
                     {
                         afterCr = false;
                         lineOffset = offset;
+                        lineStartAfterCr = false;
                         continue;
                     }
 
@@ -237,6 +248,7 @@ internal sealed record SyntaxHighlighting(IReadOnlyList<SyntaxSpan> Spans, IRead
                     {
                         if (!FinishLine()) return false;
                         lineOffset = offset;
+                        lineStartAfterCr = afterCr;
                         if (allowPartialOnTimeout && offset < source.Length && clock.GetElapsedTime(started) >= budget)
                         {
                             paused = true;
@@ -256,23 +268,23 @@ internal sealed record SyntaxHighlighting(IReadOnlyList<SyntaxSpan> Spans, IRead
                 }
                 return true;
             }, ct);
+            if (!paused && failure is null && line.Length > 0) FinishLine();
             if (paused)
             {
                 ct.ThrowIfCancellationRequested();
                 return (
                     new SyntaxHighlighting(spans.ToArray(), palette),
                     "",
-                    new SyntaxHighlightContinuation(entry, state, lineNumber, offset, afterCr, spans, brackets),
+                    new SyntaxHighlightContinuation(entry, state, lineNumber, lineOffset, lineStartAfterCr, spans, brackets),
                     true);
             }
-            if (failure is null && line.Length > 0) FinishLine();
             ct.ThrowIfCancellationRequested();
             if (failure is not null) return (null, failure, null, timedOut);
-            if (clock.GetElapsedTime(started) >= budget)
+            if (!allowPartialOnTimeout && clock.GetElapsedTime(started) >= budget)
                 return (null, UiStrings.SyntaxTimeLimit, null, true);
             brackets.Complete();
             ct.ThrowIfCancellationRequested();
-            if (clock.GetElapsedTime(started) >= budget)
+            if (!allowPartialOnTimeout && clock.GetElapsedTime(started) >= budget)
                 return (null, UiStrings.SyntaxTimeLimit, null, true);
             return (new(spans, palette) { Brackets = brackets }, "", null, false);
         }
