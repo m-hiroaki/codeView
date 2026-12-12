@@ -135,6 +135,27 @@ internal sealed partial class GuiPerformanceProbe
             Require(viewMenu.IsFocused, "chrome-menu-arrow-selects-group");
             RaiseSearchKey(viewMenu, new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
             Require(viewMenu.IsSubMenuOpen && _window.FocusManager?.GetFocusedElement() is MenuItem, "chrome-menu-enter-opens-group");
+            await Frame(ct);
+            var realizedViewItems = viewMenu.Items.OfType<MenuItem>()
+                .Select(item => new
+                {
+                    Item = item,
+                    Header = item.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>().FirstOrDefault(p =>
+                        p.Name == "PART_HeaderPresenter" && ReferenceEquals(p.TemplatedParent, item)),
+                    Gesture = item.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault(t =>
+                        t.Name == "PART_InputGestureText" && ReferenceEquals(t.TemplatedParent, item))
+                })
+                .Where(x => x.Header is not null)
+                .ToArray();
+            var gestureItems = realizedViewItems.Where(x => x.Gesture is not null).ToArray();
+            Require(realizedViewItems.Length > 0 && gestureItems.Length > 0
+                && realizedViewItems.All(x => Math.Abs(x.Item.FontSize - 12) < 0.01
+                    && Math.Abs(x.Header!.FontSize - 12) < 0.01
+                    && x.Header.FontWeight == Avalonia.Media.FontWeight.Normal)
+                && gestureItems.All(x => Math.Abs(x.Gesture!.FontSize - 12) < 0.01)
+                && Math.Abs(_window.FindControl<MenuItem>("DarkThemeMenu")!.FontSize - 12) < 0.01
+                && Math.Abs(_window.FindControl<MenuItem>("ReopenUtf8Menu")!.FontSize - 12) < 0.01,
+                "chrome-menu-submenu-matches-bar-font-size");
             RaiseSearchKey((Control)_window.FocusManager!.GetFocusedElement()!, new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape });
             RaiseSearchKey(viewMenu, new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape });
             Require(!chromeMenu.IsOpen && _editor.TextArea.IsFocused, "chrome-menu-escape-restores-editor-focus");

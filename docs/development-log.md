@@ -846,4 +846,10 @@ Windows実機が未確保という環境条件だけで、macOS上の共通実�
   - [ThemeSettingsTests.cs](tests/codeView.Tests/Presentation/ThemeSettingsTests.cs)（設定検証の正常・異常・境界、再起動永続化と既存設定の併存、保存失敗フォールバック、先行読込タスク再利用と早期手動切替優先、`BundledGrammars`・`BracketColorizer` のテーマ切替）を追加し、[HeaderToggleButtonStyleTests.cs](tests/codeView.Tests/Presentation/HeaderToggleButtonStyleTests.cs) を動的リソース参照に合わせて更新した。
   - 実アプリのダーク／ライト両テーマのスクリーンショット（[screenshot-dark.png](docs/screenshot-dark.png)・[screenshot-light.png](docs/screenshot-light.png)）を [README.md](README.md) に追加し、ビルド・Dispose 順序修正後にローカルの `dotnet test codeView.slnx --configuration Release --no-build`（合計 1,638 件: 合格 1,612・失敗 0・スキップ 26）、`python3 -m unittest discover -s tools -p "test_*.py"`（131 件合格）、および `dotnet build src/codeView/codeView.csproj -c Release -p:CodeViewPerformanceProbe=true --no-restore`（0 警告）を確認した。
 
+## 2026-12-12：メインメニュー内の項目文字サイズをメニューバーと同じ 12 DIP に統一
+
+- `MainMenu` 最上位項目（`12 DIP`）に対してドロップダウンおよびサブメニュー項目が共通テーマ既定サイズで大きく見えていたため、[MainWindow.axaml](src/codeView/Presentation/MainWindow.axaml) に `<Style Selector="Menu#MainMenu MenuItem">`（`FontSize="12"`）を追加し、ドロップダウンおよび入れ子サブメニューの文字サイズをメニューバーと同じ `12 DIP`（通常の太さ）へ統一した。最上位メニューバーの `Padding="12,2"`・`FontWeight="Medium"`・高さ `26 DIP` とサブメニューの余白は従来通り維持している。
+- 静的 XAML 検証として [MainMenuStyleTests.cs](tests/codeView.Tests/Presentation/MainMenuStyleTests.cs)（正常系・異常系・境界値 8 件）を追加し、実 GUI 検証として [GuiReferenceChecks.cs](tests/GuiProbe/GuiReferenceChecks.cs) および [check_reference_search.py](tools/check_reference_search.py) に `chrome-menu-submenu-matches-bar-font-size`（メニュー項目・`PART_HeaderPresenter`・`PART_InputGestureText`・入れ子サブメニュー項目の `12 DIP` 確認）を追加し、[02-runtime-ui.md](docs/detailed-design/02-runtime-ui.md) を更新した。
+- ローカル検証結果：`dotnet test codeView.slnx --configuration Release`（合計 1,646 件: 合格 1,620・失敗 0・スキップ 26）、`python3 -m unittest discover -s tools -p "test_*.py"`（131 件合格）、`dotnet build src/codeView/codeView.csproj -c Release -p:CodeViewPerformanceProbe=true --no-restore`（0 警告）。実 GUI チェック（`chrome-menu-submenu-matches-bar-font-size`）は `GuiReferenceChecks` の CI 専用ガードに従い GitHub Actions の `Reference search GUI validation`（Windows / macOS）で確認する。
+
 

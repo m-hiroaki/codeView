@@ -11,6 +11,9 @@
         Title="{Binding WindowTitle}" Width="1180" Height="800" MinWidth="680" MinHeight="460"
         Background="{DynamicResource ReadingBackground}" ExtendClientAreaToDecorationsHint="True" ExtendClientAreaTitleBarHeightHint="40">
     <Window.Styles>
+        <Style Selector="Menu#MainMenu MenuItem">
+            <Setter Property="FontSize" Value="12" />
+        </Style>
         <Style Selector="Menu#MainMenu > MenuItem">
             <Setter Property="Padding" Value="12,2" />
         </Style>
