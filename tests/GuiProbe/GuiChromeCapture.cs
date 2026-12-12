@@ -219,14 +219,22 @@ internal sealed partial class GuiPerformanceProbe
         {
             var runs = title.Inlines!.OfType<Run>().ToArray();
             var folderButton = _window.FindControl<Button>("EmptyOpenFolderButton")!;
+            var fileButton = _window.FindControl<Button>("EmptyOpenFileButton")!;
+            var icon = _window.FindControl<Image>("WelcomeAppIcon")!;
             if (!welcome.IsEffectivelyVisible || welcome.IsHitTestVisible
-                || welcome.Background is not ImageBrush { Source: Bitmap bitmap } || bitmap.PixelSize != new PixelSize(1152, 768)
+                || welcome.Background is not ISolidColorBrush
+                || !icon.IsEffectivelyVisible || icon.Source is null
                 || !title.IsEffectivelyVisible || runs.Length != 2
                 || runs[0] is not { Text: "code", FontWeight: FontWeight.Light }
                 || runs[1] is not { Text: "View", FontWeight: FontWeight.Bold, Foreground: ISolidColorBrush }
-                || folderButton.TranslatePoint(new Point(folderButton.Bounds.Width, folderButton.Bounds.Height), welcome) is not { } edge
-                || !new Rect(welcome.Bounds.Size).Contains(edge))
-                throw new InvalidOperationException("Welcome background, title or actions are unavailable.");
+                || folderButton.TranslatePoint(new Point(folderButton.Bounds.Width, folderButton.Bounds.Height), welcome) is not { } folderEdge
+                || !new Rect(welcome.Bounds.Size).Contains(folderEdge)
+                || fileButton.TranslatePoint(new Point(fileButton.Bounds.Width, fileButton.Bounds.Height), welcome) is not { } fileEdge
+                || !new Rect(welcome.Bounds.Size).Contains(fileEdge)
+                || folderButton.TranslatePoint(default, welcome) is not { } folderTop
+                || fileButton.TranslatePoint(default, welcome) is not { } fileTop
+                || folderTop.Y >= fileTop.Y)
+                throw new InvalidOperationException("Welcome background, icon, title or actions are unavailable.");
             var panel = _window.FindControl<StackPanel>("RecentHistoryPanel")!;
             if (panel.IsEffectivelyVisible
                 && (panel.TranslatePoint(new Point(panel.Bounds.Width, panel.Bounds.Height), welcome) is not { } historyEdge

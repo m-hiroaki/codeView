@@ -97,6 +97,9 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     public bool CanJumpForward => !_stopping && !_restoringJump && _jumpIndex < (_jumps?.Count ?? 0);
     public bool HasTabs => Tabs.Count > 0;
     public bool IsWelcomeVisible => !HasTabs && !HasWorkspace;
+    public bool IsEmptyWorkspaceVisible => !HasDocument && !IsWelcomeVisible;
+    public string OpenFolderShortcutLabel => OperatingSystem.IsMacOS() ? "⌘⇧O" : "Ctrl+Shift+O";
+    public string OpenFileShortcutLabel => OperatingSystem.IsMacOS() ? "⌘O" : "Ctrl+O";
     public IReadOnlyList<RecentItem> RecentItems { get; private set; } = [];
     public IReadOnlyList<RecentItem> RecentFolders { get; private set; } = [];
     public IReadOnlyList<RecentItem> RecentFiles { get; private set; } = [];
@@ -1036,7 +1039,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     {
         TrailWorkspaceChanged();
         SearchPanel.RefreshWorkspace();
-        Changed(nameof(HasWorkspace), nameof(IsWelcomeVisible), nameof(CanSearchWorkspace), nameof(WorkspacePath),
+        Changed(nameof(HasWorkspace), nameof(IsWelcomeVisible), nameof(IsEmptyWorkspaceVisible), nameof(CanSearchWorkspace), nameof(WorkspacePath),
             nameof(ParentWorkspacePath), nameof(CanOpenParentWorkspace), nameof(OpenParentWorkspaceTooltip), nameof(IsTreeVisible),
             nameof(DefinitionMenuLabel), nameof(ReferencesMenuLabel), nameof(Breadcrumb), nameof(BreadcrumbPath), nameof(CanUpdateCppIndex));
     }
@@ -1142,7 +1145,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
                 .Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
             foreach (var row in Tabs) row.Refresh(duplicateNames.Contains(row.Name));
             _selectedTab = Tabs.FirstOrDefault(row => ReferenceEquals(row.State, _tabManager.ActiveTab));
-            Changed(nameof(SelectedTab), nameof(HasTabs), nameof(IsWelcomeVisible), nameof(CanReload),
+            Changed(nameof(SelectedTab), nameof(HasTabs), nameof(IsWelcomeVisible), nameof(IsEmptyWorkspaceVisible), nameof(CanReload),
                 nameof(CanRevealInFileManager), nameof(CanReopenEncoding));
         }
         finally { _syncingTabs = false; }
@@ -1197,7 +1200,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
                     _ when tab.WasCancelled => UiStrings.FileReadCancelled,
                     _ => ""
                 });
-            if (changedDocument) Changed(nameof(Document), nameof(HasDocument));
+            if (changedDocument) Changed(nameof(Document), nameof(HasDocument), nameof(IsEmptyWorkspaceVisible));
             Changed(nameof(FilePath), nameof(WindowTitle), nameof(Breadcrumb), nameof(BreadcrumbPath), nameof(EncodingName), nameof(EncodingLabel), nameof(CanReopenEncoding),
                 nameof(DefinitionMenuLabel), nameof(ReferencesMenuLabel));
         }

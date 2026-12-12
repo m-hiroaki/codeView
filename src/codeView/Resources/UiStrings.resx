@@ -906,6 +906,12 @@
   <data name="View" xml:space="preserve">
     <value>表示</value>
   </data>
+  <data name="WelcomeDropHint" xml:space="preserve">
+    <value>ドラッグ＆ドロップで直接開く</value>
+  </data>
+  <data name="WelcomeRecentEmpty" xml:space="preserve">
+    <value>最近開いたフォルダやファイルはここに表示されます。</value>
+  </data>
   <data name="WelcomeStatus" xml:space="preserve">
     <value>ファイルを開いて、読み始めましょう。</value>
   </data>

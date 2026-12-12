@@ -11,8 +11,6 @@ using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
 using Avalonia.Markup.Xaml;
 using Avalonia.Media;
-using Avalonia.Media.Imaging;
-using Avalonia.Platform;
 using Avalonia.Platform.Storage;
 using Avalonia.Styling;
 using AvaloniaEdit;
@@ -29,18 +27,6 @@ namespace CodeView.Presentation;
 
 internal sealed partial class MainWindow : Window
 {
-    private static readonly LinearGradientBrush LightWelcomeBackground = new()
-    {
-        StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
-        EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
-        GradientStops =
-        [
-            new GradientStop(Color.Parse("#FFFFFF"), 0.0),
-            new GradientStop(Color.Parse("#F4F8FD"), 0.55),
-            new GradientStop(Color.Parse("#EDF3FA"), 1.0)
-        ]
-    };
-
     private readonly MainWindowViewModel _viewModel;
     private readonly Border _fileDropOverlay;
     private bool _allowClose;
@@ -55,8 +41,6 @@ internal sealed partial class MainWindow : Window
         _viewModel = viewModel;
         AvaloniaXamlLoader.Load(this);
         _fileDropOverlay = this.FindControl<Border>("FileDropOverlay")!;
-        if (viewModel.IsLightTheme)
-            this.FindControl<Border>("WelcomeBackground")!.Background = LightWelcomeBackground;
 #if CODEVIEW_PERFORMANCE_PROBE
         GuiPerformanceProbe.Checkpoint("window-xaml-loaded");
 #endif
@@ -68,6 +52,7 @@ internal sealed partial class MainWindow : Window
         var modifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
         ConfigureReadingTrail(modifier);
         this.FindControl<MenuItem>("OpenMenu")!.InputGesture = new KeyGesture(Key.O, modifier);
+        this.FindControl<MenuItem>("OpenFolderMenu")!.InputGesture = new KeyGesture(Key.O, modifier | KeyModifiers.Shift);
         this.FindControl<MenuItem>("CloseMenu")!.InputGesture = new KeyGesture(Key.W, modifier);
         this.FindControl<MenuItem>("FindDefinitionsMenu")!.InputGesture = new KeyGesture(Key.F12);
         this.FindControl<MenuItem>("FindReferencesMenu")!.InputGesture = new KeyGesture(Key.F1);
@@ -142,6 +127,8 @@ internal sealed partial class MainWindow : Window
             if (key.Key is Key.Enter or Key.Escape && (HandleGoToLineKey(key) || await HandleSearchKeyAsync(key))) return;
             if (key.Key == Key.F && key.KeyModifiers == (modifier | KeyModifiers.Shift))
             { key.Handled = true; Run(ShowSearch); return; }
+            if (key.Key == Key.O && key.KeyModifiers == (modifier | KeyModifiers.Shift))
+            { key.Handled = true; await RunAsync(OpenFolderAsync); return; }
             if (key.KeyModifiers != modifier) return;
             if (key.Key == Key.O)
             {
@@ -351,7 +338,6 @@ internal sealed partial class MainWindow : Window
             await RunAsync(() => viewModel.InitializeAsync(args, recentStartupGate?.Task));
             if (recentStartupGate is not null)
                 RequestAnimationFrame(_ => RequestAnimationFrame(_ => recentStartupGate.TrySetResult()));
-            if (!_closing) ConfigureWelcomeBackground();
 #if CODEVIEW_PERFORMANCE_PROBE
             GuiPerformanceProbe.InitializationFinished(viewModel.HasDocument);
 #endif
@@ -489,58 +475,6 @@ internal sealed partial class MainWindow : Window
             app.RequestedThemeVariant = theme == AppTheme.Light ? ThemeVariant.Light : ThemeVariant.Dark;
     }
 
-    private void ConfigureWelcomeBackground()
-    {
-        var background = this.FindControl<Border>("WelcomeBackground")!;
-        Bitmap? bitmap = null;
-        var attempted = false;
-        _viewModel.PropertyChanged += OnPropertyChanged;
-        Closed += (_, _) =>
-        {
-            _viewModel.PropertyChanged -= OnPropertyChanged;
-            background.Background = null;
-            bitmap?.Dispose();
-        };
-        UpdateWelcomeBackground();
-
-        void OnPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs change)
-        {
-            if (change.PropertyName is nameof(MainWindowViewModel.IsWelcomeVisible) or nameof(MainWindowViewModel.Theme))
-                UpdateWelcomeBackground();
-        }
-
-        void UpdateWelcomeBackground()
-        {
-            if (_viewModel.IsLightTheme)
-            {
-                background.Background = LightWelcomeBackground;
-                return;
-            }
-            if (bitmap is not null)
-            {
-                background.Background = new ImageBrush(bitmap) { Stretch = Stretch.Fill };
-                return;
-            }
-            background.Background = null;
-            if (attempted || !_viewModel.IsWelcomeVisible) return;
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (_closing || attempted || !_viewModel.IsWelcomeVisible || !_viewModel.IsDarkTheme) return;
-                attempted = true;
-                try
-                {
-                    using var stream = AssetLoader.Open(new Uri("avares://codeView/Assets/welcome-background.png"));
-                    bitmap = new Bitmap(stream);
-                    if (!_closing && _viewModel.IsDarkTheme)
-                        background.Background = new ImageBrush(bitmap) { Stretch = Stretch.Fill };
-                }
-                catch (Exception error) when (error is IOException or ArgumentException or InvalidOperationException)
-                {
-                    System.Diagnostics.Debug.WriteLine(error.Message);
-                }
-            }, DispatcherPriority.Background);
-        }
-    }
 
     private void ConfigureChrome()
     {
@@ -945,7 +879,8 @@ internal sealed partial class MainWindow : Window
         _viewModel.SearchPanel.IsVisible = false;
         if (VisibleMarkdownViewer is { } preview) preview.Focus();
         else if (_viewModel.HasDocument) this.FindControl<TextEditor>("Editor")!.TextArea.Focus();
-        else this.FindControl<Button>("EmptyOpenFileButton")!.Focus();
+        else if (_viewModel.IsWelcomeVisible) this.FindControl<Button>("EmptyOpenFolderButton")!.Focus();
+        else this.FindControl<Button>("WorkspaceEmptyOpenFileButton")!.Focus();
     }
     private async void SearchResultDoubleTapped(object? sender, TappedEventArgs args)
     {

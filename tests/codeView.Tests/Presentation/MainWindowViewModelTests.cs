@@ -103,12 +103,17 @@ internal sealed class MainWindowViewModelTests
         {
             await view.InitializeAsync([]);
             Assert.That(view.IsWelcomeVisible, Is.True);
+            Assert.That(view.IsEmptyWorkspaceVisible, Is.False);
+            Assert.That(view.OpenFolderShortcutLabel, Is.EqualTo(OperatingSystem.IsMacOS() ? "⌘⇧O" : "Ctrl+Shift+O"));
+            Assert.That(view.OpenFileShortcutLabel, Is.EqualTo(OperatingSystem.IsMacOS() ? "⌘O" : "Ctrl+O"));
 
             await view.OpenFilesAsync([root.FullName], OpenOrigin.Menu);
             Assert.That(view.HasDocument, Is.False);
             Assert.That(view.IsWelcomeVisible, Is.False);
+            Assert.That(view.IsEmptyWorkspaceVisible, Is.True);
             view.CloseWorkspace();
             Assert.That(view.IsWelcomeVisible, Is.True);
+            Assert.That(view.IsEmptyWorkspaceVisible, Is.False);
 
             var binary = Path.Combine(root.FullName, "binary.dat");
             await File.WriteAllBytesAsync(binary, [0, 1, 0, 2]);
@@ -116,8 +121,10 @@ internal sealed class MainWindowViewModelTests
             Assert.That(view.HasTabs, Is.True);
             Assert.That(view.HasDocument, Is.False);
             Assert.That(view.IsWelcomeVisible, Is.False);
+            Assert.That(view.IsEmptyWorkspaceVisible, Is.True);
             view.CloseFile();
             Assert.That(view.IsWelcomeVisible, Is.True);
+            Assert.That(view.IsEmptyWorkspaceVisible, Is.False);
         }
         finally
         {

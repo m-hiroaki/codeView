@@ -27,7 +27,7 @@
                           StronglyTypedNamespace="CodeView.Resources"
                           StronglyTypedClassName="UiStrings"
                           StronglyTypedFileName="$(IntermediateOutputPath)UiStrings.g.cs" />
-        <AvaloniaResource Include="Assets/welcome-background.png" />
+        <AvaloniaResource Include="Assets/welcome-icon.png" />
         <PackageReference Include="Avalonia.Desktop" Version="12.1.6" />
         <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.6" />
         <PackageReference Include="Avalonia.AvaloniaEdit" Version="12.0.0" />

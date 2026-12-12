@@ -36,6 +36,18 @@
                     <SolidColorBrush x:Key="LightboxOverlayBackdrop" Color="#D60D1017" />
                     <SolidColorBrush x:Key="LightboxToolbarBackground" Color="#E6141922" />
                     <SolidColorBrush x:Key="LightboxToolbarBorder" Color="#303640" />
+                    <SolidColorBrush x:Key="WelcomeBackground" Color="#101216" />
+                    <SolidColorBrush x:Key="WelcomeDividerBrush" Color="#262A33" />
+                    <SolidColorBrush x:Key="WelcomeButtonBackground" Color="#15181E" />
+                    <SolidColorBrush x:Key="WelcomeButtonBorderBrush" Color="#2C323D" />
+                    <SolidColorBrush x:Key="WelcomeButtonHoverBackground" Color="#1D222B" />
+                    <SolidColorBrush x:Key="WelcomeButtonPressedBackground" Color="#252C38" />
+                    <SolidColorBrush x:Key="WelcomeShortcutForeground" Color="#8690A0" />
+                    <SolidColorBrush x:Key="WelcomeRowHoverBackground" Color="#181C24" />
+                    <SolidColorBrush x:Key="WelcomeRowPressedBackground" Color="#212733" />
+                    <SolidColorBrush x:Key="WelcomeIconRimBrush" Color="#3A4252" />
+                    <SolidColorBrush x:Key="WelcomeMutedForeground" Color="#99A3B3" />
+                    <SolidColorBrush x:Key="WelcomeSubtleForeground" Color="#747E8F" />
                     <BoxShadows x:Key="CardShadow">0 2 6 0 #40000000</BoxShadows>
                     <BoxShadows x:Key="PopupShadow">0 4 12 0 #55000000</BoxShadows>
                 </ResourceDictionary>
@@ -69,6 +81,18 @@
                     <SolidColorBrush x:Key="LightboxOverlayBackdrop" Color="#C8EEF3F9" />
                     <SolidColorBrush x:Key="LightboxToolbarBackground" Color="#F2FFFFFF" />
                     <SolidColorBrush x:Key="LightboxToolbarBorder" Color="#D0D7DE" />
+                    <SolidColorBrush x:Key="WelcomeBackground" Color="#FAF9F6" />
+                    <SolidColorBrush x:Key="WelcomeDividerBrush" Color="#E2DFD7" />
+                    <SolidColorBrush x:Key="WelcomeButtonBackground" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="WelcomeButtonBorderBrush" Color="#DDD9D0" />
+                    <SolidColorBrush x:Key="WelcomeButtonHoverBackground" Color="#F3F1EB" />
+                    <SolidColorBrush x:Key="WelcomeButtonPressedBackground" Color="#EAE7DF" />
+                    <SolidColorBrush x:Key="WelcomeShortcutForeground" Color="#8B867B" />
+                    <SolidColorBrush x:Key="WelcomeRowHoverBackground" Color="#F2F0EA" />
+                    <SolidColorBrush x:Key="WelcomeRowPressedBackground" Color="#EAE7DF" />
+                    <SolidColorBrush x:Key="WelcomeIconRimBrush" Color="#14000000" />
+                    <SolidColorBrush x:Key="WelcomeMutedForeground" Color="#6E6B63" />
+                    <SolidColorBrush x:Key="WelcomeSubtleForeground" Color="#8E8A80" />
                     <BoxShadows x:Key="CardShadow">0 2 6 0 #1A000000</BoxShadows>
                     <BoxShadows x:Key="PopupShadow">0 4 12 0 #26000000</BoxShadows>
                 </ResourceDictionary>
