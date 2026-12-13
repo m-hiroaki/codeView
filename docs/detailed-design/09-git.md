@@ -185,6 +185,8 @@ flowchart TD
 
 ### 5.1 リポジトリ判定・ブランチ／HEAD 取得（`ProbeRepositoryAsync`）
 
+`git` プロセスを起動する前に、プロセス内で作業フォルダおよび祖先ディレクトリ上に `.git`（ディレクトリまたはファイル）が存在するか事前確認する。祖先チェーンに `.git` が存在しない場合は `git` を 1 回も起動せず即座に `GitFetchState.NotAvailable` を返し、非 Git フォルダでのプロセス起動コストと作業フォルダハンドル保持を防ぐ。
+
 | 順序 | 実行コマンド | 正常判定・解析 | 異常系・特殊構成の扱い |
 | --- | --- | --- | --- |
 | 1 | `rev-parse --show-toplevel --is-inside-work-tree`（`WorkingDirectory = resolvedWorkspacePath`） | 1 行目を `RepoRootPath`（区切り文字正規化）、2 行目が `"true"` であることを確認。Worktree（`.git` ファイル）でも通常の作業ツリーとして解決される | `"true"` でない（Bare repository）・`ExitCode != 0`（非 Git または `safe.directory`）時は即座に `NotAvailable` / `Failed` で打切り。Nested repository はワークスペースルート自身が属するリポジトリのみ対象 |

@@ -215,6 +215,8 @@ internal sealed class GitProcessRunner : IGitProcessRunner
         catch (Exception)
         {
             KillProcessTree(process);
+            try { process.WaitForExit(200); }
+            catch (Exception) { }
         }
 
         try { await stdoutTask.ConfigureAwait(false); }

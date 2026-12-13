@@ -8,18 +8,21 @@ internal sealed class GitClient
     private readonly IGitProcessRunner _runner;
     private readonly TimeProvider _timeProvider;
     private readonly Func<string, string, bool> _isPathInsideRepo;
+    private readonly Func<string, bool> _hasGitMarker;
     private volatile bool _unsupportedGitVersion;
 
     public GitClient(
         GitExecutableResolver? resolver = null,
         IGitProcessRunner? runner = null,
         TimeProvider? timeProvider = null,
-        Func<string, string, bool>? isPathInsideRepo = null)
+        Func<string, string, bool>? isPathInsideRepo = null,
+        Func<string, bool>? hasGitMarker = null)
     {
         _resolver = resolver ?? new GitExecutableResolver();
         _runner = runner ?? new GitProcessRunner();
         _timeProvider = timeProvider ?? TimeProvider.System;
         _isPathInsideRepo = isPathInsideRepo ?? DefaultIsPathInsideRepo;
+        _hasGitMarker = hasGitMarker ?? (runner is null ? HasGitMarkerInAncestors : static _ => true);
     }
 
     public async Task<GitWorkspaceSnapshot> FetchWorkspaceSnapshotAsync(
@@ -29,6 +32,9 @@ internal sealed class GitClient
     {
         ArgumentNullException.ThrowIfNull(workspacePath);
         ct.ThrowIfCancellationRequested();
+
+        if (!_hasGitMarker(workspacePath.FullPath))
+            return GitWorkspaceSnapshot.NotAvailable(workspaceEpoch);
 
         var executable = _resolver.Resolve();
         if (executable is null)
@@ -399,6 +405,43 @@ internal sealed class GitClient
             if (slash <= 0)
                 break;
             candidate = candidate[..slash];
+        }
+
+        return false;
+    }
+
+    internal static bool HasGitMarkerInAncestors(string directoryPath)
+    {
+        if (string.IsNullOrWhiteSpace(directoryPath))
+            return false;
+
+        string? current;
+        try
+        {
+            current = GitPathHelper.NormalizeDirectoryPath(directoryPath);
+        }
+        catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+
+        while (!string.IsNullOrEmpty(current))
+        {
+            try
+            {
+                var candidate = Path.Combine(current, ".git");
+                if (Directory.Exists(candidate) || File.Exists(candidate))
+                    return true;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException)
+            {
+                return false;
+            }
+
+            var parent = Path.GetDirectoryName(current);
+            if (string.IsNullOrEmpty(parent) || string.Equals(parent, current, StringComparison.Ordinal))
+                break;
+            current = parent;
         }
 
         return false;

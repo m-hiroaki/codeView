@@ -209,6 +209,44 @@ internal sealed class GitOperationsTests
         Assert.That(result, Is.Null);
     });
 
+    [Test]
+    public async Task SkipsGitProbeWithoutSpawningWhenNoGitMarkerExistsInAncestors()
+    {
+        var nonGitRoot = Path.Combine(_root, "plain", "nested");
+        Directory.CreateDirectory(nonGitRoot);
+
+        var runnerCalls = 0;
+        var client = new GitClient(
+            CreateStubResolver(),
+            new DelegateRunner(_ =>
+            {
+                runnerCalls++;
+                return Task.FromResult(new GitProcessResult(GitProcessExitKind.Exited, 0, "", ""));
+            }),
+            hasGitMarker: GitClient.HasGitMarkerInAncestors);
+
+        var nonGit = await client.FetchWorkspaceSnapshotAsync(1, SourcePath.Create(nonGitRoot, _root), CancellationToken.None);
+        Assert.Multiple(() =>
+        {
+            Assert.That(GitClient.HasGitMarkerInAncestors(nonGitRoot), Is.False);
+            Assert.That(nonGit.FetchState, Is.EqualTo(GitFetchState.NotAvailable));
+            Assert.That(runnerCalls, Is.Zero);
+        });
+
+        var gitDirRoot = Path.Combine(_root, "with-git-dir");
+        var gitDirNested = Path.Combine(gitDirRoot, "sub", "deep");
+        Directory.CreateDirectory(Path.Combine(gitDirRoot, ".git"));
+        Directory.CreateDirectory(gitDirNested);
+        Assert.That(GitClient.HasGitMarkerInAncestors(gitDirNested), Is.True);
+
+        var worktreeRoot = Path.Combine(_root, "with-git-file");
+        var worktreeNested = Path.Combine(worktreeRoot, "src");
+        Directory.CreateDirectory(worktreeRoot);
+        Directory.CreateDirectory(worktreeNested);
+        await File.WriteAllTextAsync(Path.Combine(worktreeRoot, ".git"), "gitdir: ../.git/worktrees/wt\n");
+        Assert.That(GitClient.HasGitMarkerInAncestors(worktreeNested), Is.True);
+    }
+
     private sealed class DelegateRunner(Func<GitProcessRequest, CancellationToken, Task<GitProcessResult>> handler) : IGitProcessRunner
     {
         public DelegateRunner(Func<GitProcessRequest, Task<GitProcessResult>> handler)
