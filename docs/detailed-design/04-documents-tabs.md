@@ -77,7 +77,7 @@ SelectとSaveViewは生存タブだけを対象とし、スクロールは有限
 
 ノード・ルート管理が増えたAppOperationsへタブ辞書/列/寿命まで集中させないため、TabManagerを同じOperations内に置く。理由は責務集中の回避、利点は文書所有と順序をUIなしで検証できること、不利点は表示選択/終了待ちの接続点が増えること。影響はOperations内のタブ状態とPresentationの終了待ちで、層・依存方向・Contracts・本文候補を変えない。
 
-通常UIのOpen/再読込/文字コード指定/閉鎖をAppOperations.Tabsへ統一した。ワーカーの文書構築はBuildDocumentを再利用し、本文枠1で行う。AppOperationsの単体ファイル用のLoadEpoch/取消/本文所有状態は削除し、CurrentFile/OpenFileAsync/CloseFileはActiveTabを参照する薄い入口として残す。内部状態/寿命試験→通常UI統一→タブヘッダー/表示位置/アクティブView接続→旧単体状態削除までは反映済みで、性能・実機検証が残る。G2の未採用本文モデルへ最終固定せず、本文候補を替える場合は同じ構築結果/ハンドル境界と寿命試験で再検証する。
+通常UIのOpen/再読込/文字コード指定/閉鎖をAppOperations.Tabsへ統一した。ワーカーの文書構築はBuildDocumentを再利用し、本文枠1で行う。AppOperationsの単体ファイル用のLoadEpoch/取消/本文所有状態は削除し、CurrentFile/OpenFileAsync/CloseFileはActiveTabを参照する薄い入口として残す。内部状態/寿命試験→通常UI統一→タブヘッダー/表示位置/アクティブView接続→旧単体状態削除までは反映済みで、性能・実機検証が残る。G2の未採用本文モデルへ最終固定せず、本文候補を替える場合は同じ構築結果/ハンドル境界と寿命試験で再検証する。なお Git 連携 Phase 2（設計案 #92）では同一ファイルの作業ツリー版と過去リビジョン版を共存させるため、タブ識別キーを複合キー `TabDocumentKey(Path, Revision)` へ拡張し、仮想リビジョンタブの表示バナー・機能境界（再読込・Diff・Blame・LSP・履歴除外等）を適用する（詳細は [10 Git 連携 Phase 2（2.2・6 章）](10-git-history.md#22-複合タブキーと-operations-契約codeviewoperations) を参照）。
 
 ### 3.2 通常UIへの接続
 
@@ -151,7 +151,7 @@ MainWindowViewModelは表示中タブと表示ハンドルを参照し、選択�
 
 折りたたみ欄は展開中に下向き、折りたたみ中に右向きの山形を表示する。表示中の行だけに描画し、ブロックの開始行では欄の幅と行の高さをクリック領域に使う。通常時は背景を透過し、ポインターを重ねると共通のホバー背景色で操作位置を示す。
 
-Git 連携 Phase 1（設計案 #91）では、`BracketFoldingMargin` の隣に可視行のみを二分探索描画する幅 `3 DIP` の `GitDiffMargin` を配置し、`StickyScrollHeader` の行番号列右余白と連動させる（外部編集時の `SourceStamp` / `DocumentVersion` 照合を含む詳細は [09 Git 連携（7.3 節）](09-git.md#73-ガター差分バーgitdiffmargincsと-stickyscrollheader-連動) を参照）。
+Git 連携 Phase 1（実装済 #91）では、`BracketFoldingMargin` の隣に可視行のみを二分探索描画する幅 `3 DIP` の `GitDiffMargin` を配置し、`StickyScrollHeader` の行番号列右余白と連動させる（外部編集時の `SourceStamp` / `DocumentVersion` 照合を含む詳細は [09 Git 連携（7.3 節）](09-git.md#73-ガター差分バーgitdiffmargincsと-stickyscrollheader-連動) を参照）。
 
 ### 5.2 Markdown表示と埋め込み図
 

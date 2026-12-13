@@ -345,9 +345,10 @@ WindowsとmacOSで同じAvalonia `Menu` を使用する。☰を押すか、Alt�
   - 構文ハイライト（`BundledGrammars`）は `ThemeName.DarkPlus` / `ThemeName.LightPlus` を切り替え、テーマ変更時に `AppOperations.SetSyntaxTheme` で文法キャッシュと各タブの色キャッシュを破棄してアクティブタブを再ハイライトする。
   - 括弧色分け（`BracketColorizer`）・検索／識別子ハイライト（`InFileMatchRenderer`）・縦スクロールマーカー（`IdentifierScrollMarkers`）・Reading Trail タイムライン（`TrailTimelineGlyph`）・Markdown プレビューおよびライトボックス（PlantUML は常時白台紙、Mermaid／ローカル画像はテーマ連動）を即時再描画する。
 
-### 7.13 Git 連携（Phase 1・読み取り専用・設計案 #91）
+### 7.13 Git 連携（Phase 1 実装済 #91 / Phase 2 設計案 #92）
 
-`Operations`（`AppOperations` / `WorkspaceState` / `TabState`）が新規 `CodeView.Git` モジュールをオンデマンドで利用し、ステータスバーのブランチ表示／オンデマンド簡易 `Blame` トグル、ファイルツリー状態バッジ、エディタ左ガター差分（`GitDiffMargin`）を接続する。起動パスでの実行および自動監視（`FileSystemWatcher`）は行わず、フォルダ Open・ワークスペース／ルート再読込・ファイル手動再読込およびタブ切替／オンデマンド操作時のみ専用枠（`_gitWorkspaceSlot`・`_gitDocumentSlot` 各 1 件）で実行する。外部編集による行番号ずれ防止（`SourceStamp`・`DocumentVersion` 二重照合）、タイムアウト・終了待ち（`PendingGitWork`）および詳細仕様は [09 Git 連携](09-git.md) を参照する。
+- **Phase 1（実装済 #91）**: `Operations`（`AppOperations` / `WorkspaceState` / `TabState`）が `CodeView.Git` モジュールをオンデマンドで利用し、ステータスバーのブランチ表示／オンデマンド簡易 `Blame` トグル、ファイルツリー状態バッジ、エディタ左ガター差分（`GitDiffMargin`）を接続する。起動パスでの実行および自動監視（`FileSystemWatcher`）は行わず、フォルダ Open・ワークスペース／ルート再読込・ファイル手動再読込およびタブ切替／オンデマンド操作時のみ専用枠（`_gitWorkspaceSlot`・`_gitDocumentSlot` 各 1 件）で実行する。外部編集による行番号ずれ防止（`SourceStamp`・`DocumentVersion` 二重照合）、タイムアウト・終了待ち（`PendingGitWork`）および詳細仕様は [09 Git 連携](09-git.md) を参照する。
+- **Phase 2（設計案 #92）**: 右サイドバーに `GitHistoryPane`（`SymbolsPane` / `MarkdownContentsPane` / `SearchResultsPane` と排他表示、上下 `GridSplitter` リサイズ、`NotAvailable` 時のボタン非表示・自動クローズ）を追加し、専用枠 `_gitHistorySlot`、先頭ページ有界キャッシュ（最大 8 件）、タブ切替 `180ms`・コミット選択 `150ms` デバウンス、および `TabDocumentKey` による仮想リビジョンタブと操作境界（再読込・ファイルマネージャ・Diff・Blame・LSP・`RecentFiles` / `Trail` / `NavigationHistory` 除外）を統合する。詳細は [10 Git 連携 Phase 2](10-git-history.md) を参照する。
 
 ## 8. 例外境界と終了
 
