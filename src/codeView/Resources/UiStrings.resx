@@ -261,6 +261,66 @@
   <data name="Folder" xml:space="preserve">
     <value>フォルダ</value>
   </data>
+  <data name="GitBlame" xml:space="preserve">
+    <value>Blame</value>
+  </data>
+  <data name="GitBlameDaysAgo" xml:space="preserve">
+    <value>{0}日前</value>
+  </data>
+  <data name="GitBlameHoursAgo" xml:space="preserve">
+    <value>{0}時間前</value>
+  </data>
+  <data name="GitBlameJustNow" xml:space="preserve">
+    <value>たった今</value>
+  </data>
+  <data name="GitBlameMenu" xml:space="preserve">
+    <value>Git Blame を表示</value>
+  </data>
+  <data name="GitBlameMinutesAgo" xml:space="preserve">
+    <value>{0}分前</value>
+  </data>
+  <data name="GitBlameStaleHint" xml:space="preserve">
+    <value>ファイルが外部で変更されました。再読み込みすると最新の Git 差分・Blame を表示します。</value>
+  </data>
+  <data name="GitBlameToggleTooltip" xml:space="preserve">
+    <value>現在行の Git Blame を表示 / 非表示</value>
+  </data>
+  <data name="GitBlameTooltip" xml:space="preserve">
+    <value>{0}&#xA;{1} · {2}&#xA;{3}</value>
+  </data>
+  <data name="GitBlameUncommitted" xml:space="preserve">
+    <value>未コミット</value>
+  </data>
+  <data name="GitBranchAccessibleName" xml:space="preserve">
+    <value>Git ブランチ: {0}</value>
+  </data>
+  <data name="GitBranchDetachedTooltip" xml:space="preserve">
+    <value>リポジトリ: {0}&#xA;HEAD: {1}（detached HEAD）&#xA;最終取得: {2}{3}&#xA;クリックで Git 状態を再取得</value>
+  </data>
+  <data name="GitBranchPartialNote" xml:space="preserve">
+    <value>&#xA;※ 変更件数が上限に達したため一部のみ表示しています</value>
+  </data>
+  <data name="GitBranchTooltip" xml:space="preserve">
+    <value>リポジトリ: {0}&#xA;ブランチ: {1}&#xA;最終取得: {2}{3}&#xA;クリックで Git 状態を再取得</value>
+  </data>
+  <data name="GitStatusConflicted" xml:space="preserve">
+    <value>競合</value>
+  </data>
+  <data name="GitStatusFolderModified" xml:space="preserve">
+    <value>変更あり</value>
+  </data>
+  <data name="GitStatusStaged" xml:space="preserve">
+    <value>ステージ済み</value>
+  </data>
+  <data name="GitStatusStagedAndUnstaged" xml:space="preserve">
+    <value>ステージ済み＋未ステージ</value>
+  </data>
+  <data name="GitStatusUnstaged" xml:space="preserve">
+    <value>未ステージ</value>
+  </data>
+  <data name="GitStatusUntracked" xml:space="preserve">
+    <value>未追跡</value>
+  </data>
   <data name="GoBack" xml:space="preserve">
     <value>戻る</value>
   </data>

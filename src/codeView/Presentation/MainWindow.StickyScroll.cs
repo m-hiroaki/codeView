@@ -155,6 +155,8 @@ internal sealed partial class MainWindow
             _stickyType.Row.Height = _stickyMethod.Row.Height = view.DefaultLineHeight;
             var gutter = new GridLength(Math.Max(0, origin.X));
             _stickyType.Row.ColumnDefinitions[0].Width = _stickyMethod.Row.ColumnDefinitions[0].Width = gutter;
+            var numberRightMargin = ComputeStickyNumberRightMargin(editor);
+            _stickyType.Number.Margin = _stickyMethod.Number.Margin = new Thickness(0, 0, numberRightMargin, 0);
             header.Height = view.DefaultLineHeight * (_stickyMethod.Row.IsVisible ? 2 : 1);
             header.Margin = new Thickness(0, origin.Y,
                 Math.Max(0, editor.Bounds.Width - origin.X - view.Bounds.Width), 0);
@@ -170,6 +172,39 @@ internal sealed partial class MainWindow
             row.Number.Text = range.StartLine.ToString(System.Globalization.CultureInfo.InvariantCulture);
             SetStickyDeclaration(row.Code, editor.Document, range, _stickySyntax);
         }
+    }
+
+    private static double ComputeStickyNumberRightMargin(TextEditor editor)
+    {
+        var margins = editor.TextArea.LeftMargins;
+        var seenLineNumbers = false;
+        var lineNumberRight = 16.0;
+        var trailing = new List<double>();
+        foreach (var margin in margins)
+        {
+            if (margin is AvaloniaEdit.Editing.LineNumberMargin)
+            {
+                seenLineNumbers = true;
+                lineNumberRight = margin.Margin.Right;
+                continue;
+            }
+            if (!seenLineNumbers || !margin.IsVisible)
+                continue;
+            var width = margin.Bounds.Width > 0 ? margin.Bounds.Width : margin.DesiredSize.Width;
+            trailing.Add(Math.Max(0, width) + Math.Max(0, margin.Margin.Left + margin.Margin.Right));
+        }
+        return ComputeStickyNumberRightMargin(lineNumberRight, trailing);
+    }
+
+    internal static double ComputeStickyNumberRightMargin(double lineNumberMarginRight, IEnumerable<double> trailingMarginWidths)
+    {
+        var total = Math.Max(0, lineNumberMarginRight);
+        foreach (var width in trailingMarginWidths)
+        {
+            if (width > 0)
+                total += width;
+        }
+        return total;
     }
 
     internal static void SetStickyDeclaration(TextBlock code, TextDocument document, StickyScopeRange range,

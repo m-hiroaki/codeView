@@ -7,6 +7,7 @@ using Avalonia.Threading;
 using CodeView.Contracts;
 using CodeView.Documents;
 using CodeView.Files;
+using CodeView.Git;
 using CodeView.Operations;
 using CodeView.Resources;
 
@@ -20,6 +21,9 @@ internal sealed class FileTreeRow(TreeNodeState node, FileTreeRow? parent) : INo
     private static readonly string PartialDetail = UiStrings.TreePartialRetry;
     private static readonly string FailedDetail = UiStrings.TreeLoadFailedRetry;
     private static readonly string EmptyDetail = UiStrings.TreeEmpty;
+    private GitStatusBadgeKind _gitBadge;
+    private bool _hasGitFolderIndicator;
+    private string _gitStatusDescription = "";
     public TreeNodeState Node { get; } = node;
     public FileTreeRow? Parent { get; } = parent;
     public int Depth { get; } = parent is null ? 0 : checked(parent.Depth + 1);
@@ -28,6 +32,28 @@ internal sealed class FileTreeRow(TreeNodeState node, FileTreeRow? parent) : INo
     public string Path => Node.Entry.Path.DisplayPath;
     public bool CanExpand => Node.CanExpand;
     public bool IsFile => Node.Entry.Kind == SourceEntryKind.FileCandidate;
+    public GitStatusBadgeKind GitBadge => _gitBadge;
+    public bool HasGitBadge => _gitBadge != GitStatusBadgeKind.None;
+    public bool HasGitFolderIndicator => !IsFile && _hasGitFolderIndicator;
+    public string GitBadgeText => _gitBadge switch
+    {
+        GitStatusBadgeKind.Conflicted => "!",
+        GitStatusBadgeKind.Modified => "M",
+        GitStatusBadgeKind.Added => "A",
+        GitStatusBadgeKind.Deleted => "D",
+        GitStatusBadgeKind.Renamed => "R",
+        GitStatusBadgeKind.Untracked => "?",
+        _ => ""
+    };
+    public bool IsGitAdded => _gitBadge == GitStatusBadgeKind.Added;
+    public bool IsGitModified => _gitBadge == GitStatusBadgeKind.Modified;
+    public bool IsGitDeleted => _gitBadge is GitStatusBadgeKind.Deleted or GitStatusBadgeKind.Conflicted;
+    public bool IsGitUntracked => _gitBadge == GitStatusBadgeKind.Untracked;
+    public bool IsGitRenamed => _gitBadge == GitStatusBadgeKind.Renamed;
+    public string GitStatusDescription => _gitStatusDescription;
+    public string RowTooltip => string.IsNullOrEmpty(_gitStatusDescription)
+        ? Path
+        : $"{Path}\n{_gitStatusDescription}";
     public string FileIcon => !IsFile ? "" : BundledGrammars.ScopeForPath(Name) switch
     {
         "source.cs" => "C#",
@@ -46,14 +72,58 @@ internal sealed class FileTreeRow(TreeNodeState node, FileTreeRow? parent) : INo
         TreeLoadStatus.Loaded when Node.Children.Count == 0 => EmptyDetail,
         _ => ""
     };
-    public string AccessibleName => CanExpand
-        ? string.Format(null, FolderNameFormat, Name, Detail) : Name + " " + Detail;
+    public string AccessibleName
+    {
+        get
+        {
+            var baseName = CanExpand
+                ? string.Format(null, FolderNameFormat, Name, Detail)
+                : Name + " " + Detail;
+            return string.IsNullOrEmpty(_gitStatusDescription)
+                ? baseName
+                : baseName + " " + _gitStatusDescription;
+        }
+    }
     internal long ProjectionVersion { get; set; }
     public event PropertyChangedEventHandler? PropertyChanged;
     internal void Refresh()
     {
         foreach (var name in new[] { nameof(Disclosure), nameof(Detail), nameof(AccessibleName) })
             PropertyChanged?.Invoke(this, new(name));
+    }
+
+    internal bool ApplyGitStatus(GitStatusBadgeKind badge, bool folderIndicator, string statusDescription)
+    {
+        if (_gitBadge == badge && _hasGitFolderIndicator == folderIndicator
+            && string.Equals(_gitStatusDescription, statusDescription, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        _gitBadge = badge;
+        _hasGitFolderIndicator = folderIndicator;
+        _gitStatusDescription = statusDescription;
+
+        foreach (var name in new[]
+        {
+            nameof(GitBadge),
+            nameof(HasGitBadge),
+            nameof(HasGitFolderIndicator),
+            nameof(GitBadgeText),
+            nameof(IsGitAdded),
+            nameof(IsGitModified),
+            nameof(IsGitDeleted),
+            nameof(IsGitUntracked),
+            nameof(IsGitRenamed),
+            nameof(GitStatusDescription),
+            nameof(RowTooltip),
+            nameof(AccessibleName)
+        })
+        {
+            PropertyChanged?.Invoke(this, new(name));
+        }
+
+        return true;
     }
 }
 
@@ -64,6 +134,8 @@ internal sealed class FileTreeViewModel(Func<Task>? yieldToUi = null) : INotifyP
     private readonly Dictionary<TreeNodeState, FileTreeRow> _visible = [];
     private readonly Dictionary<FileTreeRow, Task> _expansions = [];
     private TreeSession? _tree;
+    private GitWorkspaceSnapshot? _gitSnapshot;
+    private string? _gitWorkspaceRoot;
     private long _bindingVersion;
     private FileTreeRow? _selected;
     private string _notice = "";
@@ -180,12 +252,74 @@ internal sealed class FileTreeViewModel(Func<Task>? yieldToUi = null) : INotifyP
     {
         _bindingVersion = checked(_bindingVersion + 1);
         _tree = null;
+        _gitSnapshot = null;
+        _gitWorkspaceRoot = null;
         _visible.Clear();
         _expansions.Clear();
         Rows.Clear();
         SelectedRow = null;
         Notice = "";
         Changed(nameof(HasRows));
+    }
+
+    public void ApplyGitSnapshot(GitWorkspaceSnapshot? snapshot, string? workspaceRootPath)
+    {
+        _gitSnapshot = snapshot;
+        _gitWorkspaceRoot = workspaceRootPath;
+        foreach (var row in Rows)
+            UpdateRowGitStatus(row);
+    }
+
+    internal static string FormatGitStatusDescription(GitFileStatus status)
+    {
+        var badge = status.GetBadgeKind();
+        if (badge == GitStatusBadgeKind.Conflicted)
+            return UiStrings.GitStatusConflicted;
+        if (badge == GitStatusBadgeKind.Untracked)
+            return UiStrings.GitStatusUntracked;
+        var hasIndex = status.IndexStatus != GitChangeKind.None;
+        var hasWorking = status.WorkingTreeStatus != GitChangeKind.None;
+        return (hasIndex, hasWorking) switch
+        {
+            (true, true) => UiStrings.GitStatusStagedAndUnstaged,
+            (true, false) => UiStrings.GitStatusStaged,
+            (false, true) => UiStrings.GitStatusUnstaged,
+            _ => ""
+        };
+    }
+
+    private void UpdateRowGitStatus(FileTreeRow row)
+    {
+        if (_gitSnapshot is not { Repository: not null } snapshot || string.IsNullOrEmpty(_gitWorkspaceRoot))
+        {
+            row.ApplyGitStatus(GitStatusBadgeKind.None, folderIndicator: false, "");
+            return;
+        }
+
+        if (!GitPathHelper.TryGetRelativeSlashPath(
+                _gitWorkspaceRoot,
+                row.Node.Entry.Path.FullPath,
+                OperatingSystem.IsWindows(),
+                out var relative)
+            || string.IsNullOrEmpty(relative))
+        {
+            row.ApplyGitStatus(GitStatusBadgeKind.None, folderIndicator: false, "");
+            return;
+        }
+
+        if (snapshot.TryGetFileStatus(relative, out var fileStatus))
+        {
+            row.ApplyGitStatus(fileStatus.GetBadgeKind(), folderIndicator: false, FormatGitStatusDescription(fileStatus));
+            return;
+        }
+
+        if (!row.IsFile && snapshot.IsDirtyFolder(relative))
+        {
+            row.ApplyGitStatus(GitStatusBadgeKind.None, folderIndicator: true, UiStrings.GitStatusFolderModified);
+            return;
+        }
+
+        row.ApplyGitStatus(GitStatusBadgeKind.None, folderIndicator: false, "");
     }
 
     public async Task BindAsync(TreeSession? tree)
@@ -259,7 +393,9 @@ internal sealed class FileTreeViewModel(Func<Task>? yieldToUi = null) : INotifyP
             var batch = new List<FileTreeRow>(Math.Min(256, children.Count - offset));
             do
             {
-                batch.Add(new(children[offset++], parent));
+                var row = new FileTreeRow(children[offset++], parent);
+                UpdateRowGitStatus(row);
+                batch.Add(row);
             } while (offset < children.Count && batch.Count < 256 && watch.Elapsed.TotalMilliseconds < 4);
             var index = previous is null ? 0 : IndexAfterSubtree(previous);
             if (index < 0) return;

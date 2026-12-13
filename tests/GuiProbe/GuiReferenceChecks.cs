@@ -1006,10 +1006,14 @@ internal sealed partial class GuiPerformanceProbe
             && secondOffset.Y > firstOffset.Y, "tab-view-distinct-scroll-offsets");
         var area = _editor.TextArea;
         var numbers = area.LeftMargins.OfType<LineNumberMargin>().Single();
+        var gitMargin = area.LeftMargins.OfType<GitDiffMargin>().Single();
+        var expectedGitWidth = _viewModel.IsGitRepositoryActive ? CodeView.Git.GitLimits.GutterWidth : 0;
+        var actualGitWidth = gitMargin.IsVisible ? gitMargin.Bounds.Width : 0;
         require(!area.LeftMargins.Any(DottedLineMargin.IsDottedLineMargin)
+            && Math.Abs(actualGitWidth - expectedGitWidth) <= 0.5
             && numbers.TranslatePoint(new Point(numbers.Bounds.Width, 0), area) is { } numbersEnd
             && area.TextView.TranslatePoint(default, area) is { } textStart
-            && Math.Abs(textStart.X - numbersEnd.X - 16) <= 1,
+            && Math.Abs(textStart.X - numbersEnd.X - (16 + actualGitWidth)) <= 1,
             "line-number-gap-without-separator-after-horizontal-scroll");
 
         static bool SameOffset(Vector left, Vector right) => Math.Abs(left.X - right.X) <= 1
