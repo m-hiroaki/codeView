@@ -29,7 +29,7 @@
   - ソースコード本文の右クリックメニューから「選択範囲を Web で検索」をユーザーが明示実行した場合のみ、単一行・200 文字以下のクエリを `https://` URL として OS 既定ブラウザへ委譲する。
   - 「エクスプローラー／Finder で表示」を明示操作した場合のみ、`FileManagerLauncher` を介して対象ファイルを実行・改変せず OS ファイルマネージャで選択表示する。
   - 意味解析（Roslyn / clangd）でローカル子プロセスを起動する場合も、オフライン動作と閲覧対象不変を維持する。
-  - Git 連携（Phase 1・読み取り専用、設計案 #91）でローカルの `git` CLI をオンデマンド子プロセス実行する場合も、`--no-optional-locks` と `GIT_TERMINAL_PROMPT=0` を付与してオフライン動作と閲覧対象不変（`.git/index.lock` 非作成を含む）を維持する。
+  - Git 連携（Phase 1・読み取り専用、設計案 #91）でローカルの `git` CLI をオンデマンド子プロセス実行する場合も、`--no-optional-locks`・`GIT_OPTIONAL_LOCKS=0`・`GIT_TERMINAL_PROMPT=0`・`GIT_PAGER=cat` および外部ツール抑止設定（`core.fsmonitor=false`・`diff.external=`・`diff.textconv=` 等）を付与し、オフライン動作と閲覧対象不変（`.git/index.lock` 非作成を含む）を維持する。
 
 ### 1.2 対象外
 
@@ -340,30 +340,32 @@ C/C++では関数本体、型本体、型の別名、列挙子、ファイルや
   6. `/var/db/xcode_select_link` が存在する場合、そのリンク先配下の `usr/bin/git`
   いずれも存在しない場合はプロセスを 1 回も起動せず即座に「Git 無効」へフォールバックする。
 - **Windows**：`ProcessStartInfo` で `UseShellExecute = false` / `CreateNoWindow = true` を必須とし、コンソール画面のちらつきを防ぐ。`PATH` 上の `git.exe` を自前走査し、見つからない場合のみ Git for Windows 標準配置先（`%ProgramFiles%\Git\cmd\git.exe`、`%LocalAppData%\Programs\Git\cmd\git.exe`）を `File.Exists` で確認する。
-- **キャッシュ**：検出した実行ファイルパス（または未検出状態）はプロセス内でキャッシュし、フォルダ Open ごとに再探索しない。
+- **対応バージョン・キャッシュ**：最低対応バージョンは `--no-optional-locks` / `--porcelain=v1` が安定利用できる **Git 2.20 以降**を目安とし、古いバージョン等で未対応オプションによる異常終了が起きた場合は `GitFetchState.Failed` として安全に無効化する。検出した実行ファイルパス（または未検出状態）はプロセス内でキャッシュし、フォルダ Open ごとに再探索しない。`gitPath` の手動指定は Phase 1 では設定 UI を増やさず、将来的な設定 JSON 拡張余地のみ残す。
 
-#### 6.7.2 利用コマンドと実行制約
+#### 6.7.2 利用コマンド・プロセス管理・安全制約
 
-すべての `git` 呼び出しに `--no-optional-locks` と `-c core.quotepath=false` を付与し、環境変数 `GIT_TERMINAL_PROMPT=0` で対話プロンプトを抑止する（`.git/index.lock` を作成しない完全読み取り専用実行）。
+すべての `git` 呼び出しにグローバル引数 `--no-optional-locks`、`--literal-pathspecs`、`-c core.quotepath=false`、`-c core.fsmonitor=false`、`-c diff.external=`、`-c diff.textconv=`、`-c gc.auto=0`、`-c credential.helper=` を付与し、環境変数は最小限に整理したうえで `GIT_OPTIONAL_LOCKS=0`、`GIT_TERMINAL_PROMPT=0`、`GIT_PAGER=cat` を設定する。外部 CLI 実行である以上 OS サンドボックス相当の完全な副作用排除は保証しないが、通常利用でのインデックスロック作成・外部 diff/textconv・fsmonitor・対話認証・ページャー・自動 GC の起動を抑止する。`safe.directory` 拒否（信頼できない所有者）時は設定を自動変更せず「Git 無効」へフォールバックする。
 
 | 用途 | 実行コマンド | 実行タイミング | タイムアウト目安 |
 | --- | --- | --- | --- |
-| リポジトリ判定・ルート取得 | `git rev-parse --show-toplevel` | フォルダ Open / 再読込時 | 2秒 |
+| リポジトリ判定・ルート取得 | `git rev-parse --show-toplevel --is-inside-work-tree` | フォルダ Open / 再読込時 | 2秒 |
 | ブランチ / HEAD 取得 | `git symbolic-ref --short HEAD`（detached 時は `git rev-parse --short HEAD`） | フォルダ Open / 再読込時 | 2秒 |
 | ツリー状態取得 | `git status --porcelain=v1 -z -unormal` | フォルダ Open / 再読込時 | 5秒 |
-| ガター差分取得 | `git diff --no-color --no-ext-diff -U0 HEAD -- <file>` | タブ表示・切替・手動再読込時 | 3秒 |
+| ガター差分取得（`HEAD` 対 Working Tree） | `git diff --no-color --no-ext-diff --no-textconv -U0 HEAD -- <file>` | タブ表示・切替・手動再読込時 | 3秒 |
 | 簡易 Blame 取得 | `git blame --porcelain -L <line>,<line> -- <file>` | Blame トグル ON 時のカーソル行変更（250〜350ms デバウンス） | 3秒 |
 
-- **性能・資源ガード**：`git status` は `-unormal` を採用して未追跡ディレクトリの中身を全件展開せず、出力件数上限（10,000 件）およびタイムアウト（5 秒）到達時は打ち切る。ファイルサイズが **10 MiB 超**、または **バイナリファイル／未追跡ファイル** の場合はガター差分・Blame を自動スキップする。
-- **世代管理と同時実行枠**：ワークスペース単位の Git 状態取得・タブ単位の差分/Blame 取得は `WorkspaceState.Epoch` およびタブ世代に紐づけ、同時実行枠は各 1 件（最新待機 1 件）とし、フォルダ切替・タブ閉鎖・再読込時は旧要求をキャンセルして子プロセスを終了する。
-- **異常系・境界フォールバック**：`git` 未導入・非 Git フォルダ・タイムアウト時は例外で落とさず静かに非表示とする。`git init` 直後など初回コミット前で `HEAD` が存在しないリポジトリでは、`git diff HEAD` 失敗を障害扱いせず「差分なし」として正常継続する。
+- **プロセス管理・引数安全性**：引数は必ず `ProcessStartInfo.ArgumentList` で渡し（文字列連結禁止）、`--literal-pathspecs`＋`--` により `*`・`[`・空白・日本語・`-` 始まりパスを安全に扱う。`stdout` と `stderr` は同時に非同期読み取りしてデッドロックを防止し、出力サイズ上限（stdout 8 MiB / stderr 64 KiB）超過時は打ち切る。終了理由はタイムアウトとユーザーキャンセルを明確に区別し、中断・終了時は子プロセスツリーごと終了（`Kill(entireProcessTree: true)`）して終了コード確認とリソース解放を保証する。
+- **状態モデルと取得状態**：ファイル状態は X（Index）と Y（Working Tree）を分離した論理モデル `GitFileStatus(Path, IndexStatus, WorkingTreeStatus, OriginalPath)` で保持し、`staged` / `unstaged` / `mixed` / `untracked` / `conflict` および Rename の新旧パス（`-z` NUL 区切り）を区別する。取得結果の完全性は `GitFetchState`（`NotAvailable` / `Loading` / `Complete` / `Partial` / `Failed`）で管理し、件数上限（10,000 件）または出力サイズ上限に達した場合は `Partial` として完全結果と区別する。
+- **差分比較対象と本文整合性**：Phase 1 のガター差分は **`HEAD` 対 Working Tree**（ステージ済み＋未ステージの合算差分）を対象とする（Index 対 Working Tree 等の個別表示は将来拡張）。タブ読込時の文書版（世代）・ファイルサイズ・更新日時を記録し、差分・Blame の取得前後および UI 反映直前に照合して不整合（外部編集により表示中本文が古い状態）を検知した場合は、行番号ずれを防ぐためガター差分・Blame を無効化（非表示）して手動再読込を案内する。
+- **特殊リポジトリ構成の対応範囲**：`.git` ディレクトリ存在チェックは行わず `rev-parse` で判定するため **Worktree** および **Detached HEAD** は Phase 1 から正式対応する。**Sparse checkout / Shallow clone** は通常コマンドで取得できる範囲を表示し、**Submodule** は親リポジトリ上の変更認識まで（内部状態は将来対応）、**Bare repository** は `--is-inside-work-tree != true` として対象外、**Nested repository** はワークスペースルートで `rev-parse --show-toplevel` が返すリポジトリのみ対象とする。
+- **性能ガード・異常系フォールバック**：`git status` は `-unormal` を採用して未追跡ディレクトリの中身を全件展開せず、ファイルサイズ **10 MiB 超**・**バイナリ**・**未追跡**・**ルート外シンボリックリンク**ではガター差分・Blame を自動スキップする。ワークスペース単位の状態取得・タブ単位の差分/Blame 取得はいずれも `WorkspaceState.Epoch` およびタブ世代に紐づけ、同時実行枠は各 1 件（最新待機 1 件）とする。`git` 未導入・非 Git フォルダ・タイムアウト時は静かに非表示とし、`HEAD` 不在の初回コミット前リポジトリでは `git diff HEAD` 失敗を「差分なし」として正常継続する。
 
 #### 6.7.3 UI 仕様とテーマカラー
 
-- **ブランチ表示**：ステータスバー左端（`読み取り専用` の隣）にブランチアイコン＋ブランチ名（detached HEAD 時は `@ <短縮ハッシュ>`）を表示し、ツールチップでリポジトリルートと完全ブランチ名／HEAD ハッシュを示す。
-- **ファイルツリー状態バッジ**：各ファイル行右端に 1 文字バッジ（`M` 変更 / `A` 追加 / `?` 未追跡 / `R` リネーム / `D` 削除）を表示する。リポジトリ配下のサブフォルダをワークスペースとして開いた場合も Git ルート基準パスとワークスペース基準パスを正しく対応付け、変更ファイルを含む親フォルダ集合を `git status` 解析時に辞書化して未展開フォルダにも O(1) でドットインジケータを表示する。
-- **ガター差分バー（`GitDiffMargin`）**：`BracketFoldingMargin` の隣に幅 3px のカスタムマージンを配置し、可視行（`VisualLines`）のみ二分探索で描画する（追加：縦線、変更：縦線、削除：右向き三角マーカー）。`StickyScrollHeader` の行番号列幅計算へ `GitDiffMargin` の幅を連動させ、位置ずれを防ぐ。
-- **オンデマンド簡易 Blame**：ステータスバー右寄りに既定 OFF の `Blame` トグルを配置し、ON 時のみ 250〜350ms デバウンス後に現在行の `著者 · 相対日時 · 短縮ハッシュ 要約` を 1 行表示する（ツールチップで完全日時・コミットメッセージを表示）。タブ内に直近最大 32 行の小規模キャッシュを保持し、文書版（世代）が変わったら必ず破棄する。
+- **ブランチ表示・鮮度**：ステータスバー左端（`読み取り専用` の隣）にブランチアイコン＋ブランチ名（detached HEAD 時は `@ <短縮ハッシュ>`）を表示する。取得日時と `GitFetchState` を保持し、ツールチップでリポジトリルート・完全ブランチ名／HEAD ハッシュ・最終取得時刻・`Partial` 時の一部取得注記を示す。更新契機はフォルダ Open、ツリー／ワークスペース再読込、ファイル手動再読込（当該タブの差分・Blame を同時更新）に限定する。
+- **ファイルツリー状態バッジ**：各ファイル行右端に単一バッジ（優先順：Conflict `!` > WorkingTree > Index で `M` / `A` / `?` / `R` / `D`）を表示し、ツールチップでステージ済み／未ステージ／両方／競合を判別可能にする。サブフォルダをワークスペースとして開いた場合も Git ルート基準パスと対応付け、Windows の大文字小文字差・macOS の NFC/NFD 揺れ（本文非正規化方針 4.3 は維持しつつ UI 突合のみ補助照合）を考慮する。変更ファイルを含む親フォルダ集合を `git status` 解析時に辞書化し、未展開フォルダにも O(1) でドットインジケータを表示する。
+- **ガター差分バー（`GitDiffMargin`）**：`BracketFoldingMargin` の隣に幅 3px のカスタムマージンを配置し、可視行（`VisualLines`）のみ二分探索で描画する（追加：縦線、変更：縦線、削除：右向き三角マーカー）。削除マーカー位置はファイル先頭削除（`newCount == 0` かつ `newStart == 0`）を 1 行目上端、途中・末尾削除（`newStart >= 1`）を `newStart` 行目下端（総行数超過時は最終行下端へクランプ）とする。ファイル全体削除・Rename・バイナリ・改行コード一括変更・最終行改行有無（`\ No newline at end of file`）を適切に扱い、`StickyScrollHeader` の行番号列幅計算へ `GitDiffMargin` の幅を連動させて位置ずれを防ぐ。
+- **オンデマンド簡易 Blame**：ステータスバー右寄りに既定 OFF の `Blame` トグルを配置し、ON 時のみ 250〜350ms デバウンス後に現在行の `著者 · 相対日時 · 短縮ハッシュ 要約`（未コミット行 `00000000...` は「未コミット」）を 1 行表示する（ツールチップで完全日時・コミットメッセージを表示）。同一行への重複リクエストを統合し、取得失敗時はエラーダイアログを出さず表示をクリアする。タブ内に直近最大 32 行の小規模キャッシュを保持し、文書版（世代）が変わったら必ず破棄する（Rename 追跡・`.mailmap`・`.git-blame-ignore-revs` は将来拡張候補）。
 - **テーマカラー（`App.axaml`）**：Dark（Added `#4EA865` / Modified `#D9A441` / Deleted `#D95C5C` / Untracked `#6BA37C`）、Light（Added `#238636` / Modified `#9A6700` / Deleted `#CF222E` / Untracked `#2DA44E`）。
 
 ## 7. 状態・非同期処理・メモリ管理
@@ -381,7 +383,7 @@ C/C++では関数本体、型本体、型の別名、列挙子、ファイルや
 | 検索要求 | 検索種別、語、オプション、対象、世代番号 | 処理終了まで |
 | 検索結果 | パス、行・列、一致長、上限付き抜粋、ファイル更新情報 | 次の検索・ルート切替・明示クリアまで |
 | 処理状態 | キャンセル要求、処理世代、件数、終了理由 | 対応処理の終了まで |
-| Git状態・差分・Blame（Phase 1設計案） | ブランチ/HEAD、変更ファイル状態辞書（上限 10,000 件）、親フォルダドット集合、タブ単位の差分行範囲（`StartLine`/`Count`/`Kind`）・Blame キャッシュ（最大 32 行） | フォルダ切替・タブ閉鎖・再読込・終了まで |
+| Git状態・差分・Blame（Phase 1設計案） | ブランチ/HEAD、取得状態（`GitFetchState`）・取得日時、Index/WorkingTree分離の状態辞書（上限 10,000 件）、親フォルダドット集合、タブ単位の文書版紐付き差分行範囲（`StartLine`/`Count`/`Kind`）・Blame キャッシュ（最大 32 行） | フォルダ切替・タブ閉鎖・再読込・終了まで |
 | 設定・履歴・Trail | 設定（形式版、除外フォルダ名、Sticky Scroll、テーマ）、最近開いた履歴（各最大 5 件）、Reading Trail | アプリ実行中とアプリ専用保存領域のJSON |
 
 未表示ファイルの全文は保持しない。検索結果は本文への参照を持たず、小さな抜粋だけを上限付きで保持する。表示ファイルの本文も生バイト列と文字列と表示用文書の重複保持を避ける。閉じたタブの本文を履歴キャッシュに残さない。
@@ -488,7 +490,7 @@ L1の暫定合格基準は、初回ツリー表示と直下展開が各1秒以�
 
 ### 9.3 安全性・プライバシー
 
-アプリ本体は認証情報を要求せず、ネットワーク通信や自動更新を行わない。ユーザーの明示操作による「選択範囲を Web で検索」のみ `TopLevel.Launcher.LaunchUriAsync` で単一行・200 文字以下の `https://` URL を OS 既定ブラウザへ渡し、バックグラウンド通信や任意コード実行は行わない。また「エクスプローラーで表示／Finder で表示」は Windows の `SHOpenFolderAndSelectItems` および macOS の `/usr/bin/open -R`（`UseShellExecute = false`）を使用し、シェルコマンド解析や対象ファイルの実行を行わない。意味解析では配布物に同梱したローカルの言語サーバーと標準入出力で通信する。Git 連携（Phase 1 設計案）でもローカルの `git` CLI を `--no-optional-locks`・`GIT_TERMINAL_PROMPT=0`・`UseShellExecute = false` で読み取り専用実行し、macOS では `/usr/bin/git` スタブを避けて実体バイナリのみ使用する。閲覧対象はアプリから読取専用で開く。索引キャッシュはアプリのユーザー領域に置く。ローカルのプロジェクト読込に伴う外部ツールの動作は意味解析の設定時に案内する。
+アプリ本体は認証情報を要求せず、ネットワーク通信や自動更新を行わない。ユーザーの明示操作による「選択範囲を Web で検索」のみ `TopLevel.Launcher.LaunchUriAsync` で単一行・200 文字以下の `https://` URL を OS 既定ブラウザへ渡し、バックグラウンド通信や任意コード実行は行わない。また「エクスプローラーで表示／Finder で表示」は Windows の `SHOpenFolderAndSelectItems` および macOS の `/usr/bin/open -R`（`UseShellExecute = false`）を使用し、シェルコマンド解析や対象ファイルの実行を行わない。意味解析では配布物に同梱したローカルの言語サーバーと標準入出力で通信する。Git 連携（Phase 1 設計案）でもローカルの `git` CLI を `ArgumentList`・`--no-optional-locks`・`--literal-pathspecs`・`core.fsmonitor=false`・`diff.external=`・`diff.textconv=`・`GIT_OPTIONAL_LOCKS=0`・`GIT_TERMINAL_PROMPT=0`・`GIT_PAGER=cat`・`UseShellExecute = false` で読み取り専用実行し、macOS では `/usr/bin/git` スタブを避けて実体バイナリのみ使用する（`safe.directory` 拒否時は自動変更せず無効化）。閲覧対象はアプリから読取専用で開く。索引キャッシュはアプリのユーザー領域に置く。ローカルのプロジェクト読込に伴う外部ツールの動作は意味解析の設定時に案内する。
 
 ローカルの不正な内容も入力として扱い、デコード失敗、巨大な行、正規表現の過大負荷、シンボリックリンク循環でUI全体を停止させない。OSが未完了のI/Oを長時間待つケースは、画面上のキャンセル受付と実際のI/O終了を区別して表示する。
 
@@ -533,7 +535,7 @@ L1の暫定合格基準は、初回ツリー表示と直下展開が各1秒以�
 | 外部更新・再読込 | 明示操作で更新反映、検索状態の再計算 | 削除、読込中の置換、失敗時の旧本文維持 | 同サイズ・同更新日時、末尾切詰め、行数減少 |
 | ファイルリンク | リンク表示、明示選択で読取、検索から除外 | リンク切れ、循環、権限不足、非通常ファイル | ルート内外、同一対象の別名、開く直前のリンク先変更 |
 | Unicode一致・位置 | 同じコードポイント列の一致、元本文への移動 | 不正なサロゲート、途中で分割された文字 | NFC / NFDの非一致、結合文字、補助平面文字、0文字一致と抜粋境界 |
-| Git連携（Phase 1設計案） | 実行ファイル検出、`status -unormal`・`diff -U0`・`blame --porcelain` 解析、サブフォルダ相対解決、親フォルダ集合生成 | `git` 未導入、非 Git フォルダ、タイムアウト、キャンセル、世代不一致、不正出力 | macOS `/usr/bin/git` スタブ除外、件数上限 10,000 件、10 MiB 境界、バイナリ・未追跡、`HEAD` 不在、未コミット行 Blame |
+| Git連携（Phase 1設計案） | 実行ファイル検出、staged/unstaged/mixed/conflict・Rename 解析、`diff -U0`・`blame --porcelain` 解析、Worktree・Submodule・サブフォルダ相対解決、親フォルダ集合生成 | `git` 未導入・旧版、非 Git・Bare・`safe.directory` 拒否、タイムアウト、キャンセル・アプリ終了、外部編集による本文不整合、不正出力・異常終了 | macOS `/usr/bin/git` スタブ除外、特殊文字（`*`/`[`/空白/日本語）・NFC/NFD、件数上限 10,000 件・出力サイズ上限（`Partial`）、10 MiB 境界、バイナリ・未追跡、`HEAD` 不在、先頭/末尾/全体削除・改行コード変更・最終行改行有無、`core.fsmonitor` 有効環境、未コミット行 Blame |
 
 ### 11.2 結合・受け入れ試験
 
