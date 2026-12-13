@@ -28,7 +28,40 @@
             <Setter Property="Background" Value="{DynamicResource ReadingAccent}" />
         </Style>
         <Style Selector="Button.ink.welcome-action">
-            <Setter Property="Padding" Value="16,8" />
+            <Setter Property="Background" Value="{DynamicResource WelcomeButtonBackground}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource WelcomeButtonBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="16,11" />
+            <Setter Property="MinHeight" Value="44" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="FontWeight" Value="Medium" />
+        </Style>
+        <Style Selector="Button.ink.welcome-action:pointerover">
+            <Setter Property="Background" Value="{DynamicResource WelcomeButtonHoverBackground}" />
+        </Style>
+        <Style Selector="Button.ink.welcome-action:pressed">
+            <Setter Property="Background" Value="{DynamicResource WelcomeButtonPressedBackground}" />
+        </Style>
+        <Style Selector="Button.ink.quiet.welcome-recent-item">
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Padding" Value="8,6" />
+            <Setter Property="MinHeight" Value="34" />
+            <Setter Property="FontWeight" Value="Normal" />
+            <Setter Property="Foreground" Value="{DynamicResource ReadingForeground}" />
+        </Style>
+        <Style Selector="Button.ink.quiet.welcome-recent-item:pointerover">
+            <Setter Property="Background" Value="{DynamicResource WelcomeRowHoverBackground}" />
+        </Style>
+        <Style Selector="Button.ink.quiet.welcome-recent-item:pressed">
+            <Setter Property="Background" Value="{DynamicResource WelcomeRowPressedBackground}" />
+        </Style>
+        <Style Selector="Border.recent-row Button.recent-remove">
+            <Setter Property="Opacity" Value="0" />
+        </Style>
+        <Style Selector="Border.recent-row:pointerover Button.recent-remove, Border.recent-row Button.recent-remove:focus-visible, Border.recent-row Button.recent-remove:pointerover">
+            <Setter Property="Opacity" Value="1" />
         </Style>
         <Style Selector="vm|BracketFoldingMargin">
             <Setter Property="FoldingMarkerBrush" Value="{DynamicResource FoldingMarkerBrush}" />
@@ -88,7 +121,7 @@
               AutomationProperties.Name="{resources:UiText MainMenu}">
             <MenuItem Header="{resources:UiText File}">
                 <MenuItem x:Name="OpenMenu" Header="{resources:UiText OpenFileMenu}" Click="OpenClicked" />
-                <MenuItem Header="{resources:UiText OpenFolderMenu}" Click="OpenFolderClicked" />
+                <MenuItem x:Name="OpenFolderMenu" Header="{resources:UiText OpenFolderMenu}" Click="OpenFolderClicked" />
                 <MenuItem x:Name="OpenParentWorkspaceMenu" Header="{resources:UiText OpenParentWorkspace}" IsEnabled="{Binding CanOpenParentWorkspace}" Click="OpenParentWorkspaceClicked" />
                 <MenuItem Header="{resources:UiText ReloadWorkspace}" IsEnabled="{Binding HasWorkspace}" Click="RefreshWorkspaceClicked" />
                 <MenuItem Header="{resources:UiText CloseWorkspace}" IsEnabled="{Binding HasWorkspace}" Click="CloseWorkspaceClicked" />
@@ -328,64 +361,157 @@
                            Foreground="{DynamicResource WarningForeground}" TextWrapping="Wrap" />
             </StackPanel>
         </Border>
-        <Border Grid.Row="2" x:Name="WelcomeBackground" IsVisible="{Binding IsWelcomeVisible}" IsHitTestVisible="False" />
-        <StackPanel Grid.Row="2" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12"
-                    IsVisible="{Binding !HasDocument}">
-            <TextBlock x:Name="WelcomeTitle" IsVisible="{Binding IsWelcomeVisible}" FontSize="60" Margin="0,0,0,8"
-                       Foreground="{DynamicResource ReadingForeground}" HorizontalAlignment="Center" AutomationProperties.Name="codeView"><Run Text="code" FontWeight="Light" /><Run Text="View" FontWeight="Bold" Foreground="{DynamicResource ReadingAccent}" /></TextBlock>
-            <TextBlock IsVisible="{Binding !IsWelcomeVisible}" Text="codeView" FontSize="28"
-                       Foreground="{DynamicResource MutedForeground}" HorizontalAlignment="Center" />
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8">
-                <Button Classes="ink" Classes.primary="{Binding !SearchPanel.IsVisible}" Classes.welcome-action="{Binding IsWelcomeVisible}"
-                        x:Name="EmptyOpenFileButton" Content="{resources:UiText OpenFile}" Click="OpenClicked" />
-                <Button Classes="ink" Classes.welcome-action="{Binding IsWelcomeVisible}" x:Name="EmptyOpenFolderButton"
-                        Content="{resources:UiText OpenFolder}" Click="OpenFolderClicked" />
+        <Border Grid.Row="2" x:Name="WelcomeBackground" IsVisible="{Binding IsWelcomeVisible}" IsHitTestVisible="False"
+                Background="{DynamicResource WelcomeBackground}" />
+        <Grid Grid.Row="2" x:Name="WelcomeView" IsVisible="{Binding IsWelcomeVisible}"
+              MaxWidth="1100" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+              Margin="44,16">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="36*" MinWidth="228" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="64*" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" VerticalAlignment="Center" HorizontalAlignment="Stretch" MaxWidth="288">
+                <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,20">
+                    <Image x:Name="WelcomeAppIcon" Source="avares://codeView/Assets/welcome-icon.png"
+                           Width="52" Height="52" Stretch="Uniform" VerticalAlignment="Center" />
+                    <TextBlock x:Name="WelcomeTitle" FontSize="30" VerticalAlignment="Center"
+                               Foreground="{DynamicResource ReadingForeground}" AutomationProperties.Name="codeView"><Run Text="code" FontWeight="Light" /><Run Text="View" FontWeight="Bold" Foreground="{DynamicResource ReadingForeground}" /></TextBlock>
+                </StackPanel>
+                <StackPanel Spacing="12">
+                    <Button Classes="ink welcome-action" x:Name="EmptyOpenFolderButton" Click="OpenFolderClicked"
+                            AutomationProperties.Name="{resources:UiText OpenFolder}">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
+                            <TextBlock Text="{resources:UiText OpenFolder}" FontSize="13" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource ReadingForeground}" />
+                            <TextBlock Grid.Column="1" Text="{Binding OpenFolderShortcutLabel}" FontSize="11"
+                                       FontWeight="Normal" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource WelcomeShortcutForeground}" />
+                        </Grid>
+                    </Button>
+                    <Button Classes="ink welcome-action" x:Name="EmptyOpenFileButton" Click="OpenClicked"
+                            AutomationProperties.Name="{resources:UiText OpenFile}">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
+                            <TextBlock Text="{resources:UiText OpenFile}" FontSize="13" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource ReadingForeground}" />
+                            <TextBlock Grid.Column="1" Text="{Binding OpenFileShortcutLabel}" FontSize="11"
+                                       FontWeight="Normal" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource WelcomeShortcutForeground}" />
+                        </Grid>
+                    </Button>
+                </StackPanel>
+                <TextBlock Text="{resources:UiText WelcomeDropHint}" Margin="2,28,0,0" FontSize="11"
+                           Foreground="{DynamicResource WelcomeSubtleForeground}" TextWrapping="Wrap" />
             </StackPanel>
-            <Grid x:Name="RecentHistoryHost" IsVisible="False">
-              <Grid IsVisible="{Binding IsWelcomeVisible}">
-                <StackPanel x:Name="RecentHistoryPanel" IsVisible="{Binding HasRecentItems}" HorizontalAlignment="Center" Margin="12,12,12,0">
-                    <StackPanel.Resources>
-                        <DataTemplate x:Key="RecentItemTemplate" x:DataType="settings:RecentItem">
-                            <Grid ColumnDefinitions="*,Auto">
-                                <Button Classes="ink quiet" MinHeight="28" Padding="8,3" HorizontalAlignment="Stretch"
-                                        HorizontalContentAlignment="Stretch" ToolTip.Tip="{Binding FullPath}"
-                                        AutomationProperties.Name="{Binding FullPath}" Click="OpenRecentClicked">
-                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-                                        <TextBlock Text="{Binding Name}" FontSize="12" FontWeight="SemiBold"
-                                                   MaxWidth="116" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                        <TextBlock Grid.Column="1" Text="{Binding ShortPath}" FontSize="11"
-                                                   Foreground="{DynamicResource MutedForeground}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                        <TextBlock Grid.Column="2" Text="{Binding DateLabel}" FontSize="11"
-                                                   Foreground="{DynamicResource MutedForeground}" VerticalAlignment="Center" />
+            <Border Grid.Column="1" Width="1" Background="{DynamicResource WelcomeDividerBrush}"
+                    Margin="40,48" VerticalAlignment="Stretch" IsHitTestVisible="False" />
+            <Grid Grid.Column="2" x:Name="RecentHistoryHost" IsVisible="False" VerticalAlignment="Stretch" Margin="16,0,0,0">
+                <ScrollViewer x:Name="RecentHistoryScroll" IsVisible="{Binding HasRecentItems}"
+                              VerticalAlignment="Center"
+                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel x:Name="RecentHistoryPanel" HorizontalAlignment="Stretch">
+                        <StackPanel.Resources>
+                            <DataTemplate x:Key="RecentItemTemplate" x:DataType="settings:RecentItem">
+                                <Border Classes="recent-row" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource WelcomeDividerBrush}">
+                                    <Grid ColumnDefinitions="*,Auto">
+                                        <Button Classes="ink quiet welcome-recent-item" HorizontalAlignment="Stretch"
+                                                HorizontalContentAlignment="Stretch" ToolTip.Tip="{Binding FullPath}"
+                                                AutomationProperties.Name="{Binding FullPath}" Click="OpenRecentClicked">
+                                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="14">
+                                                <TextBlock Text="{Binding Name}" FontSize="12" FontWeight="SemiBold"
+                                                           MaxWidth="160" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource ReadingForeground}" />
+                                                <TextBlock Grid.Column="1" Text="{Binding ShortPath}" FontSize="11"
+                                                           Foreground="{DynamicResource WelcomeMutedForeground}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="2" Text="{Binding DateLabel}" FontSize="11"
+                                                           Foreground="{DynamicResource WelcomeSubtleForeground}" VerticalAlignment="Center" />
+                                            </Grid>
+                                        </Button>
+                                        <Button Grid.Column="1" Classes="ink quiet icon recent-remove" Content="×" Width="24" Height="24"
+                                                ToolTip.Tip="{resources:UiText RemoveRecent}" AutomationProperties.Name="{resources:UiText RemoveRecent}" Click="RemoveRecentClicked" />
                                     </Grid>
-                                </Button>
-                                <Button Grid.Column="1" Classes="ink quiet icon" Content="×" Width="28" Height="28"
-                                        ToolTip.Tip="{resources:UiText RemoveRecent}" AutomationProperties.Name="{resources:UiText RemoveRecent}" Click="RemoveRecentClicked" />
-                            </Grid>
-                        </DataTemplate>
-                    </StackPanel.Resources>
-                    <Grid ColumnDefinitions="*,Auto" Margin="8,0,0,6">
-                        <TextBlock Text="{resources:UiText RecentItems}" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource MutedForeground}" />
-                        <Button Classes="ink quiet" Grid.Column="1" Content="{resources:UiText ClearRecent}" FontSize="11" Padding="6,3" Click="ClearRecentClicked" />
-                    </Grid>
-                    <StackPanel Orientation="Horizontal" Spacing="16" HorizontalAlignment="Center">
-                        <StackPanel x:Name="RecentFoldersSection" IsVisible="{Binding HasRecentFolders}" Width="312">
-                            <TextBlock Text="{resources:UiText RecentFolders}" Margin="8,0,0,4" FontSize="11" FontWeight="SemiBold"
-                                       Foreground="{DynamicResource MutedForeground}" />
+                                </Border>
+                            </DataTemplate>
+                        </StackPanel.Resources>
+                        <Grid ColumnDefinitions="*,Auto" Margin="8,0,2,8">
+                            <TextBlock Text="{resources:UiText RecentFolders}" IsVisible="{Binding HasRecentFolders}"
+                                       VerticalAlignment="Center" FontSize="11" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource WelcomeMutedForeground}" />
+                            <TextBlock Text="{resources:UiText RecentFiles}" IsVisible="{Binding !HasRecentFolders}"
+                                       VerticalAlignment="Center" FontSize="11" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource WelcomeMutedForeground}" />
+                            <Button Classes="ink quiet" Grid.Column="1" Content="{resources:UiText ClearRecent}" FontSize="11" Padding="8,3" MinHeight="24" Click="ClearRecentClicked" />
+                        </Grid>
+                        <StackPanel x:Name="RecentFoldersSection" IsVisible="{Binding HasRecentFolders}">
                             <ItemsControl x:Name="RecentFoldersList" ItemsSource="{Binding RecentFolders}"
                                           ItemTemplate="{StaticResource RecentItemTemplate}" />
                         </StackPanel>
-                        <StackPanel x:Name="RecentFilesSection" IsVisible="{Binding HasRecentFiles}" Width="312">
-                            <TextBlock Text="{resources:UiText RecentFiles}" Margin="8,0,0,4" FontSize="11" FontWeight="SemiBold"
-                                       Foreground="{DynamicResource MutedForeground}" />
+                        <StackPanel x:Name="RecentFilesSection" IsVisible="{Binding HasRecentFiles}">
+                            <TextBlock Text="{resources:UiText RecentFiles}" IsVisible="{Binding HasRecentFolders}"
+                                       Margin="8,24,0,8" FontSize="11" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource WelcomeMutedForeground}" />
                             <ItemsControl x:Name="RecentFilesList" ItemsSource="{Binding RecentFiles}"
                                           ItemTemplate="{StaticResource RecentItemTemplate}" />
                         </StackPanel>
                     </StackPanel>
-                </StackPanel>
-              </Grid>
+                </ScrollViewer>
+                <TextBlock x:Name="RecentHistoryEmptyText" IsVisible="{Binding !HasRecentItems}"
+                           Text="{resources:UiText WelcomeRecentEmpty}" FontSize="12"
+                           Foreground="{DynamicResource WelcomeSubtleForeground}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0" TextWrapping="Wrap" />
             </Grid>
-        </StackPanel>
+        </Grid>
+        <Grid Grid.Row="2" x:Name="EmptyWorkspaceView" IsVisible="{Binding IsEmptyWorkspaceVisible}"
+              Background="{DynamicResource ReadingBackground}">
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Width="288" Margin="32,20">
+                <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Image Source="avares://codeView/Assets/welcome-icon.png"
+                           Width="48" Height="48" Stretch="Uniform" VerticalAlignment="Center" />
+                    <TextBlock FontSize="26" VerticalAlignment="Center"
+                               Foreground="{DynamicResource ReadingForeground}" AutomationProperties.Name="codeView"><Run Text="code" FontWeight="Light" /><Run Text="View" FontWeight="Bold" Foreground="{DynamicResource ReadingForeground}" /></TextBlock>
+                </StackPanel>
+                <Border Height="1" Background="{DynamicResource WelcomeDividerBrush}"
+                        Margin="0,14,0,16" IsHitTestVisible="False" />
+                <StackPanel Spacing="12">
+                    <Button Classes="ink welcome-action" x:Name="WorkspaceEmptySearchButton"
+                            IsVisible="{Binding CanSearchWorkspace}" Click="ShowSearchClicked"
+                            AutomationProperties.Name="{resources:UiText WorkspaceSearchPlaceholder}">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
+                            <TextBlock Text="{resources:UiText WorkspaceSearchPlaceholder}" FontSize="13" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource ReadingForeground}" />
+                            <TextBlock Grid.Column="1" Text="{Binding SearchWorkspaceShortcutLabel}" FontSize="11"
+                                       FontWeight="Normal" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource WelcomeShortcutForeground}" />
+                        </Grid>
+                    </Button>
+                    <Button Classes="ink welcome-action" x:Name="WorkspaceEmptyOpenFileButton" Click="OpenClicked"
+                            AutomationProperties.Name="{resources:UiText OpenFile}">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
+                            <TextBlock Text="{resources:UiText OpenFile}" FontSize="13" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource ReadingForeground}" />
+                            <TextBlock Grid.Column="1" Text="{Binding OpenFileShortcutLabel}" FontSize="11"
+                                       FontWeight="Normal" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource WelcomeShortcutForeground}" />
+                        </Grid>
+                    </Button>
+                    <Button Classes="ink welcome-action" x:Name="WorkspaceEmptyOpenFolderButton" Click="OpenFolderClicked"
+                            AutomationProperties.Name="{resources:UiText OpenFolder}">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
+                            <TextBlock Text="{resources:UiText OpenFolder}" FontSize="13" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource ReadingForeground}" />
+                            <TextBlock Grid.Column="1" Text="{Binding OpenFolderShortcutLabel}" FontSize="11"
+                                       FontWeight="Normal" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource WelcomeShortcutForeground}" />
+                        </Grid>
+                    </Button>
+                </StackPanel>
+                <TextBlock Text="{resources:UiText EmptyWorkspaceHint}" IsVisible="{Binding HasWorkspace}"
+                           Margin="2,24,0,0" FontSize="11"
+                           Foreground="{DynamicResource WelcomeSubtleForeground}" TextWrapping="Wrap" />
+                <TextBlock Text="{resources:UiText WelcomeDropHint}" IsVisible="{Binding !HasWorkspace}"
+                           Margin="2,24,0,0" FontSize="11"
+                           Foreground="{DynamicResource WelcomeSubtleForeground}" TextWrapping="Wrap" />
+            </StackPanel>
+        </Grid>
             </Grid>
             <Grid x:Name="RightSidebarLayout" Grid.Column="2" Margin="6,0,0,0" RowDefinitions="0,*">
                 <Border x:Name="TrailPane" IsVisible="{Binding IsTrailVisible}" Background="{DynamicResource PanelBackground}"

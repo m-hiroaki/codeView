@@ -48,4 +48,25 @@ internal sealed class UiStringsTests
         Assert.That(SearchMessages.InvalidQuery(query, default),
             Is.EqualTo("検索語が長すぎます。上限は 16,384 UTF-16単位です。"));
     }
+
+    [TestCase("ja-JP")]
+    [TestCase("en-US")]
+    public void WelcomeScreenResourcesResolveInSupportedAndFallbackCultures(string culture)
+    {
+        var previous = CultureInfo.CurrentUICulture;
+        try
+        {
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
+            Assert.That(UiStrings.WelcomeDropHint, Is.EqualTo("ドラッグ＆ドロップで直接開く"));
+            Assert.That(UiStrings.EmptyWorkspaceHint, Is.EqualTo("左のファイルツリーから選択、またはドラッグ＆ドロップで開く"));
+            Assert.That(UiStrings.WelcomeRecentEmpty, Is.EqualTo("最近開いたフォルダやファイルはここに表示されます。"));
+            Assert.That(new UiTextExtension(nameof(UiStrings.WelcomeDropHint)).ProvideValue(), Is.EqualTo(UiStrings.WelcomeDropHint));
+            Assert.That(new UiTextExtension(nameof(UiStrings.EmptyWorkspaceHint)).ProvideValue(), Is.EqualTo(UiStrings.EmptyWorkspaceHint));
+            Assert.That(new UiTextExtension(nameof(UiStrings.WelcomeRecentEmpty)).ProvideValue(), Is.EqualTo(UiStrings.WelcomeRecentEmpty));
+        }
+        finally
+        {
+            CultureInfo.CurrentUICulture = previous;
+        }
+    }
 }

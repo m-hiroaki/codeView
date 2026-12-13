@@ -188,7 +188,7 @@ src/codeView/
   Settings/                     # SettingsStore・RecentHistoryStore・ReadingTrailStore
   Contracts/                    # 小さな要求・結果・位置データ
   Resources/                    # UiStrings.resx（UI文言リソース）
-  Assets/                       # ウェルカム背景等のアプリ同梱アセット
+  Assets/                       # ウェルカム画面アイコン等のアプリ同梱アセット
 tests/codeView.Tests/           # 単体・結合・性能試験（InternalsVisibleToで内部型へ接続）
 tests/GuiProbe/                 # ネイティブGUI検証・計測ハーネス（通常ビルドからは除外）
 ```
