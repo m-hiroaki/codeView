@@ -4,7 +4,8 @@ namespace CodeView.Git;
 
 internal static class GitBlameParser
 {
-    private const string UncommittedHash = "0000000000000000000000000000000000000000";
+    private const int Sha1HashLength = 40;
+    private const int Sha256HashLength = 64;
 
     public static GitBlameLine? ParseSingleLine(string stdout)
     {
@@ -18,15 +19,15 @@ internal static class GitBlameParser
             headerLine = headerLine[..^1];
 
         var spaceIndex = headerLine.IndexOf(' ');
-        if (spaceIndex != 40)
+        if (spaceIndex is not (Sha1HashLength or Sha256HashLength))
             return null;
 
-        var hashSpan = headerLine[..40];
+        var hashSpan = headerLine[..spaceIndex];
         if (!IsHexString(hashSpan))
             return null;
 
         var commitHash = hashSpan.ToString();
-        var isUncommitted = string.Equals(commitHash, UncommittedHash, StringComparison.Ordinal);
+        var isUncommitted = IsAllZeros(hashSpan);
         var shortHash = commitHash[..7];
         var author = "";
         var authorTime = DateTimeOffset.MinValue;
@@ -95,5 +96,15 @@ internal static class GitBlameParser
                 return false;
         }
         return true;
+    }
+
+    private static bool IsAllZeros(ReadOnlySpan<char> value)
+    {
+        foreach (var ch in value)
+        {
+            if (ch != '0')
+                return false;
+        }
+        return value.Length > 0;
     }
 }

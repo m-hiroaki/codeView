@@ -60,7 +60,7 @@ flowchart LR
 | `GitWorkspaceSnapshot` | `sealed record` | 後掲表のフィールド | `MaxStatusEntries`（10,000 件）上限付きの不変スナップショット |
 | `GitDiffHunk` | `readonly record struct` | `(int StartLine, int LineCount, GitDiffKind Kind)` | 1 始まりの行範囲。`Deleted` のみ `LineCount == 0`、`StartLine >= 0`（`0` は 1 行目上端） |
 | `GitFileDiff` | `sealed record` | `(long TabId, long DocumentVersion, SourceStamp Stamp, GitFetchState FetchState, IReadOnlyList<GitDiffHunk> Hunks, bool IsSkipped, bool IsStale = false)` | 差分本文テキストは保持せずハンク範囲のみ保持 |
-| `GitBlameLine` | `sealed record` | `(string CommitHash, string ShortHash, string Author, DateTimeOffset AuthorTime, string Summary, bool IsUncommitted)` | `00000000...`（40 桁ゼロ）のとき `IsUncommitted = true` |
+| `GitBlameLine` | `sealed record` | `(string CommitHash, string ShortHash, string Author, DateTimeOffset AuthorTime, string Summary, bool IsUncommitted)` | `00000000...`（40 桁 / 64 桁全ゼロ）のとき `IsUncommitted = true` |
 
 #### `GitWorkspaceSnapshot` の保持項目
 
@@ -239,7 +239,7 @@ flowchart TD
 
 - 実行前スキップ条件：Blame トグルが OFF、`!HasDocument`、`!HasHeadCommit`、10 MiB 超、バイナリ、未追跡（`?`）、外部シンボリックリンク、または `lineNumber < 1`。
 - **Porcelain 出力規則**:
-  - 先頭行は `<40-hex-commit> <origLine> <finalLine>[ <numLines>]`。`<40-hex-commit>` が `"0000000000000000000000000000000000000000"` の場合は `IsUncommitted = true`（`ShortHash = "0000000"`, `Author = ""`, `Summary = ""` とし、表示文言 `UiStrings.GitBlameUncommitted` への変換は `Presentation` で行う）。
+  - 先頭行は `<commit-hash> <origLine> <finalLine>[ <numLines>]`（SHA-1 は 40 桁、SHA-256 は 64 桁の 16 進文字列）。`<commit-hash>` の全桁が `'0'` の場合は `IsUncommitted = true`（`ShortHash = "0000000"`, `Author = ""`, `Summary = ""` とし、表示文言 `UiStrings.GitBlameUncommitted` への変換は `Presentation` で行う）。
   - 続行行から `author <name>`（プレフィックス `"author "` 以降そのまま、マルチバイト許容）、`author-time <unixSeconds>`（`DateTimeOffset.FromUnixTimeSeconds`）、`summary <text>` を抽出する（`filename ` 行到達または EOF で 1 エントリ確定）。
   - 同一行指定 `-L l,l` で出力が空・不正形式・非ゼロ終了（新規追加直後で未コミット行ではない異常等）となった場合、`null` を返して表示をクリアしエラーダイアログを出さない。
   - Rename 追跡（`-M` / `-C` / `--follow`）、`.mailmap` 解決、`.git-blame-ignore-revs` は Phase 1 対象外（将来 Phase 2 候補）とする。
@@ -398,6 +398,6 @@ sequenceDiagram
 | `GIT-01` | 単体（`GitExecutableResolver`） | macOS 候補順（`PATH` → Homebrew AppleSilicon/Intel → CLT → Xcode → `xcode_select_link`）、Windows `PATH` → Git for Windows 標準先、キャッシュ再利用 | macOS `/usr/bin/git` 直接指定およびリンク先が `/usr/bin/git` のシンボリックリンク除外、実行権限なし除外、未導入時プロセス 0 回起動で `null`、不正環境変数、旧 Git オプションエラーで `Failed` 降格 |
 | `GIT-02` | 単体（`GitProcessRunner`） | グローバル安全引数（`--no-optional-locks` 等）と `GIT_OPTIONAL_LOCKS=0` / `GIT_TERMINAL_PROMPT=0` / `GIT_PAGER=cat` / `LC_ALL=C` の付与、`ArgumentList` による `*`/`[`/`-`始まり/空白/日本語パス伝達、`stdout`/`stderr` 並列読取 | タイムアウトとユーザー取消の識別、`Kill(entireProcessTree: true)` 呼び出し確認、`Stdout > 8 MiB` による `Truncated`、`Stderr > 64 KiB`、大量 stderr 発生時のデッドロック非発生、`safe.directory`（`dubious ownership`）時の自動設定禁止と `Failed` 返却 |
 | `GIT-03` | 単体（`GitStatusParser`） | modified/added/deleted/renamed/copied/untracked/mixed・staged vs unstaged 区別、`-z` の Rename `new\0old\0` 解析、サブフォルダ開覧の相対変換、親フォルダドット集合構築 | Conflict（`UU`/`AU`/`DU`/`AA`/`DD`）、Submodule エントリ、Windows 大文字小文字非区別、macOS NFC/NFD フォールバック一致、`..` 脱出パス除外、`MaxStatusEntries`（10,000 件）境界、`outputTruncated` で `Partial`、不正行・空出力 |
-| `GIT-04` | 単体（`GitDiffHunkParser` / `GitBlameParser`） | `diff -U0` 単一・複数行の追加／変更／削除、先頭追加・末尾追加・先頭削除（`newStart == 0`）・途中/末尾削除（`newStart >= 1`）、`blame --porcelain` 通常コミット・マルチバイト著者/要約 | **ファイル全体削除（`@@ -1,K +0,0 @@`）**、Rename、Binary 通知（`Binary files ... differ`）、改行コード一括変更、`\ No newline at end of file`、初回コミット前 `HEAD` 不在、`blame` 未コミット行 `00000000...`・空出力・不正出力 |
+| `GIT-04` | 単体（`GitDiffHunkParser` / `GitBlameParser`） | `diff -U0` 単一・複数行の追加／変更／削除、先頭追加・末尾追加・先頭削除（`newStart == 0`）・途中/末尾削除（`newStart >= 1`）、`blame --porcelain` 通常コミット（40 桁 SHA-1 / 64 桁 SHA-256）・マルチバイト著者/要約 | **ファイル全体削除（`@@ -1,K +0,0 @@`）**、Rename、Binary 通知（`Binary files ... differ`）、改行コード一括変更、`\ No newline at end of file`、初回コミット前 `HEAD` 不在、`blame` 未コミット行全桁ゼロ（40 桁 / 64 桁）・ハッシュ長境界（39/41/63/65 桁）・空出力・不正出力 |
 | `GIT-05` | 結合（`Operations`・整合性・寿命） | フォルダ Open 後に非同期取得しブランチ/バッジ反映、再読込での差分/Blame 同時更新、Blame デバウンス（300ms）＋同一行要求合流＋32 行キャッシュヒット＆再読込時全破棄 | 起動時（ファイル単体 Open 時）`git` 未実行、10 MiB ±1 B 境界／バイナリ／未追跡／外部リンクのスキップ、外部編集による `SourceStamp` 不一致で差分・Blame 無効化、`WorkspaceEpoch`/`DocumentVersion` 不一致による旧結果破棄、スロット 1 置換、終了時の `PendingGitWork` 完了待機 |
 | `GIT-06` | 実リポジトリ結合・UI 検証 | 一時 Git リポジトリでの実 `git` CLI 実行（ブランチ取得・status・diff・blame、Worktree、Detached HEAD、Submodule）、`.git/index.lock` が作成されないことの確認、`core.fsmonitor` 有効設定下での外部起動抑止 | 非 Git フォルダ、初回 `git init`（`HEAD` 不在）、`StatusBar` 単段高さ・文字サイズ規則（`MainWindowStatusBarTests`）、ツリー状態バッジ優先順・`GitDiffMargin` 二分探索描画範囲と最終行超過クランプ・`StickyScrollHeader` 行番号列幅整合 |
