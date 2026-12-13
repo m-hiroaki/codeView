@@ -151,6 +151,8 @@ MainWindowViewModelは表示中タブと表示ハンドルを参照し、選択�
 
 折りたたみ欄は展開中に下向き、折りたたみ中に右向きの山形を表示する。表示中の行だけに描画し、ブロックの開始行では欄の幅と行の高さをクリック領域に使う。通常時は背景を透過し、ポインターを重ねると共通のホバー背景色で操作位置を示す。
 
+Git 連携 Phase 1（設計案 #91）では、`BracketFoldingMargin` の隣に可視行のみを二分探索描画する幅 `3 DIP` の `GitDiffMargin` を配置し、`StickyScrollHeader` の行番号列右余白と連動させる（外部編集時の `SourceStamp` / `DocumentVersion` 照合を含む詳細は [09 Git 連携（7.3 節）](09-git.md#73-ガター差分バーgitdiffmargincsと-stickyscrollheader-連動) を参照）。
+
 ### 5.2 Markdown表示と埋め込み図
 
 `.md` と `.markdown` は128 Ki UTF-16コード単位まで、同じタブでレンダリング表示を既定とする。「表示」メニュー、または Windows の `Ctrl+P` ／ macOS の `Cmd+P` で原文と切り替える。フォルダ検索結果からの移動と履歴の行位置への移動では原文を表示する。上限を超えるファイルは原文を表示する。

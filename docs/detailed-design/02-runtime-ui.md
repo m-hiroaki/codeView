@@ -345,6 +345,10 @@ WindowsとmacOSで同じAvalonia `Menu` を使用する。☰を押すか、Alt�
   - 構文ハイライト（`BundledGrammars`）は `ThemeName.DarkPlus` / `ThemeName.LightPlus` を切り替え、テーマ変更時に `AppOperations.SetSyntaxTheme` で文法キャッシュと各タブの色キャッシュを破棄してアクティブタブを再ハイライトする。
   - 括弧色分け（`BracketColorizer`）・検索／識別子ハイライト（`InFileMatchRenderer`）・縦スクロールマーカー（`IdentifierScrollMarkers`）・Reading Trail タイムライン（`TrailTimelineGlyph`）・Markdown プレビューおよびライトボックス（PlantUML は常時白台紙、Mermaid／ローカル画像はテーマ連動）を即時再描画する。
 
+### 7.13 Git 連携（Phase 1・読み取り専用・設計案 #91）
+
+`Operations`（`AppOperations` / `WorkspaceState` / `TabState`）が新規 `CodeView.Git` モジュールをオンデマンドで利用し、ステータスバーのブランチ表示／オンデマンド簡易 `Blame` トグル、ファイルツリー状態バッジ、エディタ左ガター差分（`GitDiffMargin`）を接続する。起動パスでの実行および自動監視（`FileSystemWatcher`）は行わず、フォルダ Open・ワークスペース／ルート再読込・ファイル手動再読込およびタブ切替／オンデマンド操作時のみ専用枠（`_gitWorkspaceSlot`・`_gitDocumentSlot` 各 1 件）で実行する。外部編集による行番号ずれ防止（`SourceStamp`・`DocumentVersion` 二重照合）、タイムアウト・終了待ち（`PendingGitWork`）および詳細仕様は [09 Git 連携](09-git.md) を参照する。
+
 ## 8. 例外境界と終了
 
 想定するI/O・不正条件は型付き失敗へ変換し、未知の例外を0件や成功へ変換しない。OperationSessionはTaskの終了を必ず観測する。対応する取消要求の`OperationCanceledException`だけを取消として扱う。
