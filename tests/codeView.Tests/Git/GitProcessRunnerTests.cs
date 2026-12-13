@@ -184,7 +184,15 @@ internal sealed class GitProcessRunnerTests
         }
         finally
         {
-            Directory.Delete(tempDir, recursive: true);
+            if (Directory.Exists(tempDir))
+            {
+                foreach (var file in Directory.EnumerateFiles(tempDir, "*", SearchOption.AllDirectories))
+                {
+                    try { File.SetAttributes(file, FileAttributes.Normal); }
+                    catch (Exception) { }
+                }
+                Directory.Delete(tempDir, recursive: true);
+            }
         }
     }
 

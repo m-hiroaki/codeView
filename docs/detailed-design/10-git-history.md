@@ -381,7 +381,7 @@ sequenceDiagram
   - `ChromeHeader` の `TrailButton`（Column 5）と `ThemeToggleButton`（Column 6 → Column 7 へ繰下げ）の間に `GitHistoryButton`（`Content="{resources:UiText GitHistory}"`, `Classes="ink quiet"`, `Classes.primary="{Binding GitHistoryPanel.IsVisible}"`, `IsVisible="{Binding ShowGitHistoryButton}"`）を配置する。
   - 「表示」メニューの `GitBlameMenu` 付近に `GitHistoryMenu`（`ToggleType="CheckBox"`, `IsChecked="{Binding GitHistoryPanel.IsVisible, Mode=OneWay}"`, `IsEnabled="{Binding ShowGitHistoryButton}"`）を配置する。
 - **ショートカット**:
-  - Windows: `Ctrl+Shift+H` / macOS: `Cmd+Shift+H`（`Key.H` + `modifier | KeyModifiers.Shift`、既存ショートカットおよび macOS システム標準 `Cmd+H` と非衝突）。`GitHistoryMenu.InputGesture` へも設定する。
+  - Windows: `Ctrl+Shift+G` / macOS: `Cmd+Shift+G`（`Key.G` + `modifier | KeyModifiers.Shift`、既存ショートカットおよび `Ctrl+G` / `Cmd+G` 行移動・検索パネルの旧終了キー `Ctrl+Shift+H` / `Cmd+Shift+H`・macOS 標準 `Cmd+H` と非衝突）。`GitHistoryMenu.InputGesture` へも設定する。
   - `!ShowGitHistoryButton` の場合は無操作とし、パネルを開かない。
 - **`Failed` 状態と `NotAvailable` 状態の分離保持（重要）**:
   - Phase 1 の `AdoptGitSnapshot` は `Failed` 時も `_gitSnapshot = null` とクリアしていたが、Phase 2 では **すべての非 null スナップショットを `_gitSnapshot` に保持した上で用途別プロパティで判定** する：

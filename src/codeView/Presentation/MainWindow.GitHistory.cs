@@ -19,7 +19,7 @@ internal sealed partial class MainWindow
     private string _gitHistoryShortcut = "";
 
     internal static KeyGesture CreateGitHistoryGesture(KeyModifiers modifier) =>
-        new(Key.H, modifier | KeyModifiers.Shift);
+        new(Key.G, modifier | KeyModifiers.Shift);
 
     private void ConfigureGitHistory(KeyModifiers modifier)
     {
@@ -36,7 +36,7 @@ internal sealed partial class MainWindow
         var openWorkingTreeButton = this.FindControl<Button>("OpenWorkingTreeButton")!;
         var contentsPane = this.FindControl<Border>("MarkdownContentsPane")!;
 
-        _gitHistoryShortcut = modifier == KeyModifiers.Meta ? "Cmd+Shift+H" : "Ctrl+Shift+H";
+        _gitHistoryShortcut = modifier == KeyModifiers.Meta ? "Cmd+Shift+G" : "Ctrl+Shift+G";
         var gesture = CreateGitHistoryGesture(modifier);
         _gitHistoryMenu.InputGesture = gesture;
         ToolTip.SetTip(_gitHistoryButton, string.Format(UiStrings.GitHistoryToggleTooltip, _gitHistoryShortcut));

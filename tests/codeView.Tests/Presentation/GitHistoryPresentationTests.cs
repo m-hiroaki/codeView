@@ -520,6 +520,16 @@ internal sealed class GitHistoryPresentationTests
             Assert.That(historySplitter?.Attribute("ResizeBehavior")?.Value, Is.EqualTo("PreviousAndNext"));
             Assert.That(readOnlyStatus?.Attribute("Text")?.Value, Is.EqualTo("{Binding ReadOnlyStatusText}"));
         });
+
+        var windowsGesture = MainWindow.CreateGitHistoryGesture(Avalonia.Input.KeyModifiers.Control);
+        var macGesture = MainWindow.CreateGitHistoryGesture(Avalonia.Input.KeyModifiers.Meta);
+        Assert.Multiple(() =>
+        {
+            Assert.That(windowsGesture.Key, Is.EqualTo(Avalonia.Input.Key.G));
+            Assert.That(windowsGesture.KeyModifiers, Is.EqualTo(Avalonia.Input.KeyModifiers.Control | Avalonia.Input.KeyModifiers.Shift));
+            Assert.That(macGesture.Key, Is.EqualTo(Avalonia.Input.Key.G));
+            Assert.That(macGesture.KeyModifiers, Is.EqualTo(Avalonia.Input.KeyModifiers.Meta | Avalonia.Input.KeyModifiers.Shift));
+        });
     }
 
     private static XElement? FindByName(XDocument doc, string elementName, string xName) =>
