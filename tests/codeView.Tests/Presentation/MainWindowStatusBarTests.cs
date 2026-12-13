@@ -100,6 +100,36 @@ internal sealed class MainWindowStatusBarTests
             errors.Add("ReadOnlyStatus and DocumentStatus must specify the same positive FontSize.");
         if (documentStatus.Attribute("MaxLines")?.Value != "1")
             errors.Add("DocumentStatus must keep MaxLines=1.");
+
+        var gitBranchButton = grid?.Elements(AvaloniaNs + "Button")
+            .FirstOrDefault(e => e.Attribute(XamlNs + "Name")?.Value == "GitBranchButton");
+        if (gitBranchButton is not null)
+        {
+            if (!TryParsePositiveDouble(gitBranchButton.Attribute("FontSize")?.Value, out var branchFont) || branchFont != readOnlyFontSize)
+                errors.Add("GitBranchButton must match status FontSize.");
+            if (!TryParsePositiveDouble(gitBranchButton.Attribute("MinHeight")?.Value, out var branchHeight) || branchHeight < 20)
+                errors.Add("GitBranchButton must keep MinHeight >= 20.");
+        }
+
+        var gitBlameSummary = grid?.Elements(AvaloniaNs + "TextBlock")
+            .FirstOrDefault(e => e.Attribute(XamlNs + "Name")?.Value == "GitBlameSummary");
+        if (gitBlameSummary is not null)
+        {
+            if (!TryParsePositiveDouble(gitBlameSummary.Attribute("FontSize")?.Value, out var blameFont) || blameFont != readOnlyFontSize)
+                errors.Add("GitBlameSummary must match status FontSize.");
+            if (gitBlameSummary.Attribute("MaxLines")?.Value != "1")
+                errors.Add("GitBlameSummary must keep MaxLines=1.");
+        }
+
+        var gitBlameToggle = grid?.Elements(AvaloniaNs + "Button")
+            .FirstOrDefault(e => e.Attribute(XamlNs + "Name")?.Value == "GitBlameToggle");
+        if (gitBlameToggle is not null)
+        {
+            if (!TryParsePositiveDouble(gitBlameToggle.Attribute("FontSize")?.Value, out var toggleFont) || toggleFont != readOnlyFontSize)
+                errors.Add("GitBlameToggle must match status FontSize.");
+            if (!TryParsePositiveDouble(gitBlameToggle.Attribute("MinHeight")?.Value, out var toggleHeight) || toggleHeight < 20)
+                errors.Add("GitBlameToggle must keep MinHeight >= 20.");
+        }
         return errors;
     }
 

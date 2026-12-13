@@ -63,6 +63,21 @@
         <Style Selector="Border.recent-row:pointerover Button.recent-remove, Border.recent-row Button.recent-remove:focus-visible, Border.recent-row Button.recent-remove:pointerover">
             <Setter Property="Opacity" Value="1" />
         </Style>
+        <Style Selector="TextBlock.git-badge.git-added">
+            <Setter Property="Foreground" Value="{DynamicResource GitAddedBrush}" />
+        </Style>
+        <Style Selector="TextBlock.git-badge.git-modified">
+            <Setter Property="Foreground" Value="{DynamicResource GitModifiedBrush}" />
+        </Style>
+        <Style Selector="TextBlock.git-badge.git-deleted">
+            <Setter Property="Foreground" Value="{DynamicResource GitDeletedBrush}" />
+        </Style>
+        <Style Selector="TextBlock.git-badge.git-untracked">
+            <Setter Property="Foreground" Value="{DynamicResource GitUntrackedBrush}" />
+        </Style>
+        <Style Selector="TextBlock.git-badge.git-renamed">
+            <Setter Property="Foreground" Value="{DynamicResource GitRenamedBrush}" />
+        </Style>
         <Style Selector="vm|BracketFoldingMargin">
             <Setter Property="FoldingMarkerBrush" Value="{DynamicResource FoldingMarkerBrush}" />
             <Setter Property="SelectedFoldingMarkerBackgroundBrush" Value="{DynamicResource SystemControlHighlightListAccentLowBrush}" />
@@ -155,6 +170,8 @@
                           IsChecked="{Binding SymbolsPanel.IsRequested, Mode=TwoWay}" IsEnabled="{Binding SymbolsPanel.CanToggle}" />
                 <MenuItem x:Name="StickyScrollMenu" Header="{resources:UiText StickyScroll}" ToggleType="CheckBox"
                           IsChecked="{Binding StickyScrollEnabled, Mode=OneWay}" Click="ToggleStickyScrollClicked" />
+                <MenuItem x:Name="GitBlameMenu" Header="{resources:UiText GitBlameMenu}" ToggleType="CheckBox"
+                          IsChecked="{Binding IsGitBlameEnabled, Mode=OneWay}" IsEnabled="{Binding CanToggleGitBlame}" Click="ToggleGitBlameClicked" />
                 <MenuItem x:Name="ThemeMenu" Header="{resources:UiText Theme}">
                     <MenuItem x:Name="DarkThemeMenu" Header="{resources:UiText ThemeDark}" ToggleType="Radio" GroupName="AppTheme"
                               IsChecked="{Binding IsDarkTheme, Mode=OneWay}" Tag="Dark" Click="SelectThemeClicked" />
@@ -215,7 +232,7 @@
                         </ListBox.Styles>
                         <ListBox.ItemTemplate>
                             <DataTemplate x:DataType="vm:FileTreeRow">
-                                <Grid ColumnDefinitions="32,*,Auto" Margin="{Binding Indent}" ToolTip.Tip="{Binding Path}" AutomationProperties.Name="{Binding AccessibleName}">
+                                <Grid ColumnDefinitions="32,*,Auto,Auto" Margin="{Binding Indent}" ToolTip.Tip="{Binding RowTooltip}" AutomationProperties.Name="{Binding AccessibleName}">
                                     <Button Classes="ink quiet icon" Content="{Binding Disclosure}" IsVisible="{Binding !IsFile}" IsEnabled="{Binding CanExpand}" Click="TreeDisclosureClicked"
                                             Focusable="False"
                                             HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
@@ -226,6 +243,22 @@
                                                FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource MutedForeground}" />
                                     <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource ReadingForeground}" />
                                     <TextBlock Grid.Column="2" Text="{Binding Detail}" FontSize="10" Margin="6,0,4,0" VerticalAlignment="Center" Foreground="{DynamicResource MutedForeground}" />
+                                    <Panel Grid.Column="3" Margin="2,0,4,0" VerticalAlignment="Center">
+                                        <TextBlock Classes="git-badge"
+                                                   Classes.git-added="{Binding IsGitAdded}"
+                                                   Classes.git-modified="{Binding IsGitModified}"
+                                                   Classes.git-deleted="{Binding IsGitDeleted}"
+                                                   Classes.git-untracked="{Binding IsGitUntracked}"
+                                                   Classes.git-renamed="{Binding IsGitRenamed}"
+                                                   Text="{Binding GitBadgeText}"
+                                                   IsVisible="{Binding HasGitBadge}"
+                                                   FontSize="10" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                        <Border x:Name="TreeGitFolderDot"
+                                                IsVisible="{Binding HasGitFolderIndicator}"
+                                                Width="6" Height="6" CornerRadius="3"
+                                                VerticalAlignment="Center"
+                                                Background="{DynamicResource GitModifiedBrush}" />
+                                    </Panel>
                                 </Grid>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
@@ -740,22 +773,43 @@
                           IsVisible="False" AutomationProperties.Name="{resources:UiText ResizeRightSidebar}" />
         </Grid>
         <Border Grid.Row="2" x:Name="StatusBar" Background="{DynamicResource ReadingBackground}" Padding="12,5">
-            <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto" MinHeight="24">
+            <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto,Auto,Auto,Auto,Auto" MinHeight="24">
                 <TextBlock x:Name="ReadOnlyStatus" Text="{resources:UiText ReadOnly}" FontSize="11" Margin="0,0,12,0"
                            VerticalAlignment="Center" Foreground="{DynamicResource MutedForeground}" />
-                <TextBlock x:Name="DocumentStatus" Grid.Column="1" Text="{Binding Status}" MaxLines="1" TextTrimming="CharacterEllipsis"
+                <Button Classes="ink quiet" x:Name="GitBranchButton" Grid.Column="1" FontSize="11" MinHeight="20" Padding="6,1" Margin="0,0,10,0"
+                        VerticalAlignment="Center"
+                        IsVisible="{Binding HasGitBranch}"
+                        Click="RefreshGitClicked"
+                        ToolTip.Tip="{Binding GitBranchTooltip}"
+                        AutomationProperties.Name="{Binding GitBranchAccessibleName}">
+                    <TextBlock Text="{Binding GitBranchLabel}" FontSize="11" MaxLines="1" TextTrimming="CharacterEllipsis" MaxWidth="180"
+                               Foreground="{DynamicResource MutedForeground}" VerticalAlignment="Center" />
+                </Button>
+                <TextBlock x:Name="DocumentStatus" Grid.Column="2" Text="{Binding Status}" MaxLines="1" TextTrimming="CharacterEllipsis"
                            IsVisible="{Binding Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                            VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource MutedForeground}">
                     <ToolTip.Tip>
                         <TextBlock Text="{Binding Status}" TextWrapping="Wrap" MaxWidth="480" />
                     </ToolTip.Tip>
                 </TextBlock>
-                <TextBlock Grid.Column="2" Text="{Binding SyntaxStatus}" MaxLines="1" TextTrimming="CharacterEllipsis" MaxWidth="180" Margin="12,0,0,0"
+                <TextBlock Grid.Column="3" Text="{Binding SyntaxStatus}" MaxLines="1" TextTrimming="CharacterEllipsis" MaxWidth="180" Margin="12,0,0,0"
                            IsVisible="{Binding SyntaxStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                            ToolTip.Tip="{Binding SyntaxStatus}" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource WarningForeground}" />
-                <TextBlock x:Name="IdentifierStatus" Grid.Column="3" IsVisible="False" Text="{resources:UiText IdentifierLimit}"
+                <TextBlock x:Name="IdentifierStatus" Grid.Column="4" IsVisible="False" Text="{resources:UiText IdentifierLimit}"
                            Margin="12,0,0,0" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource MutedForeground}" />
-                <Button Classes="ink quiet" x:Name="CaretPositionButton" Grid.Column="4" MinHeight="20" Padding="6,1" Margin="6,0"
+                <TextBlock x:Name="GitBlameSummary" Grid.Column="5" Text="{Binding GitBlameSummary}"
+                           IsVisible="{Binding ShowGitBlameSummary}"
+                           FontSize="11" MaxLines="1" MaxWidth="320" TextTrimming="CharacterEllipsis" Margin="10,0,0,0"
+                           VerticalAlignment="Center" Foreground="{DynamicResource MutedForeground}"
+                           ToolTip.Tip="{Binding GitBlameTooltip}" />
+                <Button Classes="ink quiet" Classes.primary="{Binding IsGitBlameEnabled}" x:Name="GitBlameToggle" Grid.Column="6"
+                        Content="{resources:UiText GitBlame}" FontSize="11" MinHeight="20" Padding="6,1" Margin="6,0,0,0"
+                        VerticalAlignment="Center"
+                        IsVisible="{Binding ShowGitBlameToggle}"
+                        IsEnabled="{Binding CanToggleGitBlame}"
+                        Click="ToggleGitBlameClicked"
+                        ToolTip.Tip="{Binding GitBlameTooltip}" />
+                <Button Classes="ink quiet" x:Name="CaretPositionButton" Grid.Column="7" MinHeight="20" Padding="6,1" Margin="6,0"
                         VerticalAlignment="Center"
                         IsVisible="{Binding Position, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                         IsEnabled="{Binding HasDocument}"
@@ -764,9 +818,9 @@
                     <TextBlock x:Name="CaretPositionStatus" Foreground="{DynamicResource MutedForeground}"
                                Text="{Binding Position}" FontSize="11" VerticalAlignment="Center" />
                 </Button>
-                <TextBlock Grid.Column="6" Text="{Binding TrailStatusBar}" IsVisible="{Binding IsTrailRecording}"
+                <TextBlock Grid.Column="9" Text="{Binding TrailStatusBar}" IsVisible="{Binding IsTrailRecording}"
                            Foreground="{DynamicResource ReadingAccent}" FontSize="11" Margin="8,0,0,0" VerticalAlignment="Center" />
-                <Button Classes="ink quiet" x:Name="ActiveEncoding" MinHeight="20" Grid.Column="5" Content="{Binding EncodingLabel}" FontSize="11" Padding="6,1"
+                <Button Classes="ink quiet" x:Name="ActiveEncoding" MinHeight="20" Grid.Column="8" Content="{Binding EncodingLabel}" FontSize="11" Padding="6,1"
                         IsEnabled="{Binding CanReopenEncoding}" ToolTip.Tip="{resources:UiText ReopenEncoding}">
                     <Button.Flyout>
                         <MenuFlyout Placement="TopEdgeAlignedRight">

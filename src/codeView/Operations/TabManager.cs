@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using CodeView.Contracts;
 using CodeView.Files;
+using CodeView.Git;
 
 namespace CodeView.Operations;
 
@@ -20,6 +21,14 @@ internal sealed class TabState(long id, SourcePath path, EncodingChoice choice)
     public TextPosition Position { get; internal set; } = new(1, 1);
     public double HorizontalOffset { get; internal set; }
     public double VerticalOffset { get; internal set; }
+    public GitFileDiff? GitDiff { get; internal set; }
+    public GitBlameCache GitBlame { get; } = new();
+
+    internal void ClearGitState()
+    {
+        GitDiff = null;
+        GitBlame.Clear();
+    }
 }
 
 /// <summary>Serialized tab ownership and FIFO loads. Only the load delegate runs on a worker.</summary>
@@ -115,6 +124,7 @@ internal sealed class TabManager : IDisposable
             _paths.Remove(tab.Path.FullPath);
             tab.File?.Document.Dispose();
             tab.File = null;
+            tab.ClearGitState();
             tab.Status = TabStatus.Closed;
             tab.Error = null;
             if (ReferenceEquals(ActiveTab, tab)) Activate(_tabs.Count == 0 ? null : _tabs[Math.Min(index, _tabs.Count - 1)]);
@@ -184,6 +194,7 @@ internal sealed class TabManager : IDisposable
                         tab.File = loaded.Value;
                         tab.EncodingChoice = request.Choice;
                         tab.DocumentVersion = nextVersion;
+                        tab.ClearGitState();
                         tab.Status = TabStatus.Ready;
                         unadopted = null;
                         old?.Document.Dispose();

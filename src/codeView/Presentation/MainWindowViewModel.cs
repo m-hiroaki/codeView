@@ -173,7 +173,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     public event Action<SyntaxHighlighting?>? SyntaxChanged;
     public Task PendingWork => Task.WhenAll(new[] { _pump, _lateSettings, _syntaxFailure, _recentWork, _settingsWrite,
         _stickySettingsWrite, _themeSettingsWrite, operations.PendingTreeWork, operations.PendingTabWork, operations.PendingSearchWork,
-        operations.PendingResultMoveWork, SearchPanel.PendingWork, InFileSearch.PendingWork }.Concat(_manualWork));
+        operations.PendingResultMoveWork, operations.PendingGitWork, PendingPresentationGitWork, SearchPanel.PendingWork, InFileSearch.PendingWork }.Concat(_manualWork));
     public event PropertyChangedEventHandler? PropertyChanged;
     public event Action? FatalFailure;
     public event Action<int, int>? RestoreCaret;
@@ -739,6 +739,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         var work = operations.OpenFolderAsync(path, settings);
         var workspace = operations.Workspace;
         FileTree.Clear();
+        ClearGitWorkspaceState();
         WorkspaceChanged();
         var result = await work;
         if (_stopping || !ReferenceEquals(operations.Workspace, workspace)) return null;
@@ -750,7 +751,11 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         if (result.Status == OperationStatus.Cancelled) return null;
         var failure = result.Status == OperationStatus.Failure
             ? string.Format(UiStrings.WorkspaceLoadFailed, ErrorText(result.Error!.Code)) : null;
-        if (result.Status == OperationStatus.Success) AppendRecent(opened, path, isFolder: true);
+        if (result.Status == OperationStatus.Success)
+        {
+            AppendRecent(opened, path, isFolder: true);
+            _ = StartGitWorkspaceRefreshAsync();
+        }
         SetStatus(failure ?? UiStrings.WorkspaceOpened);
         return failure;
     }
@@ -1005,6 +1010,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         _treeRevealGeneration = checked(_treeRevealGeneration + 1);
         operations.CloseWorkspace();
         FileTree.Clear();
+        ClearGitWorkspaceState();
         WorkspaceChanged();
         SetStatus(UiStrings.WorkspaceClosed);
     }
@@ -1027,6 +1033,8 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         if (_stopping) return;
         _treeRevealGeneration = checked(_treeRevealGeneration + 1);
         await TrackManualAsync(FileTree.ExpandAsync(row, reload));
+        if (reload && !_stopping && operations.Workspace is { Status: WorkspaceStatus.Ready })
+            _ = StartGitWorkspaceRefreshAsync();
     }
 
     public void CollapseTreeRow(FileTreeRow row)
@@ -1089,6 +1097,8 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         if (_stopping) return;
         SyncTabs();
         if (ReferenceEquals(_tabManager.ActiveTab, tab)) DisplayActiveTab();
+        if (result.Status == OperationStatus.Success && operations.Workspace is { Status: WorkspaceStatus.Ready })
+            _ = StartGitWorkspaceRefreshAsync();
         if (result.Status == OperationStatus.Failure && result.Error!.Code == ErrorCode.QueueFull)
             SetStatus(UiStrings.ReadQueueFull);
     }
@@ -1204,6 +1214,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             if (changedDocument) Changed(nameof(Document), nameof(HasDocument), nameof(IsEmptyWorkspaceVisible));
             Changed(nameof(FilePath), nameof(WindowTitle), nameof(Breadcrumb), nameof(BreadcrumbPath), nameof(EncodingName), nameof(EncodingLabel), nameof(CanReopenEncoding),
                 nameof(DefinitionMenuLabel), nameof(ReferencesMenuLabel));
+            NotifyGitBranchAndBlameProperties();
         }
         finally { _attaching = false; }
         var canSearchOriginal = _originalSourceOffsetsAvailable;
@@ -1215,6 +1226,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         {
             RefreshSyntax(file);
             SetPosition((int)Math.Min(int.MaxValue, position.Line), (int)Math.Min(int.MaxValue, position.Column));
+            RefreshActiveTabGit();
             if (_document is not null)
             {
                 RestoreCaret?.Invoke(_line, _column);
@@ -1268,12 +1280,15 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         if (GuiPerformanceProbe.TryGetOriginalPosition(out var original, out var source))
         { document = source; line = checked((int)original.Line); column = checked((int)original.Column); }
 #endif
+        var previousLine = _line;
         _line = document is null ? 1 : Math.Clamp(line, 1, document.LineCount);
         _column = document is null ? 1 : Math.Clamp(column, 1, document.GetLineByNumber(_line).Length + 1);
         _position = HasDocument ? string.Format(null, CursorPositionFormat, _line, _column) : "";
         if (!_stopping && _displayedTab is { } tab && _document is not null)
             _tabManager.SaveView(tab, new(_line, _column), tab.HorizontalOffset, tab.VerticalOffset);
         Changed(nameof(Position));
+        if (HasDocument && _line != previousLine)
+            OnGitCaretLineChanged(_line);
     }
 
     internal DocumentSelectionCopy? BeginCopy(int offset, int length)
@@ -1384,6 +1399,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         _selectionMove = null;
         List<Exception>? failures = null;
         Attempt(CancelSyntax);
+        Attempt(CancelGitPresentationWork);
         Attempt(InFileSearch.Stop);
         Attempt(SearchPanel.Stop);
         Attempt(_lifetime.Cancel);
@@ -1397,6 +1413,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         Attempt(() => DisplayActiveTab());
         Attempt(FileTree.Clear);
         Attempt(SymbolsPanel.Clear);
+        Attempt(ClearGitWorkspaceState);
         Attempt(WorkspaceChanged);
         if (failures?.Count == 1) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failures[0]).Throw();
         if (failures is not null) throw new AggregateException(failures);

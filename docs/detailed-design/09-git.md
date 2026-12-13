@@ -86,7 +86,7 @@ flowchart LR
 | `GitStatusParser` | `GitStatusParseResult Parse(string stdout, string repoRootPath, string workspaceRootPath, bool outputTruncated, int maxEntries = 10_000)` | `-z -unormal` NUL 区切り解析・Rename 解析・サブフォルダ相対化・親フォルダ集合構築 |
 | `GitDiffHunkParser` | `GitDiffParseResult Parse(string stdout, string stderr, int exitCode, bool outputTruncated)` | `-U0` ハンクヘッダ解析・境界条件・バイナリ/`HEAD` 不在判定 |
 | `GitBlameParser` | `GitBlameLine? ParseSingleLine(string stdout)` | `--porcelain -L l,l` のコミット属性・未コミット行・マルチバイト文字列解析 |
-| `GitClient` | `Task<GitWorkspaceSnapshot> FetchWorkspaceSnapshotAsync(long workspaceEpoch, SourcePath workspacePath, CancellationToken ct)`<br/>`Task<GitFileDiff> FetchFileDiffAsync(GitWorkspaceSnapshot snapshot, long tabId, LoadedFile file, long documentVersion, CancellationToken ct)`<br/>`Task<GitBlameLine?> FetchLineBlameAsync(GitWorkspaceSnapshot snapshot, SourcePath filePath, int lineNumber, CancellationToken ct)` | CLI 実行オーケストレーション、異常系フォールバック、非 Git / HEAD 不在 / 未追跡スキップの統一処理 |
+| `GitClient` | `Task<GitWorkspaceSnapshot> FetchWorkspaceSnapshotAsync(long workspaceEpoch, SourcePath workspacePath, CancellationToken ct)`<br/>`Task<GitFileDiff> FetchFileDiffAsync(GitWorkspaceSnapshot snapshot, long tabId, SourcePath filePath, SourceStamp stamp, long documentVersion, CancellationToken ct)`<br/>`Task<GitBlameLine?> FetchLineBlameAsync(GitWorkspaceSnapshot snapshot, SourcePath filePath, SourceStamp stamp, int lineNumber, CancellationToken ct)` | CLI 実行オーケストレーション、異常系フォールバック、非 Git / HEAD 不在 / 未追跡スキップの統一処理 |
 
 ### 2.3 所有権と寿命
 
@@ -239,7 +239,7 @@ flowchart TD
 
 - 実行前スキップ条件：Blame トグルが OFF、`!HasDocument`、`!HasHeadCommit`、10 MiB 超、バイナリ、未追跡（`?`）、外部シンボリックリンク、または `lineNumber < 1`。
 - **Porcelain 出力規則**:
-  - 先頭行は `<40-hex-commit> <origLine> <finalLine>[ <numLines>]`。`<40-hex-commit>` が `"0000000000000000000000000000000000000000"` の場合は `IsUncommitted = true`（`ShortHash = "0000000"`, `Author = ""`, `Summary = UiStrings.GitBlameUncommitted`）。
+  - 先頭行は `<40-hex-commit> <origLine> <finalLine>[ <numLines>]`。`<40-hex-commit>` が `"0000000000000000000000000000000000000000"` の場合は `IsUncommitted = true`（`ShortHash = "0000000"`, `Author = ""`, `Summary = ""` とし、表示文言 `UiStrings.GitBlameUncommitted` への変換は `Presentation` で行う）。
   - 続行行から `author <name>`（プレフィックス `"author "` 以降そのまま、マルチバイト許容）、`author-time <unixSeconds>`（`DateTimeOffset.FromUnixTimeSeconds`）、`summary <text>` を抽出する（`filename ` 行到達または EOF で 1 エントリ確定）。
   - 同一行指定 `-L l,l` で出力が空・不正形式・非ゼロ終了（新規追加直後で未コミット行ではない異常等）となった場合、`null` を返して表示をクリアしエラーダイアログを出さない。
   - Rename 追跡（`-M` / `-C` / `--follow`）、`.mailmap` 解決、`.git-blame-ignore-revs` は Phase 1 対象外（将来 Phase 2 候補）とする。

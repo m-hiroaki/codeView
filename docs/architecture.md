@@ -498,7 +498,7 @@ AvaloniaEdit / TextMateの採否は基本設計書8.3のPhase 2評価で判断�
 | 例外境界・終了コード   | `Program.MarkFailed` によるプロセス失敗状態保持と操作境界での回復を実装                | 決定・実装済 |
 | 大容量・長行の有界表示 | `DocumentDisplaySession` / `ClipboardCopyCoordinator` 等は専用試作で検証中。通常UIへの統合採否は未完了 | 継続検証中   |
 | 配布受け入れ・長時間試験 | Native AOT配布物の別PC実機受け入れ、OS署名・公証、8時間長時間試験、L2/L3・Cold実測     | 継続検証中   |
-| Git連携 Phase 1（#91） | `Git/` 読み取り専用 CLI 基盤・UI・境界設計を策定（[詳細設計09](detailed-design/09-git.md)） | 設計策定済・未実装 |
+| Git連携 Phase 1（#91） | `Git/` 読み取り専用 CLI 基盤・ブランチ表示・ツリー状態バッジ・ガター差分・簡易 Blame（[詳細設計09](detailed-design/09-git.md)） | 決定・実装済 |
 
 本書の範囲はアーキテクチャの設計と評価方針である。以後、レイヤ・モジュール・依存方向・公開API・データ構造を変更する場合は、AGENTS.mdに従って理由・メリット・デメリット・影響範囲・移行計画を提示し、承認後に実施する。
 

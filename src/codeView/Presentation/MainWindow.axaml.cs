@@ -155,6 +155,13 @@ internal sealed partial class MainWindow : Window
         var leftMargins = editor.TextArea.LeftMargins;
         leftMargins.Remove(leftMargins.Single(DottedLineMargin.IsDottedLineMargin));
         leftMargins.OfType<LineNumberMargin>().Single().Margin = new Thickness(0, 0, 16, 0);
+        var gitDiffMargin = new GitDiffMargin();
+        leftMargins.Add(gitDiffMargin);
+        viewModel.GitDiffChanged += (active, hunks) =>
+        {
+            gitDiffMargin.Update(active, hunks);
+            UpdateStickyHeader(editor);
+        };
         AddHandler(KeyDownEvent, async (_, key) =>
         {
             if (_closing || key.Key != Key.C || key.KeyModifiers != modifier || !editor.TextArea.IsKeyboardFocusWithin
@@ -238,6 +245,7 @@ internal sealed partial class MainWindow : Window
         {
             if (change.PropertyName != nameof(MainWindowViewModel.Theme)) return;
             ApplyTheme(viewModel.Theme);
+            gitDiffMargin.InvalidateVisual();
             if (searchRenderer is not null)
                 editor.TextArea.TextView.InvalidateLayer(searchRenderer.Layer);
             identifierMarkers.InvalidateVisual();
@@ -1156,6 +1164,8 @@ internal sealed partial class MainWindow : Window
             await dialog.ShowDialog(this);
         });
     private async void RefreshWorkspaceClicked(object? sender, RoutedEventArgs args) => await RunAsync(_viewModel.RefreshWorkspaceAsync);
+    private async void RefreshGitClicked(object? sender, RoutedEventArgs args) => await RunAsync(_viewModel.RefreshGitWorkspaceAsync);
+    private void ToggleGitBlameClicked(object? sender, RoutedEventArgs args) => Run(_viewModel.ToggleGitBlame);
 
     private async Task OpenParentWorkspaceAsync()
     {

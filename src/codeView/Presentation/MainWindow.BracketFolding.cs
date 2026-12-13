@@ -43,6 +43,7 @@ internal sealed partial class MainWindow
             var margins = editor.TextArea.LeftMargins;
             margins.Remove(margins.OfType<BracketFoldingMargin>().Single());
             FoldingManager.Uninstall(current);
+            UpdateStickyHeader(editor);
             return;
         }
 
@@ -67,12 +68,26 @@ internal sealed partial class MainWindow
             if (section.IsFolded && offset < section.EndOffset) section.IsFolded = false;
     }
 
-    private static FoldingManager InstallBracketFolding(TextEditor editor)
+    private FoldingManager InstallBracketFolding(TextEditor editor)
     {
         var manager = FoldingManager.Install(editor.TextArea);
         var margins = editor.TextArea.LeftMargins;
         margins.Remove(margins.OfType<FoldingMargin>().Single());
-        margins.Add(new BracketFoldingMargin { FoldingManager = manager });
+        var bracketMargin = new BracketFoldingMargin { FoldingManager = manager };
+        var gitMarginIndex = -1;
+        for (var i = 0; i < margins.Count; i++)
+        {
+            if (margins[i] is GitDiffMargin)
+            {
+                gitMarginIndex = i;
+                break;
+            }
+        }
+        if (gitMarginIndex >= 0)
+            margins.Insert(gitMarginIndex, bracketMargin);
+        else
+            margins.Add(bracketMargin);
+        UpdateStickyHeader(editor);
         return manager;
     }
 }

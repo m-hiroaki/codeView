@@ -1,0 +1,424 @@
+using CodeView.Contracts;
+
+namespace CodeView.Git;
+
+internal sealed class GitClient
+{
+    private readonly GitExecutableResolver _resolver;
+    private readonly IGitProcessRunner _runner;
+    private readonly TimeProvider _timeProvider;
+    private readonly Func<string, string, bool> _isPathInsideRepo;
+    private volatile bool _unsupportedGitVersion;
+
+    public GitClient(
+        GitExecutableResolver? resolver = null,
+        IGitProcessRunner? runner = null,
+        TimeProvider? timeProvider = null,
+        Func<string, string, bool>? isPathInsideRepo = null)
+    {
+        _resolver = resolver ?? new GitExecutableResolver();
+        _runner = runner ?? new GitProcessRunner();
+        _timeProvider = timeProvider ?? TimeProvider.System;
+        _isPathInsideRepo = isPathInsideRepo ?? DefaultIsPathInsideRepo;
+    }
+
+    public async Task<GitWorkspaceSnapshot> FetchWorkspaceSnapshotAsync(
+        long workspaceEpoch,
+        SourcePath workspacePath,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(workspacePath);
+        ct.ThrowIfCancellationRequested();
+
+        var executable = _resolver.Resolve();
+        if (executable is null)
+            return GitWorkspaceSnapshot.NotAvailable(workspaceEpoch);
+
+        if (_unsupportedGitVersion)
+            return GitWorkspaceSnapshot.Failed(workspaceEpoch);
+
+        var (repoState, repo) = await ProbeRepositoryAsync(executable, workspacePath.FullPath, ct).ConfigureAwait(false);
+        if (repoState != GitFetchState.Complete || repo is null)
+        {
+            return repoState == GitFetchState.NotAvailable
+                ? GitWorkspaceSnapshot.NotAvailable(workspaceEpoch)
+                : GitWorkspaceSnapshot.Failed(workspaceEpoch, repo);
+        }
+
+        var statusResult = await _runner.RunAsync(
+            new GitProcessRequest(
+                executable,
+                repo.RepoRootPath,
+                ["status", "--porcelain=v1", "-z", "-unormal"],
+                GitLimits.StatusTimeout,
+                GitLimits.StdoutMaxBytes,
+                GitLimits.StderrMaxBytes),
+            ct).ConfigureAwait(false);
+
+        if (statusResult.ExitKind == GitProcessExitKind.Cancelled)
+            throw new OperationCanceledException(ct);
+
+        if (IsUnsupportedOption(statusResult))
+        {
+            _unsupportedGitVersion = true;
+            return GitWorkspaceSnapshot.Failed(workspaceEpoch, repo);
+        }
+
+        if (statusResult.ExitKind is GitProcessExitKind.TimedOut or GitProcessExitKind.LaunchFailed
+            || IsDubiousOwnership(statusResult.Stderr)
+            || (statusResult.ExitKind == GitProcessExitKind.Exited && statusResult.ExitCode != 0))
+        {
+            return GitWorkspaceSnapshot.Failed(workspaceEpoch, repo);
+        }
+
+        var parsed = GitStatusParser.Parse(
+            statusResult.Stdout,
+            repo.RepoRootPath,
+            workspacePath.FullPath,
+            outputTruncated: statusResult.ExitKind == GitProcessExitKind.Truncated);
+
+        var fetchState = parsed.IsTruncated ? GitFetchState.Partial : GitFetchState.Complete;
+        return new GitWorkspaceSnapshot(
+            workspaceEpoch,
+            fetchState,
+            repo,
+            _timeProvider.GetUtcNow(),
+            parsed.FilesByWorkspaceRelativePath,
+            parsed.NormalizedFallbackFiles,
+            parsed.DirtyFolderRelativePaths,
+            parsed.NormalizedFallbackDirtyFolders,
+            parsed.ParsedEntryCount,
+            parsed.WorkspaceSubfolderPrefix);
+    }
+
+    public async Task<GitFileDiff> FetchFileDiffAsync(
+        GitWorkspaceSnapshot snapshot,
+        long tabId,
+        SourcePath filePath,
+        SourceStamp stamp,
+        long documentVersion,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(filePath);
+        ct.ThrowIfCancellationRequested();
+
+        if (snapshot.Repository is not { } repo)
+            return new(tabId, documentVersion, stamp, GitFetchState.NotAvailable, [], IsSkipped: true);
+
+        if (!repo.HasHeadCommit)
+            return new(tabId, documentVersion, stamp, GitFetchState.Complete, [], IsSkipped: false);
+
+        if (ShouldSkipFile(snapshot, repo, filePath, stamp, out var repoRelativeSlash))
+            return new(tabId, documentVersion, stamp, GitFetchState.Complete, [], IsSkipped: true);
+
+        var executable = _resolver.Resolve();
+        if (executable is null)
+            return new(tabId, documentVersion, stamp, GitFetchState.NotAvailable, [], IsSkipped: true);
+        if (_unsupportedGitVersion)
+            return new(tabId, documentVersion, stamp, GitFetchState.Failed, [], IsSkipped: false);
+
+        var result = await _runner.RunAsync(
+            new GitProcessRequest(
+                executable,
+                repo.RepoRootPath,
+                ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U0", "HEAD", "--", repoRelativeSlash],
+                GitLimits.DiffTimeout,
+                GitLimits.StdoutMaxBytes,
+                GitLimits.StderrMaxBytes),
+            ct).ConfigureAwait(false);
+
+        if (result.ExitKind == GitProcessExitKind.Cancelled)
+            throw new OperationCanceledException(ct);
+
+        if (IsUnsupportedOption(result))
+        {
+            _unsupportedGitVersion = true;
+            return new(tabId, documentVersion, stamp, GitFetchState.Failed, [], IsSkipped: false);
+        }
+
+        if (result.ExitKind is GitProcessExitKind.TimedOut or GitProcessExitKind.LaunchFailed
+            || IsDubiousOwnership(result.Stderr))
+        {
+            return new(tabId, documentVersion, stamp, GitFetchState.Failed, [], IsSkipped: false);
+        }
+
+        var parsed = GitDiffHunkParser.Parse(
+            result.Stdout,
+            result.Stderr,
+            result.ExitCode,
+            result.ExitKind == GitProcessExitKind.Truncated);
+
+        if (parsed.IsHeadMissing)
+            return new(tabId, documentVersion, stamp, GitFetchState.Complete, [], IsSkipped: false);
+        if (parsed.IsBinary)
+            return new(tabId, documentVersion, stamp, GitFetchState.Complete, [], IsSkipped: true);
+
+        var fetchState = parsed.IsTruncated ? GitFetchState.Partial
+            : result.ExitCode is 0 or 1 ? GitFetchState.Complete
+            : GitFetchState.Failed;
+
+        return new(tabId, documentVersion, stamp, fetchState, parsed.Hunks, IsSkipped: false);
+    }
+
+    public async Task<GitBlameLine?> FetchLineBlameAsync(
+        GitWorkspaceSnapshot snapshot,
+        SourcePath filePath,
+        SourceStamp stamp,
+        int lineNumber,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(filePath);
+        ct.ThrowIfCancellationRequested();
+
+        if (lineNumber < 1 || snapshot.Repository is not { } repo || !repo.HasHeadCommit)
+            return null;
+
+        if (ShouldSkipFile(snapshot, repo, filePath, stamp, out var repoRelativeSlash))
+            return null;
+
+        var executable = _resolver.Resolve();
+        if (executable is null || _unsupportedGitVersion)
+            return null;
+
+        var range = FormattableString.Invariant($"{lineNumber},{lineNumber}");
+        var result = await _runner.RunAsync(
+            new GitProcessRequest(
+                executable,
+                repo.RepoRootPath,
+                ["blame", "--porcelain", "-L", range, "--", repoRelativeSlash],
+                GitLimits.BlameTimeout,
+                GitLimits.StdoutMaxBytes,
+                GitLimits.StderrMaxBytes),
+            ct).ConfigureAwait(false);
+
+        if (result.ExitKind == GitProcessExitKind.Cancelled)
+            throw new OperationCanceledException(ct);
+
+        if (IsUnsupportedOption(result))
+        {
+            _unsupportedGitVersion = true;
+            return null;
+        }
+
+        if (result.ExitKind != GitProcessExitKind.Exited || result.ExitCode != 0 || IsDubiousOwnership(result.Stderr))
+            return null;
+
+        return GitBlameParser.ParseSingleLine(result.Stdout);
+    }
+
+    private async Task<(GitFetchState State, GitRepositoryInfo? Repo)> ProbeRepositoryAsync(
+        string executable,
+        string workspaceDirectory,
+        CancellationToken ct)
+    {
+        var probe = await _runner.RunAsync(
+            new GitProcessRequest(
+                executable,
+                workspaceDirectory,
+                ["rev-parse", "--show-toplevel", "--is-inside-work-tree"],
+                GitLimits.ProbeTimeout,
+                GitLimits.StdoutMaxBytes,
+                GitLimits.StderrMaxBytes),
+            ct).ConfigureAwait(false);
+
+        if (probe.ExitKind == GitProcessExitKind.Cancelled)
+            throw new OperationCanceledException(ct);
+
+        if (IsUnsupportedOption(probe))
+        {
+            _unsupportedGitVersion = true;
+            return (GitFetchState.Failed, null);
+        }
+
+        if (IsDubiousOwnership(probe.Stderr) || probe.ExitKind is GitProcessExitKind.TimedOut or GitProcessExitKind.LaunchFailed)
+            return (GitFetchState.Failed, null);
+
+        if (probe.ExitKind != GitProcessExitKind.Exited || probe.ExitCode != 0)
+            return (GitFetchState.NotAvailable, null);
+
+        var lines = probe.Stdout.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        if (lines.Length < 2 || !string.Equals(lines[1].Trim(), "true", StringComparison.OrdinalIgnoreCase))
+            return (GitFetchState.NotAvailable, null);
+
+        var repoRoot = GitPathHelper.NormalizeDirectoryPath(lines[0].Trim());
+        var isWorktree = IsWorktreeDirectory(repoRoot);
+
+        var symRef = await _runner.RunAsync(
+            new GitProcessRequest(
+                executable,
+                repoRoot,
+                ["symbolic-ref", "--short", "HEAD"],
+                GitLimits.ProbeTimeout,
+                GitLimits.StdoutMaxBytes,
+                GitLimits.StderrMaxBytes),
+            ct).ConfigureAwait(false);
+
+        if (symRef.ExitKind == GitProcessExitKind.Cancelled)
+            throw new OperationCanceledException(ct);
+        if (IsUnsupportedOption(symRef))
+        {
+            _unsupportedGitVersion = true;
+            return (GitFetchState.Failed, null);
+        }
+        if (symRef.ExitKind is GitProcessExitKind.TimedOut or GitProcessExitKind.LaunchFailed || IsDubiousOwnership(symRef.Stderr))
+            return (GitFetchState.Failed, null);
+
+        if (symRef.ExitKind == GitProcessExitKind.Exited && symRef.ExitCode == 0)
+        {
+            var branchName = symRef.Stdout.Trim();
+            var headCommit = await _runner.RunAsync(
+                new GitProcessRequest(
+                    executable,
+                    repoRoot,
+                    ["rev-parse", "--verify", "--quiet", "--short", "HEAD"],
+                    GitLimits.ProbeTimeout,
+                    GitLimits.StdoutMaxBytes,
+                    GitLimits.StderrMaxBytes),
+                ct).ConfigureAwait(false);
+
+            if (headCommit.ExitKind == GitProcessExitKind.Cancelled)
+                throw new OperationCanceledException(ct);
+            if (headCommit.ExitKind is GitProcessExitKind.TimedOut or GitProcessExitKind.LaunchFailed)
+                return (GitFetchState.Failed, null);
+
+            var hasHead = headCommit.ExitKind == GitProcessExitKind.Exited && headCommit.ExitCode == 0;
+            var shortHash = hasHead ? headCommit.Stdout.Trim() : null;
+            if (string.IsNullOrEmpty(shortHash))
+                shortHash = null;
+
+            return (GitFetchState.Complete, new GitRepositoryInfo(
+                repoRoot,
+                string.IsNullOrEmpty(branchName) ? null : branchName,
+                shortHash,
+                IsDetachedHead: false,
+                HasHeadCommit: hasHead,
+                IsWorktree: isWorktree));
+        }
+
+        if (symRef.Stderr.Contains("not a symbolic ref", StringComparison.OrdinalIgnoreCase))
+        {
+            var headCommit = await _runner.RunAsync(
+                new GitProcessRequest(
+                    executable,
+                    repoRoot,
+                    ["rev-parse", "--short", "HEAD"],
+                    GitLimits.ProbeTimeout,
+                    GitLimits.StdoutMaxBytes,
+                    GitLimits.StderrMaxBytes),
+                ct).ConfigureAwait(false);
+
+            if (headCommit.ExitKind == GitProcessExitKind.Cancelled)
+                throw new OperationCanceledException(ct);
+            if (headCommit.ExitKind != GitProcessExitKind.Exited || headCommit.ExitCode != 0)
+                return (GitFetchState.Failed, null);
+
+            var shortHash = headCommit.Stdout.Trim();
+            return (GitFetchState.Complete, new GitRepositoryInfo(
+                repoRoot,
+                BranchName: null,
+                string.IsNullOrEmpty(shortHash) ? null : shortHash,
+                IsDetachedHead: true,
+                HasHeadCommit: !string.IsNullOrEmpty(shortHash),
+                IsWorktree: isWorktree));
+        }
+
+        return (GitFetchState.Failed, null);
+    }
+
+    private bool ShouldSkipFile(
+        GitWorkspaceSnapshot snapshot,
+        GitRepositoryInfo repo,
+        SourcePath filePath,
+        SourceStamp stamp,
+        out string repoRelativeSlash)
+    {
+        repoRelativeSlash = "";
+        if (stamp.LengthBytes > GitLimits.MaxDiffBlameFileBytes)
+            return true;
+
+        var ignoreCase = OperatingSystem.IsWindows();
+        if (!GitPathHelper.TryGetRelativeSlashPath(repo.RepoRootPath, filePath.FullPath, ignoreCase, out repoRelativeSlash)
+            || repoRelativeSlash.Length == 0)
+        {
+            return true;
+        }
+
+        if (!_isPathInsideRepo(repo.RepoRootPath, filePath.FullPath))
+            return true;
+
+        if (IsUntrackedInWorkspace(snapshot, repoRelativeSlash, ignoreCase))
+            return true;
+
+        return false;
+    }
+
+    private static bool IsUntrackedInWorkspace(GitWorkspaceSnapshot snapshot, string repoRelativeSlash, bool ignoreCase)
+    {
+        var prefix = snapshot.WorkspaceSubfolderPrefix;
+        string workspaceRelative;
+        if (string.IsNullOrEmpty(prefix))
+        {
+            workspaceRelative = repoRelativeSlash;
+        }
+        else
+        {
+            var comparison = ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (repoRelativeSlash.StartsWith(prefix, comparison))
+            {
+                workspaceRelative = repoRelativeSlash[prefix.Length..];
+            }
+            else if (!ignoreCase && OperatingSystem.IsMacOS())
+            {
+                var normalizedRepo = repoRelativeSlash.Normalize(System.Text.NormalizationForm.FormC);
+                var normalizedPrefix = prefix.Normalize(System.Text.NormalizationForm.FormC);
+                if (!normalizedRepo.StartsWith(normalizedPrefix, StringComparison.Ordinal))
+                    return false;
+                workspaceRelative = normalizedRepo[normalizedPrefix.Length..];
+            }
+            else
+            {
+                return false;
+            }
+        }
+
+        if (string.IsNullOrEmpty(workspaceRelative))
+            return false;
+
+        var candidate = workspaceRelative;
+        while (!string.IsNullOrEmpty(candidate))
+        {
+            if (snapshot.TryGetFileStatus(candidate, out var status)
+                && status.WorkingTreeStatus == GitChangeKind.Untracked)
+            {
+                return true;
+            }
+
+            var slash = candidate.LastIndexOf('/');
+            if (slash <= 0)
+                break;
+            candidate = candidate[..slash];
+        }
+
+        return false;
+    }
+
+    private static bool DefaultIsPathInsideRepo(string repoRootPath, string filePath) =>
+        GitPathHelper.IsTargetInsideRoot(repoRootPath, filePath, OperatingSystem.IsWindows());
+
+    private static bool IsWorktreeDirectory(string repoRoot)
+    {
+        try { return File.Exists(Path.Combine(repoRoot, ".git")); }
+        catch (Exception) { return false; }
+    }
+
+    private static bool IsDubiousOwnership(string stderr) =>
+        !string.IsNullOrEmpty(stderr) && stderr.Contains("dubious ownership", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsUnsupportedOption(GitProcessResult result) =>
+        result.ExitKind == GitProcessExitKind.Exited
+        && result.ExitCode == 129
+        && (result.Stderr.Contains("unknown option", StringComparison.OrdinalIgnoreCase)
+            || result.Stderr.Contains("usage:", StringComparison.OrdinalIgnoreCase));
+}

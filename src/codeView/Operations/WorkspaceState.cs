@@ -1,5 +1,6 @@
 using CodeView.Contracts;
 using CodeView.Files;
+using CodeView.Git;
 using CodeView.Settings;
 
 namespace CodeView.Operations;
@@ -18,6 +19,7 @@ internal sealed class WorkspaceState(SourcePath requestedPath, SettingsSnapshot 
     public SourcePath? ResolvedPath { get; private set; }
     public DirectoryListing? RootListing { get; private set; }
     public TreeSession? Tree { get; internal set; }
+    public GitWorkspaceSnapshot? GitSnapshot { get; internal set; }
     public OperationError? Error { get; private set; }
     public bool CanSearch => Status == WorkspaceStatus.Ready && !Token.IsCancellationRequested;
 
