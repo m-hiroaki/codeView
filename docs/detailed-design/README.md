@@ -22,7 +22,7 @@
 | [設定・配布](07-settings-distribution.md) | JSON、保存範囲、OS差、発行・署名、採用版の固定 |
 | [試験・性能評価](08-validation.md) | 単体・結合・競合・性能・長時間試験、合格条件、Phaseごとの判定 |
 | [Git 連携（Phase 1 実装済 #91）](09-git.md) | `Git/` 実行基盤、安全制約、status/diff/blame 解析、UI・予算・試験（#91） |
-| [Git 連携 Phase 2（履歴・過去リビジョン設計案）](10-git-history.md) | コミット履歴パネル、`git log`/`show(--raw)` 解析、`TabDocumentKey`・`RunBytesAsync`・`FileReader` 共通化（#92） |
+| [Git 連携 Phase 2（履歴・過去リビジョン実装済 #92）](10-git-history.md) | コミット履歴パネル、`git log`/`show(--raw)` 解析、`TabDocumentKey`・`RunBytesAsync`・`FileReader` 共通化（#92） |
 
 ## 2. 上位設計との関係
 
@@ -79,6 +79,6 @@ Operationsの将来のCoordinator分割やDocumentNavigatorの分離は実施し
 | Q-06 使用性 | 02・04〜06 | 共通操作・位置、IME、部分結果と簡易探索の表示 |
 | Q-07 移植性 / Q-08 保守性 | 01〜10 | OS差の局所化、契約所有、内部依存の検査、OS別受け入れ |
 | Git 連携（Phase 1 実装済 #91） | 09・02〜04 | `--no-optional-locks` 読み取り専用 CLI、世代／整合性検査、ブランチ・バッジ・ガター・簡易 Blame |
-| Git 連携（Phase 2 設計案 #92） | 10・02〜04 | コミット履歴パネル、過去リビジョン仮想タブ（`TabDocumentKey`）、バイナリ安全実行・`FileReader` 共通化 |
+| Git 連携（Phase 2 実装済 #92） | 10・02〜04 | コミット履歴パネル、過去リビジョン仮想タブ（`TabDocumentKey`）、バイナリ安全実行・`FileReader` 共通化 |
 
 詳細設計だけで性能・精度の達成を宣言しない。各文書のテストIDは[試験設計](08-validation.md)で実装・実行状態を追跡する。

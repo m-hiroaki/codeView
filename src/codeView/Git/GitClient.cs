@@ -214,6 +214,259 @@ internal sealed class GitClient
         return GitBlameParser.ParseSingleLine(result.Stdout);
     }
 
+    public bool TryResolveTrackedRepoRelativePath(
+        GitWorkspaceSnapshot snapshot,
+        SourcePath filePath,
+        out string repoRelativeSlash)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(filePath);
+
+        repoRelativeSlash = "";
+        if (snapshot.Repository is not { } repo)
+            return false;
+
+        var ignoreCase = OperatingSystem.IsWindows();
+        if (!GitPathHelper.TryGetRelativeSlashPath(repo.RepoRootPath, filePath.FullPath, ignoreCase, out var relative)
+            || !GitPathHelper.TryValidateRepoRelativePath(relative, out var validated))
+        {
+            return false;
+        }
+
+        if (!_isPathInsideRepo(repo.RepoRootPath, filePath.FullPath))
+            return false;
+
+        if (IsUntrackedInWorkspace(snapshot, validated, ignoreCase))
+            return false;
+
+        repoRelativeSlash = validated;
+        return true;
+    }
+
+    public async Task<GitCommitPage> FetchCommitHistoryAsync(
+        GitWorkspaceSnapshot snapshot,
+        GitHistoryScope scope,
+        string? repoRelativePath,
+        int skip,
+        int pageSize,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentOutOfRangeException.ThrowIfNegative(skip);
+        ArgumentOutOfRangeException.ThrowIfLessThan(pageSize, 1);
+        ct.ThrowIfCancellationRequested();
+
+        if (snapshot.Repository is not { } repo)
+            return GitCommitPage.Empty(GitFetchState.NotAvailable);
+
+        if (!repo.HasHeadCommit)
+            return GitCommitPage.Empty(GitFetchState.Complete);
+
+        if (skip >= GitLimits.MaxHistoryCommitsInMemory)
+            return GitCommitPage.Empty(GitFetchState.Complete, reachedMemoryLimit: true);
+
+        string? validFileRelative = null;
+        if (scope == GitHistoryScope.CurrentFile)
+        {
+            if (!GitPathHelper.TryValidateRepoRelativePath(repoRelativePath, out var validated))
+                return GitCommitPage.Empty(GitFetchState.Complete);
+
+            if (IsUntrackedInWorkspace(snapshot, validated, OperatingSystem.IsWindows()))
+                return GitCommitPage.Empty(GitFetchState.Complete);
+
+            validFileRelative = validated;
+        }
+
+        var executable = _resolver.Resolve();
+        if (executable is null)
+            return GitCommitPage.Empty(GitFetchState.NotAvailable);
+        if (_unsupportedGitVersion)
+            return GitCommitPage.Failed();
+
+        var remaining = GitLimits.MaxHistoryCommitsInMemory - skip;
+        var fetchCount = Math.Min(pageSize, remaining) + 1;
+
+        List<string> args;
+        if (scope == GitHistoryScope.CurrentFile)
+        {
+            args =
+            [
+                "log",
+                "--no-color",
+                "--follow",
+                "--name-status",
+                "-z",
+                FormattableString.Invariant($"--max-count={fetchCount}"),
+                FormattableString.Invariant($"--skip={skip}"),
+                "--format=%H%x1f%h%x1f%an%x1f%at%x1f%s%x1e",
+                "--",
+                validFileRelative!
+            ];
+        }
+        else
+        {
+            args =
+            [
+                "log",
+                "--no-color",
+                FormattableString.Invariant($"--max-count={fetchCount}"),
+                FormattableString.Invariant($"--skip={skip}"),
+                "--format=%H%x1f%h%x1f%an%x1f%at%x1f%s%x1e"
+            ];
+
+            var subfolder = snapshot.WorkspaceSubfolderPrefix.TrimEnd('/');
+            if (subfolder.Length > 0 && GitPathHelper.TryValidateRepoRelativePath(subfolder, out var validSubfolder))
+            {
+                args.Add("--");
+                args.Add(validSubfolder);
+            }
+        }
+
+        var result = await _runner.RunAsync(
+            new GitProcessRequest(
+                executable,
+                repo.RepoRootPath,
+                args,
+                GitLimits.LogTimeout,
+                GitLimits.StdoutMaxBytes,
+                GitLimits.StderrMaxBytes),
+            ct).ConfigureAwait(false);
+
+        if (result.ExitKind == GitProcessExitKind.Cancelled)
+            throw new OperationCanceledException(ct);
+
+        if (IsUnsupportedOption(result))
+        {
+            _unsupportedGitVersion = true;
+            return GitCommitPage.Failed();
+        }
+
+        if (result.ExitKind is GitProcessExitKind.TimedOut or GitProcessExitKind.LaunchFailed
+            || IsDubiousOwnership(result.Stderr)
+            || (result.ExitKind == GitProcessExitKind.Exited && result.ExitCode != 0))
+        {
+            return GitCommitPage.Failed();
+        }
+
+        var parsed = GitLogParser.Parse(
+            result.Stdout,
+            isFileScope: scope == GitHistoryScope.CurrentFile,
+            validFileRelative,
+            pageSize,
+            alreadyLoadedCount: skip,
+            outputTruncated: result.ExitKind == GitProcessExitKind.Truncated);
+
+        return new(parsed.FetchState, parsed.Commits, parsed.HasMore, parsed.ReachedMemoryLimit);
+    }
+
+    public async Task<GitCommitDetail> FetchCommitDetailAsync(
+        GitWorkspaceSnapshot snapshot,
+        string commitHash,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ct.ThrowIfCancellationRequested();
+
+        if (snapshot.Repository is not { } repo)
+            return GitCommitDetail.Empty(commitHash ?? "", GitFetchState.NotAvailable);
+
+        if (!GitPathHelper.TryNormalizeCommitHash(commitHash, out var normalizedHash))
+            return GitCommitDetail.Empty(commitHash ?? "", GitFetchState.Failed);
+
+        var executable = _resolver.Resolve();
+        if (executable is null)
+            return GitCommitDetail.Empty(normalizedHash, GitFetchState.NotAvailable);
+        if (_unsupportedGitVersion)
+            return GitCommitDetail.Empty(normalizedHash, GitFetchState.Failed);
+
+        var result = await _runner.RunAsync(
+            new GitProcessRequest(
+                executable,
+                repo.RepoRootPath,
+                ["show", "--raw", "--root", "-r", "-z", "-m", "--first-parent", "-M", "--format=%B%x1e", normalizedHash],
+                GitLimits.CommitFilesTimeout,
+                GitLimits.StdoutMaxBytes,
+                GitLimits.StderrMaxBytes),
+            ct).ConfigureAwait(false);
+
+        if (result.ExitKind == GitProcessExitKind.Cancelled)
+            throw new OperationCanceledException(ct);
+
+        if (IsUnsupportedOption(result))
+        {
+            _unsupportedGitVersion = true;
+            return GitCommitDetail.Empty(normalizedHash, GitFetchState.Failed);
+        }
+
+        if (result.ExitKind is GitProcessExitKind.TimedOut or GitProcessExitKind.LaunchFailed
+            || IsDubiousOwnership(result.Stderr)
+            || (result.ExitKind == GitProcessExitKind.Exited && result.ExitCode != 0))
+        {
+            return GitCommitDetail.Empty(normalizedHash, GitFetchState.Failed);
+        }
+
+        return GitCommitFilesParser.Parse(
+            normalizedHash,
+            result.Stdout,
+            outputTruncated: result.ExitKind == GitProcessExitKind.Truncated);
+    }
+
+    public async Task<GitRevisionContentResult> FetchRevisionContentAsync(
+        GitWorkspaceSnapshot snapshot,
+        string commitHash,
+        string repoRelativePath,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ct.ThrowIfCancellationRequested();
+
+        if (snapshot.Repository is not { } repo)
+            return new(GitRevisionContentKind.NotFound, null);
+
+        if (!GitPathHelper.TryNormalizeCommitHash(commitHash, out var normalizedHash)
+            || !GitPathHelper.TryValidateRepoRelativePath(repoRelativePath, out var validRelative))
+        {
+            return new(GitRevisionContentKind.Failed, null);
+        }
+
+        var executable = _resolver.Resolve();
+        if (executable is null || _unsupportedGitVersion)
+            return new(GitRevisionContentKind.Failed, null);
+
+        var result = await _runner.RunBytesAsync(
+            new GitProcessRequest(
+                executable,
+                repo.RepoRootPath,
+                ["show", $"{normalizedHash}:{validRelative}"],
+                GitLimits.ShowTimeout,
+                GitLimits.MaxRevisionFileBytes,
+                GitLimits.StderrMaxBytes),
+            ct).ConfigureAwait(false);
+
+        if (result.ExitKind == GitProcessExitKind.Cancelled)
+            throw new OperationCanceledException(ct);
+
+        if (IsUnsupportedOption(result.ExitKind, result.ExitCode, result.Stderr))
+        {
+            _unsupportedGitVersion = true;
+            return new(GitRevisionContentKind.Failed, null);
+        }
+
+        if (result.ExitKind == GitProcessExitKind.Truncated)
+            return new(GitRevisionContentKind.TooLarge, null);
+
+        if (result.ExitKind == GitProcessExitKind.TimedOut)
+            return new(GitRevisionContentKind.TimedOut, null);
+
+        if (result.ExitKind == GitProcessExitKind.LaunchFailed || IsDubiousOwnership(result.Stderr))
+            return new(GitRevisionContentKind.Failed, null);
+
+        if (result.ExitKind == GitProcessExitKind.Exited && result.ExitCode != 0)
+            return new(GitRevisionContentKind.NotFound, null);
+
+        return new(GitRevisionContentKind.Success, result.StdoutBytes);
+    }
+
     private async Task<(GitFetchState State, GitRepositoryInfo? Repo)> ProbeRepositoryAsync(
         string executable,
         string workspaceDirectory,
@@ -460,8 +713,11 @@ internal sealed class GitClient
         !string.IsNullOrEmpty(stderr) && stderr.Contains("dubious ownership", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsUnsupportedOption(GitProcessResult result) =>
-        result.ExitKind == GitProcessExitKind.Exited
-        && result.ExitCode == 129
-        && (result.Stderr.Contains("unknown option", StringComparison.OrdinalIgnoreCase)
-            || result.Stderr.Contains("usage:", StringComparison.OrdinalIgnoreCase));
+        IsUnsupportedOption(result.ExitKind, result.ExitCode, result.Stderr);
+
+    private static bool IsUnsupportedOption(GitProcessExitKind exitKind, int exitCode, string stderr) =>
+        exitKind == GitProcessExitKind.Exited
+        && exitCode == 129
+        && (stderr.Contains("unknown option", StringComparison.OrdinalIgnoreCase)
+            || stderr.Contains("usage:", StringComparison.OrdinalIgnoreCase));
 }

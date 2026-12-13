@@ -98,7 +98,7 @@ flowchart TD
     O --> T[DirectoryReader: 列挙と対象判定]
     O --> S[TextSearch: 逐次検索]
     O --> N[Navigation: 簡易探索・C/C++タグ・LSP意味解析]
-    O --> G[Git: CLI実行・状態/差分/Blame/履歴解析（Phase 1実装済・Phase 2設計案）]
+    O --> G[Git: CLI実行・状態/差分/Blame/履歴解析（Phase 1・2実装済）]
     N --> S
     N --> T
     N --> F
@@ -127,7 +127,7 @@ flowchart TD
 | DirectoryReader       | ツリーの直下列挙、検索用の逐次走査、除外・リンク規則の共通適用                                               | 全プロジェクトの常駐索引                         |
 | TextSearch            | 通常・単語・正規表現一致、位置計算、上限付き結果生成                                                         | UIコレクションの変更、候補の自動選択             |
 | Navigation            | C#/C++ 簡易宣言スキャン・C/C++定義タグキャッシュ、Roslyn/clangd LSP通信と位置変換、ファイル内シンボル抽出、Sticky Scroll範囲解析、Reading Trailモデル | Viewの直接操作、閲覧対象ファイルの改変           |
-| Git（Phase 1実装済 #91・Phase 2設計案 #92） | `GitExecutableResolver`・読み取り専用ローカル `git` CLI 実行（`RunBytesAsync` 含む）・`status`/`diff`/`blame`/`log`/`show(--raw)` 解析（`src/codeView/Git/`） | `Avalonia` / `Operations` への依存、書込・同期操作 |
+| Git（Phase 1・2実装済 #91/#92） | `GitExecutableResolver`・読み取り専用ローカル `git` CLI 実行（`RunBytesAsync` 含む）・`status`/`diff`/`blame`/`log`/`show(--raw)` 解析（`src/codeView/Git/`） | `Avalonia` / `Operations` への依存、書込・同期操作 |
 | SourceAccess          | 読取用ストリーム・列挙・メタデータ・リンク解決、OSごとの差の局所化                                           | 汎用ファイル書込、UI通知                         |
 | Settings              | `SettingsStore`（設定JSON）、`RecentHistoryStore`（最近開いたフォルダ・ファイル各最大5件）、`ReadingTrailStore`（Reading Trail永続化）の検証・読込・保存 | 閲覧対象ファイルの保存                           |
 
@@ -188,7 +188,7 @@ src/codeView/
   Files/                        # SourceAccess・FileReader・DirectoryReader
   Search/                       # LiteralMatcher・RegexLineMatcher・WorkspaceSearch・InFileSearch
   Navigation/                   # 簡易C#/C++探索・CppDefinitionCache・Roslyn/clangd LSP・ReadingTrail等
-  Git/                          # （Phase 1実装済 #91・Phase 2設計案 #92）GitExecutableResolver・GitClient・Runner・Parsers
+  Git/                          # （Phase 1・2実装済 #91/#92）GitExecutableResolver・GitClient・Runner・Parsers
   Settings/                     # SettingsStore・RecentHistoryStore・ReadingTrailStore
   Contracts/                    # 小さな要求・結果・位置データ
   Resources/                    # UiStrings.resx（UI文言リソース）
@@ -499,7 +499,7 @@ AvaloniaEdit / TextMateの採否は基本設計書8.3のPhase 2評価で判断�
 | 大容量・長行の有界表示 | `DocumentDisplaySession` / `ClipboardCopyCoordinator` 等は専用試作で検証中。通常UIへの統合採否は未完了 | 継続検証中   |
 | 配布受け入れ・長時間試験 | Native AOT配布物の別PC実機受け入れ、OS署名・公証、8時間長時間試験、L2/L3・Cold実測     | 継続検証中   |
 | Git連携 Phase 1（#91） | `Git/` 読み取り専用 CLI 基盤・ブランチ表示・ツリー状態バッジ・ガター差分・簡易 Blame（[詳細設計09](detailed-design/09-git.md)） | 決定・実装済 |
-| Git連携 Phase 2（#92） | コミット履歴パネル・過去リビジョン仮想タブ・`TabDocumentKey`・`RunBytesAsync`・`FileReader` 共通化（[詳細設計10](detailed-design/10-git-history.md)） | 詳細設計策定済・未実装 |
+| Git連携 Phase 2（#92） | コミット履歴パネル・過去リビジョン仮想タブ・`TabDocumentKey`・`RunBytesAsync`・`FileReader` 共通化（[詳細設計10](detailed-design/10-git-history.md)） | 決定・実装済 |
 
 本書の範囲はアーキテクチャの設計と評価方針である。以後、レイヤ・モジュール・依存方向・公開API・データ構造を変更する場合は、AGENTS.mdに従って理由・メリット・デメリット・影響範囲・移行計画を提示し、承認後に実施する。
 

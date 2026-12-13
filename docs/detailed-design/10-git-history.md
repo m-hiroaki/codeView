@@ -1,6 +1,6 @@
-# 10 Git 連携 Phase 2（コミット履歴・過去リビジョン閲覧・設計案 #92）
+# 10 Git 連携 Phase 2（コミット履歴・過去リビジョン閲覧・実装済 #92）
 
-[索引](README.md) / 関連：[Git 連携基盤・Phase 1](09-git.md)、[契約・予算](01-contracts.md)、[起動・操作・画面状態](02-runtime-ui.md)、[ファイル・文字コード・ツリー](03-files-tree.md)、[本文・タブ・表示](04-documents-tabs.md)、[試験・性能評価](08-validation.md) / 上位：[基本設計 6.7.4 節](../basic-design.md#674-phase-2コミット履歴パネルと過去リビジョンの読み取り専用タブ閲覧設計案-92)、[アーキテクチャ設計 3・4・13 章](../architecture.md)、[Issue #92](https://github.com/m-hiroaki/codeView/issues/92)
+[索引](README.md) / 関連：[Git 連携基盤・Phase 1](09-git.md)、[契約・予算](01-contracts.md)、[起動・操作・画面状態](02-runtime-ui.md)、[ファイル・文字コード・ツリー](03-files-tree.md)、[本文・タブ・表示](04-documents-tabs.md)、[試験・性能評価](08-validation.md) / 上位：[基本設計 6.7.4 節](../basic-design.md#674-phase-2コミット履歴パネルと過去リビジョンの読み取り専用タブ閲覧実装済-92)、[アーキテクチャ設計 3・4・13 章](../architecture.md)、[Issue #92](https://github.com/m-hiroaki/codeView/issues/92)
 
 本書は Git 連携 Phase 2（コミット履歴パネルおよび過去リビジョンの仮想読み取り専用タブ閲覧）の詳細仕様・内部契約・境界条件・UI 統合規則を定義する。Phase 1（PR #95）の `CodeView.Git` 実行基盤を前提とし、型名・メソッド署名は実装用の C# 内部設計であって外部公開 API ではない。Diff ビューア（[#93](https://github.com/m-hiroaki/codeView/issues/93)）およびブランチ切替（[#94](https://github.com/m-hiroaki/codeView/issues/94)）は本書の対象外とする。
 
@@ -462,7 +462,9 @@ sequenceDiagram
 
 ---
 
-## 9. テスト仕様（`GIT-07` 〜 `GIT-12`）
+- **`TabViewModel` / `MainWindowViewModel` 補足**:
+  - `MainWindowViewModel.ReadOnlyStatusText` により、通常タブでは「読み取り専用」、仮想タブでは `過去リビジョン @ <ShortHash>` を表示する。
+  - `AppOperations.TryResolveTrackedRepoRelativePath`（内部で `GitClient.TryResolveTrackedRepoRelativePath` へ委譲）により、単一ファイルスコープの安全な追跡パス解決を行う。
 
 | ID | 分類 | 正常系 | 異常系・境界値 |
 | --- | --- | --- | --- |

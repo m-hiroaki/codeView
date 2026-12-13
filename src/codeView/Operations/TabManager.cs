@@ -7,10 +7,47 @@ namespace CodeView.Operations;
 
 internal enum TabStatus { Loading, Ready, Failed, Reloading, Closed }
 
-internal sealed class TabState(long id, SourcePath path, EncodingChoice choice)
+internal readonly record struct TabDocumentKey(SourcePath Path, GitRevisionRef? Revision = null)
+{
+    public bool IsVirtualRevision => Revision is not null;
+}
+
+internal sealed class TabDocumentKeyComparer : IEqualityComparer<TabDocumentKey>
+{
+    public static TabDocumentKeyComparer Instance { get; } = new();
+
+    public bool Equals(TabDocumentKey x, TabDocumentKey y)
+    {
+        if (!StringComparer.Ordinal.Equals(x.Path.FullPath, y.Path.FullPath))
+            return false;
+        if (x.Revision is null && y.Revision is null)
+            return true;
+        if (x.Revision is null || y.Revision is null)
+            return false;
+
+        return StringComparer.OrdinalIgnoreCase.Equals(x.Revision.CommitHash, y.Revision.CommitHash)
+            && StringComparer.Ordinal.Equals(x.Revision.RepoRelativePath, y.Revision.RepoRelativePath);
+    }
+
+    public int GetHashCode(TabDocumentKey obj)
+    {
+        if (obj.Revision is not { } rev)
+            return StringComparer.Ordinal.GetHashCode(obj.Path.FullPath);
+
+        return HashCode.Combine(
+            StringComparer.Ordinal.GetHashCode(obj.Path.FullPath),
+            StringComparer.OrdinalIgnoreCase.GetHashCode(rev.CommitHash),
+            StringComparer.Ordinal.GetHashCode(rev.RepoRelativePath));
+    }
+}
+
+internal sealed class TabState(long id, TabDocumentKey key, EncodingChoice choice)
 {
     public long Id { get; } = id;
-    public SourcePath Path { get; } = path;
+    public TabDocumentKey Key { get; } = key;
+    public SourcePath Path => Key.Path;
+    public GitRevisionRef? Revision => Key.Revision;
+    public bool IsVirtualRevision => Key.IsVirtualRevision;
     public long LoadEpoch { get; internal set; }
     public long DocumentVersion { get; internal set; }
     public TabStatus Status { get; internal set; } = TabStatus.Loading;
@@ -35,10 +72,11 @@ internal sealed class TabState(long id, SourcePath path, EncodingChoice choice)
 internal sealed class TabManager : IDisposable
 {
     private readonly Func<SourcePath, EncodingChoice, CancellationToken, OperationResult<LoadedFile>> _load;
+    private readonly Func<TabDocumentKey, EncodingChoice, CancellationToken, Task<OperationResult<LoadedFile>>>? _loadRevision;
     private readonly SemaphoreSlim _slot;
     private readonly int _maxWaiting;
     private readonly List<TabState> _tabs = [];
-    private readonly Dictionary<string, TabState> _paths = new(StringComparer.Ordinal);
+    private readonly Dictionary<TabDocumentKey, TabState> _paths = new(TabDocumentKeyComparer.Instance);
     private readonly Dictionary<TabState, Request> _requests = [];
     private readonly LinkedList<Request> _queue = [];
     private Task _pump = Task.CompletedTask;
@@ -54,21 +92,35 @@ internal sealed class TabManager : IDisposable
     public Task PendingWork => ObservePendingAsync();
 
     public TabManager(Func<SourcePath, EncodingChoice, CancellationToken, OperationResult<LoadedFile>> load,
-        SemaphoreSlim slot, int maxWaiting = StartupOpenQueue.MaxPaths)
+        SemaphoreSlim slot, int maxWaiting = StartupOpenQueue.MaxPaths,
+        Func<TabDocumentKey, EncodingChoice, CancellationToken, Task<OperationResult<LoadedFile>>>? loadRevision = null)
     {
         ArgumentNullException.ThrowIfNull(load);
         ArgumentNullException.ThrowIfNull(slot);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxWaiting, 1);
-        (_load, _slot, _maxWaiting) = (load, slot, maxWaiting);
+        (_load, _loadRevision, _slot, _maxWaiting) = (load, loadRevision, slot, maxWaiting);
         Tabs = _tabs.AsReadOnly();
     }
 
     public Task<OperationResult<TabState>> OpenAsync(SourcePath path, EncodingChoice choice = EncodingChoice.Auto)
     {
         ArgumentNullException.ThrowIfNull(path);
+        return OpenKeyAsync(new TabDocumentKey(path), choice);
+    }
+
+    public Task<OperationResult<TabState>> OpenRevisionAsync(SourcePath virtualPath, GitRevisionRef revision,
+        EncodingChoice choice = EncodingChoice.Auto)
+    {
+        ArgumentNullException.ThrowIfNull(virtualPath);
+        ArgumentNullException.ThrowIfNull(revision);
+        return OpenKeyAsync(new TabDocumentKey(virtualPath, revision), choice);
+    }
+
+    private Task<OperationResult<TabState>> OpenKeyAsync(TabDocumentKey key, EncodingChoice choice)
+    {
         if (_disposed || _faulted) return Cancelled();
         if (!Enum.IsDefined(choice)) throw new ArgumentOutOfRangeException(nameof(choice));
-        if (_paths.TryGetValue(path.FullPath, out var existing))
+        if (_paths.TryGetValue(key, out var existing))
         {
             Activate(existing);
             if (_requests.TryGetValue(existing, out var request)) return request.Completion.Task;
@@ -76,10 +128,10 @@ internal sealed class TabManager : IDisposable
                 : existing.WasCancelled ? OperationResult<TabState>.Cancelled()
                 : OperationResult<TabState>.Failure(existing.Error!));
         }
-        if (_queue.Count >= _maxWaiting) return QueueFull(path);
-        var tab = new TabState(checked(++_nextId), path, choice);
+        if (_queue.Count >= _maxWaiting) return QueueFull(key.Path);
+        var tab = new TabState(checked(++_nextId), key, choice);
         _tabs.Add(tab);
-        _paths.Add(path.FullPath, tab);
+        _paths.Add(key, tab);
         Activate(tab);
         return Enqueue(tab, choice);
     }
@@ -121,7 +173,7 @@ internal sealed class TabManager : IDisposable
         {
             var index = _tabs.IndexOf(tab);
             _tabs.RemoveAt(index);
-            _paths.Remove(tab.Path.FullPath);
+            _paths.Remove(tab.Key);
             tab.File?.Document.Dispose();
             tab.File = null;
             tab.ClearGitState();
@@ -141,7 +193,7 @@ internal sealed class TabManager : IDisposable
     private bool Contains(TabState tab)
     {
         ArgumentNullException.ThrowIfNull(tab);
-        return _paths.TryGetValue(tab.Path.FullPath, out var current) && ReferenceEquals(tab, current);
+        return _paths.TryGetValue(tab.Key, out var current) && ReferenceEquals(tab, current);
     }
 
     private async Task ObservePendingAsync()
@@ -179,7 +231,17 @@ internal sealed class TabManager : IDisposable
                 {
                     await _slot.WaitAsync(request.Cancellation.Token);
                     entered = true;
-                    var loaded = await Task.Run(() => _load(request.Tab.Path, request.Choice, request.Cancellation.Token), request.Cancellation.Token);
+                    OperationResult<LoadedFile> loaded;
+                    if (request.Tab.IsVirtualRevision)
+                    {
+                        if (_loadRevision is null)
+                            throw new InvalidOperationException("過去リビジョン読込ハンドラーが設定されていません。");
+                        loaded = await _loadRevision(request.Tab.Key, request.Choice, request.Cancellation.Token);
+                    }
+                    else
+                    {
+                        loaded = await Task.Run(() => _load(request.Tab.Path, request.Choice, request.Cancellation.Token), request.Cancellation.Token);
+                    }
                     if (loaded.Status == OperationStatus.Success) unadopted = loaded.Value;
                     if (!CanAdopt(request))
                     {

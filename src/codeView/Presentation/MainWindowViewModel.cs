@@ -86,8 +86,8 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     internal LoadedFile? SymbolsFile => _originalSourceOffsetsAvailable && operations.CurrentFile is { } file
         && DocumentSymbolScanner.SupportsPath(file.Path.FullPath) ? file : null;
     public bool CanReopenEncoding => _tabManager.ActiveTab is not null;
-    public bool CanReload => _tabManager.ActiveTab is not null;
-    public bool CanRevealInFileManager => _tabManager.ActiveTab is not null;
+    public bool CanReload => _tabManager.ActiveTab is { IsVirtualRevision: false };
+    public bool CanRevealInFileManager => _tabManager.ActiveTab is { IsVirtualRevision: false };
     public string RevealInFileManagerMenuLabel => OperatingSystem.IsMacOS()
         ? UiStrings.RevealInFinder
         : UiStrings.RevealInExplorer;
@@ -126,8 +126,13 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         }
     }
     public string FilePath => _filePath;
-    public string WindowTitle => FilePath.Length == 0 ? "codeView" : string.Format(UiStrings.WindowFileTitle, FilePath);
-    public string Breadcrumb => FormatBreadcrumb(WorkspacePath, FilePath);
+    public string WindowTitle => FilePath.Length == 0 ? "codeView"
+        : _displayedTab?.Revision is { } rev
+            ? string.Format(UiStrings.WindowFileTitle, $"{FilePath} @ {rev.ShortHash}")
+            : string.Format(UiStrings.WindowFileTitle, FilePath);
+    public string Breadcrumb => _displayedTab?.Revision is { } rev
+        ? $"{FormatBreadcrumb(WorkspacePath, FilePath)} @ {rev.ShortHash}"
+        : FormatBreadcrumb(WorkspacePath, FilePath);
     public string BreadcrumbPath => FilePath.Length == 0 ? WorkspacePath : FilePath;
 
     internal static string FormatBreadcrumb(string workspace, string file)
@@ -235,7 +240,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
 
     private async Task FindSymbolAsync(int caret, int selectionStart, int selectionLength, bool definitions)
     {
-        if (_stopping) return;
+        if (_stopping || _displayedTab?.IsVirtualRevision == true) return;
         var document = _document;
 #if CODEVIEW_PERFORMANCE_PROBE
         if (GuiPerformanceProbe.HasContextualRows && GuiPerformanceProbe.TryGetOriginalPosition(out _, out var source))
@@ -417,13 +422,13 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         double Horizontal, double Vertical);
 
     internal SymbolJumpOrigin? CaptureSymbolJumpOrigin() =>
-        !_originalSourceOffsetsAvailable || _displayedTab is not { Status: TabStatus.Ready } tab
+        !_originalSourceOffsetsAvailable || _displayedTab is not { Status: TabStatus.Ready, IsVirtualRevision: false } tab
             ? null
             : new(tab.Path.FullPath, tab.Position, tab.EncodingChoice, tab.HorizontalOffset, tab.VerticalOffset);
 
     internal void CommitSymbolJump(SymbolJumpOrigin? origin)
     {
-        if (_stopping || origin is null || CaptureJumpLocation() is not { } to) return;
+        if (_stopping || origin is null || _displayedTab?.IsVirtualRevision == true || CaptureJumpLocation() is not { } to) return;
         if (origin.Path != to.Path.FullPath || origin.Position == to.Position) return;
         var jumps = _jumps ??= [];
         jumps.RemoveRange(_jumpIndex, jumps.Count - _jumpIndex);
@@ -434,9 +439,10 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         Changed(nameof(CanJumpBack), nameof(CanJumpForward));
     }
 
-    private JumpLocation? CaptureJumpLocation(bool resolveTrailSymbol = false) => !_originalSourceOffsetsAvailable || _displayedTab is not { Status: TabStatus.Ready } tab
-        ? null : new(tab.Path, tab.EncodingChoice, tab.Position, tab.HorizontalOffset, tab.VerticalOffset,
-            CaptureTrailLocation(tab, resolveTrailSymbol || _trail.IsRecording));
+    private JumpLocation? CaptureJumpLocation(bool resolveTrailSymbol = false) =>
+        !_originalSourceOffsetsAvailable || _displayedTab is not { Status: TabStatus.Ready, IsVirtualRevision: false } tab
+            ? null : new(tab.Path, tab.EncodingChoice, tab.Position, tab.HorizontalOffset, tab.VerticalOffset,
+                CaptureTrailLocation(tab, resolveTrailSymbol || _trail.IsRecording));
 
     private void RecordJump(JumpLocation from, JumpLocation to, TrailKind kind)
     {
@@ -1066,7 +1072,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
 
     private async Task RevealInFileManagerCoreAsync()
     {
-        if (_stopping || _tabManager.ActiveTab is not { } tab) return;
+        if (_stopping || _tabManager.ActiveTab is not { IsVirtualRevision: false } tab) return;
         var result = await RevealFileInOsAsync(tab.Path.FullPath, _lifetime.Token);
         if (_stopping) return;
         if (result == FileManagerRevealResult.NotFound)
@@ -1077,7 +1083,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
 
     public async Task ReloadAsync()
     {
-        if (!_stopping && _tabManager.ActiveTab is { } tab)
+        if (!_stopping && _tabManager.ActiveTab is { IsVirtualRevision: false } tab)
             await TrackManualAsync(ReloadTabAsync(tab, null));
     }
 
@@ -1096,11 +1102,23 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         var result = await work;
         if (_stopping) return;
         SyncTabs();
-        if (ReferenceEquals(_tabManager.ActiveTab, tab)) DisplayActiveTab();
-        if (result.Status == OperationStatus.Success && operations.Workspace is { Status: WorkspaceStatus.Ready })
+        var isActive = ReferenceEquals(_tabManager.ActiveTab, tab);
+        if (isActive) DisplayActiveTab();
+        if (!tab.IsVirtualRevision && result.Status == OperationStatus.Success && operations.Workspace is { Status: WorkspaceStatus.Ready })
             _ = StartGitWorkspaceRefreshAsync();
-        if (result.Status == OperationStatus.Failure && result.Error!.Code == ErrorCode.QueueFull)
-            SetStatus(UiStrings.ReadQueueFull);
+        if (result.Status == OperationStatus.Failure)
+        {
+            if (isActive && tab.IsVirtualRevision && tab.File is not null)
+            {
+                SetStatus(result.Error!.Code == ErrorCode.NotFound
+                    ? UiStrings.GitRevisionReloadFailed
+                    : FileErrorText(result.Error.Code));
+            }
+            else if (result.Error!.Code == ErrorCode.QueueFull)
+            {
+                SetStatus(UiStrings.ReadQueueFull);
+            }
+        }
     }
 
     private async Task<string?> LoadAsync(SourcePath path, List<RecentItem>? opened, bool discardFailedTab)
@@ -1152,9 +1170,17 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             foreach (var row in Tabs.Where(row => !_tabManager.Tabs.Contains(row.State)).ToArray()) Tabs.Remove(row);
             foreach (var tab in _tabManager.Tabs)
                 if (!Tabs.Any(row => ReferenceEquals(row.State, tab))) Tabs.Add(new(tab));
-            var duplicateNames = Tabs.GroupBy(row => row.Name, StringComparer.OrdinalIgnoreCase)
-                .Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            foreach (var row in Tabs) row.Refresh(duplicateNames.Contains(row.Name));
+            var duplicateNames = Tabs
+                .GroupBy(row => (row.Name, IsVirtual: row.IsVirtualRevision, ShortHash: row.State.Revision?.ShortHash ?? ""))
+                .Where(group => group.Count() > 1
+                    && group.Select(row => Path.GetDirectoryName(row.FullPath)).Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1)
+                .Select(group => group.Key)
+                .ToHashSet();
+            foreach (var row in Tabs)
+            {
+                var dupKey = (row.Name, row.IsVirtualRevision, row.State.Revision?.ShortHash ?? "");
+                row.Refresh(duplicateNames.Contains(dupKey));
+            }
             _selectedTab = Tabs.FirstOrDefault(row => ReferenceEquals(row.State, _tabManager.ActiveTab));
             Changed(nameof(SelectedTab), nameof(HasTabs), nameof(IsWelcomeVisible), nameof(IsEmptyWorkspaceVisible), nameof(CanReload),
                 nameof(CanRevealInFileManager), nameof(CanReopenEncoding));
@@ -1227,6 +1253,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             RefreshSyntax(file);
             SetPosition((int)Math.Min(int.MaxValue, position.Line), (int)Math.Min(int.MaxValue, position.Column));
             RefreshActiveTabGit();
+            OnActiveTabChangedForGitHistory(tab);
             if (_document is not null)
             {
                 RestoreCaret?.Invoke(_line, _column);

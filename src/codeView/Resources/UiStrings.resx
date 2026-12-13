@@ -303,6 +303,99 @@
   <data name="GitBranchTooltip" xml:space="preserve">
     <value>リポジトリ: {0}&#xA;ブランチ: {1}&#xA;最終取得: {2}{3}&#xA;クリックで Git 状態を再取得</value>
   </data>
+  <data name="GitHistory" xml:space="preserve">
+    <value>履歴</value>
+  </data>
+  <data name="GitHistoryAccessibleName" xml:space="preserve">
+    <value>Git 履歴パネル</value>
+  </data>
+  <data name="GitHistoryBodyTruncated" xml:space="preserve">
+    <value>長いメッセージのため先頭のみ表示しています</value>
+  </data>
+  <data name="GitHistoryChangedFiles" xml:space="preserve">
+    <value>変更ファイル ({0})</value>
+  </data>
+  <data name="GitHistoryChangedFilesPartial" xml:space="preserve">
+    <value>変更ファイル (先頭 {0} 件まで表示)</value>
+  </data>
+  <data name="GitHistoryCommitTooltip" xml:space="preserve">
+    <value>{0}&#xA;{1} · {2}&#xA;{3}</value>
+  </data>
+  <data name="GitHistoryDeletedTooltip" xml:space="preserve">
+    <value>削除されたファイルのため過去リビジョンを開けません</value>
+  </data>
+  <data name="GitHistoryDetailFailed" xml:space="preserve">
+    <value>コミット詳細を取得できませんでした</value>
+  </data>
+  <data name="GitHistoryDetailLoading" xml:space="preserve">
+    <value>コミット詳細を読み込み中…</value>
+  </data>
+  <data name="GitHistoryEmpty" xml:space="preserve">
+    <value>コミット履歴がありません</value>
+  </data>
+  <data name="GitHistoryFailed" xml:space="preserve">
+    <value>Git 履歴を取得できませんでした</value>
+  </data>
+  <data name="GitHistoryHide" xml:space="preserve">
+    <value>Git 履歴を閉じる</value>
+  </data>
+  <data name="GitHistoryLimitReached" xml:space="preserve">
+    <value>最新 {0} 件まで表示しています</value>
+  </data>
+  <data name="GitHistoryLoading" xml:space="preserve">
+    <value>履歴を読み込み中…</value>
+  </data>
+  <data name="GitHistoryLoadMore" xml:space="preserve">
+    <value>さらに読み込む</value>
+  </data>
+  <data name="GitHistoryMenu" xml:space="preserve">
+    <value>Git 履歴</value>
+  </data>
+  <data name="GitHistoryNoDocument" xml:space="preserve">
+    <value>ファイルを開くと履歴を表示します</value>
+  </data>
+  <data name="GitHistoryRefreshTooltip" xml:space="preserve">
+    <value>履歴を再読込</value>
+  </data>
+  <data name="GitHistoryResizeSplitter" xml:space="preserve">
+    <value>コミット一覧と詳細の高さを調整</value>
+  </data>
+  <data name="GitHistoryRetry" xml:space="preserve">
+    <value>再試行</value>
+  </data>
+  <data name="GitHistoryScopeFile" xml:space="preserve">
+    <value>このファイル</value>
+  </data>
+  <data name="GitHistoryScopeWorkspace" xml:space="preserve">
+    <value>ワークスペース</value>
+  </data>
+  <data name="GitHistorySubmoduleTooltip" xml:space="preserve">
+    <value>サブモジュールの内容は表示できません</value>
+  </data>
+  <data name="GitHistorySymlinkTooltip" xml:space="preserve">
+    <value>シンボリックリンクは履歴から開けません</value>
+  </data>
+  <data name="GitHistoryTitle" xml:space="preserve">
+    <value>Git 履歴</value>
+  </data>
+  <data name="GitHistoryToggleTooltip" xml:space="preserve">
+    <value>Git 履歴パネルを表示 / 非表示（{0}）</value>
+  </data>
+  <data name="GitHistoryUntrackedFile" xml:space="preserve">
+    <value>未追跡またはリポジトリ外のファイルです</value>
+  </data>
+  <data name="GitOpenWorkingTree" xml:space="preserve">
+    <value>作業ツリーを開く</value>
+  </data>
+  <data name="GitRevisionNotFound" xml:space="preserve">
+    <value>指定された過去リビジョンが見つかりませんでした</value>
+  </data>
+  <data name="GitRevisionReloadFailed" xml:space="preserve">
+    <value>リビジョンを取得できなかったため現在の表示を維持しています</value>
+  </data>
+  <data name="GitRevisionTooLarge" xml:space="preserve">
+    <value>10 MiB を超えるため過去リビジョンを表示できません</value>
+  </data>
   <data name="GitStatusConflicted" xml:space="preserve">
     <value>競合</value>
   </data>
@@ -320,6 +413,24 @@
   </data>
   <data name="GitStatusUntracked" xml:space="preserve">
     <value>未追跡</value>
+  </data>
+  <data name="GitVirtualRevisionBanner" xml:space="preserve">
+    <value>過去リビジョン表示中: {0} · {1}</value>
+  </data>
+  <data name="GitVirtualRevisionDuplicateTabLabel" xml:space="preserve">
+    <value>{0} ({1}) @ {2}</value>
+  </data>
+  <data name="GitVirtualRevisionStatus" xml:space="preserve">
+    <value>過去リビジョン @ {0}</value>
+  </data>
+  <data name="GitVirtualRevisionTabLabel" xml:space="preserve">
+    <value>{0} @ {1}</value>
+  </data>
+  <data name="GitVirtualRevisionTooltip" xml:space="preserve">
+    <value>{0} @ {1}&#xA;{2}&#xA;{3} · {4}</value>
+  </data>
+  <data name="GitWorkingTreeFileMissing" xml:space="preserve">
+    <value>作業ツリーに該当ファイルが存在しません</value>
   </data>
   <data name="GoBack" xml:space="preserve">
     <value>戻る</value>

@@ -89,7 +89,7 @@ Decoderはパス/検証ごとに新しく作り、UTF-8からCP932への再試�
 - CRLFが文字チャンク境界をまたぐ場合はCRを保留し、1改行として確定する。
 - UTF-16オフセット・行番号・列をlongで加算し、桁あふれを検出する。サロゲートはチャンク端で保留できるようにする。
 - 通常検索用に行全体を無制限に組み立てない。必要な抜粋と照合の文脈だけを保持する。正規表現用の行は05の上限を適用する。
-- PreparedTextはファイル全内容を持たず、ストリームハンドル・選択文字コード・BOM長・Stamp・読取時Stamp検証有無を持つ。Decoderと固定バッファは検証/消費の各呼出が所有し、終了・取消・失敗時に返却する。なお Git 連携 Phase 2（設計案 #92）では `git show` が出力した生バイト列（CP932 / UTF-16 / バイナリ含む）へ同一のバイナリ判定・厳格デコードを適用するため、検証・デコード経路を seekable `Stream` へ一般化した `FileReader.PrepareFromBytes` を用いる（詳細は [10 Git 連携 Phase 2（3.2 節）](10-git-history.md#32-filereader-の-stream-一般化preparefrombytes) を参照）。
+- PreparedTextはファイル全内容を持たず、ストリームハンドル・選択文字コード・BOM長・Stamp・読取時Stamp検証有無を持つ。Decoderと固定バッファは検証/消費の各呼出が所有し、終了・取消・失敗時に返却する。なお Git 連携 Phase 2（実装済 #92）では `git show` が出力した生バイト列（CP932 / UTF-16 / バイナリ含む）へ同一のバイナリ判定・厳格デコードを適用するため、検証・デコード経路を seekable `Stream` へ一般化した `FileReader.PrepareFromBytes` を用いる（詳細は [10 Git 連携 Phase 2（3.2 節）](10-git-history.md#32-filereader-の-stream-一般化preparefrombytes) を参照）。
 
 ## 6. 直下ツリーの列挙
 

@@ -178,6 +178,154 @@ internal sealed class GitIntegrationTests
         });
     }
 
+    [Test]
+    public async Task ReadsCommitHistoryFollowRenamesCommitDetailsAndRevisionContentWithoutIndexLock()
+    {
+        var repoDir = Path.Combine(_root, "history-repo");
+        Directory.CreateDirectory(repoDir);
+        RunGit(repoDir, "init", "-b", "main");
+        ConfigureIdentity(repoDir);
+
+        var client = new GitClient();
+        Directory.CreateDirectory(Path.Combine(repoDir, "sub"));
+        var oldFile = Path.Combine(repoDir, "sub", "Old.txt");
+        var cp932Path = Path.Combine(repoDir, "sub", "Cp932.txt");
+        var cp932Bytes = System.Text.CodePagesEncodingProvider.Instance.GetEncoding(932)!.GetBytes("過去リビジョンCP932\n");
+
+        await File.WriteAllTextAsync(oldFile, "line 1\nline 2\nline 3\nline 4\nline 5\nversion 1\n");
+        await File.WriteAllBytesAsync(cp932Path, cp932Bytes);
+        RunGit(repoDir, "add", ".");
+        RunGit(repoDir, "commit", "-m", "initial commit\n\nfull body line");
+        var hash1 = RunGitOutput(repoDir, "rev-parse", "HEAD").Trim();
+
+        // Rename Old.txt -> New.txt and edit one line while keeping >50% similarity for rename detection.
+        var newFile = Path.Combine(repoDir, "sub", "New.txt");
+        RunGit(repoDir, "mv", "sub/Old.txt", "sub/New.txt");
+        await File.WriteAllTextAsync(newFile, "line 1\nline 2\nline 3\nline 4\nline 5\nversion 2 renamed\n");
+        RunGit(repoDir, "add", "sub/New.txt");
+        RunGit(repoDir, "commit", "-m", "rename old to new");
+        var hash2 = RunGitOutput(repoDir, "rev-parse", "HEAD").Trim();
+
+        var subPath = SourcePath.Create(Path.Combine(repoDir, "sub"), _root);
+        var snapshot = await client.FetchWorkspaceSnapshotAsync(1, subPath, CancellationToken.None);
+        Assert.That(snapshot.Repository?.HasHeadCommit, Is.True);
+
+        // Workspace history scoped to subfolder.
+        var wsPage = await client.FetchCommitHistoryAsync(snapshot, GitHistoryScope.Workspace, null, 0, 50, CancellationToken.None);
+        // Single file history across rename (--follow).
+        var filePage = await client.FetchCommitHistoryAsync(snapshot, GitHistoryScope.CurrentFile, "sub/New.txt", 0, 50, CancellationToken.None);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(wsPage.Commits, Has.Count.EqualTo(2));
+            Assert.That(filePage.Commits, Has.Count.EqualTo(2));
+            Assert.That(filePage.Commits[0].CommitHash, Is.EqualTo(hash2));
+            Assert.That(filePage.Commits[0].PathAtCommit, Is.EqualTo("sub/New.txt"));
+            Assert.That(filePage.Commits[1].CommitHash, Is.EqualTo(hash1));
+            Assert.That(filePage.Commits[1].PathAtCommit, Is.EqualTo("sub/Old.txt"));
+        });
+
+        // Root commit detail (--root) and binary-safe CP932 revision content.
+        var rootDetail = await client.FetchCommitDetailAsync(snapshot, hash1, CancellationToken.None);
+        var renameDetail = await client.FetchCommitDetailAsync(snapshot, hash2, CancellationToken.None);
+        var oldContent = await client.FetchRevisionContentAsync(snapshot, hash1, filePage.Commits[1].PathAtCommit!, CancellationToken.None);
+        var cp932Content = await client.FetchRevisionContentAsync(snapshot, hash1, "sub/Cp932.txt", CancellationToken.None);
+        var missingContent = await client.FetchRevisionContentAsync(snapshot, hash1, "sub/DoesNotExist.txt", CancellationToken.None);
+        var badHash = await client.FetchRevisionContentAsync(snapshot, "--bad-option", "sub/New.txt", CancellationToken.None);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(rootDetail.FetchState, Is.EqualTo(GitFetchState.Complete));
+            Assert.That(rootDetail.FullMessage, Does.Contain("full body line"));
+            Assert.That(rootDetail.Files.Any(f => f.RepoRelativePath == "sub/Old.txt" && f.Status == GitChangeKind.Added), Is.True);
+            Assert.That(renameDetail.Files.Any(f => f.Status == GitChangeKind.Renamed && f.RepoRelativePath == "sub/New.txt" && f.OriginalRepoRelativePath == "sub/Old.txt"), Is.True);
+            Assert.That(oldContent.Kind, Is.EqualTo(GitRevisionContentKind.Success));
+            Assert.That(System.Text.Encoding.UTF8.GetString(oldContent.Bytes!), Is.EqualTo("line 1\nline 2\nline 3\nline 4\nline 5\nversion 1\n"));
+            Assert.That(cp932Content.Kind, Is.EqualTo(GitRevisionContentKind.Success));
+            Assert.That(cp932Content.Bytes, Is.EqualTo(cp932Bytes));
+            Assert.That(missingContent.Kind, Is.EqualTo(GitRevisionContentKind.NotFound));
+            Assert.That(badHash.Kind, Is.EqualTo(GitRevisionContentKind.Failed));
+            Assert.That(File.Exists(Path.Combine(repoDir, ".git", "index.lock")), Is.False);
+        });
+
+        // Shallow clone support.
+        var shallowDir = Path.Combine(_root, "shallow-repo");
+        RunGit(_root, "clone", "--depth=1", new Uri(repoDir).AbsoluteUri, shallowDir);
+        var shallowSnap = await client.FetchWorkspaceSnapshotAsync(2, SourcePath.Create(shallowDir, _root), CancellationToken.None);
+        var shallowPage = await client.FetchCommitHistoryAsync(shallowSnap, GitHistoryScope.Workspace, null, 0, 50, CancellationToken.None);
+        Assert.Multiple(() =>
+        {
+            Assert.That(shallowPage.Commits, Has.Count.EqualTo(1));
+            Assert.That(shallowPage.HasMore, Is.False);
+        });
+    }
+
+    [Test]
+    public async Task ReadsSha256RepositoryHistoryAndRevisionContent()
+    {
+        var sha256Repo = Path.Combine(_root, "sha256-repo");
+        Directory.CreateDirectory(sha256Repo);
+        if (!TryRunGit(sha256Repo, "init", "--object-format=sha256", "-b", "main"))
+            Assert.Ignore("This git version does not support --object-format=sha256.");
+
+        ConfigureIdentity(sha256Repo);
+        await File.WriteAllTextAsync(Path.Combine(sha256Repo, "Item.cs"), "class Sha256Item { }\n");
+        RunGit(sha256Repo, "add", "Item.cs");
+        RunGit(sha256Repo, "commit", "-m", "sha256 initial");
+
+        var client = new GitClient();
+        var snap = await client.FetchWorkspaceSnapshotAsync(1, SourcePath.Create(sha256Repo, _root), CancellationToken.None);
+        var page = await client.FetchCommitHistoryAsync(snap, GitHistoryScope.Workspace, null, 0, 50, CancellationToken.None);
+        Assert.That(page.Commits, Has.Count.EqualTo(1));
+        Assert.That(page.Commits[0].CommitHash.Length, Is.EqualTo(64));
+
+        var detail = await client.FetchCommitDetailAsync(snap, page.Commits[0].CommitHash, CancellationToken.None);
+        var content = await client.FetchRevisionContentAsync(snap, page.Commits[0].CommitHash, "Item.cs", CancellationToken.None);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(detail.Files, Has.Count.EqualTo(1));
+            Assert.That(content.Kind, Is.EqualTo(GitRevisionContentKind.Success));
+            Assert.That(System.Text.Encoding.UTF8.GetString(content.Bytes!), Is.EqualTo("class Sha256Item { }\n"));
+        });
+    }
+
+    private string RunGitOutput(string workingDirectory, params string[] args)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = _gitExe,
+            WorkingDirectory = workingDirectory,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+        foreach (var arg in args) psi.ArgumentList.Add(arg);
+        using var p = Process.Start(psi)!;
+        var stdout = p.StandardOutput.ReadToEnd();
+        p.WaitForExit();
+        Assert.That(p.ExitCode, Is.Zero);
+        return stdout;
+    }
+
+    private bool TryRunGit(string workingDirectory, params string[] args)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = _gitExe,
+            WorkingDirectory = workingDirectory,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+        foreach (var arg in args) psi.ArgumentList.Add(arg);
+        using var p = Process.Start(psi)!;
+        p.WaitForExit();
+        return p.ExitCode == 0;
+    }
+
     private void ConfigureIdentity(string repoDir)
     {
         // Local repo config only.

@@ -217,7 +217,7 @@ internal sealed partial class MainWindow
             var state = canEvaluate
                 ? EditorContextMenuLogic.Evaluate(
                     hasDocument: true,
-                    canSearchWorkspace: _viewModel.CanSearchWorkspace,
+                    canSearchWorkspace: _viewModel.CanSearchWorkspace && !_viewModel.IsVirtualRevisionActive,
                     canRevealInFileManager: _viewModel.CanRevealInFileManager,
                     filePath: _viewModel.FilePath,
                     document: blankHit ? null : editor.Document,

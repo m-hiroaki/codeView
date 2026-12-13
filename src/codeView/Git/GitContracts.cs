@@ -15,6 +15,18 @@ internal static class GitLimits
     public static readonly TimeSpan BlameDebounce = TimeSpan.FromMilliseconds(300);
     public const int MaxBlameCacheEntries = 32;
     public const double GutterWidth = 3.0;
+    public static readonly TimeSpan LogTimeout = TimeSpan.FromSeconds(5);
+    public static readonly TimeSpan CommitFilesTimeout = TimeSpan.FromSeconds(3);
+    public static readonly TimeSpan ShowTimeout = TimeSpan.FromSeconds(5);
+    public const int HistoryPageSize = 50;
+    public const int MaxHistoryCommitsInMemory = 500;
+    public const int MaxCommitFiles = 500;
+    public const int MaxCommitBodyBytes = 64 * 1024;
+    public const int MaxRevisionFileBytes = 10 * 1024 * 1024;
+    public const int MaxHistoryPageCacheEntries = 8;
+    public static readonly TimeSpan HistoryTabSwitchDebounce = TimeSpan.FromMilliseconds(180);
+    public static readonly TimeSpan HistoryCommitSelectDebounce = TimeSpan.FromMilliseconds(150);
+    public const double GitHistoryPaneMinSectionHeight = 120.0;
 }
 
 internal enum GitFetchState
@@ -79,6 +91,156 @@ internal sealed record GitProcessResult(
     int ExitCode,
     string Stdout,
     string Stderr);
+
+internal sealed record GitProcessBinaryResult(
+    GitProcessExitKind ExitKind,
+    int ExitCode,
+    byte[] StdoutBytes,
+    string Stderr);
+
+internal enum GitHistoryScope
+{
+    CurrentFile,
+    Workspace
+}
+
+internal sealed record GitRevisionRef(
+    string CommitHash,
+    string ShortHash,
+    string RepoRelativePath,
+    DateTimeOffset? CommitDate,
+    string? Subject);
+
+internal sealed record GitCommitSummary(
+    string CommitHash,
+    string ShortHash,
+    string Author,
+    DateTimeOffset CommitDate,
+    string Subject,
+    string? PathAtCommit = null);
+
+internal sealed record GitCommitPage(
+    GitFetchState FetchState,
+    IReadOnlyList<GitCommitSummary> Commits,
+    bool HasMore,
+    bool ReachedMemoryLimit)
+{
+    public static GitCommitPage Empty(GitFetchState state = GitFetchState.Complete, bool reachedMemoryLimit = false) =>
+        new(state, [], HasMore: false, reachedMemoryLimit);
+
+    public static GitCommitPage Failed() => new(GitFetchState.Failed, [], HasMore: false, ReachedMemoryLimit: false);
+}
+
+internal sealed record GitCommitFileEntry(
+    string RepoRelativePath,
+    GitChangeKind Status,
+    string OldMode,
+    string NewMode,
+    string? OriginalRepoRelativePath = null)
+{
+    public bool IsSubmodule => string.Equals(NewMode, "160000", StringComparison.Ordinal)
+        || string.Equals(OldMode, "160000", StringComparison.Ordinal);
+
+    public bool IsSymlink => string.Equals(NewMode, "120000", StringComparison.Ordinal);
+
+    public bool IsRegularFile => NewMode is "100644" or "100755";
+
+    public bool CanOpenRevision => Status != GitChangeKind.Deleted && IsRegularFile;
+
+    public GitStatusBadgeKind GetBadgeKind() => Status switch
+    {
+        GitChangeKind.Added => GitStatusBadgeKind.Added,
+        GitChangeKind.Deleted => GitStatusBadgeKind.Deleted,
+        GitChangeKind.Renamed or GitChangeKind.Copied => GitStatusBadgeKind.Renamed,
+        GitChangeKind.Conflicted => GitStatusBadgeKind.Conflicted,
+        GitChangeKind.Untracked => GitStatusBadgeKind.Untracked,
+        GitChangeKind.None => GitStatusBadgeKind.None,
+        _ => GitStatusBadgeKind.Modified
+    };
+}
+
+internal sealed record GitCommitDetail(
+    string CommitHash,
+    GitFetchState FetchState,
+    string FullMessage,
+    bool IsBodyTruncated,
+    IReadOnlyList<GitCommitFileEntry> Files,
+    bool IsFilesTruncated)
+{
+    public static GitCommitDetail Empty(string commitHash, GitFetchState state = GitFetchState.Complete) =>
+        new(commitHash, state, "", IsBodyTruncated: false, [], IsFilesTruncated: false);
+}
+
+internal enum GitRevisionContentKind
+{
+    Success,
+    NotFound,
+    TooLarge,
+    Cancelled,
+    TimedOut,
+    Failed
+}
+
+internal sealed record GitRevisionContentResult(
+    GitRevisionContentKind Kind,
+    byte[]? Bytes);
+
+internal sealed class GitHistoryPageCache
+{
+    private readonly object _gate = new();
+    private readonly Dictionary<(GitHistoryScope Scope, string TargetKey), (GitCommitPage Page, long Order)> _entries = [];
+    private readonly Queue<((GitHistoryScope Scope, string TargetKey) Key, long Order)> _order = [];
+    private long _nextOrder;
+
+    public bool TryGet(GitHistoryScope scope, string targetKey, out GitCommitPage page)
+    {
+        ArgumentNullException.ThrowIfNull(targetKey);
+        lock (_gate)
+        {
+            if (_entries.TryGetValue((scope, targetKey), out var entry))
+            {
+                var order = unchecked(++_nextOrder);
+                _entries[(scope, targetKey)] = (entry.Page, order);
+                _order.Enqueue(((scope, targetKey), order));
+                page = entry.Page;
+                return true;
+            }
+            page = default!;
+            return false;
+        }
+    }
+
+    public void Set(GitHistoryScope scope, string targetKey, GitCommitPage page)
+    {
+        ArgumentNullException.ThrowIfNull(targetKey);
+        ArgumentNullException.ThrowIfNull(page);
+        if (page.FetchState != GitFetchState.Complete)
+            return;
+
+        lock (_gate)
+        {
+            var key = (scope, targetKey);
+            var order = unchecked(++_nextOrder);
+            _entries[key] = (page, order);
+            _order.Enqueue((key, order));
+
+            while (_entries.Count > GitLimits.MaxHistoryPageCacheEntries && _order.TryDequeue(out var oldest))
+            {
+                if (_entries.TryGetValue(oldest.Key, out var current) && current.Order == oldest.Order)
+                    _entries.Remove(oldest.Key);
+            }
+        }
+    }
+
+    public void Clear()
+    {
+        lock (_gate)
+        {
+            _entries.Clear();
+            _order.Clear();
+        }
+    }
+}
 
 internal sealed record GitRepositoryInfo(
     string RepoRootPath,

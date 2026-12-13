@@ -140,6 +140,7 @@ internal sealed partial class MainWindow : Window
         ConfigureStickyScroll(editor);
         ConfigureMarkdownView(modifier);
         ConfigureSymbols(editor, modifier);
+        ConfigureGitHistory(modifier);
         ConfigureDocumentFontSize(editor, modifier);
         ConfigureIdentifierClicks(editor);
         ConfigureEditorContextMenu(editor);
@@ -596,8 +597,9 @@ internal sealed partial class MainWindow : Window
         var savedContentsHeight = new GridLength(2, GridUnitType.Star);
         var savedSearchHeight = new GridLength(3, GridUnitType.Star);
 
-        bool TopSidebarVisible() => contents.IsVisible || viewModel.SymbolsPanel.IsVisible;
-        bool SidebarVisible() => TopSidebarVisible() || viewModel.SearchPanel.IsVisible || viewModel.IsTrailVisible;
+        bool TopSidebarVisible() => !viewModel.GitHistoryPanel.IsVisible && (contents.IsVisible || viewModel.SymbolsPanel.IsVisible);
+        bool SearchSidebarVisible() => !viewModel.GitHistoryPanel.IsVisible && viewModel.SearchPanel.IsVisible;
+        bool SidebarVisible() => viewModel.GitHistoryPanel.IsVisible || TopSidebarVisible() || SearchSidebarVisible() || viewModel.IsTrailVisible;
 
         void UpdateLimits()
         {
@@ -633,11 +635,12 @@ internal sealed partial class MainWindow : Window
         void UpdateSidebar()
         {
             UpdateLimits();
+            var showHistory = viewModel.GitHistoryPanel.IsVisible;
             var showTop = TopSidebarVisible();
-            var showResults = viewModel.SearchPanel.IsVisible;
+            var showResults = SearchSidebarVisible();
             var showBoth = showTop && showResults;
             trailRows[0].Height = viewModel.IsTrailVisible ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-            trailRows[1].Height = viewModel.IsTrailVisible && !(showTop || showResults)
+            trailRows[1].Height = viewModel.IsTrailVisible && !(showTop || showResults || showHistory)
                 ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
             // The splitter updates the star weights. Capture them before collapsing either row.
             if (heightSplitter.IsVisible && !showBoth)
@@ -648,7 +651,9 @@ internal sealed partial class MainWindow : Window
             heightSplitter.IsVisible = showBoth;
             sidebarRows[0].MinHeight = showBoth ? 80 : 0;
             sidebarRows[2].MinHeight = showBoth ? 160 : 0;
-            sidebarRows[0].Height = showTop ? savedContentsHeight : new GridLength(0);
+            sidebarRows[0].Height = showHistory
+                ? new GridLength(1, GridUnitType.Star)
+                : showTop ? savedContentsHeight : new GridLength(0);
             sidebarRows[1].Height = new GridLength(showBoth ? heightSplitter.Height : 0);
             sidebarRows[2].Height = showResults ? savedSearchHeight : new GridLength(0);
             sidebarSplitter.IsVisible = SidebarVisible();
@@ -682,6 +687,10 @@ internal sealed partial class MainWindow : Window
         viewModel.SymbolsPanel.PropertyChanged += (_, change) =>
         {
             if (change.PropertyName == nameof(SymbolsPanelViewModel.IsVisible)) UpdateSidebar();
+        };
+        viewModel.GitHistoryPanel.PropertyChanged += (_, change) =>
+        {
+            if (change.PropertyName == nameof(GitHistoryPanelViewModel.IsVisible)) UpdateSidebar();
         };
         UpdateTree();
         UpdateSidebar();

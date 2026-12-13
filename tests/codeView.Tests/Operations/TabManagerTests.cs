@@ -282,6 +282,78 @@ internal sealed class TabManagerTests
         }
     });
 
+    [Test]
+    public void CompositeTabKeyCoexistsWithWorkingTreeAndDeduplicatesIdenticalRevisions() => SingleThreadTestContext.Run(async () =>
+    {
+        using var load = new Loader();
+        using var slot = new SemaphoreSlim(1);
+        var revCalls = 0;
+        var failReload = false;
+
+        using var tabs = new TabManager(load.Load, slot, loadRevision: (key, choice, ct) =>
+        {
+            revCalls++;
+            if (failReload)
+                return Task.FromResult(OperationResult<LoadedFile>.Failure(new(ErrorCode.NotFound, key.Path.DisplayPath)));
+
+            var content = $"{Path.GetFileName(key.Path.FullPath)}@{key.Revision!.ShortHash}({choice})";
+            using var builder = new AvaloniaEditDocumentAdapter().CreateBuilder();
+            builder.Append(content.AsMemory());
+            return Task.FromResult(OperationResult<LoadedFile>.Success(
+                new LoadedFile(key.Path, new(content.Length, DateTime.UnixEpoch), "utf-8", builder.Complete(ct))));
+        });
+
+        var path = SourcePath.Create(Path.Combine(Path.GetTempPath(), "tab-rev-test.cs"), Path.GetTempPath());
+        var altDisplayPath = SourcePath.Create("tab-rev-test.cs", Path.GetTempPath());
+        var rev1 = new CodeView.Git.GitRevisionRef(
+            "0123456789abcdef0123456789abcdef01234567", "0123456", "tab-rev-test.cs", DateTimeOffset.UtcNow, "first");
+        var rev1DifferentSubject = new CodeView.Git.GitRevisionRef(
+            "0123456789ABCDEF0123456789ABCDEF01234567", "0123456", "tab-rev-test.cs", DateTimeOffset.UtcNow.AddMinutes(1), "changed");
+        var rev2 = new CodeView.Git.GitRevisionRef(
+            "fedcba9876543210fedcba9876543210fedcba98", "fedcba9", "tab-rev-test.cs", DateTimeOffset.UtcNow, "second");
+
+        var workTab = (await tabs.OpenAsync(path)).Value;
+        var workDup = (await tabs.OpenAsync(altDisplayPath)).Value;
+        var revTab1 = (await tabs.OpenRevisionAsync(path, rev1)).Value;
+        var revTab1Dup = (await tabs.OpenRevisionAsync(altDisplayPath, rev1DifferentSubject)).Value;
+        var revTab2 = (await tabs.OpenRevisionAsync(path, rev2)).Value;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(workDup, Is.SameAs(workTab));
+            Assert.That(revTab1Dup, Is.SameAs(revTab1));
+            Assert.That(revTab2, Is.Not.SameAs(revTab1));
+            Assert.That(tabs.Tabs, Has.Count.EqualTo(3));
+            Assert.That(workTab.IsVirtualRevision, Is.False);
+            Assert.That(revTab1.IsVirtualRevision, Is.True);
+            Assert.That(revCalls, Is.EqualTo(2));
+        });
+
+        // Reload with new encoding succeeds and increments DocumentVersion; missing revision retains existing text.
+        var reloadOk = await tabs.ReloadAsync(revTab1, EncodingChoice.Cp932);
+        Assert.Multiple(() =>
+        {
+            Assert.That(reloadOk.Status, Is.EqualTo(OperationStatus.Success));
+            Assert.That(revTab1.DocumentVersion, Is.EqualTo(2));
+            Assert.That(revTab1.EncodingChoice, Is.EqualTo(EncodingChoice.Cp932));
+        });
+
+        failReload = true;
+        var preservedDoc = revTab1.File!.Document;
+        var reloadFail = await tabs.ReloadAsync(revTab1, EncodingChoice.Utf8);
+        Assert.Multiple(() =>
+        {
+            Assert.That(reloadFail.Status, Is.EqualTo(OperationStatus.Failure));
+            Assert.That(revTab1.Status, Is.EqualTo(TabStatus.Ready));
+            Assert.That(revTab1.File!.Document, Is.SameAs(preservedDoc));
+            Assert.That(preservedDoc.IsReleased, Is.False);
+            Assert.That(revTab1.EncodingChoice, Is.EqualTo(EncodingChoice.Cp932));
+        });
+
+        tabs.Close(revTab1);
+        Assert.That(preservedDoc.IsReleased, Is.True);
+    });
+
     private sealed class HoldAfterReadSource(SourcePath path) : ISourceAccess, IDisposable
     {
         private readonly SourceAccess _source = new();

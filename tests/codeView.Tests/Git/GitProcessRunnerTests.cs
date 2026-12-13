@@ -160,11 +160,48 @@ internal sealed class GitProcessRunnerTests
             Assert.That(truncated.ExitKind, Is.EqualTo(GitProcessExitKind.Truncated));
             Assert.That(truncated.Stdout.Length, Is.EqualTo(4));
             Assert.That(truncated.Stdout, Is.EqualTo("?? b"));
+
+            RunGitSync(git, tempDir, "config", "user.name", "Test");
+            RunGitSync(git, tempDir, "config", "user.email", "test@example.com");
+            var cp932 = System.Text.CodePagesEncodingProvider.Instance.GetEncoding(932)!.GetBytes("日本語テスト\n");
+            await File.WriteAllBytesAsync(Path.Combine(tempDir, "cp932.txt"), cp932);
+            RunGitSync(git, tempDir, "add", "cp932.txt");
+            RunGitSync(git, tempDir, "commit", "-m", "cp932");
+
+            var exactBytes = await runner.RunBytesAsync(
+                new GitProcessRequest(git, tempDir, ["show", "HEAD:cp932.txt"], TimeSpan.FromSeconds(5), cp932.Length, 4096),
+                CancellationToken.None);
+            var overLimit = await runner.RunBytesAsync(
+                new GitProcessRequest(git, tempDir, ["show", "HEAD:cp932.txt"], TimeSpan.FromSeconds(5), cp932.Length - 1, 4096),
+                CancellationToken.None);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(exactBytes.ExitKind, Is.EqualTo(GitProcessExitKind.Exited));
+                Assert.That(exactBytes.StdoutBytes, Is.EqualTo(cp932));
+                Assert.That(overLimit.ExitKind, Is.EqualTo(GitProcessExitKind.Truncated));
+            });
         }
         finally
         {
             Directory.Delete(tempDir, recursive: true);
         }
+    }
+
+    private static void RunGitSync(string git, string cwd, params string[] args)
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo(git)
+        {
+            WorkingDirectory = cwd,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+        foreach (var arg in args) psi.ArgumentList.Add(arg);
+        using var p = System.Diagnostics.Process.Start(psi)!;
+        p.WaitForExit();
+        Assert.That(p.ExitCode, Is.Zero);
     }
 
     private static async Task<GitProcessResult> RunShellRawAsync(
@@ -203,5 +240,11 @@ internal sealed class GitProcessRunnerTests
     private sealed class RecordingRunner(Func<GitProcessRequest, GitProcessResult> handler) : IGitProcessRunner
     {
         public Task<GitProcessResult> RunAsync(GitProcessRequest request, CancellationToken ct) => Task.FromResult(handler(request));
+
+        public Task<GitProcessBinaryResult> RunBytesAsync(GitProcessRequest request, CancellationToken ct)
+        {
+            var r = handler(request);
+            return Task.FromResult(new GitProcessBinaryResult(r.ExitKind, r.ExitCode, System.Text.Encoding.UTF8.GetBytes(r.Stdout), r.Stderr));
+        }
     }
 }

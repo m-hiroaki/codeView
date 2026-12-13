@@ -6,6 +6,7 @@ namespace CodeView.Git;
 internal interface IGitProcessRunner
 {
     Task<GitProcessResult> RunAsync(GitProcessRequest request, CancellationToken ct);
+    Task<GitProcessBinaryResult> RunBytesAsync(GitProcessRequest request, CancellationToken ct);
 }
 
 internal sealed class GitProcessRunner : IGitProcessRunner
@@ -77,20 +78,30 @@ internal sealed class GitProcessRunner : IGitProcessRunner
 
     public async Task<GitProcessResult> RunAsync(GitProcessRequest request, CancellationToken ct)
     {
+        var result = await RunCoreAsync(request, ct).ConfigureAwait(false);
+        var stdout = result.StdoutBytes.Length == 0 ? "" : Utf8.GetString(result.StdoutBytes);
+        return new(result.ExitKind, result.ExitCode, stdout, result.Stderr);
+    }
+
+    public Task<GitProcessBinaryResult> RunBytesAsync(GitProcessRequest request, CancellationToken ct) =>
+        RunCoreAsync(request, ct);
+
+    private static async Task<GitProcessBinaryResult> RunCoreAsync(GitProcessRequest request, CancellationToken ct)
+    {
         ArgumentNullException.ThrowIfNull(request);
         if (ct.IsCancellationRequested)
-            return new(GitProcessExitKind.Cancelled, -1, "", "");
+            return new(GitProcessExitKind.Cancelled, -1, [], "");
 
         var startInfo = BuildStartInfo(request);
         using var process = new Process { StartInfo = startInfo };
         try
         {
             if (!process.Start())
-                return new(GitProcessExitKind.LaunchFailed, -1, "", "");
+                return new(GitProcessExitKind.LaunchFailed, -1, [], "");
         }
         catch (Exception)
         {
-            return new(GitProcessExitKind.LaunchFailed, -1, "", "");
+            return new(GitProcessExitKind.LaunchFailed, -1, [], "");
         }
 
         using var timeoutCts = new CancellationTokenSource(request.Timeout);
@@ -146,17 +157,18 @@ internal sealed class GitProcessRunner : IGitProcessRunner
         else if (!cancelled && !timedOut && timeoutCts.IsCancellationRequested && !truncated)
             timedOut = true;
 
-        var stdout = Utf8.GetString(GetCompletedBytes(stdoutTask));
-        var stderr = Utf8.GetString(GetCompletedBytes(stderrTask));
+        var stdoutBytes = GetCompletedBytes(stdoutTask);
+        var stderrBytes = GetCompletedBytes(stderrTask);
+        var stderr = stderrBytes.Length == 0 ? "" : Utf8.GetString(stderrBytes);
 
         if (cancelled)
-            return new(GitProcessExitKind.Cancelled, -1, stdout, stderr);
+            return new(GitProcessExitKind.Cancelled, -1, stdoutBytes, stderr);
         if (timedOut)
-            return new(GitProcessExitKind.TimedOut, -1, stdout, stderr);
+            return new(GitProcessExitKind.TimedOut, -1, stdoutBytes, stderr);
         if (truncated)
-            return new(GitProcessExitKind.Truncated, SafeExitCode(process), stdout, stderr);
+            return new(GitProcessExitKind.Truncated, SafeExitCode(process), stdoutBytes, stderr);
 
-        return new(GitProcessExitKind.Exited, SafeExitCode(process), stdout, stderr);
+        return new(GitProcessExitKind.Exited, SafeExitCode(process), stdoutBytes, stderr);
     }
 
     private static async Task<byte[]> ReadBoundedAsync(
