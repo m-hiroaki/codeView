@@ -10,16 +10,18 @@ internal enum EncodingChoice { Auto, Utf8, Cp932, Utf16Le, Utf16Be, Utf32Le, Utf
 
 internal sealed class PreparedText : IDisposable
 {
-    internal FileStream Stream { get; }
+    internal Stream Stream { get; }
     public SourcePath Path { get; }
     public SourceStamp Stamp { get; }
     public Encoding Encoding { get; }
     public int BomBytes { get; }
     internal long MaximumBytes { get; }
+    internal bool VerifyStampOnRead { get; }
 
-    internal PreparedText(FileStream stream, SourcePath path, SourceStamp stamp, Encoding encoding, int bomBytes,
-        long maximumBytes = long.MaxValue)
-        => (Stream, Path, Stamp, Encoding, BomBytes, MaximumBytes) = (stream, path, stamp, encoding, bomBytes, maximumBytes);
+    internal PreparedText(Stream stream, SourcePath path, SourceStamp stamp, Encoding encoding, int bomBytes,
+        long maximumBytes = long.MaxValue, bool verifyStampOnRead = true)
+        => (Stream, Path, Stamp, Encoding, BomBytes, MaximumBytes, VerifyStampOnRead)
+            = (stream, path, stamp, encoding, bomBytes, maximumBytes, verifyStampOnRead);
 
     public void Dispose() => Stream.Dispose();
 }
@@ -62,6 +64,25 @@ internal sealed class FileReader(ISourceAccess access)
             : OperationResult<PreparedText>.Failure(result.Error!);
     }
 
+    public OperationResult<PreparedText> PrepareFromBytes(SourcePath path, byte[] bytes, EncodingChoice choice,
+        CancellationToken ct, long maximumBytes = long.MaxValue)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        ArgumentNullException.ThrowIfNull(bytes);
+        if (!Enum.IsDefined(choice)) throw new ArgumentOutOfRangeException(nameof(choice));
+        ct.ThrowIfCancellationRequested();
+        if (maximumBytes != long.MaxValue && bytes.Length > maximumBytes)
+            return OperationResult<PreparedText>.Failure(new(ErrorCode.UnsupportedSize, path.DisplayPath));
+
+        var stream = new MemoryStream(bytes, writable: false);
+        var stamp = new SourceStamp(bytes.Length, DateTime.UnixEpoch);
+        var result = PrepareStreamCore(stream, path, stamp, verifyStamp: false, choice,
+            ReadOnlySpan<byte>.Empty, usePrefilter: false, ct, maximumBytes);
+        return result.Status == OperationStatus.Success
+            ? OperationResult<PreparedText>.Success(result.Value.Prepared!)
+            : OperationResult<PreparedText>.Failure(result.Error!);
+    }
+
     internal OperationResult<SearchPrepareResult> PrepareForSearch(SourcePath path, EncodingChoice choice,
         ReadOnlySpan<byte> utf8Needle, CancellationToken ct, long maximumBytes = long.MaxValue)
     {
@@ -75,12 +96,17 @@ internal sealed class FileReader(ISourceAccess access)
         var opened = access.OpenRead(path, ct);
         if (opened.Status != OperationStatus.Success)
             return OperationResult<SearchPrepareResult>.Failure(opened.Error!);
-        var stream = opened.Value;
+        return PrepareStreamCore(opened.Value, path, initialStamp: null, verifyStamp: true, choice, utf8Needle, usePrefilter, ct, maximumBytes);
+    }
+
+    private OperationResult<SearchPrepareResult> PrepareStreamCore(Stream stream, SourcePath path, SourceStamp? initialStamp,
+        bool verifyStamp, EncodingChoice choice, ReadOnlySpan<byte> utf8Needle, bool usePrefilter, CancellationToken ct, long maximumBytes)
+    {
         var transferred = false;
         byte[]? sample = null;
         try
         {
-            var stamp = access.GetStamp(path);
+            var stamp = initialStamp ?? access.GetStamp(path);
             if (maximumBytes != long.MaxValue && (stamp.LengthBytes > maximumBytes || stream.Length > maximumBytes))
                 return Fail(ErrorCode.UnsupportedSize);
             sample = ArrayPool<byte>.Shared.Rent(SampleBytes);
@@ -110,13 +136,13 @@ internal sealed class FileReader(ISourceAccess access)
                     return Fail(ErrorCode.DecodeFailed);
             }
 
-            if (access.GetStamp(path) != stamp)
+            if (verifyStamp && access.GetStamp(path) != stamp)
                 return Fail(ErrorCode.ChangedDuringRead);
             if (canSkip)
                 return OperationResult<SearchPrepareResult>.Success(new(null, stamp, SkippedNoMatch: true));
 
             stream.Position = bomLength;
-            var prepared = new PreparedText(stream, path, stamp, encoding, bomLength, maximumBytes);
+            var prepared = new PreparedText(stream, path, stamp, encoding, bomLength, maximumBytes, verifyStamp);
             transferred = true;
             return OperationResult<SearchPrepareResult>.Success(new(prepared, stamp, SkippedNoMatch: false));
         }
@@ -142,7 +168,7 @@ internal sealed class FileReader(ISourceAccess access)
         try
         {
             var count = Decode(prepared.Stream, prepared.Encoding, prepared.BomBytes, consume, ct, prepared.MaximumBytes);
-            if (access.GetStamp(prepared.Path) != prepared.Stamp)
+            if (prepared.VerifyStampOnRead && access.GetStamp(prepared.Path) != prepared.Stamp)
                 return OperationResult<long>.Failure(new(ErrorCode.ChangedDuringRead, prepared.Path.DisplayPath));
             return OperationResult<long>.Success(count);
         }
@@ -170,7 +196,7 @@ internal sealed class FileReader(ISourceAccess access)
 
     private sealed class ReadLimitExceeded : IOException;
 
-    private static bool Validate(FileStream stream, Encoding encoding, int bomBytes, CancellationToken ct, long maximumBytes)
+    private static bool Validate(Stream stream, Encoding encoding, int bomBytes, CancellationToken ct, long maximumBytes)
     {
         try
         {
@@ -180,7 +206,7 @@ internal sealed class FileReader(ISourceAccess access)
         catch (DecoderFallbackException) { return false; }
     }
 
-    private static bool ValidateUtf8WithPrefilter(FileStream stream, Encoding encoding, int bomBytes,
+    private static bool ValidateUtf8WithPrefilter(Stream stream, Encoding encoding, int bomBytes,
         ReadOnlySpan<byte> utf8Needle, CancellationToken ct, long maximumBytes, out bool matched)
     {
         matched = false;
@@ -239,7 +265,7 @@ internal sealed class FileReader(ISourceAccess access)
         }
     }
 
-    private static long Decode(FileStream stream, Encoding encoding, int bomBytes,
+    private static long Decode(Stream stream, Encoding encoding, int bomBytes,
         Action<ReadOnlyMemory<char>>? consume, CancellationToken ct, long maximumBytes)
     {
         stream.Position = bomBytes;
@@ -319,7 +345,7 @@ internal sealed class FileReader(ISourceAccess access)
         return control * 100 > sample.Length;
     }
 
-    private static bool IsPortableExecutable(FileStream stream, ReadOnlySpan<byte> sample, CancellationToken ct)
+    private static bool IsPortableExecutable(Stream stream, ReadOnlySpan<byte> sample, CancellationToken ct)
     {
         if (sample.Length < 64 || !sample.StartsWith("MZ"u8)) return false;
         // PE images locate the four-byte signature through the DOS header's e_lfanew field.

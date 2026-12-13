@@ -342,6 +342,12 @@ internal sealed class GitPresentationTests
     private sealed class StubRunner(Func<GitProcessRequest, CancellationToken, Task<GitProcessResult>> handler) : IGitProcessRunner
     {
         public Task<GitProcessResult> RunAsync(GitProcessRequest request, CancellationToken ct) => handler(request, ct);
+
+        public async Task<GitProcessBinaryResult> RunBytesAsync(GitProcessRequest request, CancellationToken ct)
+        {
+            var r = await handler(request, ct);
+            return new(r.ExitKind, r.ExitCode, System.Text.Encoding.UTF8.GetBytes(r.Stdout), r.Stderr);
+        }
     }
 
     private sealed class FakeTimeProvider(DateTimeOffset startUtc) : TimeProvider

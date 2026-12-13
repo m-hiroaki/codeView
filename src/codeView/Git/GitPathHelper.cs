@@ -146,4 +146,55 @@ internal static class GitPathHelper
             current = next;
         }
     }
+
+    public static bool IsValidCommitHash(string? value)
+    {
+        if (string.IsNullOrEmpty(value) || value.Length is not (40 or 64))
+            return false;
+
+        foreach (var ch in value)
+        {
+            if (!Uri.IsHexDigit(ch))
+                return false;
+        }
+        return true;
+    }
+
+    public static bool TryNormalizeCommitHash(string? value, out string normalized)
+    {
+        if (!IsValidCommitHash(value))
+        {
+            normalized = "";
+            return false;
+        }
+
+        normalized = value!.ToLowerInvariant();
+        return true;
+    }
+
+    public static bool TryValidateRepoRelativePath(string? value, out string normalized)
+    {
+        normalized = "";
+        if (string.IsNullOrWhiteSpace(value))
+            return false;
+
+        if (value[0] == '/' || value[^1] == '/' || value.Contains('\\') || value.Contains('\0'))
+            return false;
+
+        foreach (var ch in value)
+        {
+            if (char.IsControl(ch))
+                return false;
+        }
+
+        var parts = value.Split('/');
+        foreach (var part in parts)
+        {
+            if (part.Length == 0 || part is "." or "..")
+                return false;
+        }
+
+        normalized = value;
+        return true;
+    }
 }

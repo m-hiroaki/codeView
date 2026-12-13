@@ -143,6 +143,7 @@ internal sealed class HeaderToggleButtonStyleTests
         var errors = new List<string>();
         CheckBinding("ChromeSearch", "{Binding SearchPanel.IsVisible}");
         CheckBinding("TrailButton", "{Binding IsTrailVisible}");
+        CheckBinding("GitHistoryButton", "{Binding GitHistoryPanel.IsVisible}");
         return errors;
 
         void CheckBinding(string name, string expectedBinding)

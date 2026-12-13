@@ -105,7 +105,7 @@
     </Window.WindowDecorationsTheme>
     <Grid x:Name="MainLayout" Background="{DynamicResource ReadingBackground}" RowDefinitions="Auto,*,Auto">
         <StackPanel x:Name="ChromeStack">
-        <Grid x:Name="ChromeHeader" Height="40" ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto" Background="{DynamicResource ReadingBackground}"
+        <Grid x:Name="ChromeHeader" Height="40" ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto,Auto" Background="{DynamicResource ReadingBackground}"
               WindowDecorationProperties.ElementRole="TitleBar">
             <Button Classes="ink quiet icon" x:Name="ChromeMenuButton" Content="☰" AutomationProperties.Name="{resources:UiText Menu}" ToolTip.Tip="{resources:UiText Menu}"
                     Width="32" Height="28" Margin="4,0" WindowDecorationProperties.ElementRole="User" />
@@ -125,7 +125,12 @@
                     x:Name="TrailButton" Grid.Column="5" Content="Trail" Click="ToggleTrailClicked"
                     WindowDecorationProperties.ElementRole="User" Margin="0,0,6,0"
                     AutomationProperties.Name="{resources:UiText TrailToggle}" />
-            <Button Classes="ink quiet icon" x:Name="ThemeToggleButton" Grid.Column="6"
+            <Button Classes="ink quiet" Classes.primary="{Binding GitHistoryPanel.IsVisible}"
+                    x:Name="GitHistoryButton" Grid.Column="6" Content="{resources:UiText GitHistory}"
+                    IsVisible="{Binding ShowGitHistoryButton}"
+                    WindowDecorationProperties.ElementRole="User" Margin="0,0,6,0"
+                    AutomationProperties.Name="{resources:UiText GitHistory}" />
+            <Button Classes="ink quiet icon" x:Name="ThemeToggleButton" Grid.Column="7"
                     Content="{Binding ThemeToggleGlyph}" Click="ToggleThemeClicked"
                     ToolTip.Tip="{Binding ThemeToggleTooltip}"
                     AutomationProperties.Name="{Binding ThemeToggleTooltip}"
@@ -172,6 +177,8 @@
                           IsChecked="{Binding StickyScrollEnabled, Mode=OneWay}" Click="ToggleStickyScrollClicked" />
                 <MenuItem x:Name="GitBlameMenu" Header="{resources:UiText GitBlameMenu}" ToggleType="CheckBox"
                           IsChecked="{Binding IsGitBlameEnabled, Mode=OneWay}" IsEnabled="{Binding CanToggleGitBlame}" Click="ToggleGitBlameClicked" />
+                <MenuItem x:Name="GitHistoryMenu" Header="{resources:UiText GitHistoryMenu}" ToggleType="CheckBox"
+                          IsChecked="{Binding GitHistoryPanel.IsVisible, Mode=OneWay}" IsEnabled="{Binding ShowGitHistoryButton}" />
                 <MenuItem x:Name="ThemeMenu" Header="{resources:UiText Theme}">
                     <MenuItem x:Name="DarkThemeMenu" Header="{resources:UiText ThemeDark}" ToggleType="Radio" GroupName="AppTheme"
                               IsChecked="{Binding IsDarkTheme, Mode=OneWay}" Tag="Dark" Click="SelectThemeClicked" />
@@ -268,7 +275,7 @@
             <GridSplitter x:Name="FileTreeSplitter" Classes="reading-splitter" Width="6" HorizontalAlignment="Right" VerticalAlignment="Stretch"
                           ResizeDirection="Columns" ResizeBehavior="CurrentAndNext" Focusable="True"
                           IsVisible="{Binding IsTreeVisible}" AutomationProperties.Name="{resources:UiText ResizeFileTree}" />
-            <Grid Grid.Column="1" RowDefinitions="Auto,Auto,*">
+            <Grid Grid.Column="1" RowDefinitions="Auto,Auto,Auto,*">
                 <ListBox x:Name="TabList" Foreground="{DynamicResource MutedForeground}" MinHeight="28" IsVisible="{Binding HasTabs}" ItemsSource="{Binding Tabs}"
                          SelectedItem="{Binding SelectedTab, Mode=TwoWay}" SelectionMode="Single"
                          SelectionChanged="TabSelectionChanged"
@@ -296,7 +303,7 @@
                     </ListBox.Styles>
                     <ListBox.ItemTemplate>
                         <DataTemplate x:DataType="vm:TabViewModel">
-                            <Grid ColumnDefinitions="*,Auto,Auto" ToolTip.Tip="{Binding FullPath}" MinHeight="28">
+                            <Grid ColumnDefinitions="*,Auto,Auto" ToolTip.Tip="{Binding Tooltip}" MinHeight="28">
                                 <TextBlock Text="{Binding Label}" MaxWidth="230" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="12" />
                                 <TextBlock Grid.Column="1" Text="{Binding StatusText}" Margin="6,0" Foreground="{DynamicResource WarningForeground}" FontSize="10" VerticalAlignment="Center" />
                                 <Button Classes="ink quiet icon" Grid.Column="2" Content="×" Click="CloseTabClicked" Focusable="False"
@@ -308,7 +315,26 @@
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>
-                <Border x:Name="InFileSearchBar" Grid.Row="1" Background="{DynamicResource PanelBackground}" Padding="8,5" IsVisible="{Binding InFileSearch.IsVisible}">
+                <Border x:Name="VirtualRevisionBanner" Grid.Row="1" IsVisible="{Binding IsVirtualRevisionActive}"
+                        Background="{DynamicResource PanelBackground}"
+                        BorderBrush="{DynamicResource SystemControlHighlightListAccentMediumBrush}" BorderThickness="0,0,0,1"
+                        Padding="10,4">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                        <TextBlock x:Name="VirtualRevisionBannerLabel" Text="{Binding VirtualRevisionBannerText}"
+                                   FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource ReadingAccent}"
+                                   VerticalAlignment="Center" />
+                        <TextBlock x:Name="VirtualRevisionBannerSubjectText" Grid.Column="1"
+                                   Text="{Binding VirtualRevisionBannerSubject}"
+                                   IsVisible="{Binding HasVirtualRevisionSubject}"
+                                   ToolTip.Tip="{Binding VirtualRevisionBannerSubject}"
+                                   FontSize="11" Foreground="{DynamicResource MutedForeground}"
+                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                        <Button x:Name="OpenWorkingTreeButton" Grid.Column="2" Classes="ink"
+                                Content="{resources:UiText GitOpenWorkingTree}"
+                                FontSize="11" MinHeight="22" Padding="8,2" />
+                    </Grid>
+                </Border>
+                <Border x:Name="InFileSearchBar" Grid.Row="2" Background="{DynamicResource PanelBackground}" Padding="8,5" IsVisible="{Binding InFileSearch.IsVisible}">
                     <StackPanel Spacing="4">
                         <Grid ColumnDefinitions="*,Auto,Auto,Auto">
                             <TextBox x:Name="InFileQuery" Text="{Binding InFileSearch.Query, Mode=TwoWay}"
@@ -328,7 +354,7 @@
                         <TextBlock Text="{Binding InFileSearch.Summary}" TextWrapping="Wrap" />
                     </StackPanel>
                 </Border>
-        <Grid x:Name="SourceSurface" Grid.Row="2">
+        <Grid x:Name="SourceSurface" Grid.Row="3">
             <editor:TextEditor x:Name="Editor"
                                IsVisible="{Binding HasDocument}"
                                Document="{Binding Document}" IsReadOnly="True" ShowLineNumbers="True"
@@ -369,8 +395,8 @@
             </Border>
             <vm:IdentifierScrollMarkers x:Name="IdentifierMarkers" IsHitTestVisible="False" />
         </Grid>
-        <Border x:Name="MarkdownSurface" Grid.Row="2" IsVisible="False" />
-        <Border x:Name="GoToLineBar" Grid.Row="2" IsVisible="False"
+        <Border x:Name="MarkdownSurface" Grid.Row="3" IsVisible="False" />
+        <Border x:Name="GoToLineBar" Grid.Row="3" IsVisible="False"
                 HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,12,8" Width="284"
                 Padding="10,8" CornerRadius="8"
                 Background="{DynamicResource PanelBackground}"
@@ -394,9 +420,9 @@
                            Foreground="{DynamicResource WarningForeground}" TextWrapping="Wrap" />
             </StackPanel>
         </Border>
-        <Border Grid.Row="2" x:Name="WelcomeBackground" IsVisible="{Binding IsWelcomeVisible}" IsHitTestVisible="False"
+        <Border Grid.Row="3" x:Name="WelcomeBackground" IsVisible="{Binding IsWelcomeVisible}" IsHitTestVisible="False"
                 Background="{DynamicResource WelcomeBackground}" />
-        <Grid Grid.Row="2" x:Name="WelcomeView" IsVisible="{Binding IsWelcomeVisible}"
+        <Grid Grid.Row="3" x:Name="WelcomeView" IsVisible="{Binding IsWelcomeVisible}"
               MaxWidth="1100" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
               Margin="44,16">
             <Grid.ColumnDefinitions>
@@ -493,7 +519,7 @@
                            Foreground="{DynamicResource WelcomeSubtleForeground}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0" TextWrapping="Wrap" />
             </Grid>
         </Grid>
-        <Grid Grid.Row="2" x:Name="EmptyWorkspaceView" IsVisible="{Binding IsEmptyWorkspaceVisible}"
+        <Grid Grid.Row="3" x:Name="EmptyWorkspaceView" IsVisible="{Binding IsEmptyWorkspaceVisible}"
               Background="{DynamicResource ReadingBackground}">
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Width="288" Margin="32,20">
                 <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center" VerticalAlignment="Center">
@@ -766,6 +792,158 @@
                     </ListBox>
                 </Grid>
                 </Border>
+                <Border x:Name="GitHistoryPane" Grid.Row="0" Grid.RowSpan="3" IsVisible="{Binding GitHistoryPanel.IsVisible}"
+                        Padding="10,8" Background="{DynamicResource PanelBackground}" ClipToBounds="True"
+                        AutomationProperties.Name="{resources:UiText GitHistoryAccessibleName}">
+                    <Grid RowDefinitions="Auto,Auto,*" RowSpacing="6">
+                        <Grid ColumnDefinitions="*,Auto,Auto">
+                            <TextBlock Text="{resources:UiText GitHistoryTitle}" FontSize="12" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource ReadingForeground}" VerticalAlignment="Center" />
+                            <Button x:Name="RefreshGitHistoryButton" Classes="ink quiet icon" Grid.Column="1" Content="↻"
+                                    Width="28" Height="28" ToolTip.Tip="{resources:UiText GitHistoryRefreshTooltip}"
+                                    AutomationProperties.Name="{resources:UiText GitHistoryRefreshTooltip}" />
+                            <Button x:Name="HideGitHistoryButton" Classes="ink quiet icon" Grid.Column="2" Content="×"
+                                    Width="28" Height="28" AutomationProperties.Name="{resources:UiText GitHistoryHide}" />
+                        </Grid>
+                        <Grid Grid.Row="1" ColumnDefinitions="*,*" ColumnSpacing="6">
+                            <Button x:Name="GitHistoryScopeFileButton" Classes="ink quiet"
+                                    Classes.primary="{Binding GitHistoryPanel.IsCurrentFileScope}"
+                                    Content="{resources:UiText GitHistoryScopeFile}" FontSize="11" MinHeight="24"
+                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                            <Button x:Name="GitHistoryScopeWorkspaceButton" Grid.Column="1" Classes="ink quiet"
+                                    Classes.primary="{Binding GitHistoryPanel.IsWorkspaceScope}"
+                                    Content="{resources:UiText GitHistoryScopeWorkspace}" FontSize="11" MinHeight="24"
+                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                        </Grid>
+                        <Grid x:Name="GitHistorySplitGrid" Grid.Row="2" RowDefinitions="1.2*,8,1*">
+                            <Grid Grid.Row="0" MinHeight="120" RowDefinitions="Auto,*,Auto" RowSpacing="4">
+                                <StackPanel Spacing="6" IsVisible="{Binding GitHistoryPanel.HasListStatusMessage}">
+                                    <TextBlock Text="{Binding GitHistoryPanel.ListStatusMessage}" FontSize="11"
+                                               Foreground="{DynamicResource MutedForeground}" TextWrapping="Wrap" />
+                                    <Button x:Name="RetryGitHistoryButton" Classes="ink primary" Content="{resources:UiText GitHistoryRetry}"
+                                            IsVisible="{Binding GitHistoryPanel.ShowRetry}" FontSize="11" HorizontalAlignment="Left" />
+                                </StackPanel>
+                                <ListBox x:Name="GitHistoryCommitList" Grid.Row="1"
+                                         ItemsSource="{Binding GitHistoryPanel.Commits}"
+                                         SelectedItem="{Binding GitHistoryPanel.SelectedCommit, Mode=TwoWay}"
+                                         SelectionMode="Single" Focusable="True"
+                                         Background="Transparent" BorderThickness="0" Padding="0"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                         ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                         AutomationProperties.Name="{resources:UiText GitHistoryTitle}">
+                                    <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
+                                    <ListBox.Styles>
+                                        <Style Selector="ListBoxItem">
+                                            <Setter Property="Padding" Value="6,4" />
+                                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                        </Style>
+                                    </ListBox.Styles>
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:GitCommitRow">
+                                            <StackPanel Spacing="1" ToolTip.Tip="{Binding Tooltip}" AutomationProperties.Name="{Binding AccessibleName}">
+                                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                                                    <TextBlock Text="{Binding ShortHash}" FontFamily="Menlo,Consolas,monospace" FontSize="11"
+                                                               Foreground="{DynamicResource ReadingAccent}" VerticalAlignment="Center" />
+                                                    <TextBlock Grid.Column="1" Text="{Binding Subject}" FontSize="12"
+                                                               Foreground="{DynamicResource ReadingForeground}" TextTrimming="CharacterEllipsis"
+                                                               VerticalAlignment="Center" />
+                                                </Grid>
+                                                <TextBlock Text="{Binding MetaText}" FontSize="10"
+                                                           Foreground="{DynamicResource MutedForeground}" TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                                <StackPanel Grid.Row="2" Spacing="4" Margin="0,2,0,0">
+                                    <Button x:Name="GitHistoryLoadMoreButton" Classes="ink"
+                                            Content="{resources:UiText GitHistoryLoadMore}"
+                                            IsVisible="{Binding GitHistoryPanel.CanLoadMore}"
+                                            FontSize="11" MinHeight="24" HorizontalAlignment="Stretch"
+                                            HorizontalContentAlignment="Center" />
+                                    <TextBlock Text="{Binding GitHistoryPanel.LimitReachedText}"
+                                               IsVisible="{Binding GitHistoryPanel.IsLimitReached}"
+                                               FontSize="10" Foreground="{DynamicResource MutedForeground}"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Grid>
+                            <Border Grid.Row="1" Height="1" VerticalAlignment="Center" IsHitTestVisible="False"
+                                    Background="{DynamicResource SystemControlHighlightListAccentMediumBrush}" />
+                            <GridSplitter x:Name="GitHistoryHeightSplitter" Grid.Row="1" Classes="reading-splitter"
+                                          HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Height="8"
+                                          ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" Focusable="True"
+                                          AutomationProperties.Name="{resources:UiText GitHistoryResizeSplitter}" />
+                            <Grid Grid.Row="2" MinHeight="120" RowDefinitions="Auto,Auto,Auto,Auto,*" RowSpacing="4" Margin="0,4,0,0">
+                                <TextBlock Text="{Binding GitHistoryPanel.DetailStatusMessage}"
+                                           IsVisible="{Binding GitHistoryPanel.HasDetailStatusMessage}"
+                                           FontSize="11" Foreground="{DynamicResource MutedForeground}" TextWrapping="Wrap" />
+                                <StackPanel Grid.Row="1" Spacing="1" IsVisible="{Binding GitHistoryPanel.HasSelectedCommit}">
+                                    <TextBlock Text="{Binding GitHistoryPanel.CommitDetailMeta}" FontSize="11"
+                                               Foreground="{DynamicResource MutedForeground}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding GitHistoryPanel.CommitDetailHash}" FontFamily="Menlo,Consolas,monospace"
+                                               FontSize="10" Foreground="{DynamicResource MutedForeground}"
+                                               TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding GitHistoryPanel.CommitDetailHash}" />
+                                </StackPanel>
+                                <ScrollViewer Grid.Row="2" MaxHeight="110" VerticalScrollBarVisibility="Auto"
+                                              HorizontalScrollBarVisibility="Disabled"
+                                              IsVisible="{Binding GitHistoryPanel.HasSelectedCommit}">
+                                    <StackPanel Spacing="2">
+                                        <SelectableTextBlock Text="{Binding GitHistoryPanel.CommitDetailMessage}"
+                                                             FontSize="11" Foreground="{DynamicResource ReadingForeground}"
+                                                             TextWrapping="Wrap" />
+                                        <TextBlock Text="{resources:UiText GitHistoryBodyTruncated}"
+                                                   IsVisible="{Binding GitHistoryPanel.IsBodyTruncated}"
+                                                   FontSize="10" Foreground="{DynamicResource WarningForeground}"
+                                                   TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </ScrollViewer>
+                                <TextBlock Grid.Row="3" Text="{Binding GitHistoryPanel.ChangedFilesHeader}"
+                                           IsVisible="{Binding GitHistoryPanel.HasSelectedCommit}"
+                                           FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedForeground}"
+                                           Margin="0,2,0,0" />
+                                <ListBox x:Name="GitHistoryFilesList" Grid.Row="4"
+                                         ItemsSource="{Binding GitHistoryPanel.ChangedFiles}"
+                                         SelectedItem="{Binding GitHistoryPanel.SelectedFile, Mode=TwoWay}"
+                                         SelectionMode="Single" Focusable="True"
+                                         Background="Transparent" BorderThickness="0" Padding="0"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                         ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                         AutomationProperties.Name="{Binding GitHistoryPanel.ChangedFilesHeader}">
+                                    <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
+                                    <ListBox.Styles>
+                                        <Style Selector="ListBoxItem">
+                                            <Setter Property="Padding" Value="4,2" />
+                                            <Setter Property="MinHeight" Value="22" />
+                                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                        </Style>
+                                    </ListBox.Styles>
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:GitCommitFileRow">
+                                            <Grid ColumnDefinitions="18,*,Auto" ColumnSpacing="4" Opacity="{Binding RowOpacity}"
+                                                  ToolTip.Tip="{Binding Tooltip}" AutomationProperties.Name="{Binding AccessibleName}">
+                                                <TextBlock Classes="git-badge"
+                                                           Classes.git-added="{Binding IsGitAdded}"
+                                                           Classes.git-modified="{Binding IsGitModified}"
+                                                           Classes.git-deleted="{Binding IsGitDeleted}"
+                                                           Classes.git-renamed="{Binding IsGitRenamed}"
+                                                           Text="{Binding BadgeText}"
+                                                           FontSize="10" FontWeight="SemiBold"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="1" Text="{Binding FileName}" FontSize="12"
+                                                           Foreground="{DynamicResource ReadingForeground}"
+                                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="2" Text="{Binding DirectoryText}" FontSize="10"
+                                                           IsVisible="{Binding HasDirectoryText}"
+                                                           Foreground="{DynamicResource MutedForeground}"
+                                                           TextTrimming="LeadingCharacterEllipsis" MaxWidth="140"
+                                                           VerticalAlignment="Center" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                            </Grid>
+                        </Grid>
+                    </Grid>
+                </Border>
             </Grid>
             </Grid>
             <GridSplitter x:Name="SearchResultsSplitter" Classes="reading-splitter" Grid.Column="2" Width="6" HorizontalAlignment="Left" VerticalAlignment="Stretch"
@@ -774,7 +952,7 @@
         </Grid>
         <Border Grid.Row="2" x:Name="StatusBar" Background="{DynamicResource ReadingBackground}" Padding="12,5">
             <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto,Auto,Auto,Auto,Auto" MinHeight="24">
-                <TextBlock x:Name="ReadOnlyStatus" Text="{resources:UiText ReadOnly}" FontSize="11" Margin="0,0,12,0"
+                <TextBlock x:Name="ReadOnlyStatus" Text="{Binding ReadOnlyStatusText}" FontSize="11" Margin="0,0,12,0"
                            VerticalAlignment="Center" Foreground="{DynamicResource MutedForeground}" />
                 <Button Classes="ink quiet" x:Name="GitBranchButton" Grid.Column="1" FontSize="11" MinHeight="20" Padding="6,1" Margin="0,0,10,0"
                         VerticalAlignment="Center"

@@ -135,5 +135,11 @@ internal sealed class GitExecutableResolverTests
     private sealed class StubRunner(Func<GitProcessRequest, Task<GitProcessResult>> handler) : IGitProcessRunner
     {
         public Task<GitProcessResult> RunAsync(GitProcessRequest request, CancellationToken ct) => handler(request);
+
+        public async Task<GitProcessBinaryResult> RunBytesAsync(GitProcessRequest request, CancellationToken ct)
+        {
+            var r = await handler(request);
+            return new(r.ExitKind, r.ExitCode, System.Text.Encoding.UTF8.GetBytes(r.Stdout), r.Stderr);
+        }
     }
 }

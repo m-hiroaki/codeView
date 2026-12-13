@@ -1,7 +1,9 @@
 using System.Globalization;
+using CodeView.Contracts;
 using CodeView.Git;
 using CodeView.Operations;
 using CodeView.Resources;
+using OperationStatus = CodeView.Contracts.OperationStatus;
 
 namespace CodeView.Presentation;
 
@@ -10,14 +12,30 @@ internal sealed partial class MainWindowViewModel
     private CancellationTokenSource? _gitWorkspaceUiCts;
     private CancellationTokenSource? _gitDiffUiCts;
     private CancellationTokenSource? _gitBlameUiCts;
+    private CancellationTokenSource? _gitHistoryListUiCts;
+    private CancellationTokenSource? _gitHistoryDetailUiCts;
     private readonly List<Task> _retiredPresentationGitWork = [];
     private (long TabId, long DocumentVersion, int Line)? _gitBlameTargetKey;
     private GitWorkspaceSnapshot? _gitSnapshot;
     private bool _isGitBlameEnabled;
     private bool _isCurrentFileGitSkipped;
     private bool _isGitStale;
+    private bool _hasOpenedGitHistoryOnce;
+    private string? _lastHistoryTargetKey;
+    private long _gitHistoryListGeneration;
+    private long _gitHistoryDetailGeneration;
     private string _gitBlameSummary = "";
     private string _gitBlameTooltip = "";
+
+    private GitHistoryPanelViewModel? _gitHistoryPanel;
+    public GitHistoryPanelViewModel GitHistoryPanel => _gitHistoryPanel ??= CreateGitHistoryPanel();
+
+    private GitHistoryPanelViewModel CreateGitHistoryPanel()
+    {
+        var panel = new GitHistoryPanelViewModel();
+        panel.SelectedCommitChanged += row => OnGitHistorySelectedCommitChanged(row);
+        return panel;
+    }
 
     public bool HasGitBranch => _gitSnapshot is
     {
@@ -27,11 +45,40 @@ internal sealed partial class MainWindowViewModel
 
     public bool IsGitRepositoryActive => HasGitBranch;
 
+    public bool ShowGitHistoryButton => HasWorkspace && _gitSnapshot is
+    {
+        FetchState: GitFetchState.Complete or GitFetchState.Partial or GitFetchState.Failed
+    };
+
+    public bool IsVirtualRevisionActive => _displayedTab?.IsVirtualRevision == true;
+
+    public string ReadOnlyStatusText => _displayedTab?.Revision is { } rev
+        ? string.Format(CultureInfo.CurrentCulture, UiStrings.GitVirtualRevisionStatus, rev.ShortHash)
+        : UiStrings.ReadOnly;
+
+    public string VirtualRevisionBannerText
+    {
+        get
+        {
+            if (_displayedTab?.Revision is not { } rev)
+                return "";
+
+            var dateText = rev.CommitDate is { } dt && dt != DateTimeOffset.MinValue
+                ? dt.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.CurrentCulture)
+                : "";
+            return string.Format(CultureInfo.CurrentCulture, UiStrings.GitVirtualRevisionBanner, rev.ShortHash, dateText);
+        }
+    }
+
+    public string VirtualRevisionBannerSubject => _displayedTab?.Revision?.Subject ?? "";
+
+    public bool HasVirtualRevisionSubject => VirtualRevisionBannerSubject.Length > 0;
+
     public string GitBranchLabel
     {
         get
         {
-            if (_gitSnapshot?.Repository is not { } repo)
+            if (!HasGitBranch || _gitSnapshot?.Repository is not { } repo)
                 return "";
             return repo.IsDetachedHead
                 ? "@ " + (repo.HeadShortHash ?? "?")
@@ -43,7 +90,7 @@ internal sealed partial class MainWindowViewModel
     {
         get
         {
-            if (_gitSnapshot is not { Repository: { } repo } snapshot)
+            if (!HasGitBranch || _gitSnapshot is not { Repository: { } repo } snapshot)
                 return "";
 
             var localTime = snapshot.FetchedAtUtc is { } utc
@@ -67,7 +114,7 @@ internal sealed partial class MainWindowViewModel
 
     public bool IsGitBlameEnabled => _isGitBlameEnabled;
 
-    public bool ShowGitBlameToggle => IsGitRepositoryActive && HasDocument && _originalSourceOffsetsAvailable;
+    public bool ShowGitBlameToggle => IsGitRepositoryActive && HasDocument && _originalSourceOffsetsAvailable && !IsVirtualRevisionActive;
 
     public bool CanToggleGitBlame => !_stopping
         && ShowGitBlameToggle
@@ -141,13 +188,22 @@ internal sealed partial class MainWindowViewModel
 
     private void AdoptGitSnapshot(GitWorkspaceSnapshot? snapshot, WorkspaceState workspace)
     {
-        _gitSnapshot = snapshot is { FetchState: GitFetchState.Complete or GitFetchState.Partial, Repository: not null }
-            ? snapshot
-            : null;
+        _gitSnapshot = snapshot;
         foreach (var tab in _tabManager.Tabs)
             tab.ClearGitState();
-        FileTree.ApplyGitSnapshot(_gitSnapshot, workspace.ResolvedPath?.FullPath ?? workspace.RequestedPath.FullPath);
+        FileTree.ApplyGitSnapshot(IsGitRepositoryActive ? _gitSnapshot : null,
+            workspace.ResolvedPath?.FullPath ?? workspace.RequestedPath.FullPath);
         NotifyGitBranchAndBlameProperties();
+
+        if (!ShowGitHistoryButton)
+        {
+            if (GitHistoryPanel.IsVisible)
+                SetGitHistoryVisible(false);
+        }
+        else if (GitHistoryPanel.IsVisible)
+        {
+            _ = StartGitHistoryListLoadAsync(append: false, immediate: true, bypassCache: true);
+        }
     }
 
     public void ToggleGitBlame()
@@ -176,7 +232,7 @@ internal sealed partial class MainWindowViewModel
 
         var tab = _displayedTab;
         var file = tab?.File;
-        if (_stopping || !IsGitRepositoryActive || tab is null || file is null || !_originalSourceOffsetsAvailable)
+        if (_stopping || !IsGitRepositoryActive || tab is null || file is null || !_originalSourceOffsetsAvailable || tab.IsVirtualRevision)
         {
             GitDiffChanged?.Invoke(false, []);
             NotifyGitBranchAndBlameProperties();
@@ -282,7 +338,7 @@ internal sealed partial class MainWindowViewModel
             return;
 
         if (operations.Workspace is not { Status: WorkspaceStatus.Ready } workspace
-            || _displayedTab is not { Status: TabStatus.Ready } tab
+            || _displayedTab is not { Status: TabStatus.Ready, IsVirtualRevision: false } tab
             || tab.File is not { } file
             || _gitSnapshot?.Repository?.HasHeadCommit != true
             || _isCurrentFileGitSkipped)
@@ -442,9 +498,14 @@ internal sealed partial class MainWindowViewModel
         CancelAndReplace(ref _gitWorkspaceUiCts);
         CancelGitDiff();
         CancelGitBlame();
+        CancelGitHistory();
         _gitSnapshot = null;
         _isGitStale = false;
         _isCurrentFileGitSkipped = false;
+        _hasOpenedGitHistoryOnce = false;
+        _lastHistoryTargetKey = null;
+        GitHistoryPanel.IsVisible = false;
+        GitHistoryPanel.Clear();
         ClearGitBlameSummary();
         GitDiffChanged?.Invoke(false, []);
         NotifyGitBranchAndBlameProperties();
@@ -455,6 +516,7 @@ internal sealed partial class MainWindowViewModel
         CancelAndReplace(ref _gitWorkspaceUiCts);
         CancelGitDiff();
         CancelGitBlame();
+        CancelGitHistory();
     }
 
     private void CancelGitDiff() => CancelAndReplace(ref _gitDiffUiCts);
@@ -463,6 +525,417 @@ internal sealed partial class MainWindowViewModel
     {
         _gitBlameTargetKey = null;
         CancelAndReplace(ref _gitBlameUiCts);
+    }
+
+    private void CancelGitHistory()
+    {
+        CancelAndReplace(ref _gitHistoryListUiCts);
+        CancelAndReplace(ref _gitHistoryDetailUiCts);
+    }
+
+    public void ToggleGitHistory() => SetGitHistoryVisible(!GitHistoryPanel.IsVisible);
+
+    public void SetGitHistoryVisible(bool visible)
+    {
+        if (_stopping)
+            return;
+
+        if (visible && !ShowGitHistoryButton)
+            visible = false;
+
+        if (GitHistoryPanel.IsVisible == visible)
+            return;
+
+        if (!visible)
+        {
+            CancelGitHistory();
+            GitHistoryPanel.EndListLoading();
+            GitHistoryPanel.EndDetailLoading();
+            GitHistoryPanel.IsVisible = false;
+            return;
+        }
+
+        if (!_hasOpenedGitHistoryOnce)
+        {
+            _hasOpenedGitHistoryOnce = true;
+            GitHistoryPanel.Scope = _displayedTab is not null ? GitHistoryScope.CurrentFile : GitHistoryScope.Workspace;
+        }
+
+        GitHistoryPanel.IsVisible = true;
+        _ = StartGitHistoryListLoadAsync(append: false, immediate: true, bypassCache: false);
+    }
+
+    public void SetGitHistoryScope(GitHistoryScope scope)
+    {
+        if (_stopping || GitHistoryPanel.Scope == scope)
+            return;
+
+        GitHistoryPanel.Scope = scope;
+        if (GitHistoryPanel.IsVisible)
+            _ = StartGitHistoryListLoadAsync(append: false, immediate: true, bypassCache: false);
+    }
+
+    public void RefreshGitHistory()
+    {
+        if (_stopping || !ShowGitHistoryButton)
+            return;
+
+        operations.Workspace?.GitHistoryCache.Clear();
+        if (_gitSnapshot?.FetchState == GitFetchState.Failed)
+        {
+            _ = RefreshGitWorkspaceAsync();
+            return;
+        }
+
+        if (GitHistoryPanel.IsVisible)
+            _ = StartGitHistoryListLoadAsync(append: false, immediate: true, bypassCache: true);
+    }
+
+    public Task LoadMoreGitHistoryAsync()
+    {
+        if (_stopping || !GitHistoryPanel.IsVisible || !GitHistoryPanel.CanLoadMore)
+            return Task.CompletedTask;
+
+        return TrackManualAsync(StartGitHistoryListLoadAsync(append: true, immediate: true, bypassCache: false));
+    }
+
+    internal void OnGitHistorySelectedCommitChanged(GitCommitRow? row)
+    {
+        if (_stopping || !GitHistoryPanel.IsVisible)
+            return;
+
+        _ = RequestGitCommitDetailAsync(row, immediate: false);
+    }
+
+    private void OnActiveTabChangedForGitHistory(TabState? currentTab)
+    {
+        if (_stopping || !GitHistoryPanel.IsVisible || GitHistoryPanel.Scope != GitHistoryScope.CurrentFile)
+            return;
+
+        if (currentTab is { IsVirtualRevision: true })
+            return;
+
+        if (currentTab is null)
+        {
+            if (_lastHistoryTargetKey is null && GitHistoryPanel.HasListStatusMessage)
+                return;
+            CancelGitHistory();
+            _lastHistoryTargetKey = null;
+            GitHistoryPanel.SetInfoMessage(UiStrings.GitHistoryNoDocument);
+            return;
+        }
+
+        var nextKey = currentTab.Path.FullPath;
+        if (string.Equals(_lastHistoryTargetKey, nextKey, StringComparison.Ordinal))
+            return;
+
+        _lastHistoryTargetKey = nextKey;
+        _ = StartGitHistoryListLoadAsync(append: false, immediate: false, bypassCache: false);
+    }
+
+    private Task StartGitHistoryListLoadAsync(bool append, bool immediate, bool bypassCache)
+    {
+        if (_stopping || !GitHistoryPanel.IsVisible || operations.Workspace is not { Status: WorkspaceStatus.Ready } workspace)
+            return Task.CompletedTask;
+
+        if (_gitSnapshot is not { } snapshot || snapshot.FetchState == GitFetchState.NotAvailable)
+        {
+            CancelGitHistory();
+            SetGitHistoryVisible(false);
+            return Task.CompletedTask;
+        }
+
+        if (snapshot.FetchState == GitFetchState.Failed || snapshot.Repository is null)
+        {
+            CancelGitHistory();
+            GitHistoryPanel.SetInfoMessage(UiStrings.GitHistoryFailed, showRetry: true);
+            return Task.CompletedTask;
+        }
+
+        if (!snapshot.Repository.HasHeadCommit)
+        {
+            CancelGitHistory();
+            GitHistoryPanel.SetInfoMessage(UiStrings.GitHistoryEmpty, showRetry: false);
+            return Task.CompletedTask;
+        }
+
+        var scope = GitHistoryPanel.Scope;
+        string? repoRelativePath = null;
+        if (scope == GitHistoryScope.CurrentFile)
+        {
+            var tab = _displayedTab;
+            if (tab is null)
+            {
+                CancelGitHistory();
+                _lastHistoryTargetKey = null;
+                GitHistoryPanel.SetInfoMessage(UiStrings.GitHistoryNoDocument);
+                return Task.CompletedTask;
+            }
+
+            if (operations.TryResolveTrackedRepoRelativePath(snapshot, tab.Path, out var trackedRel))
+            {
+                repoRelativePath = trackedRel;
+            }
+            else if (tab.Revision is { } rev && GitPathHelper.TryValidateRepoRelativePath(rev.RepoRelativePath, out var revRel))
+            {
+                repoRelativePath = revRel;
+            }
+            else
+            {
+                CancelGitHistory();
+                _lastHistoryTargetKey = tab.Path.FullPath;
+                GitHistoryPanel.SetInfoMessage(UiStrings.GitHistoryUntrackedFile);
+                return Task.CompletedTask;
+            }
+
+            _lastHistoryTargetKey = tab.Path.FullPath;
+        }
+        else
+        {
+            _lastHistoryTargetKey = "";
+        }
+
+        var skip = append ? GitHistoryPanel.Commits.Count : 0;
+        var cacheKey = scope == GitHistoryScope.Workspace ? "" : repoRelativePath!;
+        if (skip == 0 && !bypassCache && workspace.GitHistoryCache.TryGet(scope, cacheKey, out var cachedPage))
+        {
+            CancelGitHistory();
+            ApplyHistoryPageAndLoadFirstDetail(cachedPage, append: false);
+            return Task.CompletedTask;
+        }
+
+        CancelAndReplace(ref _gitHistoryListUiCts);
+        if (!append)
+            CancelAndReplace(ref _gitHistoryDetailUiCts);
+
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(workspace.Token, _lifetime.Token);
+        _gitHistoryListUiCts = cts;
+        var generation = checked(++_gitHistoryListGeneration);
+        var work = StartGitHistoryListLoadCoreAsync(workspace, scope, repoRelativePath, skip, append, immediate, bypassCache, generation, cts);
+        TrackPresentationGitWork(work);
+        return work;
+    }
+
+    private async Task StartGitHistoryListLoadCoreAsync(
+        WorkspaceState workspace,
+        GitHistoryScope scope,
+        string? repoRelativePath,
+        int skip,
+        bool append,
+        bool immediate,
+        bool bypassCache,
+        long generation,
+        CancellationTokenSource cts)
+    {
+        try
+        {
+            GitHistoryPanel.BeginListLoading(append);
+
+            if (!immediate)
+                await Task.Delay(GitLimits.HistoryTabSwitchDebounce, timeProvider ?? TimeProvider.System, cts.Token);
+
+            if (!CanApply())
+                return;
+
+            var page = await operations.FetchGitCommitHistoryAsync(
+                workspace, scope, repoRelativePath, skip, GitLimits.HistoryPageSize, bypassCache, cts.Token);
+
+            if (page is null || !CanApply())
+                return;
+
+            ApplyHistoryPageAndLoadFirstDetail(page, append);
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested || _stopping || _lifetime.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            if (ReferenceEquals(_gitHistoryListUiCts, cts))
+            {
+                _gitHistoryListUiCts = null;
+                GitHistoryPanel.EndListLoading();
+            }
+            cts.Dispose();
+        }
+
+        bool CanApply() => !_stopping
+            && !cts.IsCancellationRequested
+            && _gitHistoryListGeneration == generation
+            && ReferenceEquals(_gitHistoryListUiCts, cts)
+            && GitHistoryPanel.IsVisible
+            && ReferenceEquals(operations.Workspace, workspace);
+    }
+
+    private void ApplyHistoryPageAndLoadFirstDetail(GitCommitPage page, bool append)
+    {
+        var now = (timeProvider ?? TimeProvider.System).GetUtcNow();
+        GitHistoryPanel.ApplyCommitsPage(page, append, now);
+        if (!append && GitHistoryPanel.SelectedCommit is { } firstCommit)
+            _ = RequestGitCommitDetailAsync(firstCommit, immediate: true);
+    }
+
+    private Task RequestGitCommitDetailAsync(GitCommitRow? row, bool immediate)
+    {
+        CancelAndReplace(ref _gitHistoryDetailUiCts);
+        if (_stopping || !GitHistoryPanel.IsVisible || row is null
+            || operations.Workspace is not { Status: WorkspaceStatus.Ready } workspace
+            || _gitSnapshot?.Repository is null)
+        {
+            if (row is null)
+                GitHistoryPanel.ClearDetail();
+            return Task.CompletedTask;
+        }
+
+        if (GitHistoryPanel.CurrentDetail is { FetchState: GitFetchState.Complete or GitFetchState.Partial } existing
+            && string.Equals(existing.CommitHash, row.Commit.CommitHash, StringComparison.OrdinalIgnoreCase))
+        {
+            return Task.CompletedTask;
+        }
+
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(workspace.Token, _lifetime.Token);
+        _gitHistoryDetailUiCts = cts;
+        var generation = checked(++_gitHistoryDetailGeneration);
+        var work = RequestGitCommitDetailCoreAsync(workspace, row, immediate, generation, cts);
+        TrackPresentationGitWork(work);
+        return work;
+    }
+
+    private async Task RequestGitCommitDetailCoreAsync(
+        WorkspaceState workspace,
+        GitCommitRow row,
+        bool immediate,
+        long generation,
+        CancellationTokenSource cts)
+    {
+        try
+        {
+            GitHistoryPanel.BeginDetailLoading(row);
+
+            if (!immediate)
+                await Task.Delay(GitLimits.HistoryCommitSelectDebounce, timeProvider ?? TimeProvider.System, cts.Token);
+
+            if (!CanApply())
+                return;
+
+            var detail = await operations.FetchGitCommitDetailAsync(workspace, row.Commit.CommitHash, cts.Token);
+            if (detail is null || !CanApply())
+                return;
+
+            GitHistoryPanel.ApplyCommitDetail(detail);
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested || _stopping || _lifetime.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            if (ReferenceEquals(_gitHistoryDetailUiCts, cts))
+            {
+                _gitHistoryDetailUiCts = null;
+                GitHistoryPanel.EndDetailLoading();
+            }
+            cts.Dispose();
+        }
+
+        bool CanApply() => !_stopping
+            && !cts.IsCancellationRequested
+            && _gitHistoryDetailGeneration == generation
+            && ReferenceEquals(_gitHistoryDetailUiCts, cts)
+            && GitHistoryPanel.IsVisible
+            && ReferenceEquals(GitHistoryPanel.SelectedCommit, row)
+            && ReferenceEquals(operations.Workspace, workspace);
+    }
+
+    public Task OpenRevisionTabAsync(GitCommitFileEntry entry, GitCommitSummary commit) =>
+        TrackManualAsync(OpenRevisionTabCoreAsync(entry, commit));
+
+    private async Task OpenRevisionTabCoreAsync(GitCommitFileEntry entry, GitCommitSummary commit)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        ArgumentNullException.ThrowIfNull(commit);
+
+        if (_stopping || !entry.CanOpenRevision)
+            return;
+
+        if (_gitSnapshot?.Repository is not { } repo)
+            return;
+
+        if (!GitPathHelper.TryValidateRepoRelativePath(entry.RepoRelativePath, out var validRelative)
+            || !GitPathHelper.TryNormalizeCommitHash(commit.CommitHash, out var normalizedHash))
+        {
+            SetStatus(UiStrings.InvalidPath);
+            return;
+        }
+
+        var fullPath = Path.GetFullPath(validRelative.Replace('/', Path.DirectorySeparatorChar), repo.RepoRootPath);
+        if (!GitPathHelper.TryGetRelativeSlashPath(repo.RepoRootPath, fullPath, OperatingSystem.IsWindows(), out _))
+        {
+            SetStatus(UiStrings.InvalidPath);
+            return;
+        }
+
+        var virtualPath = SourcePath.Create(fullPath, repo.RepoRootPath);
+        var revision = new GitRevisionRef(normalizedHash, commit.ShortHash, validRelative, commit.CommitDate, commit.Subject);
+
+        var previous = _tabManager.ActiveTab;
+        var tabCount = _tabManager.Tabs.Count;
+        var work = _tabManager.OpenRevisionAsync(virtualPath, revision);
+        var target = _tabManager.ActiveTab;
+        var created = _tabManager.Tabs.Count > tabCount;
+        SyncTabs();
+        DisplayActiveTab();
+
+        var result = await work;
+        if (_stopping)
+            return;
+
+        var targetIsActive = ReferenceEquals(_tabManager.ActiveTab, target);
+        if (created && result.Status == OperationStatus.Failure && target is { Status: TabStatus.Failed })
+        {
+            _tabManager.Close(target);
+            if (targetIsActive && previous is not null)
+                _tabManager.Select(previous);
+        }
+
+        SyncTabs();
+        if (targetIsActive)
+            DisplayActiveTab();
+
+        if (result.Status == OperationStatus.Failure)
+        {
+            var failureMessage = result.Error!.Code switch
+            {
+                ErrorCode.UnsupportedSize => UiStrings.GitRevisionTooLarge,
+                ErrorCode.NotFound => UiStrings.GitRevisionNotFound,
+                ErrorCode.QueueFull => UiStrings.ReadQueueFull,
+                _ => FileErrorText(result.Error.Code)
+            };
+            SetStatus(failureMessage);
+        }
+    }
+
+    public Task OpenWorkingTreeForActiveRevisionAsync() =>
+        TrackManualAsync(OpenWorkingTreeForActiveRevisionCoreAsync());
+
+    private async Task OpenWorkingTreeForActiveRevisionCoreAsync()
+    {
+        if (_stopping || _displayedTab is not { IsVirtualRevision: true, Revision: { } rev })
+            return;
+
+        var repoRoot = _gitSnapshot?.Repository?.RepoRootPath;
+        var candidatePath = !string.IsNullOrEmpty(repoRoot)
+            ? Path.GetFullPath(rev.RepoRelativePath.Replace('/', Path.DirectorySeparatorChar), repoRoot)
+            : _displayedTab.Path.FullPath;
+
+        if (!File.Exists(candidatePath))
+        {
+            SetStatus(UiStrings.GitWorkingTreeFileMissing);
+            return;
+        }
+
+        var sourcePath = SourcePath.Create(candidatePath, !string.IsNullOrEmpty(repoRoot) ? repoRoot : _baseDirectory);
+        var failure = await LoadAsync(sourcePath, opened: null, discardFailedTab: true);
+        if (!_stopping && failure is not null)
+            SetStatus(failure);
     }
 
     private static void CancelAndReplace(ref CancellationTokenSource? field)
@@ -477,6 +950,12 @@ internal sealed partial class MainWindowViewModel
     private void NotifyGitBranchAndBlameProperties() => Changed(
         nameof(HasGitBranch),
         nameof(IsGitRepositoryActive),
+        nameof(ShowGitHistoryButton),
+        nameof(IsVirtualRevisionActive),
+        nameof(ReadOnlyStatusText),
+        nameof(VirtualRevisionBannerText),
+        nameof(VirtualRevisionBannerSubject),
+        nameof(HasVirtualRevisionSubject),
         nameof(GitBranchLabel),
         nameof(GitBranchTooltip),
         nameof(GitBranchAccessibleName),

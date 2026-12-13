@@ -581,4 +581,69 @@ public sealed class FileReaderTests
             .WaitAsync(TimeSpan.FromSeconds(2));
         Assert.That(result.Error!.Code, Is.EqualTo(ErrorCode.NotRegularFile));
     }
+
+    [TestCase((int)EncodingChoice.Utf8)]
+    [TestCase((int)EncodingChoice.Cp932)]
+    [TestCase((int)EncodingChoice.Utf16Le)]
+    [TestCase((int)EncodingChoice.Utf16Be)]
+    [TestCase((int)EncodingChoice.Utf32Le)]
+    [TestCase((int)EncodingChoice.Utf32Be)]
+    public void PrepareFromBytesDecodesAllSupportedEncodingsAndRejectsInvalidOrBinary(int choiceValue)
+    {
+        var choice = (EncodingChoice)choiceValue;
+        const string text = "// 日本語\r\nclass Rev { }\n";
+        Encoding encoding = choice switch
+        {
+            EncodingChoice.Cp932 => Encoding.GetEncoding(932),
+            EncodingChoice.Utf16Le => new UnicodeEncoding(false, true),
+            EncodingChoice.Utf16Be => new UnicodeEncoding(true, true),
+            EncodingChoice.Utf32Le => new UTF32Encoding(false, true),
+            EncodingChoice.Utf32Be => new UTF32Encoding(true, true),
+            _ => new UTF8Encoding(true)
+        };
+        var bytes = encoding.GetPreamble().Concat(encoding.GetBytes(text)).ToArray();
+        var virtualPath = SourcePath.Create(Path.Combine(_root, "rev.cs"), _root);
+        var reader = new FileReader(_access);
+
+        var prepared = reader.PrepareFromBytes(virtualPath, bytes, EncodingChoice.Auto, CancellationToken.None);
+        Assert.That(prepared.Status, Is.EqualTo(OperationStatus.Success));
+        using (var p = prepared.Value)
+        {
+            var sb = new StringBuilder();
+            var consumed = reader.ReadChunks(p, chunk => sb.Append(chunk.Span), CancellationToken.None);
+            Assert.Multiple(() =>
+            {
+                Assert.That(p.VerifyStampOnRead, Is.False);
+                Assert.That(consumed.Status, Is.EqualTo(OperationStatus.Success));
+                Assert.That(sb.ToString(), Is.EqualTo(text));
+                Assert.That(p.Encoding.CodePage, Is.EqualTo(encoding.CodePage));
+            });
+        }
+
+        // Non-BOM CP932 auto-detection works via MemoryStream too.
+        var rawCp932 = Encoding.GetEncoding(932).GetBytes("シフトJIS本文");
+        using var autoCp932 = reader.PrepareFromBytes(virtualPath, rawCp932, EncodingChoice.Auto, CancellationToken.None).Value;
+        Assert.That(autoCp932.Encoding.CodePage, Is.EqualTo(932));
+
+        // Rejects binary (PNG, PE, NUL), size limit, and BOM mismatch without touching disk.
+        var png = new byte[] { 0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10 };
+        var pe = new byte[128];
+        pe[0] = (byte)'M';
+        pe[1] = (byte)'Z';
+        BinaryPrimitives.WriteUInt32LittleEndian(pe.AsSpan(0x3c, 4), 64);
+        "PE\0\0"u8.CopyTo(pe.AsSpan(64));
+
+        var utf8BomBytes = new UTF8Encoding(true).GetPreamble().Concat("hello"u8.ToArray()).ToArray();
+        Assert.Multiple(() =>
+        {
+            Assert.That(reader.PrepareFromBytes(virtualPath, png, EncodingChoice.Auto, CancellationToken.None).Error!.Code,
+                Is.EqualTo(ErrorCode.Binary));
+            Assert.That(reader.PrepareFromBytes(virtualPath, pe, EncodingChoice.Auto, CancellationToken.None).Error!.Code,
+                Is.EqualTo(ErrorCode.Binary));
+            Assert.That(reader.PrepareFromBytes(virtualPath, utf8BomBytes, EncodingChoice.Cp932, CancellationToken.None).Error!.Code,
+                Is.EqualTo(ErrorCode.DecodeFailed));
+            Assert.That(reader.PrepareFromBytes(virtualPath, new byte[65], EncodingChoice.Auto, CancellationToken.None, maximumBytes: 64).Error!.Code,
+                Is.EqualTo(ErrorCode.UnsupportedSize));
+        });
+    }
 }
