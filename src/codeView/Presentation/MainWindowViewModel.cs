@@ -1171,14 +1171,14 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             foreach (var tab in _tabManager.Tabs)
                 if (!Tabs.Any(row => ReferenceEquals(row.State, tab))) Tabs.Add(new(tab));
             var duplicateNames = Tabs
-                .GroupBy(row => (row.Name, IsVirtual: row.IsVirtualRevision, ShortHash: row.State.Revision?.ShortHash ?? ""))
+                .GroupBy(row => (Name: row.Name.ToUpperInvariant(), IsVirtual: row.IsVirtualRevision, ShortHash: (row.State.Revision?.ShortHash ?? "").ToUpperInvariant()))
                 .Where(group => group.Count() > 1
                     && group.Select(row => Path.GetDirectoryName(row.FullPath)).Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1)
                 .Select(group => group.Key)
                 .ToHashSet();
             foreach (var row in Tabs)
             {
-                var dupKey = (row.Name, row.IsVirtualRevision, row.State.Revision?.ShortHash ?? "");
+                var dupKey = (Name: row.Name.ToUpperInvariant(), IsVirtual: row.IsVirtualRevision, ShortHash: (row.State.Revision?.ShortHash ?? "").ToUpperInvariant());
                 row.Refresh(duplicateNames.Contains(dupKey));
             }
             _selectedTab = Tabs.FirstOrDefault(row => ReferenceEquals(row.State, _tabManager.ActiveTab));

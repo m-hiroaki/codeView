@@ -273,6 +273,215 @@ internal sealed class GitHistoryPresentationTests
     });
 
     [Test]
+    public void CancelledHistoryAndDetailLoadsCompletePendingWorkCleanlyAndResetLoadingFlags() => SingleThreadTestContext.Run(async () =>
+    {
+        var root = CreateTempWorkspace();
+        var fileA = Path.Combine(root, "A.cs");
+        await File.WriteAllTextAsync(fileA, "class A { }\n");
+
+        var logStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var showStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var blockNextLog = false;
+
+        var runner = new StubRunner(async (req, ct) =>
+        {
+            var cmd = req.Arguments[0];
+            if (cmd == "rev-parse" && req.Arguments.Contains("--is-inside-work-tree"))
+                return new(GitProcessExitKind.Exited, 0, $"{root}\ntrue\n", "");
+            if (cmd == "symbolic-ref")
+                return new(GitProcessExitKind.Exited, 0, "main\n", "");
+            if (cmd == "rev-parse")
+                return new(GitProcessExitKind.Exited, 0, "1111111\n", "");
+            if (cmd == "status")
+                return new(GitProcessExitKind.Exited, 0, "", "");
+            if (cmd == "log")
+            {
+                if (!blockNextLog)
+                    return new(GitProcessExitKind.Exited, 0, $"{Hash1}\u001f1111111\u001fAlice\u001f1700000000\u001fInitial commit\u001e\n", "");
+
+                logStarted.TrySetResult();
+                try { await Task.Delay(Timeout.Infinite, ct); }
+                catch (OperationCanceledException) { return new(GitProcessExitKind.Cancelled, -1, "", ""); }
+            }
+            if (cmd == "show")
+            {
+                showStarted.TrySetResult();
+                try { await Task.Delay(Timeout.Infinite, ct); }
+                catch (OperationCanceledException) { return new(GitProcessExitKind.Cancelled, -1, "", ""); }
+            }
+            return new(GitProcessExitKind.Exited, 0, "", "");
+        });
+
+        using var operations = new AppOperations(new FileReader(new SourceAccess()), new AvaloniaEditDocumentAdapter(),
+            new DirectoryReader(new SourceAccess()), gitClient: CreateClient(runner, TimeProvider.System));
+        var vm = new MainWindowViewModel(
+            operations,
+            new SettingsStore(new(Path.Combine(root, "portable.json"), Path.Combine(root, "user.json"))),
+            () => Task.CompletedTask,
+            TimeProvider.System);
+        try
+        {
+            await vm.InitializeAsync([root, fileA]);
+            await vm.PendingWork.WaitAsync(TimeSpan.FromSeconds(5));
+
+            // 1. Opening history completes list load and leaves an in-flight detail fetch.
+            vm.ToggleGitHistory();
+            await showStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.That(vm.GitHistoryPanel.IsLoadingDetail, Is.True);
+
+            // Closing the panel cancels detail load and clears loading flags.
+            vm.SetGitHistoryVisible(false);
+            await operations.PendingGitWork.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Multiple(() =>
+            {
+                Assert.That(operations.PendingGitWork.Status, Is.EqualTo(TaskStatus.RanToCompletion));
+                Assert.That(vm.GitHistoryPanel.IsLoadingDetail, Is.False);
+                Assert.That(vm.GitHistoryPanel.IsLoadingList, Is.False);
+            });
+
+            // 2. Refresh starts a blocking log fetch, then Stop() cancels while pending.
+            blockNextLog = true;
+            vm.ToggleGitHistory();
+            vm.RefreshGitHistory();
+            await logStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.That(vm.GitHistoryPanel.IsLoadingList, Is.True);
+
+            vm.Stop();
+            await operations.PendingGitWork.WaitAsync(TimeSpan.FromSeconds(5));
+            await vm.PendingWork.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Multiple(() =>
+            {
+                Assert.That(operations.PendingGitWork.Status, Is.EqualTo(TaskStatus.RanToCompletion));
+                Assert.That(vm.PendingWork.Status, Is.EqualTo(TaskStatus.RanToCompletion));
+                Assert.That(vm.GitHistoryPanel.IsLoadingList, Is.False);
+                Assert.That(vm.GitHistoryPanel.IsLoadingDetail, Is.False);
+            });
+        }
+        finally
+        {
+            vm.Stop();
+            await vm.PendingWork;
+            Directory.Delete(root, recursive: true);
+        }
+    });
+
+    [Test]
+    public void LoadMoreFailurePreservesCommitsAndShowsErrorWithRetry() => SingleThreadTestContext.Run(async () =>
+    {
+        var root = CreateTempWorkspace();
+        var fileA = Path.Combine(root, "A.cs");
+        await File.WriteAllTextAsync(fileA, "class A { }\n");
+
+        var firstPageBuilder = new StringBuilder();
+        for (var i = 0; i < GitLimits.HistoryPageSize + 1; i++)
+        {
+            var hash = (i + 1).ToString("x40");
+            firstPageBuilder.Append($"{hash}\u001f{hash[..7]}\u001fAlice\u001f{1700000000 - i}\u001fCommit {i}\u001e\nM\0A.cs\0");
+        }
+        var firstPageStdout = firstPageBuilder.ToString();
+
+        var runner = new StubRunner((req, _) =>
+        {
+            var cmd = req.Arguments[0];
+            if (cmd == "rev-parse" && req.Arguments.Contains("--is-inside-work-tree"))
+                return Task.FromResult(new GitProcessResult(GitProcessExitKind.Exited, 0, $"{root}\ntrue\n", ""));
+            if (cmd == "symbolic-ref")
+                return Task.FromResult(new GitProcessResult(GitProcessExitKind.Exited, 0, "main\n", ""));
+            if (cmd == "rev-parse")
+                return Task.FromResult(new GitProcessResult(GitProcessExitKind.Exited, 0, "0000001\n", ""));
+            if (cmd == "status")
+                return Task.FromResult(new GitProcessResult(GitProcessExitKind.Exited, 0, "", ""));
+            if (cmd == "log")
+            {
+                if (req.Arguments.Contains("--skip=0"))
+                    return Task.FromResult(new GitProcessResult(GitProcessExitKind.Exited, 0, firstPageStdout, ""));
+                return Task.FromResult(new GitProcessResult(GitProcessExitKind.Exited, 128, "", "fatal: pack error"));
+            }
+            if (cmd == "show")
+                return Task.FromResult(new GitProcessResult(GitProcessExitKind.Exited, 0, "Commit 0\u001e\0:100644 100644 1 2 M\0A.cs\0", ""));
+            return Task.FromResult(new GitProcessResult(GitProcessExitKind.Exited, 0, "", ""));
+        });
+
+        using var operations = new AppOperations(new FileReader(new SourceAccess()), new AvaloniaEditDocumentAdapter(),
+            new DirectoryReader(new SourceAccess()), gitClient: CreateClient(runner, TimeProvider.System));
+        var vm = new MainWindowViewModel(
+            operations,
+            new SettingsStore(new(Path.Combine(root, "portable.json"), Path.Combine(root, "user.json"))),
+            () => Task.CompletedTask,
+            TimeProvider.System);
+        try
+        {
+            await vm.InitializeAsync([root, fileA]);
+            await vm.PendingWork.WaitAsync(TimeSpan.FromSeconds(5));
+
+            vm.ToggleGitHistory();
+            await vm.PendingWork.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Multiple(() =>
+            {
+                Assert.That(vm.GitHistoryPanel.Commits, Has.Count.EqualTo(GitLimits.HistoryPageSize));
+                Assert.That(vm.GitHistoryPanel.CanLoadMore, Is.True);
+                Assert.That(vm.GitHistoryPanel.HasListStatusMessage, Is.False);
+            });
+
+            await vm.LoadMoreGitHistoryAsync();
+            await vm.PendingWork.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Multiple(() =>
+            {
+                Assert.That(vm.GitHistoryPanel.Commits, Has.Count.EqualTo(GitLimits.HistoryPageSize));
+                Assert.That(vm.GitHistoryPanel.HasListStatusMessage, Is.True);
+                Assert.That(vm.GitHistoryPanel.ListStatusMessage, Is.EqualTo(UiStrings.GitHistoryFailed));
+                Assert.That(vm.GitHistoryPanel.ShowRetry, Is.True);
+                Assert.That(vm.GitHistoryPanel.IsLoadingList, Is.False);
+            });
+        }
+        finally
+        {
+            vm.Stop();
+            await vm.PendingWork;
+            Directory.Delete(root, recursive: true);
+        }
+    });
+
+    [Test]
+    public void SyncTabsDisambiguatesDuplicateNamesCaseInsensitivelyAcrossDirectories() => SingleThreadTestContext.Run(async () =>
+    {
+        var root = CreateTempWorkspace();
+        var dirA = Path.Combine(root, "dirA");
+        var dirB = Path.Combine(root, "dirB");
+        Directory.CreateDirectory(dirA);
+        Directory.CreateDirectory(dirB);
+        var fileLower = Path.Combine(dirA, "readme.md");
+        var fileUpper = Path.Combine(dirB, "README.md");
+        await File.WriteAllTextAsync(fileLower, "a\n");
+        await File.WriteAllTextAsync(fileUpper, "b\n");
+
+        using var operations = new AppOperations(new FileReader(new SourceAccess()), new AvaloniaEditDocumentAdapter(), new DirectoryReader(new SourceAccess()));
+        var vm = new MainWindowViewModel(
+            operations,
+            new SettingsStore(new(Path.Combine(root, "portable.json"), Path.Combine(root, "user.json"))),
+            () => Task.CompletedTask,
+            TimeProvider.System);
+        try
+        {
+            await vm.InitializeAsync([fileLower, fileUpper]);
+            await vm.PendingWork.WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.That(vm.Tabs, Has.Count.EqualTo(2));
+            Assert.Multiple(() =>
+            {
+                Assert.That(vm.Tabs[0].Label, Does.Contain("dirA"));
+                Assert.That(vm.Tabs[1].Label, Does.Contain("dirB"));
+            });
+        }
+        finally
+        {
+            vm.Stop();
+            await vm.PendingWork;
+            Directory.Delete(root, recursive: true);
+        }
+    });
+
+    [Test]
     public void MainWindowXamlDefinesHistoryButtonBannerPaneAndRowAlignment()
     {
         var xamlPath = FindPresentationFile("MainWindow.axaml");

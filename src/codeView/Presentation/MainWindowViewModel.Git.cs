@@ -549,6 +549,8 @@ internal sealed partial class MainWindowViewModel
         if (!visible)
         {
             CancelGitHistory();
+            GitHistoryPanel.EndListLoading();
+            GitHistoryPanel.EndDetailLoading();
             GitHistoryPanel.IsVisible = false;
             return;
         }
@@ -738,7 +740,7 @@ internal sealed partial class MainWindowViewModel
             var page = await operations.FetchGitCommitHistoryAsync(
                 workspace, scope, repoRelativePath, skip, GitLimits.HistoryPageSize, bypassCache, cts.Token);
 
-            if (!CanApply())
+            if (page is null || !CanApply())
                 return;
 
             ApplyHistoryPageAndLoadFirstDetail(page, append);
@@ -749,7 +751,10 @@ internal sealed partial class MainWindowViewModel
         finally
         {
             if (ReferenceEquals(_gitHistoryListUiCts, cts))
+            {
                 _gitHistoryListUiCts = null;
+                GitHistoryPanel.EndListLoading();
+            }
             cts.Dispose();
         }
 
@@ -813,7 +818,7 @@ internal sealed partial class MainWindowViewModel
                 return;
 
             var detail = await operations.FetchGitCommitDetailAsync(workspace, row.Commit.CommitHash, cts.Token);
-            if (!CanApply())
+            if (detail is null || !CanApply())
                 return;
 
             GitHistoryPanel.ApplyCommitDetail(detail);
@@ -824,7 +829,10 @@ internal sealed partial class MainWindowViewModel
         finally
         {
             if (ReferenceEquals(_gitHistoryDetailUiCts, cts))
+            {
                 _gitHistoryDetailUiCts = null;
+                GitHistoryPanel.EndDetailLoading();
+            }
             cts.Dispose();
         }
 

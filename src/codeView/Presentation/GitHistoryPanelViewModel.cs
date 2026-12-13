@@ -281,7 +281,7 @@ internal sealed class GitHistoryPanelViewModel : INotifyPropertyChanged
             _hasMore = page.HasMore;
             _isLimitReached = page.ReachedMemoryLimit;
 
-            if (page.FetchState == GitFetchState.Failed && Commits.Count == 0)
+            if (page.FetchState == GitFetchState.Failed)
                 ListStatusMessage = UiStrings.GitHistoryFailed;
             else if (Commits.Count == 0)
                 ListStatusMessage = UiStrings.GitHistoryEmpty;
@@ -380,6 +380,16 @@ internal sealed class GitHistoryPanelViewModel : INotifyPropertyChanged
         ChangedFilesHeader = "";
         ChangedFiles.Clear();
         SelectedFile = null;
+    }
+
+    internal void EndListLoading()
+    {
+        IsLoadingList = false;
+    }
+
+    internal void EndDetailLoading()
+    {
+        IsLoadingDetail = false;
     }
 
     internal void Clear()

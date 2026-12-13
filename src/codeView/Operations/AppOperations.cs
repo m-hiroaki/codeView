@@ -597,7 +597,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         catch (ObjectDisposedException) { }
     }
 
-    internal Task<GitCommitPage> FetchGitCommitHistoryAsync(
+    internal Task<GitCommitPage?> FetchGitCommitHistoryAsync(
         WorkspaceState owner,
         GitHistoryScope scope,
         string? repoRelativePath,
@@ -612,17 +612,17 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
 
         if (_stopping || !ReferenceEquals(Workspace, owner) || owner.Status != WorkspaceStatus.Ready
             || owner.GitSnapshot is not { } snapshot)
-            return Task.FromResult(GitCommitPage.Empty(GitFetchState.NotAvailable));
+            return Task.FromResult<GitCommitPage?>(GitCommitPage.Empty(GitFetchState.NotAvailable));
 
         if (snapshot.FetchState == GitFetchState.NotAvailable)
-            return Task.FromResult(GitCommitPage.Empty(GitFetchState.NotAvailable));
+            return Task.FromResult<GitCommitPage?>(GitCommitPage.Empty(GitFetchState.NotAvailable));
 
         if (snapshot.FetchState == GitFetchState.Failed || snapshot.Repository is null)
-            return Task.FromResult(GitCommitPage.Failed());
+            return Task.FromResult<GitCommitPage?>(GitCommitPage.Failed());
 
         var cacheKey = scope == GitHistoryScope.Workspace ? "" : (repoRelativePath ?? "");
         if (skip == 0 && !bypassCache && owner.GitHistoryCache.TryGet(scope, cacheKey, out var cached))
-            return Task.FromResult(cached);
+            return Task.FromResult<GitCommitPage?>(cached);
 
         ReplaceGitCancellation(ref _gitHistoryListCancellation);
         var linked = CancellationTokenSource.CreateLinkedTokenSource(owner.Token, ct);
@@ -635,7 +635,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         return task;
     }
 
-    private async Task<GitCommitPage> RunGitCommitHistoryAsync(
+    private async Task<GitCommitPage?> RunGitCommitHistoryAsync(
         WorkspaceState owner,
         GitWorkspaceSnapshot snapshot,
         GitHistoryScope scope,
@@ -652,17 +652,19 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         {
             await _gitHistorySlot.WaitAsync(linked.Token);
             entered = true;
-            if (!CanAdopt())
-                throw new OperationCanceledException(linked.Token);
+            if (!CanAdopt()) return null;
 
             var page = await Git.FetchCommitHistoryAsync(snapshot, scope, repoRelativePath, skip, pageSize, linked.Token);
-            if (!CanAdopt())
-                throw new OperationCanceledException(linked.Token);
+            if (!CanAdopt()) return null;
 
             if (skip == 0 && page.FetchState == GitFetchState.Complete)
                 owner.GitHistoryCache.Set(scope, cacheKey, page);
 
             return page;
+        }
+        catch (OperationCanceledException) when (linked.IsCancellationRequested || _stopping || owner.Token.IsCancellationRequested)
+        {
+            return null;
         }
         finally
         {
@@ -681,7 +683,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
             && !owner.Token.IsCancellationRequested;
     }
 
-    internal Task<GitCommitDetail> FetchGitCommitDetailAsync(
+    internal Task<GitCommitDetail?> FetchGitCommitDetailAsync(
         WorkspaceState owner,
         string commitHash,
         CancellationToken ct = default)
@@ -689,13 +691,13 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         ArgumentNullException.ThrowIfNull(owner);
         if (_stopping || !ReferenceEquals(Workspace, owner) || owner.Status != WorkspaceStatus.Ready
             || owner.GitSnapshot is not { } snapshot)
-            return Task.FromResult(GitCommitDetail.Empty(commitHash ?? "", GitFetchState.NotAvailable));
+            return Task.FromResult<GitCommitDetail?>(GitCommitDetail.Empty(commitHash ?? "", GitFetchState.NotAvailable));
 
         if (snapshot.FetchState == GitFetchState.NotAvailable)
-            return Task.FromResult(GitCommitDetail.Empty(commitHash ?? "", GitFetchState.NotAvailable));
+            return Task.FromResult<GitCommitDetail?>(GitCommitDetail.Empty(commitHash ?? "", GitFetchState.NotAvailable));
 
         if (snapshot.FetchState == GitFetchState.Failed || snapshot.Repository is null)
-            return Task.FromResult(GitCommitDetail.Empty(commitHash ?? "", GitFetchState.Failed));
+            return Task.FromResult<GitCommitDetail?>(GitCommitDetail.Empty(commitHash ?? "", GitFetchState.Failed));
 
         ReplaceGitCancellation(ref _gitHistoryDetailCancellation);
         var linked = CancellationTokenSource.CreateLinkedTokenSource(owner.Token, ct);
@@ -708,7 +710,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         return task;
     }
 
-    private async Task<GitCommitDetail> RunGitCommitDetailAsync(
+    private async Task<GitCommitDetail?> RunGitCommitDetailAsync(
         WorkspaceState owner,
         GitWorkspaceSnapshot snapshot,
         string commitHash,
@@ -721,14 +723,16 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         {
             await _gitHistorySlot.WaitAsync(linked.Token);
             entered = true;
-            if (!CanAdopt())
-                throw new OperationCanceledException(linked.Token);
+            if (!CanAdopt()) return null;
 
             var detail = await Git.FetchCommitDetailAsync(snapshot, commitHash, linked.Token);
-            if (!CanAdopt())
-                throw new OperationCanceledException(linked.Token);
+            if (!CanAdopt()) return null;
 
             return detail;
+        }
+        catch (OperationCanceledException) when (linked.IsCancellationRequested || _stopping || owner.Token.IsCancellationRequested)
+        {
+            return null;
         }
         finally
         {
