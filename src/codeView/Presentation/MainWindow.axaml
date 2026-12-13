@@ -808,7 +808,8 @@
                         IsVisible="{Binding ShowGitBlameToggle}"
                         IsEnabled="{Binding CanToggleGitBlame}"
                         Click="ToggleGitBlameClicked"
-                        ToolTip.Tip="{Binding GitBlameTooltip}" />
+                        ToolTip.Tip="{Binding GitBlameTooltip}"
+                        ToolTip.ShowOnDisabled="True" />
                 <Button Classes="ink quiet" x:Name="CaretPositionButton" Grid.Column="7" MinHeight="20" Padding="6,1" Margin="6,0"
                         VerticalAlignment="Center"
                         IsVisible="{Binding Position, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"

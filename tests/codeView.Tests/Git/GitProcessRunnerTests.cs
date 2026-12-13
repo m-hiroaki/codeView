@@ -157,7 +157,8 @@ internal sealed class GitProcessRunnerTests
                 new GitProcessRequest(git, tempDir, ["status", "--porcelain=v1", "-z"], TimeSpan.FromSeconds(5), 4, 4096),
                 CancellationToken.None);
             Assert.That(truncated.ExitKind, Is.EqualTo(GitProcessExitKind.Truncated));
-            Assert.That(truncated.Stdout.Length, Is.LessThanOrEqualTo(4));
+            Assert.That(truncated.Stdout.Length, Is.EqualTo(4));
+            Assert.That(truncated.Stdout, Is.EqualTo("?? b"));
         }
         finally
         {

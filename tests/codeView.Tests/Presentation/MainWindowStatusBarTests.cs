@@ -129,6 +129,8 @@ internal sealed class MainWindowStatusBarTests
                 errors.Add("GitBlameToggle must match status FontSize.");
             if (!TryParsePositiveDouble(gitBlameToggle.Attribute("MinHeight")?.Value, out var toggleHeight) || toggleHeight < 20)
                 errors.Add("GitBlameToggle must keep MinHeight >= 20.");
+            if (gitBlameToggle.Attribute("ToolTip.ShowOnDisabled")?.Value != "True")
+                errors.Add("GitBlameToggle must set ToolTip.ShowOnDisabled=True.");
         }
         return errors;
     }

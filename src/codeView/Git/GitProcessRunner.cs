@@ -103,6 +103,7 @@ internal sealed class GitProcessRunner : IGitProcessRunner
         var stdoutTask = ReadBoundedAsync(
             process.StandardOutput.BaseStream,
             request.MaxStdoutBytes,
+            stopOnLimit: true,
             () =>
             {
                 Interlocked.Exchange(ref stdoutTruncated, 1);
@@ -113,6 +114,7 @@ internal sealed class GitProcessRunner : IGitProcessRunner
         var stderrTask = ReadBoundedAsync(
             process.StandardError.BaseStream,
             request.MaxStderrBytes,
+            stopOnLimit: false,
             () =>
             {
                 Interlocked.Exchange(ref stderrTruncated, 1);
@@ -129,12 +131,12 @@ internal sealed class GitProcessRunner : IGitProcessRunner
         }
         catch (OperationCanceledException)
         {
-            truncated = Volatile.Read(ref stdoutTruncated) != 0;
-            cancelled = ct.IsCancellationRequested;
-            timedOut = !cancelled && timeoutCts.IsCancellationRequested;
         }
         finally
         {
+            truncated = Volatile.Read(ref stdoutTruncated) != 0;
+            cancelled = ct.IsCancellationRequested;
+            timedOut = !cancelled && timeoutCts.IsCancellationRequested && !truncated;
             await ObserveAndEnsureExitAsync(process, stdoutTask, stderrTask, cancelled || timedOut || truncated).ConfigureAwait(false);
         }
 
@@ -160,6 +162,7 @@ internal sealed class GitProcessRunner : IGitProcessRunner
     private static async Task<byte[]> ReadBoundedAsync(
         Stream stream,
         int maxBytes,
+        bool stopOnLimit,
         Action onLimitExceeded,
         CancellationToken ct)
     {
@@ -168,7 +171,15 @@ internal sealed class GitProcessRunner : IGitProcessRunner
         var exceeded = false;
         while (true)
         {
-            var read = await stream.ReadAsync(buffer.AsMemory(), ct).ConfigureAwait(false);
+            int read;
+            try
+            {
+                read = await stream.ReadAsync(buffer.AsMemory(), ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
             if (read == 0)
                 break;
 
@@ -180,6 +191,8 @@ internal sealed class GitProcessRunner : IGitProcessRunner
             {
                 exceeded = true;
                 onLimitExceeded();
+                if (stopOnLimit)
+                    break;
             }
         }
         return memory.ToArray();

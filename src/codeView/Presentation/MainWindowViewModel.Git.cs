@@ -10,9 +10,7 @@ internal sealed partial class MainWindowViewModel
     private CancellationTokenSource? _gitWorkspaceUiCts;
     private CancellationTokenSource? _gitDiffUiCts;
     private CancellationTokenSource? _gitBlameUiCts;
-    private Task _gitWorkspaceUiWork = Task.CompletedTask;
-    private Task _gitDiffUiWork = Task.CompletedTask;
-    private Task _gitBlameUiWork = Task.CompletedTask;
+    private readonly List<Task> _retiredPresentationGitWork = [];
     private (long TabId, long DocumentVersion, int Line)? _gitBlameTargetKey;
     private GitWorkspaceSnapshot? _gitSnapshot;
     private bool _isGitBlameEnabled;
@@ -94,7 +92,15 @@ internal sealed partial class MainWindowViewModel
 
     public event Action<bool, IReadOnlyList<GitDiffHunk>>? GitDiffChanged;
 
-    internal Task PendingPresentationGitWork => Task.WhenAll(_gitWorkspaceUiWork, _gitDiffUiWork, _gitBlameUiWork);
+    internal Task PendingPresentationGitWork => _retiredPresentationGitWork.Count == 0
+        ? Task.CompletedTask
+        : Task.WhenAll(_retiredPresentationGitWork.ToArray());
+
+    private void TrackPresentationGitWork(Task task)
+    {
+        _retiredPresentationGitWork.RemoveAll(static t => t.IsCompletedSuccessfully);
+        _retiredPresentationGitWork.Add(task);
+    }
 
     public Task RefreshGitWorkspaceAsync() => TrackManualAsync(StartGitWorkspaceRefreshAsync());
 
@@ -107,7 +113,7 @@ internal sealed partial class MainWindowViewModel
         var cts = CancellationTokenSource.CreateLinkedTokenSource(workspace.Token, _lifetime.Token);
         _gitWorkspaceUiCts = cts;
         var work = RefreshGitWorkspaceCoreAsync(workspace, cts);
-        _gitWorkspaceUiWork = work;
+        TrackPresentationGitWork(work);
         return work;
     }
 
@@ -195,7 +201,7 @@ internal sealed partial class MainWindowViewModel
         _gitDiffUiCts = cts;
         var version = tab.DocumentVersion;
         var work = RefreshActiveTabDiffCoreAsync(workspace, tab, file, version, cts);
-        _gitDiffUiWork = work;
+        TrackPresentationGitWork(work);
 
         if (_isGitBlameEnabled)
             RefreshActiveTabBlame(immediate: true);
@@ -306,7 +312,7 @@ internal sealed partial class MainWindowViewModel
         _gitBlameUiCts = cts;
         _gitBlameTargetKey = key;
         var work = RefreshActiveTabBlameCoreAsync(workspace, tab, file, version, lineNumber, immediate, cts);
-        _gitBlameUiWork = work;
+        TrackPresentationGitWork(work);
     }
 
     private async Task RefreshActiveTabBlameCoreAsync(
