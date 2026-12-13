@@ -119,7 +119,8 @@ internal sealed class GitExecutableResolverTests
         });
 
         var client = new GitClient(resolver, runner);
-        var path = SourcePath.Create("/tmp/repo", "/tmp");
+        var tempRoot = Path.GetTempPath();
+        var path = SourcePath.Create(Path.Combine(tempRoot, "repo"), tempRoot);
         var first = await client.FetchWorkspaceSnapshotAsync(1, path, CancellationToken.None);
         var second = await client.FetchWorkspaceSnapshotAsync(2, path, CancellationToken.None);
 

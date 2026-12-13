@@ -74,7 +74,7 @@ internal sealed class GitExecutableResolver
 
         var xcodeSelect = _readLinkTarget("/var/db/xcode_select_link");
         if (!string.IsNullOrWhiteSpace(xcodeSelect)
-            && TryJoinPath(xcodeSelect, Path.Combine("usr", "bin", "git"), out var selectCandidate)
+            && TryJoinPath(xcodeSelect, "usr/bin/git", out var selectCandidate)
             && ValidateCandidate(selectCandidate) is { } selectedValid)
         {
             return selectedValid;
@@ -133,15 +133,8 @@ internal sealed class GitExecutableResolver
 
     private string? ValidateCandidate(string candidate)
     {
-        string normalized;
-        try
-        {
-            normalized = Path.GetFullPath(candidate);
-        }
-        catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException)
-        {
+        if (!TryNormalizePath(candidate, baseDir: null, out var normalized))
             return null;
-        }
 
         if (_isMacOS && IsMacShimPath(normalized))
             return null;
@@ -150,15 +143,9 @@ internal sealed class GitExecutableResolver
         var effectivePath = normalized;
         if (!string.IsNullOrWhiteSpace(resolvedTarget))
         {
-            try
-            {
-                var baseDir = Path.GetDirectoryName(normalized) ?? "/";
-                effectivePath = Path.GetFullPath(resolvedTarget, baseDir);
-            }
-            catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException)
-            {
+            var baseDir = GetParentDirectory(normalized);
+            if (!TryNormalizePath(resolvedTarget, baseDir, out effectivePath))
                 return null;
-            }
         }
 
         if (_isMacOS && IsMacShimPath(effectivePath))
@@ -170,15 +157,82 @@ internal sealed class GitExecutableResolver
         return normalized;
     }
 
+    private bool TryNormalizePath(string path, string? baseDir, out string normalized)
+    {
+        normalized = "";
+        if (string.IsNullOrWhiteSpace(path) || path.IndexOf('\0') >= 0)
+            return false;
+
+        if (_isWindows == OperatingSystem.IsWindows())
+        {
+            try
+            {
+                normalized = baseDir is null ? Path.GetFullPath(path) : Path.GetFullPath(path, baseDir);
+                return true;
+            }
+            catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                return false;
+            }
+        }
+
+        if (!_isWindows && OperatingSystem.IsWindows())
+        {
+            var combined = path.StartsWith('/')
+                ? path
+                : $"{(baseDir ?? "/").TrimEnd('/')}/{path}";
+            var segments = new List<string>();
+            foreach (var part in combined.Split('/', StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (part == ".") continue;
+                if (part == "..")
+                {
+                    if (segments.Count > 0) segments.RemoveAt(segments.Count - 1);
+                    continue;
+                }
+                segments.Add(part);
+            }
+            normalized = "/" + string.Join('/', segments);
+            return true;
+        }
+
+        try
+        {
+            normalized = baseDir is null ? Path.GetFullPath(path) : Path.GetFullPath(path, baseDir);
+            return true;
+        }
+        catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+    }
+
+    private string GetParentDirectory(string normalized)
+    {
+        if (!_isWindows && OperatingSystem.IsWindows())
+        {
+            var slash = normalized.LastIndexOf('/');
+            return slash > 0 ? normalized[..slash] : "/";
+        }
+        return Path.GetDirectoryName(normalized) ?? (OperatingSystem.IsWindows() ? "C:\\" : "/");
+    }
+
     private static bool IsMacShimPath(string path) =>
         string.Equals(path, MacShimPath, StringComparison.Ordinal)
         || string.Equals(path, PrivateMacShimPath, StringComparison.Ordinal);
 
-    private static bool TryJoinPath(string directory, string fileName, out string fullPath)
+    private bool TryJoinPath(string directory, string fileName, out string fullPath)
     {
         fullPath = "";
         if (string.IsNullOrWhiteSpace(directory) || directory.IndexOf('\0') >= 0)
             return false;
+        if (!_isWindows)
+        {
+            var cleanDir = directory.TrimEnd('/');
+            var cleanFile = fileName.TrimStart('/');
+            fullPath = cleanDir.Length == 0 ? "/" + cleanFile : $"{cleanDir}/{cleanFile}";
+            return true;
+        }
         try
         {
             fullPath = Path.Combine(directory, fileName);

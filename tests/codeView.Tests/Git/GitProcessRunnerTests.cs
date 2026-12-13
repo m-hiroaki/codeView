@@ -105,7 +105,8 @@ internal sealed class GitProcessRunnerTests
         });
 
         var client = new GitClient(resolver, runner);
-        var snapshot = await client.FetchWorkspaceSnapshotAsync(1, SourcePath.Create("/tmp/untrusted", "/tmp"), CancellationToken.None);
+        var tempRoot = Path.GetTempPath();
+        var snapshot = await client.FetchWorkspaceSnapshotAsync(1, SourcePath.Create(Path.Combine(tempRoot, "untrusted"), tempRoot), CancellationToken.None);
 
         Assert.Multiple(() =>
         {
