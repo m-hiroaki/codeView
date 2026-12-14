@@ -29,7 +29,7 @@
   - ソースコード本文の右クリックメニューから「選択範囲を Web で検索」をユーザーが明示実行した場合のみ、単一行・200 文字以下のクエリを `https://` URL として OS 既定ブラウザへ委譲する。
   - 「エクスプローラー／Finder で表示」を明示操作した場合のみ、`FileManagerLauncher` を介して対象ファイルを実行・改変せず OS ファイルマネージャで選択表示する。
   - 意味解析（Roslyn / clangd）でローカル子プロセスを起動する場合も、オフライン動作と閲覧対象不変を維持する。
-  - Git 連携（Phase 1・2 実装済 #91/#92、Phase 3 設計案 #93、読み取り専用）でローカルの `git` CLI をオンデマンド子プロセス実行する場合も、`--no-optional-locks`・`GIT_OPTIONAL_LOCKS=0`・`GIT_TERMINAL_PROMPT=0`・`GIT_PAGER=cat` および外部ツール抑止設定（`core.fsmonitor=false`・`diff.external=`・`diff.textconv=` 等）を付与し、オフライン動作と閲覧対象不変（`.git/index.lock` 非作成を含む）を維持する。
+  - Git 連携（Phase 1・2 実装済 #91/#92、Phase 3 設計案 #93、読み取り専用）でローカルの `git` CLI をオンデマンド子プロセス実行する場合も、`--no-optional-locks`・`GIT_OPTIONAL_LOCKS=0`・`GIT_TERMINAL_PROMPT=0`・`GIT_PAGER=cat`・`GIT_NO_LAZY_FETCH=1` および外部ツール抑止設定（`core.fsmonitor=false`・`diff.external=`・`diff.textconv=` 等）を付与し、オフライン動作（部分クローンでの遅延取得抑止を含む）と閲覧対象不変（`.git/index.lock` 非作成を含む）を維持する。
 
 ### 1.2 対象外
 
@@ -346,7 +346,7 @@ C/C++では関数本体、型本体、型の別名、列挙子、ファイルや
 
 #### 6.7.2 利用コマンド・プロセス管理・安全制約
 
-すべての `git` 呼び出しにグローバル引数 `--no-optional-locks`、`--literal-pathspecs`、`-c core.quotepath=false`、`-c core.fsmonitor=false`、`-c diff.external=`、`-c diff.textconv=`、`-c gc.auto=0`、`-c credential.helper=` を付与し、環境変数は最小限に整理したうえで `GIT_OPTIONAL_LOCKS=0`、`GIT_TERMINAL_PROMPT=0`、`GIT_PAGER=cat` を設定する。外部 CLI 実行である以上 OS サンドボックス相当の完全な副作用排除は保証しないが、通常利用でのインデックスロック作成・外部 diff/textconv・fsmonitor・対話認証・ページャー・自動 GC の起動を抑止する。`safe.directory` 拒否（信頼できない所有者）時は設定を自動変更せず「Git 無効」へフォールバックする。
+すべての `git` 呼び出しにグローバル引数 `--no-optional-locks`、`--literal-pathspecs`、`-c core.quotepath=false`、`-c core.fsmonitor=false`、`-c diff.external=`、`-c diff.textconv=`、`-c gc.auto=0`、`-c credential.helper=` を付与し、環境変数は最小限に整理したうえで `GIT_OPTIONAL_LOCKS=0`、`GIT_TERMINAL_PROMPT=0`、`GIT_PAGER=cat`、`GIT_NO_LAZY_FETCH=1` を設定する。外部 CLI 実行である以上 OS サンドボックス相当の完全な副作用排除は保証しないが、通常利用でのインデックスロック作成・外部 diff/textconv・fsmonitor・対話認証・ページャー・自動 GC・部分クローン（`--filter=blob:none` 等）での Promisor Remote からの遅延取得（lazy fetch）を抑止する。`safe.directory` 拒否（信頼できない所有者）時は設定を自動変更せず「Git 無効」へフォールバックする。
 
 | 用途 | 実行コマンド | 実行タイミング | タイムアウト目安 |
 | --- | --- | --- | --- |
@@ -359,7 +359,7 @@ C/C++では関数本体、型本体、型の別名、列挙子、ファイルや
 - **プロセス管理・引数安全性**：引数は必ず `ProcessStartInfo.ArgumentList` で渡し（文字列連結禁止）、`--literal-pathspecs`＋`--` により `*`・`[`・空白・日本語・`-` 始まりパスを安全に扱う。`stdout` と `stderr` は同時に非同期読み取りしてデッドロックを防止し、出力サイズ上限（stdout 8 MiB / stderr 64 KiB）超過時は打ち切る。終了理由はタイムアウトとユーザーキャンセルを明確に区別し、中断・終了時は子プロセスツリーごと終了（`Kill(entireProcessTree: true)`）して終了コード確認とリソース解放を保証する。
 - **状態モデルと取得状態**：ファイル状態は X（Index）と Y（Working Tree）を分離した論理モデル `GitFileStatus(Path, IndexStatus, WorkingTreeStatus, OriginalPath)` で保持し、`staged` / `unstaged` / `mixed` / `untracked` / `conflict` および Rename の新旧パス（`-z` NUL 区切り）を区別する。取得結果の完全性は `GitFetchState`（`NotAvailable` / `Loading` / `Complete` / `Partial` / `Failed`）で管理し、件数上限（10,000 件）または出力サイズ上限に達した場合は `Partial` として完全結果と区別する。
 - **差分比較対象と本文整合性**：Phase 1 のガター差分は **`HEAD` 対 Working Tree**（ステージ済み＋未ステージの合算差分）を対象とする（Index 対 Working Tree 等の個別表示は将来拡張）。タブ読込時の文書版（世代）・ファイルサイズ・更新日時を記録し、差分・Blame の取得前後および UI 反映直前に照合して不整合（外部編集により表示中本文が古い状態）を検知した場合は、行番号ずれを防ぐためガター差分・Blame を無効化（非表示）して手動再読込を案内する。
-- **特殊リポジトリ構成の対応範囲**：`.git` ディレクトリ存在チェックは行わず `rev-parse` で判定するため **Worktree** および **Detached HEAD** は Phase 1 から正式対応する。**Sparse checkout / Shallow clone** は通常コマンドで取得できる範囲を表示し、**Submodule** は親リポジトリ上の変更認識まで（内部状態は将来対応）、**Bare repository** は `--is-inside-work-tree != true` として対象外、**Nested repository** はワークスペースルートで `rev-parse --show-toplevel` が返すリポジトリのみ対象とする。
+- **特殊リポジトリ構成の対応範囲**：`.git` ディレクトリ存在チェックは行わず `rev-parse` で判定するため **Worktree** および **Detached HEAD** は Phase 1 から正式対応する。**Sparse checkout / Shallow clone / Partial clone（`--filter=blob:none` 等）** は通常コマンドでローカルから取得できる範囲のみ表示し、不足オブジェクト参照時も `GIT_NO_LAZY_FETCH=1` によりネットワーク遅延取得を行わず失敗状態として扱う。**Submodule** は親リポジトリ上の変更認識まで（内部状態は将来対応）、**Bare repository** は `--is-inside-work-tree != true` として対象外、**Nested repository** はワークスペースルートで `rev-parse --show-toplevel` が返すリポジトリのみ対象とする。
 - **性能ガード・異常系フォールバック**：`git status` は `-unormal` を採用して未追跡ディレクトリの中身を全件展開せず、ファイルサイズ **10 MiB 超**・**バイナリ**・**未追跡**・**ルート外シンボリックリンク**ではガター差分・Blame を自動スキップする。ワークスペース単位の状態取得・タブ単位の差分/Blame 取得はいずれも `WorkspaceState.Epoch` およびタブ世代に紐づけ、同時実行枠は各 1 件（最新待機 1 件）とする。`git` 未導入・非 Git フォルダ・タイムアウト時は静かに非表示とし、`HEAD` 不在の初回コミット前リポジトリでは `git diff HEAD` 失敗を「差分なし」として正常継続する。
 
 #### 6.7.3 UI 仕様とテーマカラー
@@ -429,6 +429,7 @@ Phase 1・2 の読み取り専用 CLI 基盤と Git 履歴パネルを発展さ�
 
   - **文字コード対応（CP932 / UTF-16）**：Diff 取得（`FetchUnifiedDiffAsync`）は Phase 2 の `GitProcessRunner.RunBytesAsync` で生バイト列を受信し、UTF-8 固定の diff ヘッダ部とコード本文部を分離したうえで、本文部を `FileReader` 共通ロジック（厳格 UTF-8 → CP932 フォールバック／UTF-16 BOM）でデコードする。
   - **マージ・リネーム・特殊エントリ**：マージコミットは Phase 2 の `--first-parent` と整合させて常に第 1 親（`<commitHash>^1`）と比較する。バイナリ（`Binary files ... differ` / `GIT binary patch`）・サブモジュール（`160000`）・シンボリックリンク（`120000`）・空コミット／空差分・純リネーム（内容変更なし）は中央ペインに専用ステータス表示を行う。
+  - **部分クローン（Partial clone）での遅延取得抑止**：`--filter=blob:none` 等の部分クローンでは、ローカルに存在しない Blob を参照する `git diff` / `git show` が Promisor Remote へ遅延取得を試みる可能性がある。Git 共通基盤（6.7.2）で全コマンドへ設定する環境変数 `GIT_NO_LAZY_FETCH=1` により暗黙のネットワーク通信を抑止し、不足オブジェクト参照時はネットワークへアクセスせず失敗状態（専用ステータス表示）として扱う。
   - **打ち切り・鮮度整合・同時実行予算**：出力上限（`MaxDiffViewerBytes = 4 MiB` または `MaxDiffViewerLines = 50,000 行`）超過時は解析済みハンクまで表示して切り詰めバナーを通知する。作業ツリー Diff では取得前後で `SourceStamp` と `DocumentVersion` を照合し、外部更新による不整合を検知した場合は再取得を案内する。同時実行枠は `GitDiffViewerSlot = 1`（後着優先キャンセル＋`Kill(entireProcessTree: true)`）とし、タイムアウトは `DiffViewerTimeout = 5秒` とする。
 
 ## 7. 状態・非同期処理・メモリ管理
@@ -553,7 +554,7 @@ L1の暫定合格基準は、初回ツリー表示と直下展開が各1秒以�
 
 ### 9.3 安全性・プライバシー
 
-アプリ本体は認証情報を要求せず、ネットワーク通信や自動更新を行わない。ユーザーの明示操作による「選択範囲を Web で検索」のみ `TopLevel.Launcher.LaunchUriAsync` で単一行・200 文字以下の `https://` URL を OS 既定ブラウザへ渡し、バックグラウンド通信や任意コード実行は行わない。また「エクスプローラーで表示／Finder で表示」は Windows の `SHOpenFolderAndSelectItems` および macOS の `/usr/bin/open -R`（`UseShellExecute = false`）を使用し、シェルコマンド解析や対象ファイルの実行を行わない。意味解析では配布物に同梱したローカルの言語サーバーと標準入出力で通信する。Git 連携（Phase 1・2 実装済 / Phase 3 設計案）でもローカルの `git` CLI を `ArgumentList`・`--no-optional-locks`・`--literal-pathspecs`・`core.fsmonitor=false`・`diff.external=`・`diff.textconv=`・`GIT_OPTIONAL_LOCKS=0`・`GIT_TERMINAL_PROMPT=0`・`GIT_PAGER=cat`・`UseShellExecute = false` で読み取り専用実行し、macOS では `/usr/bin/git` スタブを避けて実体バイナリのみ使用する（`safe.directory` 拒否時は自動変更せず無効化）。閲覧対象はアプリから読取専用で開く。索引キャッシュはアプリのユーザー領域に置く。ローカルのプロジェクト読込に伴う外部ツールの動作は意味解析の設定時に案内する。
+アプリ本体は認証情報を要求せず、ネットワーク通信や自動更新を行わない。ユーザーの明示操作による「選択範囲を Web で検索」のみ `TopLevel.Launcher.LaunchUriAsync` で単一行・200 文字以下の `https://` URL を OS 既定ブラウザへ渡し、バックグラウンド通信や任意コード実行は行わない。また「エクスプローラーで表示／Finder で表示」は Windows の `SHOpenFolderAndSelectItems` および macOS の `/usr/bin/open -R`（`UseShellExecute = false`）を使用し、シェルコマンド解析や対象ファイルの実行を行わない。意味解析では配布物に同梱したローカルの言語サーバーと標準入出力で通信する。Git 連携（Phase 1・2 実装済 / Phase 3 設計案）でもローカルの `git` CLI を `ArgumentList`・`--no-optional-locks`・`--literal-pathspecs`・`core.fsmonitor=false`・`diff.external=`・`diff.textconv=`・`GIT_OPTIONAL_LOCKS=0`・`GIT_TERMINAL_PROMPT=0`・`GIT_PAGER=cat`・`GIT_NO_LAZY_FETCH=1`・`UseShellExecute = false` で読み取り専用・完全オフライン実行し、macOS では `/usr/bin/git` スタブを避けて実体バイナリのみ使用する（`safe.directory` 拒否時は自動変更せず無効化）。閲覧対象はアプリから読取専用で開く。索引キャッシュはアプリのユーザー領域に置く。ローカルのプロジェクト読込に伴う外部ツールの動作は意味解析の設定時に案内する。
 
 ローカルの不正な内容も入力として扱い、デコード失敗、巨大な行、正規表現の過大負荷、シンボリックリンク循環でUI全体を停止させない。OSが未完了のI/Oを長時間待つケースは、画面上のキャンセル受付と実際のI/O終了を区別して表示する。
 
@@ -600,7 +601,7 @@ L1の暫定合格基準は、初回ツリー表示と直下展開が各1秒以�
 | Unicode一致・位置 | 同じコードポイント列の一致、元本文への移動 | 不正なサロゲート、途中で分割された文字 | NFC / NFDの非一致、結合文字、補助平面文字、0文字一致と抜粋境界 |
 | Git連携（Phase 1実装済） | 実行ファイル検出、staged/unstaged/mixed/conflict・Rename 解析、`diff -U0`・`blame --porcelain` 解析、Worktree・Submodule・サブフォルダ相対解決、親フォルダ集合生成 | `git` 未導入・旧版、非 Git・Bare・`safe.directory` 拒否、タイムアウト、キャンセル・アプリ終了、外部編集による本文不整合、不正出力・異常終了 | macOS `/usr/bin/git` スタブ除外、特殊文字（`*`/`[`/空白/日本語）・NFC/NFD、件数上限 10,000 件・出力サイズ上限（`Partial`）、10 MiB 境界、バイナリ・未追跡、`HEAD` 不在、先頭/末尾/全体削除・改行コード変更・最終行改行有無、`core.fsmonitor` 有効環境、未コミット行 Blame |
 | Git連携（Phase 2実装済） | `GitLogParser`（SHA-1/SHA-256・`--follow` 過去パス）、`GitCommitFilesParser`（`--raw -z` モード/ステータス・初回/マージ/リネーム）、`FileReader` バイト列デコード（UTF-8/CP932/UTF-16）、`TabManager` 複合キー共存・仮想タブ操作境界、右サイドバー排他・上下リサイズ | リビジョン消失（`git gc` 等）時の再読込保護、非 Git 時のボタン非表示・パネル自動クローズ、タイムアウト・高速切替キャンセル、不正ハッシュ拒否 | ページング境界（50件/51件・上限500件）、変更ファイル上限500件、本文64 KiB丸め、`git show` 10 MiB超過・バイナリ拒否、削除（`D`）・サブモジュール（`160000`）・シンボリックリンク（`120000`）のクリック抑止、仮想タブの `RecentFiles`/`Trail`/`NavigationHistory`/Diff/Blame/LSP 除外 |
-| Git連携（Phase 3設計案） | `GitUnifiedDiffParser`・CP932/UTF-16 バイト列デコード・Side-by-Side 1:1 整列・行内差分 LCS、プレビュータブ 1 枠再利用・寿命解放、コミット選択→Side-by-Side 自動連動、Phase 2 クリック分離、縦同期・横独立スクロール、`↑`/`↓` ハンク移動、実リポジトリ結合（HEAD・通常・マージ第1親・`--root`・リネーム新旧パス） | バイナリ・サブモジュール・シンボリックリンク・空差分の専用ステータス表示、作業ツリー外部更新時の `SourceStamp`/`DocumentVersion` 不整合検知、タイムアウト・高速切替キャンセル・異常終了、`.git/index.lock` 非作成 | 4 MiB / 50,000 行上限打ち切りバナー、全体表示（`-U999999`）2 MiB 上限、行内差分 512 文字超スキップ、150ms デバウンス境界、純リネーム（内容変更なし）、仮想 Diff タブの `RecentFiles`/`Trail`/`NavigationHistory`/Reload/Blame/LSP 除外 |
+| Git連携（Phase 3設計案） | `GitUnifiedDiffParser`・CP932/UTF-16 バイト列デコード・Side-by-Side 1:1 整列・行内差分 LCS、プレビュータブ 1 枠再利用・寿命解放、コミット選択→Side-by-Side 自動連動、Phase 2 クリック分離、縦同期・横独立スクロール、`↑`/`↓` ハンク移動、実リポジトリ結合（HEAD・通常・マージ第1親・`--root`・リネーム新旧パス） | バイナリ・サブモジュール・シンボリックリンク・空差分の専用ステータス表示、不足オブジェクトがある部分クローン（`--filter=blob:none` 等）で `GIT_NO_LAZY_FETCH=1` によりネットワークアクセスせず失敗状態として扱うこと、作業ツリー外部更新時の `SourceStamp`/`DocumentVersion` 不整合検知、タイムアウト・高速切替キャンセル・異常終了、`.git/index.lock` 非作成 | 4 MiB / 50,000 行上限打ち切りバナー、全体表示（`-U999999`）2 MiB 上限、行内差分 512 文字超スキップ、150ms デバウンス境界、純リネーム（内容変更なし）、仮想 Diff タブの `RecentFiles`/`Trail`/`NavigationHistory`/Reload/Blame/LSP 除外 |
 
 ### 11.2 結合・受け入れ試験
 
