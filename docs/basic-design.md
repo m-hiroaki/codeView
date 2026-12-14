@@ -427,7 +427,7 @@ Phase 1・2 の読み取り専用 CLI 基盤と Git 履歴パネルを発展さ�
 | 通常／マージコミット（第 1 親比較） | `git diff --no-color --no-ext-diff --no-textconv -U3 -M <commitHash>^1 <commitHash> -- <repoRelativePath>`（リネーム時は `-- <oldPath> <newPath>`） | 5秒 / 4 MiB / 50,000 行 |
 | 初回コミット（親なし） | `git show --no-color --no-ext-diff --no-textconv --root --format= -U3 <commitHash> -- <repoRelativePath>` | 5秒 / 4 MiB / 50,000 行 |
 
-  - **文字コード対応（CP932 / UTF-16）**：Diff 取得（`FetchUnifiedDiffAsync`）は Phase 2 の `GitProcessRunner.RunBytesAsync` で生バイト列を受信し、UTF-8 固定の diff ヘッダ部とコード本文部を分離したうえで、本文部を `FileReader` 共通ロジック（厳格 UTF-8 → CP932 フォールバック／UTF-16 BOM）でデコードする。
+  - **文字コード対応（UTF-8 / CP932、UTF-16/UTF-32 はバイナリ扱い）**：Diff 取得（`FetchUnifiedDiffAsync`）は Phase 2 の `GitProcessRunner.RunBytesAsync` で生バイト列を受信し、UTF-8 固定の diff ヘッダ部と ASCII 互換のコード本文部（UTF-8 BOM 有無・CP932）を分離して `FileReader` 共通ロジック（UTF-8 BOM → 厳格 UTF-8 → CP932 フォールバック）でデコードする。NUL バイトや UTF-16 / UTF-32 BOM を含む場合は（Git 既定でのバイナリ扱い・部分抜粋での BOM 不在・複数バイト改行の矛盾を避けるため）バイナリ扱いとして Diff 表示対象外とし、単体閲覧時は Phase 2 の仮想過去リビジョンタブや通常タブで UTF-16 / UTF-32 を表示する。なお `.gitattributes` の `working-tree-encoding=UTF-16` 等でリポジトリ内部が UTF-8 格納されている場合は通常どおり UTF-8 として表示する。
   - **マージ・リネーム・特殊エントリ**：マージコミットは Phase 2 の `--first-parent` と整合させて常に第 1 親（`<commitHash>^1`）と比較する。バイナリ（`Binary files ... differ` / `GIT binary patch`）・サブモジュール（`160000`）・シンボリックリンク（`120000`）・空コミット／空差分・純リネーム（内容変更なし）は中央ペインに専用ステータス表示を行う。
   - **部分クローン（Partial clone）での遅延取得抑止**：`--filter=blob:none` 等の部分クローンでは、ローカルに存在しない Blob を参照する `git diff` / `git show` が Promisor Remote へ遅延取得を試みる可能性がある。Git 共通基盤（6.7.2）で全コマンドへ設定する環境変数 `GIT_NO_LAZY_FETCH=1` により暗黙のネットワーク通信を抑止し、不足オブジェクト参照時はネットワークへアクセスせず失敗状態（専用ステータス表示）として扱う。
   - **打ち切り・鮮度整合・同時実行予算**：出力上限（`MaxDiffViewerBytes = 4 MiB` または `MaxDiffViewerLines = 50,000 行`）超過時は解析済みハンクまで表示して切り詰めバナーを通知する。作業ツリー Diff では取得前後で `SourceStamp` と `DocumentVersion` を照合し、外部更新による不整合を検知した場合は再取得を案内する。同時実行枠は `GitDiffViewerSlot = 1`（後着優先キャンセル＋`Kill(entireProcessTree: true)`）とし、タイムアウトは `DiffViewerTimeout = 5秒` とする。
@@ -601,7 +601,7 @@ L1の暫定合格基準は、初回ツリー表示と直下展開が各1秒以�
 | Unicode一致・位置 | 同じコードポイント列の一致、元本文への移動 | 不正なサロゲート、途中で分割された文字 | NFC / NFDの非一致、結合文字、補助平面文字、0文字一致と抜粋境界 |
 | Git連携（Phase 1実装済） | 実行ファイル検出、staged/unstaged/mixed/conflict・Rename 解析、`diff -U0`・`blame --porcelain` 解析、Worktree・Submodule・サブフォルダ相対解決、親フォルダ集合生成 | `git` 未導入・旧版、非 Git・Bare・`safe.directory` 拒否、タイムアウト、キャンセル・アプリ終了、外部編集による本文不整合、不正出力・異常終了 | macOS `/usr/bin/git` スタブ除外、特殊文字（`*`/`[`/空白/日本語）・NFC/NFD、件数上限 10,000 件・出力サイズ上限（`Partial`）、10 MiB 境界、バイナリ・未追跡、`HEAD` 不在、先頭/末尾/全体削除・改行コード変更・最終行改行有無、`core.fsmonitor` 有効環境、未コミット行 Blame |
 | Git連携（Phase 2実装済） | `GitLogParser`（SHA-1/SHA-256・`--follow` 過去パス）、`GitCommitFilesParser`（`--raw -z` モード/ステータス・初回/マージ/リネーム）、`FileReader` バイト列デコード（UTF-8/CP932/UTF-16）、`TabManager` 複合キー共存・仮想タブ操作境界、右サイドバー排他・上下リサイズ | リビジョン消失（`git gc` 等）時の再読込保護、非 Git 時のボタン非表示・パネル自動クローズ、タイムアウト・高速切替キャンセル、不正ハッシュ拒否 | ページング境界（50件/51件・上限500件）、変更ファイル上限500件、本文64 KiB丸め、`git show` 10 MiB超過・バイナリ拒否、削除（`D`）・サブモジュール（`160000`）・シンボリックリンク（`120000`）のクリック抑止、仮想タブの `RecentFiles`/`Trail`/`NavigationHistory`/Diff/Blame/LSP 除外 |
-| Git連携（Phase 3設計案） | `GitUnifiedDiffParser`・CP932/UTF-16 バイト列デコード・Side-by-Side 1:1 整列・行内差分 LCS、プレビュータブ 1 枠再利用・寿命解放、コミット選択→Side-by-Side 自動連動、Phase 2 クリック分離、縦同期・横独立スクロール、`↑`/`↓` ハンク移動、実リポジトリ結合（HEAD・通常・マージ第1親・`--root`・リネーム新旧パス） | バイナリ・サブモジュール・シンボリックリンク・空差分の専用ステータス表示、不足オブジェクトがある部分クローン（`--filter=blob:none` 等）で `GIT_NO_LAZY_FETCH=1` によりネットワークアクセスせず失敗状態として扱うこと、作業ツリー外部更新時の `SourceStamp`/`DocumentVersion` 不整合検知、タイムアウト・高速切替キャンセル・異常終了、`.git/index.lock` 非作成 | 4 MiB / 50,000 行上限打ち切りバナー、全体表示（`-U999999`）2 MiB 上限、行内差分 512 文字超スキップ、150ms デバウンス境界、純リネーム（内容変更なし）、仮想 Diff タブの `RecentFiles`/`Trail`/`NavigationHistory`/Reload/Blame/LSP 除外 |
+| Git連携（Phase 3設計案） | `GitUnifiedDiffParser`・UTF-8/CP932 バイト列デコード・Side-by-Side 1:1 整列・行内差分 LCS、プレビュータブ 1 枠再利用・寿命解放、コミット選択→Side-by-Side 自動連動、Phase 2 クリック分離、縦同期・横独立スクロール、`↑`/`↓` ハンク移動、実リポジトリ結合（HEAD・通常・マージ第1親・`--root`・リネーム新旧パス） | バイナリ・非 ASCII 互換文字コード（UTF-16/UTF-32・NUL 含む出力）・サブモジュール・シンボリックリンク・空差分の専用ステータス表示、不足オブジェクトがある部分クローン（`--filter=blob:none` 等）で `GIT_NO_LAZY_FETCH=1` によりネットワークアクセスせず失敗状態として扱うこと、作業ツリー外部更新時の `SourceStamp`/`DocumentVersion` 不整合検知、タイムアウト・高速切替キャンセル・異常終了、`.git/index.lock` 非作成 | 4 MiB / 50,000 行上限打ち切りバナー、全体表示（`-U999999`）2 MiB 上限、行内差分 512 文字超スキップ、150ms デバウンス境界、純リネーム（内容変更なし）、仮想 Diff タブの `RecentFiles`/`Trail`/`NavigationHistory`/Reload/Blame/LSP 除外 |
 
 ### 11.2 結合・受け入れ試験
 
@@ -682,7 +682,7 @@ L1の暫定合格基準は、初回ツリー表示と直下展開が各1秒以�
 | 規模別実測・継続利用試験 | L2/L3・Cold 条件実測、別PC実機受け入れ、OS署名・公証、8時間連続利用・各1,000回反復試験 | 継続検証中 |
 | Git連携 Phase 1（#91） | `GitExecutableResolver`・読み取り専用 CLI 基盤・ブランチ表示・ツリー状態バッジ・`GitDiffMargin`・オンデマンド簡易 Blame を実装（PR #95） | 実装・単体/GuiProbe検証済 |
 | Git連携 Phase 2（#92） | コミット履歴パネル（右サイドバー排他・上下 `GridSplitter` リサイズ）、過去リビジョンの仮想読み取り専用タブ（`TabDocumentKey`）、バイナリ安全な `git show`＋`FileReader` 再利用を実装（PR #96） | 実装・マージ済 |
-| Git連携 Phase 3（#93） | Diff ビューア一本化（Side-by-Side 既定＋Unified 切替、コミット選択自動連動・プレビュータブ 1 枠再利用、`AvaloniaEdit`＋自前差分描画、CP932/UTF-16 デコード・マージ第1親/リネーム・2 MiB 全体表示上限・縦のみ同期スクロール対策）。ガター差分プレビューと Pickaxe は別 Issue 送り | 設計案確定（詳細設計・実装待ち） |
+| Git連携 Phase 3（#93） | Diff ビューア一本化（Side-by-Side 既定＋Unified 切替、コミット選択自動連動・プレビュータブ 1 枠再利用、`AvaloniaEdit`＋自前差分描画、UTF-8/CP932 デコード［UTF-16/UTF-32 はバイナリ扱い］・マージ第1親/リネーム・2 MiB 全体表示上限・縦のみ同期スクロール対策）。ガター差分プレビューと Pickaxe は別 Issue 送り | 設計案確定（詳細設計・実装待ち） |
 
 特に性能を伴う表示方式の変更、レイヤ・依存方向・公開API・データ構造の変更は、引き続き理由、メリット、デメリット、影響範囲、移行計画を提示して承認を得た後に実施する。
 

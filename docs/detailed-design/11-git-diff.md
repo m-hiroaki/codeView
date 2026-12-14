@@ -147,9 +147,9 @@ internal readonly record struct TabDocumentKey(
 
 | 型 | 追加・拡張メソッドシグネチャ | 責務とテスト境界 |
 | --- | --- | --- |
-| `FileReader` | `internal static Encoding DetectDiffBodyEncoding(ReadOnlySpan<byte> sample)` | 先頭 BOM（UTF-8/16/32）および厳格 UTF-8 検証 → 失敗時 CP932 フォールバック。Diff 本文専用の文字コード判定境界 |
-| `GitUnifiedDiffParser` | `GitUnifiedDiffDocument Parse(byte[] stdoutBytes, GitDiffRef diffRef, bool outputTruncated, Func<byte[], Encoding> detectBodyEncoding, int maxLines = GitLimits.MaxDiffViewerLines)` | ヘッダ UTF-8 固定解析・本文標本抽出・バイナリ/サブモジュール/シンボリックリンク/純リネーム判定・Side-by-Side 整列・行内 LCS |
-| `GitClient` | `Task<GitUnifiedDiffDocument> FetchUnifiedDiffAsync(GitWorkspaceSnapshot snapshot, GitDiffRef diffRef, GitDiffContextMode contextMode, Func<byte[], Encoding> detectBodyEncoding, CancellationToken ct)`<br/>`Task<long?> FetchBlobByteLengthAsync(GitWorkspaceSnapshot snapshot, GitDiffRef diffRef, CancellationToken ct)` | 入力検証、コマンド組立、`GIT_NO_LAZY_FETCH=1` 下での部分クローン欠損判定、全体表示用サイズ事前検証（`git cat-file -s`） |
+| `FileReader` | `internal static Encoding? DetectDiffBodyEncoding(ReadOnlySpan<byte> sample)` | NUL（`0x00`）または UTF-16 / UTF-32 BOM 検出時は `null`（バイナリ扱い）、それ以外は UTF-8 BOM → 厳格 UTF-8 検証 → CP932 フォールバック。Diff 本文専用の文字コード判定境界 |
+| `GitUnifiedDiffParser` | `GitUnifiedDiffDocument Parse(byte[] stdoutBytes, GitDiffRef diffRef, bool outputTruncated, Func<byte[], Encoding?> detectBodyEncoding, int maxLines = GitLimits.MaxDiffViewerLines)` | ヘッダ UTF-8 固定解析・本文標本抽出・バイナリ/サブモジュール/シンボリックリンク/純リネーム判定・Side-by-Side 整列・行内 LCS |
+| `GitClient` | `Task<GitUnifiedDiffDocument> FetchUnifiedDiffAsync(GitWorkspaceSnapshot snapshot, GitDiffRef diffRef, GitDiffContextMode contextMode, Func<byte[], Encoding?> detectBodyEncoding, CancellationToken ct)`<br/>`Task<long?> FetchBlobByteLengthAsync(GitWorkspaceSnapshot snapshot, GitDiffRef diffRef, CancellationToken ct)` | 入力検証、コマンド組立、`GIT_NO_LAZY_FETCH=1` 下での部分クローン欠損判定、全体表示用サイズ事前検証（`git cat-file -s`） |
 | `AppOperations` | `Task<GitUnifiedDiffDocument?> FetchGitDiffViewerAsync(WorkspaceState owner, GitDiffRef diffRef, GitDiffContextMode contextMode, SourceStamp? workingTreeStamp, CancellationToken ct)` | `_gitDiffViewerSlot`（同時数 1）・世代検証・作業ツリー `SourceStamp` 二重照合・キャンセル時 `null` 完了保証 |
 
 ### 2.4 所有権と寿命
@@ -192,21 +192,33 @@ Phase 1 で定義した `GitProcessRunner.BuildStartInfo`（`GlobalSafetyArgumen
   - `WorkingTreeVsHead`：作業ツリー側が未削除なら `SourceStamp.LengthBytes`（`FileInfo.Length`）をプロセスなしで照合し、`MaxFullContextFileBytes`（`2 MiB` = `2,097,152` B）超なら「全体」切替を抑止してステータス通知を出す。
   - `CommitVsParent`：通常のコミット選択時は extra プロセスを起動せず `前後3行`（`-U3`）のみで高速取得する。ユーザーがツールバーの「全体」をクリックしたときのみ（既取得 Diff が `IsTruncated` でない場合）`FetchBlobByteLengthAsync`（`git cat-file -s`）を実行し、`2 MiB` 以下かつ対象が存在する場合のみ `-U999999` を取得する（超過時は `-U3` を維持し理由を通知）。
 
-### 3.4 生バイト列デコード仕様（CP932 / UTF-16 対応）
+### 3.4 生バイト列デコード仕様（UTF-8 / CP932 対応と UTF-16/UTF-32 の扱い）
 
-`git diff` / `git show` はパス・ハンクヘッダ部（`diff --git`, `index`, `---`, `+++`, `@@ ... @@`, `Binary files`）を UTF-8（`core.quotepath=false`・`LC_ALL=C`）で出力する一方、コード本文行（先頭 `' '`/`'+'`/`'-'` 以降）はリポジトリ内ファイルの実エンコーディング（UTF-8・UTF-8 BOM・Shift_JIS/CP932・UTF-16 LE/BE 等）の生バイト列をそのまま出力する。これらを文字化けなく復元するため、`GitUnifiedDiffParser` は次の 2 パスバイト解析を行う。
+`git diff` / `git show` はパス・ハンクヘッダ部（`diff --git`, `index`, `---`, `+++`, `@@ ... @@`, `Binary files`）を UTF-8（`core.quotepath=false`・`LC_ALL=C`）で出力する一方、コード本文行（先頭 `' '`/`'+'`/`'-'` 以降）はリポジトリ内ファイルの実エンコーディングの生バイト列をそのまま出力する。
+
+Phase 3 では codeView の軽量性・整合性を最優先し、Diff ビューアの文字コード対応は **方式 A（ASCII 互換テキストのみ Diff 対象、UTF-16 / UTF-32 はバイナリ扱い）** を採用する。理由は以下の 4 点にある：
+1. Git は既定で `0x00`（NUL）バイトを含む UTF-16 / UTF-32 を `Binary files ... differ` として扱う。
+2. `-U3` の部分抜粋 Diff ではファイル先頭が変更されない限り BOM 行が出力に現れず、Diff 出力の一部だけから BOM なし UTF-16 を安全に判定できない。
+3. UTF-16 / UTF-32 は改行文字が複数バイトで構成され文字本体にも `0x0A` を含み得るため、`0x0A` 単位の行分割前提と矛盾する。
+4. 一方、UTF-8（BOM 有無）と CP932（Shift_JIS）は `0x00` / `0x0A` / `0x0D` が多バイト文字の後続バイトに現れない ASCII 互換符号化であり、`0x0A` 分割・`0x0D` 除去が厳密に安全である。
+
+これに基づき、`GitUnifiedDiffParser` は次の手順で生バイト列を解析する：
 
 1. **バイト単位行分割**:
-   - `RunBytesAsync` が返した `byte[]` を `0x0A`（`'\n'`）単位で分割し、末尾の `0x0D`（`'\r'`）を取り除く（※ UTF-16 LE 等の場合は BOM 検出・2バイト境界補正と合わせて後段で全体または本文部をデコードする安全パスも備える）。
-   - **UTF-16 の特別な扱い**: ファイル先頭・ハンク本文に UTF-16 BOM（`FF FE` / `FE FF`）や `@@` 以降に偶数の NUL バイト列が検出された場合、コード行の `' '`/`'+'`/`'-'` プレフィックス（ASCII 1 バイト）の直後から行末までを UTF-16 デコーダで変換し、ASCII `0x0D` 孤立を誤除去しないよう BOM 後にバイト単位境界を確認する。
+   - `RunBytesAsync` が返した `byte[]` を `0x0A`（`'\n'`）単位で分割し、行末の `0x0D`（`'\r'`）を取り除く（ヘッダ先行判定で `Binary files ... differ` / `GIT binary patch` を検出した場合は以降の行解析を行わず即 `ContentKind = Binary` を返す）。
 2. **ヘッダと本文標本の分離**:
-   - 各チャンクの `@@ ... @@` より前のヘッダ行（および `\ No newline at end of file`・`Binary files ...` 等）は常に UTF-8（`throwOnInvalidBytes: false`）でデコードする。
+   - 各チャンクの `@@ ... @@` より前のヘッダ行（および `\ No newline at end of file`・`Binary files ...` 等）は UTF-8（`throwOnInvalidBytes: false`）でデコードする。
    - 最初のハンク以降のコード本文行（先頭 1 バイトの `' '`/`'+'`/`'-'` を除いた生バイト片）から最大 `8 KiB` 分を連結して標本バッファ `sample` を作り、`detectBodyEncoding(sample)`（＝`FileReader.DetectDiffBodyEncoding`）へ渡す。
-3. **`FileReader.DetectDiffBodyEncoding` の判定規則**:
-   - `FileReader.DetectBom` を再利用し、BOM があれば対応する厳格エンコーディング（UTF-8 BOM / UTF-16 LE / UTF-16 BE / UTF-32）を選択する。
-   - BOM がない場合は `StrictUtf8` で全標本バイトが妥当な UTF-8 シーケンスかを検証し、妥当なら UTF-8、不正バイトが含まれる場合は `Encoding.GetEncoding(932)`（CP932、フォールバックありで例外安全）を選択する。
-4. **BOM 除去**:
-   - デコード済み行文字列の先頭に `'\uFEFF'`（UTF-8 BOM 等由来の先頭行 BOM）が残った場合は、`new` / `old` 1 行目の先頭から 1 文字除去して表示崩れを防ぐ。
+3. **`FileReader.DetectDiffBodyEncoding` の判定規則（非 ASCII 互換の除外を含む）**:
+   - 標本 `sample` 内に **NUL バイト（`0x00`）が含まれる場合、または UTF-16 / UTF-32 BOM（`FF FE` / `FE FF` / `FF FE 00 00` / `00 00 FE FF`）を検出した場合は `null` を返す**。さらに安全のため、標本以外のハンク本文行も含め生バイト中に `0x00` が含まれる場合も `GitUnifiedDiffParser` 側で `ContentKind = GitDiffContentKind.Binary` へフォールバックし、文字化け・改行誤分割を完全に防ぐ。
+   - NUL がなく UTF-8 BOM または `StrictUtf8` で妥当な UTF-8 シーケンスであれば UTF-8、不正 UTF-8 バイト列を含む場合は `Encoding.GetEncoding(932)`（CP932、フォールバックありで例外安全）を返す。
+4. **先頭 UTF-8 BOM 除去**:
+   - デコード済み行文字列の先頭に UTF-8 BOM 由来の `'\uFEFF'` が残った場合は、`new` / `old` 1 行目の先頭から 1 文字除去して表示崩れを防ぐ。
+
+> [!NOTE]
+> **UTF-16 / UTF-32 ファイル閲覧と将来拡張**:
+> - `.gitattributes` の `working-tree-encoding=UTF-16` 等によりリポジトリ内部 Blob が UTF-8 で格納されている場合、`git diff` は純粋な UTF-8 を出力するため通常どおり Diff 表示できる。
+> - UTF-16 / UTF-32 そのものをテキスト閲覧したい場合は Phase 2 の過去リビジョン単体タブおよび通常タブ（`FileReader.PrepareFromBytes` / `Prepare`）で引き続き閲覧可能とする。将来 Diff ビューアでの UTF-16 テキスト比較が必須となった場合は、比較元・比較先それぞれの Blob 全体から文字コードを確定して行分割する方式 B として別途拡張する。
 
 ---
 
@@ -214,9 +226,9 @@ Phase 1 で定義した `GitProcessRunner.BuildStartInfo`（`GlobalSafetyArgumen
 
 ### 4.1 Unified Diff パース規則と特殊ケース判定
 
-1. **特殊ケースの事前判定（ヘッダ走査）**:
+1. **特殊ケースの事前判定（ヘッダ／本文走査）**:
    - 出力が空かつ `ExitCode == 0`、`!outputTruncated`：`ContentKind = Empty`。
-   - `GIT binary patch` または行頭 `Binary files ` ... ` differ`：`ContentKind = Binary`（バイナリ判定）。
+   - `GIT binary patch` または行頭 `Binary files ` ... ` differ`、またはハンク本文での NUL（`0x00`）・UTF-16/UTF-32 BOM 検出（`detectBodyEncoding` が `null` を返却）：`ContentKind = Binary`（バイナリ／非対応文字コード判定）。
    - `old mode 160000` / `new mode 160000` または `+Subproject commit ` / `-Subproject commit `：`ContentKind = Submodule`。
    - `old mode 120000` / `new mode 120000`（かつハンクがシンボリックリンク対象のみ・通常設定 `newMode == "120000"`）：`ContentKind = Symlink`。
    - `rename from ` / `rename to ` が存在しハンク（`@@`）が 0 個：`ContentKind = PureRename`（移動元・移動先パスを案内表示）。
@@ -458,7 +470,7 @@ private void OnSideScrollOffsetChanged(TextEditor source, TextEditor target)
   - ツールバー：`GitDiffSideBySide`（「Side-by-Side」）、`GitDiffUnified`（「Unified」）、`GitDiffContextCompact`（「前後 3 行」）、`GitDiffContextFull`（「全体」）、`GitDiffContextFullTooLarge`（「2 MiB を超えるファイルでは全体表示を利用できません」）、`GitDiffPrevHunkTooltip`（「前のハンク」）、`GitDiffNextHunkTooltip`（「次のハンク」）、`GitDiffHunkCounter`（「ハンク {0}/{1}」）、`GitDiffPinTab`（「タブを固定」）、`GitDiffOpenSource`（「元ファイルを開く」）
   - メニュー・履歴操作分離：`GitDiffShowHeadMenu`（「HEAD との差分を表示」）、`GitHistoryOpenFileMenu`（「このリビジョンのファイルを開く」）、`GitHistoryOpenDiffTooltip`（「差分を表示」）
   - タブ・ステータス：`GitDiffWorkingTreeTabLabel`（「{0} (HEAD 差分)」）、`GitDiffWorkingTreeDuplicateTabLabel`（「{0} ({1}) (HEAD 差分)」）、`GitDiffCommitTabLabel`（「{0} (差分 @ {1})」）、`GitDiffCommitDuplicateTabLabel`（「{0} ({1}) (差分 @ {2})」）、`GitDiffStatusWorkingTree`（「Diff @ HEAD」）、`GitDiffStatusCommit`（「Diff @ {0}」）、`GitDiffPreviewTabNote`（「プレビュータブ（次のコミット選択で更新）」）
-  - 状態・エラー・上限：`GitDiffTruncatedBanner`（「大容量差分のため先頭のみ表示しています」）、`GitDiffStaleBanner`（「作業ツリー側のファイルが外部で更新されました」）、`GitDiffEmpty`（「この変更にテキスト差分はありません」）、`GitDiffBinary`（「バイナリファイルのため差分を表示できません」）、`GitDiffSubmodule`（「サブモジュールの参照先変更です（内容の差分は表示対象外）」）、`GitDiffSymlink`（「シンボリックリンクの変更です（内容の差分は表示対象外）」）、`GitDiffPureRename`（「内容の変更を伴わないリネームです（{0} → {1}）」）、`GitDiffPartialCloneMissing`（「部分クローンの不足オブジェクトがローカルに存在しないため差分を取得できません（オフライン保護）」）
+  - 状態・エラー・上限：`GitDiffTruncatedBanner`（「大容量差分のため先頭のみ表示しています」）、`GitDiffStaleBanner`（「作業ツリー側のファイルが外部で更新されました」）、`GitDiffEmpty`（「この変更にテキスト差分はありません」）、`GitDiffBinary`（「バイナリファイルまたは非対応文字コード（UTF-16/UTF-32 等）のため差分を表示できません」）、`GitDiffSubmodule`（「サブモジュールの参照先変更です（内容の差分は表示対象外）」）、`GitDiffSymlink`（「シンボリックリンクの変更です（内容の差分は表示対象外）」）、`GitDiffPureRename`（「内容の変更を伴わないリネームです（{0} → {1}）」）、`GitDiffPartialCloneMissing`（「部分クローンの不足オブジェクトがローカルに存在しないため差分を取得できません（オフライン保護）」）
 
 ---
 
@@ -487,7 +499,7 @@ private void OnSideScrollOffsetChanged(TextEditor source, TextEditor target)
 
 | ID | 分類 | 正常系 | 異常系・境界値 |
 | --- | --- | --- | --- |
-| `GIT-13` | 単体（`GitUnifiedDiffParser`・`FileReader.DetectDiffBodyEncoding`） | 通常ハンク・複数ハンク・追加のみ/削除のみ・リネームヘッダ・コンテキスト切替（`Compact` vs `Full`）、Side-by-Side 1:1 整列と仮想 `Padding` 挿入、トークン LCS 行内差分（日本語／サロゲートペア境界保護含む）、CP932・UTF-8 BOM・UTF-16 生バイト列の無変換デコード | 空ファイル・空差分（`Empty`）、`GIT binary patch` / `Binary files ... differ`（`Binary`）、`160000`（`Submodule`）、`120000`（`Symlink`）、ハンク 0 件リネーム（`PureRename`）、`\ No newline at end of file` の行番号維持、`4 MiB`（`outputTruncated`）と `50,000 行` の安全打切り、`512 文字` 超 / `2,000 ペア` 超 / DP 予算超過でのフォールバック、不足オブジェクトエラーの `PartialCloneMissingObject` 判定、不正ハッシュ・`..` パスのプロセス起動前拒否 |
+| `GIT-13` | 単体（`GitUnifiedDiffParser`・`FileReader.DetectDiffBodyEncoding`） | 通常ハンク・複数ハンク・追加のみ/削除のみ・リネームヘッダ・コンテキスト切替（`Compact` vs `Full`）、Side-by-Side 1:1 整列と仮想 `Padding` 挿入、トークン LCS 行内差分（日本語／サロゲートペア境界保護含む）、CP932・UTF-8 BOM 有無の生バイト列の無変換デコード | 空ファイル・空差分（`Empty`）、`GIT binary patch` / `Binary files ... differ`（`Binary`）、UTF-16/UTF-32（BOM 有無）や NUL バイト混入出力の `DetectDiffBodyEncoding` `null` 返却と `Binary` 分類、`160000`（`Submodule`）、`120000`（`Symlink`）、ハンク 0 件リネーム（`PureRename`）、`\ No newline at end of file` の行番号維持、`4 MiB`（`outputTruncated`）と `50,000 行` の安全打切り、`512 文字` 超 / `2,000 ペア` 超 / DP 予算超過でのフォールバック、不足オブジェクトエラーの `PartialCloneMissingObject` 判定、不正ハッシュ・`..` パスのプロセス起動前拒否 |
 | `GIT-14` | 結合（`Operations`・`TabManager`・整合性・キャンセル） | `TabDocumentKey` 3 態共存（通常＋過去リビジョン＋HEAD Diff＋コミット Diff）、同一キー再要求での既存タブ選択、`OpenOrReplacePreviewDiff` によるプレビュー枠 1 個の同位置入替、`PinTab` 後の上書き保護、閉鎖・入替時の `DiffDocument` 解放、作業ツリー `SourceStamp` 二重検証一致 | `SourceStamp` 外部変更不整合時の `DiffIsStale = true`、連続要求時の先行 `_gitDiffViewerCancellation` 中断と `PendingGitWork` の `RanToCompletion` 完了（`TaskStatus.Canceled` 残留なし）、未追跡ファイル・`!HasHeadCommit` 時の `git diff --cached` 経路、`cat-file -s` での `2 MiB` 超全体表示抑止 |
 | `GIT-15` | 結合・UI（`Presentation`・`DiffViewerControl`・履歴連携） | 履歴コミット選択（`FakeTimeProvider` `150ms` デバウンス）→ Side-by-Side プレビュータブ自動連動、`GitHistoryFilesList` クリックで Diff 切替／右クリック「このリビジョンのファイルを開く」で Phase 2 単体タブ起動、`FileTreeList` / 本文右クリック「HEAD との差分を表示」の固定タブ開覧、`Side-by-Side` ↔ `Unified` 切替、`IScrollable.Offset` による縦のみ同期（横 `Offset.X` 独立保持）、`↑`/`↓` ハンクジャンプ、テーマブラシ（Dark/Light）とフォントサイズ追従 | Diff 仮想タブにおける `CanReload` / `CanReopenEncoding` / `CanRevealInFileManager` / `ShowGitBlameToggle` / `GitDiffMargin` / F12・F1・検索・指定行移動・`RecentFiles`・`Trail`・`NavigationHistory` の無効・除外、`MainWindow.axaml` への `DiffSurface` 配置、プレビュータブ イタリック体＆タブダブルクリック固定、状態メッセージ切替（Binary / Submodule / PureRename / Truncated / PartialCloneMissingObject） |
-| `GIT-16` | 実リポジトリ結合 | 一時 Git リポジトリでの作業ツリー対 HEAD・通常コミット・マージコミット（`-m --first-parent` に整合する `^1` 比較）・初回コミット（`--root`）・リネーム（`oldPath`/`newPath` 追跡）・CP932 / UTF-16 実コミット・純リネーム・サブモジュール／シンボリックリンク・`4 MiB` 超大容量差分 | `GIT_NO_LAZY_FETCH=1` により不足 Blob 参照（欠損/手動欠落オブジェクト模擬）でネットワーク通信を行わず `PartialCloneMissingObject` として失敗終了すること、キャンセル・タイムアウト時のプロセスツリー終了と `.git/index.lock` 非作成確認、`--no-ext-diff` / `diff.textconv=` によるローカル設定抑止確認 |
+| `GIT-16` | 実リポジトリ結合 | 一時 Git リポジトリでの作業ツリー対 HEAD・通常コミット・マージコミット（`-m --first-parent` に整合する `^1` 比較）・初回コミット（`--root`）・リネーム（`oldPath`/`newPath` 追跡）・CP932 実コミット・純リネーム・サブモジュール／シンボリックリンク・`4 MiB` 超大容量差分 | UTF-16 ファイルのコミット差分が文字化けや行崩れを起こさず安全に `Binary` 扱いになること、`GIT_NO_LAZY_FETCH=1` により不足 Blob 参照（欠損/手動欠落オブジェクト模擬）でネットワーク通信を行わず `PartialCloneMissingObject` として失敗終了すること、キャンセル・タイムアウト時のプロセスツリー終了と `.git/index.lock` 非作成確認、`--no-ext-diff` / `diff.textconv=` によるローカル設定抑止確認 |
