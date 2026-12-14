@@ -305,6 +305,100 @@ internal sealed class GitUnifiedDiffParserTests
         });
     }
 
+    [Test]
+    public void ParseDetectsUtf8AndCp932AcrossEightKiBSampleBoundaryWithoutMojibake()
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        var cp932 = Encoding.GetEncoding(932);
+
+        // 1. Multi-line UTF-8 where cumulative bytes would cross 8,192 inside a 3-byte Japanese character ("実" = E5 AE 9F).
+        var fillerLine = new string('a', 97) + "あ"; // 97 ASCII + 3 UTF-8 bytes = 100 bytes/line
+        var edgeLine = new string('b', 88) + "実装済"; // 88 + 9 = 97 bytes; 81 * 100 + 88 + 2 = 8190 -> cuts mid-"実" if sliced blindly at 8192
+        var multiLineDiff = new StringBuilder();
+        multiLineDiff.Append("diff --git a/doc.md b/doc.md\n--- a/doc.md\n+++ b/doc.md\n@@ -1,83 +1,83 @@\n");
+        for (var i = 0; i < 81; i++)
+            multiLineDiff.Append(' ').Append(fillerLine).Append('\n');
+        multiLineDiff.Append('-').Append(edgeLine).Append('\n');
+        multiLineDiff.Append('+').Append(edgeLine).Append("追加\n");
+
+        var multiLineDoc = GitUnifiedDiffParser.Parse(
+            Encoding.UTF8.GetBytes(multiLineDiff.ToString()),
+            MakeDiffRef("doc.md"),
+            outputTruncated: false,
+            bytes => FileReader.DetectDiffBodyEncoding(bytes));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(multiLineDoc.ContentKind, Is.EqualTo(GitDiffContentKind.Diff));
+            Assert.That(multiLineDoc.DetectedEncodingName, Is.EqualTo("utf-8"));
+            Assert.That(multiLineDoc.UnifiedLines.Any(l => l.Kind == GitDiffLineKind.Deleted && l.Text == edgeLine), Is.True);
+            Assert.That(multiLineDoc.UnifiedLines.Any(l => l.Kind == GitDiffLineKind.Added && l.Text == edgeLine + "追加"), Is.True);
+        });
+
+        // 2. Single >8 KiB UTF-8 line sliced right inside 3-byte Japanese and 4-byte emoji sequences.
+        var long3ByteLine = new string('x', 8190) + "実" + "日本語末尾";
+        var long4ByteLine = new string('y', 8190) + "😀" + "絵文字末尾";
+        foreach (var singleLine in new[] { long3ByteLine, long4ByteLine })
+        {
+            var raw = $"diff --git a/long.txt b/long.txt\n--- a/long.txt\n+++ b/long.txt\n@@ -1 +1 @@\n-{singleLine}\n+{singleLine}!\n";
+            var parsed = GitUnifiedDiffParser.Parse(
+                Encoding.UTF8.GetBytes(raw),
+                MakeDiffRef("long.txt"),
+                outputTruncated: false,
+                bytes => FileReader.DetectDiffBodyEncoding(bytes));
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(parsed.ContentKind, Is.EqualTo(GitDiffContentKind.Diff));
+                Assert.That(parsed.DetectedEncodingName, Is.EqualTo("utf-8"));
+                Assert.That(parsed.UnifiedLines.Any(l => l.Kind == GitDiffLineKind.Deleted && l.Text == singleLine), Is.True);
+            });
+        }
+
+        // 3. >9 KiB of pure ASCII lines followed by CP932 Japanese line still detects shift_jis cleanly.
+        var asciiThenCp932 = new MemoryStream();
+        asciiThenCp932.Write("diff --git a/mix.cs b/mix.cs\n--- a/mix.cs\n+++ b/mix.cs\n@@ -1,102 +1,102 @@\n"u8);
+        var pureAsciiRow = Encoding.ASCII.GetBytes(" // " + new string('z', 95) + "\n");
+        for (var i = 0; i < 100; i++)
+            asciiThenCp932.Write(pureAsciiRow);
+        asciiThenCp932.Write(cp932.GetBytes("-// 古い日本語コメント\n+// 新しい日本語コメント\n"));
+
+        var cp932LateDoc = GitUnifiedDiffParser.Parse(
+            asciiThenCp932.ToArray(),
+            MakeDiffRef("mix.cs"),
+            outputTruncated: false,
+            bytes => FileReader.DetectDiffBodyEncoding(bytes));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(cp932LateDoc.ContentKind, Is.EqualTo(GitDiffContentKind.Diff));
+            Assert.That(cp932LateDoc.DetectedEncodingName, Is.EqualTo("shift_jis"));
+            Assert.That(cp932LateDoc.UnifiedLines.Any(l => l.Kind == GitDiffLineKind.Deleted && l.Text == "// 古い日本語コメント"), Is.True);
+            Assert.That(cp932LateDoc.UnifiedLines.Any(l => l.Kind == GitDiffLineKind.Added && l.Text == "// 新しい日本語コメント"), Is.True);
+        });
+
+        // 4. Single >8 KiB CP932 line still detects shift_jis without corruption.
+        var longCp932Text = new string('p', 8190) + "日本語テスト";
+        var longCp932Diff = Encoding.ASCII.GetBytes("diff --git a/bigsjis.txt b/bigsjis.txt\n--- a/bigsjis.txt\n+++ b/bigsjis.txt\n@@ -1 +1 @@\n-")
+            .Concat(cp932.GetBytes(longCp932Text))
+            .Concat("\n+"u8.ToArray())
+            .Concat(cp932.GetBytes(longCp932Text + "更新"))
+            .Concat("\n"u8.ToArray())
+            .ToArray();
+        var longCp932Doc = GitUnifiedDiffParser.Parse(
+            longCp932Diff,
+            MakeDiffRef("bigsjis.txt"),
+            outputTruncated: false,
+            bytes => FileReader.DetectDiffBodyEncoding(bytes));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(longCp932Doc.ContentKind, Is.EqualTo(GitDiffContentKind.Diff));
+            Assert.That(longCp932Doc.DetectedEncodingName, Is.EqualTo("shift_jis"));
+            Assert.That(longCp932Doc.UnifiedLines.Any(l => l.Kind == GitDiffLineKind.Added && l.Text == longCp932Text + "更新"), Is.True);
+        });
+    }
+
     private sealed class StubRunner(Func<GitProcessRequest, GitProcessResult> handler) : IGitProcessRunner
     {
         public Task<GitProcessResult> RunAsync(GitProcessRequest request, CancellationToken ct) =>

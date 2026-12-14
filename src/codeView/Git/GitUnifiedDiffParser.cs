@@ -37,6 +37,7 @@ internal static class GitUnifiedDiffParser
         string? renameFrom = null;
         string? renameTo = null;
         var sampleBytes = new List<byte>(EncodingSampleLimit);
+        var sampleFull = false;
 
         foreach (var (start, length) in rawLines)
         {
@@ -99,11 +100,23 @@ internal static class GitUnifiedDiffParser
                     if (body.IndexOf((byte)0) >= 0)
                         return GitUnifiedDiffDocument.Status(fetchState, GitDiffContentKind.Binary);
 
-                    if (sampleBytes.Count < EncodingSampleLimit && !body.IsEmpty)
+                    if (!sampleFull && !body.IsEmpty && body.IndexOfAnyInRange((byte)0x80, (byte)0xFF) >= 0)
                     {
-                        var take = Math.Min(body.Length, EncodingSampleLimit - sampleBytes.Count);
-                        for (var i = 0; i < take; i++)
-                            sampleBytes.Add(body[i]);
+                        if (sampleBytes.Count + body.Length <= EncodingSampleLimit)
+                        {
+                            for (var i = 0; i < body.Length; i++)
+                                sampleBytes.Add(body[i]);
+                        }
+                        else
+                        {
+                            if (sampleBytes.Count == 0)
+                            {
+                                for (var i = 0; i < EncodingSampleLimit; i++)
+                                    sampleBytes.Add(body[i]);
+                                TrimTrailingIncompleteUtf8(sampleBytes);
+                            }
+                            sampleFull = true;
+                        }
                     }
                 }
             }
@@ -578,5 +591,30 @@ internal static class GitUnifiedDiffParser
 
         return int.TryParse(part[..comma], NumberStyles.None, CultureInfo.InvariantCulture, out start)
             && int.TryParse(part[(comma + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out count);
+    }
+
+    private static void TrimTrailingIncompleteUtf8(List<byte> bytes)
+    {
+        var count = bytes.Count;
+        var continuations = 0;
+        while (continuations < 3 && continuations < count && (bytes[count - 1 - continuations] & 0xC0) == 0x80)
+            continuations++;
+
+        if (continuations == count)
+            return;
+
+        var leadIndex = count - 1 - continuations;
+        var lead = bytes[leadIndex];
+        var expectedLength = lead switch
+        {
+            >= 0xC2 and <= 0xDF => 2,
+            >= 0xE0 and <= 0xEF => 3,
+            >= 0xF0 and <= 0xF4 => 4,
+            _ => 1
+        };
+
+        var actualLength = continuations + 1;
+        if (expectedLength > 1 && actualLength < expectedLength)
+            bytes.RemoveRange(leadIndex, count - leadIndex);
     }
 }

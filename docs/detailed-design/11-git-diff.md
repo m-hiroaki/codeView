@@ -208,7 +208,7 @@ Phase 3 では codeView の軽量性・整合性を最優先し、Diff ビュー
    - `RunBytesAsync` が返した `byte[]` を `0x0A`（`'\n'`）単位で分割し、行末の `0x0D`（`'\r'`）を取り除く（ヘッダ先行判定で `Binary files ... differ` / `GIT binary patch` を検出した場合は以降の行解析を行わず即 `ContentKind = Binary` を返す）。
 2. **ヘッダと本文標本の分離**:
    - 各チャンクの `@@ ... @@` より前のヘッダ行（および `\ No newline at end of file`・`Binary files ...` 等）は UTF-8（`throwOnInvalidBytes: false`）でデコードする。
-   - 最初のハンク以降のコード本文行（先頭 1 バイトの `' '`/`'+'`/`'-'` を除いた生バイト片）から最大 `8 KiB` 分を連結して標本バッファ `sample` を作り、`detectBodyEncoding(sample)`（＝`FileReader.DetectDiffBodyEncoding`）へ渡す。
+   - 最初のハンク以降のコード本文行（先頭 1 バイトの `' '`/`'+'`/`'-'` を除いた生バイト片）のうち **非 ASCII バイト（`0x80〜0xFF`）を含む行** を対象に行単位で最大 `8 KiB` 分連結して標本バッファ `sample` を作り、`detectBodyEncoding(sample)`（＝`FileReader.DetectDiffBodyEncoding`）へ渡す（先行する純 ASCII 行で `8 KiB` を消費して後半の CP932 行を取りこぼすことや、行の途中で UTF-8 多バイト文字が切断されて CP932 へ誤判定されることを防ぐ）。なお単一行だけで `8 KiB` を超える場合は先頭 `8 KiB` を採用し、末尾に生じた不完全な UTF-8 継続／先頭バイト（最大 3 バイト）をトリムしてから判定する。
 3. **`FileReader.DetectDiffBodyEncoding` の判定規則（非 ASCII 互換の除外を含む）**:
    - 標本 `sample` 内に **NUL バイト（`0x00`）が含まれる場合、または UTF-16 / UTF-32 BOM（`FF FE` / `FE FF` / `FF FE 00 00` / `00 00 FE FF`）を検出した場合は `null` を返す**。さらに安全のため、標本以外のハンク本文行も含め生バイト中に `0x00` が含まれる場合も `GitUnifiedDiffParser` 側で `ContentKind = GitDiffContentKind.Binary` へフォールバックし、文字化け・改行誤分割を完全に防ぐ。
    - NUL がなく UTF-8 BOM または `StrictUtf8` で妥当な UTF-8 シーケンスであれば UTF-8、不正 UTF-8 バイト列を含む場合は `Encoding.GetEncoding(932)`（CP932、フォールバックありで例外安全）を返す。
