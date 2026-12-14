@@ -40,6 +40,8 @@ internal sealed class DiffViewerViewModel : INotifyPropertyChanged
 
     public bool IsSideBySide => _viewMode == GitDiffViewMode.SideBySide;
     public bool IsUnified => _viewMode == GitDiffViewMode.Unified;
+    public bool ShowSideBySideEditors => _showEditors && IsSideBySide;
+    public bool ShowUnifiedEditor => _showEditors && IsUnified;
     public bool IsCompactContext => _contextMode == GitDiffContextMode.Compact;
     public bool IsFullContext => _contextMode == GitDiffContextMode.Full;
     public bool CanToggleFullContext { get => _canToggleFullContext; private set => SetField(ref _canToggleFullContext, value, nameof(CanToggleFullContext)); }
@@ -48,7 +50,16 @@ internal sealed class DiffViewerViewModel : INotifyPropertyChanged
     public bool IsLoading { get => _isLoading; private set => SetField(ref _isLoading, value, nameof(IsLoading)); }
     public bool IsTruncated { get => _isTruncated; private set => SetField(ref _isTruncated, value, nameof(IsTruncated)); }
     public bool IsStale { get => _isStale; private set => SetField(ref _isStale, value, nameof(IsStale)); }
-    public bool ShowEditors { get => _showEditors; private set => SetField(ref _showEditors, value, nameof(ShowEditors)); }
+    public bool ShowEditors
+    {
+        get => _showEditors;
+        private set
+        {
+            if (_showEditors == value) return;
+            _showEditors = value;
+            Changed(nameof(ShowEditors), nameof(ShowSideBySideEditors), nameof(ShowUnifiedEditor));
+        }
+    }
     public string StatusMessage
     {
         get => _statusMessage;
@@ -95,7 +106,7 @@ internal sealed class DiffViewerViewModel : INotifyPropertyChanged
         if (_viewMode != viewMode)
         {
             _viewMode = viewMode;
-            Changed(nameof(IsSideBySide), nameof(IsUnified));
+            Changed(nameof(IsSideBySide), nameof(IsUnified), nameof(ShowSideBySideEditors), nameof(ShowUnifiedEditor));
         }
 
         if (_contextMode != contextMode)

@@ -45,7 +45,8 @@ internal sealed partial class MainWindowViewModel
     private DiffViewerViewModel? _diffViewer;
     public DiffViewerViewModel DiffViewer => _diffViewer ??= new DiffViewerViewModel();
 
-    internal event Action<GitDiffRef?, GitUnifiedDiffDocument?, GitDiffViewMode, SyntaxHighlighting?, SyntaxHighlighting?, SyntaxHighlighting?>? DiffSurfaceUpdated;
+    internal event Action<GitDiffRef?, GitUnifiedDiffDocument?, GitDiffViewMode, int, SyntaxHighlighting?, SyntaxHighlighting?, SyntaxHighlighting?>? DiffSurfaceUpdated;
+    internal event Action<SyntaxHighlighting?, SyntaxHighlighting?, SyntaxHighlighting?>? DiffSyntaxUpdated;
     internal event Action<int>? DiffHunkScrollRequested;
 
     private GitHistoryPanelViewModel CreateGitHistoryPanel()
@@ -1092,6 +1093,11 @@ internal sealed partial class MainWindowViewModel
             if (result is null)
                 return;
 
+            if (result.Value.WorkingTreeByteLength is { } wtBytes && wtBytes > GitLimits.MaxFullContextFileBytes)
+                _diffFullContextDisallowedTabIds.Add(tab.Id);
+            else
+                _diffFullContextDisallowedTabIds.Remove(tab.Id);
+
             if (_tabManager.ApplyDiffDocument(tab, result.Value.Document, contextMode, result.Value.IsStale))
             {
                 SyncTabs();
@@ -1139,35 +1145,27 @@ internal sealed partial class MainWindowViewModel
                 return;
             }
 
-            if (diffRef.TargetKind == GitDiffTargetKind.WorkingTreeVsHead)
+            using var probeCts = CancellationTokenSource.CreateLinkedTokenSource(workspace.Token, _lifetime.Token);
+            try
             {
-                try
-                {
-                    var info = new FileInfo(tab.Path.FullPath);
-                    if (info.Exists && info.Length > GitLimits.MaxFullContextFileBytes)
-                    {
-                        _diffFullContextDisallowedTabIds.Add(tab.Id);
-                        RefreshActiveDiffSurface();
-                        SetStatus(UiStrings.GitDiffContextFullTooLarge);
-                        return;
-                    }
-                }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException)
-                {
-                }
-            }
-            else
-            {
-                var blobBytes = await operations.FetchGitDiffBlobLengthAsync(workspace, diffRef, _lifetime.Token);
-                if (_stopping || !ReferenceEquals(_displayedTab, tab))
+                var length = diffRef.TargetKind == GitDiffTargetKind.WorkingTreeVsHead
+                    ? await operations.CheckFileLengthAsync(tab.Path, probeCts.Token)
+                    : await operations.FetchGitDiffBlobLengthAsync(workspace, diffRef, probeCts.Token);
+
+                if (_stopping || probeCts.IsCancellationRequested || !ReferenceEquals(_displayedTab, tab))
                     return;
-                if (blobBytes is { } length && length > GitLimits.MaxFullContextFileBytes)
+
+                if (length is { } bytes && bytes > GitLimits.MaxFullContextFileBytes)
                 {
                     _diffFullContextDisallowedTabIds.Add(tab.Id);
                     RefreshActiveDiffSurface();
                     SetStatus(UiStrings.GitDiffContextFullTooLarge);
                     return;
                 }
+            }
+            catch (OperationCanceledException) when (probeCts.IsCancellationRequested || _stopping || _lifetime.IsCancellationRequested)
+            {
+                return;
             }
         }
 
@@ -1258,13 +1256,9 @@ internal sealed partial class MainWindowViewModel
         if (_stopping || tab is not { IsVirtualDiff: true })
         {
             CancelAndReplace(ref _diffSyntaxUiCts);
-            _diffSyntaxTabId = 0;
-            _diffSyntaxDocumentVersion = 0;
-            _diffLeftSyntax = null;
-            _diffRightSyntax = null;
-            _diffUnifiedSyntax = null;
+            InvalidateDiffSyntaxCache();
             DiffViewer.Clear();
-            DiffSurfaceUpdated?.Invoke(null, null, GitDiffViewMode.SideBySide, null, null, null);
+            DiffSurfaceUpdated?.Invoke(null, null, GitDiffViewMode.SideBySide, 0, null, null, null);
             return;
         }
 
@@ -1273,7 +1267,7 @@ internal sealed partial class MainWindowViewModel
         if (tab.DiffDocument is not { ContentKind: GitDiffContentKind.Diff } doc)
         {
             CancelAndReplace(ref _diffSyntaxUiCts);
-            DiffSurfaceUpdated?.Invoke(tab.Diff, tab.DiffDocument, tab.DiffViewMode, null, null, null);
+            DiffSurfaceUpdated?.Invoke(tab.Diff, tab.DiffDocument, tab.DiffViewMode, 0, null, null, null);
             return;
         }
 
@@ -1282,6 +1276,7 @@ internal sealed partial class MainWindowViewModel
             tab.Diff,
             doc,
             tab.DiffViewMode,
+            tab.CurrentDiffHunkIndex,
             syntaxReady ? _diffLeftSyntax : null,
             syntaxReady ? _diffRightSyntax : null,
             syntaxReady ? _diffUnifiedSyntax : null);
@@ -1290,24 +1285,18 @@ internal sealed partial class MainWindowViewModel
             RefreshActiveDiffSyntax();
     }
 
+    private void InvalidateDiffSyntaxCache()
+    {
+        _diffSyntaxTabId = 0;
+        _diffSyntaxDocumentVersion = 0;
+        _diffLeftSyntax = null;
+        _diffRightSyntax = null;
+        _diffUnifiedSyntax = null;
+    }
+
     private void UpdateDiffViewerViewModel(TabState tab)
     {
         var canFull = tab.DiffDocument is not { IsTruncated: true } && !_diffFullContextDisallowedTabIds.Contains(tab.Id);
-        if (canFull && tab.Diff is { TargetKind: GitDiffTargetKind.WorkingTreeVsHead })
-        {
-            try
-            {
-                var info = new FileInfo(tab.Path.FullPath);
-                if (info.Exists && info.Length > GitLimits.MaxFullContextFileBytes)
-                {
-                    _diffFullContextDisallowedTabIds.Add(tab.Id);
-                    canFull = false;
-                }
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException)
-            {
-            }
-        }
 
         DiffViewer.UpdateState(
             tab.Diff,
@@ -1364,24 +1353,25 @@ internal sealed partial class MainWindowViewModel
     {
         try
         {
-            var leftTask = operations.HighlightDiffTextAsync(path, leftText, cts.Token);
-            var rightTask = operations.HighlightDiffTextAsync(path, rightText, cts.Token);
-            var unifiedTask = operations.HighlightDiffTextAsync(path, unifiedText, cts.Token);
-            await Task.WhenAll(leftTask, rightTask, unifiedTask).ConfigureAwait(false);
-
-            if (_stopping || cts.IsCancellationRequested || generation != _diffSyntaxGeneration
-                || !ReferenceEquals(_displayedTab, tab) || tab.DocumentVersion != version)
-            {
+            var leftSyntax = await operations.HighlightDiffTextAsync(path, leftText, cts.Token);
+            if (!CanAdoptSyntax())
                 return;
-            }
+
+            var rightSyntax = await operations.HighlightDiffTextAsync(path, rightText, cts.Token);
+            if (!CanAdoptSyntax())
+                return;
+
+            var unifiedSyntax = await operations.HighlightDiffTextAsync(path, unifiedText, cts.Token);
+            if (!CanAdoptSyntax())
+                return;
 
             _diffSyntaxTabId = tab.Id;
             _diffSyntaxDocumentVersion = version;
-            _diffLeftSyntax = leftTask.Result;
-            _diffRightSyntax = rightTask.Result;
-            _diffUnifiedSyntax = unifiedTask.Result;
+            _diffLeftSyntax = leftSyntax;
+            _diffRightSyntax = rightSyntax;
+            _diffUnifiedSyntax = unifiedSyntax;
 
-            DiffSurfaceUpdated?.Invoke(tab.Diff, tab.DiffDocument, tab.DiffViewMode, _diffLeftSyntax, _diffRightSyntax, _diffUnifiedSyntax);
+            DiffSyntaxUpdated?.Invoke(_diffLeftSyntax, _diffRightSyntax, _diffUnifiedSyntax);
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested || _stopping || _lifetime.IsCancellationRequested)
         {
@@ -1392,6 +1382,12 @@ internal sealed partial class MainWindowViewModel
                 _diffSyntaxUiCts = null;
             cts.Dispose();
         }
+
+        bool CanAdoptSyntax() => !_stopping
+            && !cts.IsCancellationRequested
+            && generation == _diffSyntaxGeneration
+            && ReferenceEquals(_displayedTab, tab)
+            && tab.DocumentVersion == version;
     }
 
     public Task OpenRevisionTabAsync(GitCommitFileEntry entry, GitCommitSummary commit) =>

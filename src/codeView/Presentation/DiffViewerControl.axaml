@@ -96,7 +96,7 @@
         </Border>
 
         <Grid Grid.Row="3">
-            <Grid x:Name="SideBySideGrid" IsVisible="{Binding IsSideBySide}"
+            <Grid x:Name="SideBySideGrid" IsVisible="{Binding ShowSideBySideEditors}"
                   ColumnDefinitions="*,6,*"
                   IsEnabled="{Binding ShowEditors}">
                 <editor:TextEditor x:Name="LeftDiffEditor" Grid.Column="0"
@@ -134,7 +134,7 @@
             </Grid>
 
             <editor:TextEditor x:Name="UnifiedDiffEditor"
-                               IsVisible="{Binding IsUnified}"
+                               IsVisible="{Binding ShowUnifiedEditor}"
                                IsEnabled="{Binding ShowEditors}"
                                IsReadOnly="True" ShowLineNumbers="False" WordWrap="False"
                                FontFamily="Menlo,Consolas,monospace"

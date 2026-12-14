@@ -286,13 +286,19 @@ internal sealed class GitDiffPresentationTests
             .Select(e => (string?)e.Attributes().FirstOrDefault(a => a.Name == XamlNs + "Name" || a.Name.LocalName == "Name"))
             .Where(n => !string.IsNullOrEmpty(n))
             .ToHashSet(StringComparer.Ordinal);
+        var sideBySideGrid = diffDoc.Descendants()
+            .Single(e => (string?)e.Attributes().FirstOrDefault(a => a.Name == XamlNs + "Name" || a.Name.LocalName == "Name") == "SideBySideGrid");
+        var unifiedDiffEditor = diffDoc.Descendants()
+            .Single(e => (string?)e.Attributes().FirstOrDefault(a => a.Name == XamlNs + "Name" || a.Name.LocalName == "Name") == "UnifiedDiffEditor");
 
         Assert.Multiple(() =>
         {
             Assert.That(names, Does.Contain("SideBySideGrid"));
+            Assert.That((string?)sideBySideGrid.Attribute("IsVisible"), Is.EqualTo("{Binding ShowSideBySideEditors}"));
             Assert.That(names, Does.Contain("LeftDiffEditor"));
             Assert.That(names, Does.Contain("RightDiffEditor"));
             Assert.That(names, Does.Contain("UnifiedDiffEditor"));
+            Assert.That((string?)unifiedDiffEditor.Attribute("IsVisible"), Is.EqualTo("{Binding ShowUnifiedEditor}"));
             Assert.That(names, Does.Contain("DiffPinTabButton"));
             Assert.That(names, Does.Contain("DiffOpenSourceButton"));
             Assert.That(names, Does.Contain("DiffRefreshStaleButton"));
@@ -354,6 +360,213 @@ internal sealed class GitDiffPresentationTests
                 Assert.That(keys, Does.Contain(key));
         }
     }
+
+    [Test]
+    public void DiffSyntaxHighlightRunsOnUiThreadUsesDiffSyntaxUpdatedAndInvalidatesOnThemeChange() => SingleThreadTestContext.Run(async () =>
+    {
+        var root = CreateTempWorkspace();
+        var fileA = Path.Combine(root, "Sample.cs");
+        await File.WriteAllTextAsync(fileA, "class Sample { int v = 1; }\n");
+
+        var runner = new StubRunner(
+            (req, _) =>
+            {
+                var cmd = req.Arguments[0];
+                if (cmd == "rev-parse" && req.Arguments.Contains("--is-inside-work-tree"))
+                    return Task.FromResult(new GitProcessResult(GitProcessExitKind.Exited, 0, $"{root}\ntrue\n", ""));
+                if (cmd == "symbolic-ref")
+                    return Task.FromResult(new GitProcessResult(GitProcessExitKind.Exited, 0, "main\n", ""));
+                if (cmd == "rev-parse")
+                    return Task.FromResult(new GitProcessResult(GitProcessExitKind.Exited, 0, "1111111\n", ""));
+                return Task.FromResult(new GitProcessResult(GitProcessExitKind.Exited, 0, "", ""));
+            },
+            (_, _) =>
+            {
+                var body = "diff --git a/Sample.cs b/Sample.cs\n--- a/Sample.cs\n+++ b/Sample.cs\n@@ -1 +1 @@\n-class Sample { int v = 0; }\n+class Sample { int v = 1; }\n";
+                return Task.FromResult(new GitProcessBinaryResult(GitProcessExitKind.Exited, 0, Encoding.UTF8.GetBytes(body), ""));
+            });
+
+        using var operations = new AppOperations(new FileReader(new SourceAccess()), new AvaloniaEditDocumentAdapter(),
+            new DirectoryReader(new SourceAccess()), gitClient: CreateClient(runner, TimeProvider.System));
+        var vm = new MainWindowViewModel(
+            operations,
+            new SettingsStore(new(Path.Combine(root, "portable.json"), Path.Combine(root, "user.json"))),
+            () => Task.CompletedTask,
+            TimeProvider.System);
+
+        try
+        {
+            var uiThreadId = Environment.CurrentManagedThreadId;
+            var surfaceAttachCount = 0;
+            var syntaxThreadIds = new List<int>();
+            var syntaxTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            await vm.InitializeAsync([root, fileA]);
+            await WaitForAsync(operations.PendingGitWork, vm.PendingWork);
+
+            vm.DiffSurfaceUpdated += (_, doc, _, _, _, _, _) =>
+            {
+                if (doc is { ContentKind: GitDiffContentKind.Diff })
+                    surfaceAttachCount++;
+            };
+            vm.DiffSyntaxUpdated += (_, _, _) =>
+            {
+                syntaxThreadIds.Add(Environment.CurrentManagedThreadId);
+                syntaxTcs.TrySetResult();
+            };
+
+            var entry = new GitCommitFileEntry("Sample.cs", GitChangeKind.Modified, "100644", "100644");
+            var commit = new GitCommitSummary(Hash1, "1111111", "Alice", DateTimeOffset.UtcNow, "update");
+            await vm.OpenCommitFileDiffAsync(entry, commit, isPreview: false);
+            await WaitForAsync(operations.PendingGitWork, vm.PendingWork, vm.PendingPresentationGitWork);
+            await syntaxTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            var attachCountAfterInitial = surfaceAttachCount;
+            Assert.Multiple(() =>
+            {
+                Assert.That(attachCountAfterInitial, Is.EqualTo(1));
+                Assert.That(syntaxThreadIds, Is.EqualTo(new[] { uiThreadId }));
+            });
+
+            // Switching theme invalidates cached diff syntax and emits DiffSyntaxUpdated again on UI thread without Attach.
+            syntaxTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            await vm.SetThemeAsync(AppTheme.Light);
+            await syntaxTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await WaitForAsync(operations.PendingGitWork, vm.PendingWork, vm.PendingPresentationGitWork);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(surfaceAttachCount, Is.EqualTo(attachCountAfterInitial));
+                Assert.That(syntaxThreadIds, Is.EqualTo(new[] { uiThreadId, uiThreadId }));
+            });
+        }
+        finally
+        {
+            vm.Stop();
+            await vm.PendingWork;
+            Directory.Delete(root, true);
+        }
+    });
+
+    [Test]
+    public void DiffViewerViewModelUpdatesEditorVisibilityAcrossViewModesAndStatusKinds()
+    {
+        var diffVm = new DiffViewerViewModel();
+        var diffRef = new GitDiffRef(GitDiffTargetKind.CommitVsParent, $"{Hash1}^1", Hash1, "1111111", "A.cs");
+        var diffDoc = new GitUnifiedDiffDocument(
+            GitFetchState.Complete,
+            GitDiffContentKind.Diff,
+            1, 1, false,
+            [new GitDiffHunkBlock(0, "@@ -1 +1 @@", 1, 1, 1, 1, 1, 1)],
+            [new GitDiffLine(1, 1, GitDiffLineKind.Context, "a", [])],
+            [new GitAlignedDiffRow(new GitDiffLine(1, null, GitDiffLineKind.Context, "a", []), new GitDiffLine(null, 1, GitDiffLineKind.Context, "a", []))],
+            "utf-8");
+
+        diffVm.UpdateState(diffRef, null, GitDiffViewMode.Unified, GitDiffContextMode.Compact, 0, true, isLoading: true, isStale: false, canToggleFullContext: true);
+        Assert.Multiple(() =>
+        {
+            Assert.That(diffVm.ShowEditors, Is.False);
+            Assert.That(diffVm.ShowSideBySideEditors, Is.False);
+            Assert.That(diffVm.ShowUnifiedEditor, Is.False);
+        });
+
+        diffVm.UpdateState(diffRef, diffDoc, GitDiffViewMode.SideBySide, GitDiffContextMode.Compact, 0, true, isLoading: false, isStale: false, canToggleFullContext: true);
+        Assert.Multiple(() =>
+        {
+            Assert.That(diffVm.ShowEditors, Is.True);
+            Assert.That(diffVm.ShowSideBySideEditors, Is.True);
+            Assert.That(diffVm.ShowUnifiedEditor, Is.False);
+        });
+
+        diffVm.UpdateState(diffRef, diffDoc, GitDiffViewMode.Unified, GitDiffContextMode.Compact, 0, true, isLoading: false, isStale: false, canToggleFullContext: true);
+        Assert.Multiple(() =>
+        {
+            Assert.That(diffVm.ShowEditors, Is.True);
+            Assert.That(diffVm.ShowSideBySideEditors, Is.False);
+            Assert.That(diffVm.ShowUnifiedEditor, Is.True);
+        });
+
+        var binaryDoc = GitUnifiedDiffDocument.Status(GitFetchState.Complete, GitDiffContentKind.Binary);
+        diffVm.UpdateState(diffRef, binaryDoc, GitDiffViewMode.Unified, GitDiffContextMode.Compact, 0, true, isLoading: false, isStale: false, canToggleFullContext: false);
+        Assert.Multiple(() =>
+        {
+            Assert.That(diffVm.ShowEditors, Is.False);
+            Assert.That(diffVm.ShowSideBySideEditors, Is.False);
+            Assert.That(diffVm.ShowUnifiedEditor, Is.False);
+        });
+
+        var emptyDoc = GitUnifiedDiffDocument.Empty();
+        diffVm.UpdateState(diffRef, emptyDoc, GitDiffViewMode.SideBySide, GitDiffContextMode.Compact, 0, false, isLoading: false, isStale: false, canToggleFullContext: false);
+        Assert.Multiple(() =>
+        {
+            Assert.That(diffVm.ShowEditors, Is.False);
+            Assert.That(diffVm.ShowSideBySideEditors, Is.False);
+            Assert.That(diffVm.ShowUnifiedEditor, Is.False);
+        });
+    }
+
+    [Test]
+    public void WorkingTreeHeadDiffRejectsFullContextAboveTwoMiBAsynchronously() => SingleThreadTestContext.Run(async () =>
+    {
+        var root = CreateTempWorkspace();
+        var bigFile = Path.Combine(root, "Large.cs");
+        await File.WriteAllBytesAsync(bigFile, Enumerable.Repeat((byte)'a', (int)GitLimits.MaxFullContextFileBytes + 1).ToArray());
+
+        var runner = new StubRunner(
+            (req, _) =>
+            {
+                var cmd = req.Arguments[0];
+                if (cmd == "rev-parse" && req.Arguments.Contains("--is-inside-work-tree"))
+                    return Task.FromResult(new GitProcessResult(GitProcessExitKind.Exited, 0, $"{root}\ntrue\n", ""));
+                if (cmd == "symbolic-ref")
+                    return Task.FromResult(new GitProcessResult(GitProcessExitKind.Exited, 0, "main\n", ""));
+                if (cmd == "rev-parse")
+                    return Task.FromResult(new GitProcessResult(GitProcessExitKind.Exited, 0, "1111111\n", ""));
+                return Task.FromResult(new GitProcessResult(GitProcessExitKind.Exited, 0, "", ""));
+            },
+            (_, _) =>
+            {
+                var body = "diff --git a/Large.cs b/Large.cs\n--- a/Large.cs\n+++ b/Large.cs\n@@ -1 +1 @@\n-a\n+b\n";
+                return Task.FromResult(new GitProcessBinaryResult(GitProcessExitKind.Exited, 0, Encoding.UTF8.GetBytes(body), ""));
+            });
+
+        using var operations = new AppOperations(new FileReader(new SourceAccess()), new AvaloniaEditDocumentAdapter(),
+            new DirectoryReader(new SourceAccess()), gitClient: CreateClient(runner, TimeProvider.System));
+        var vm = new MainWindowViewModel(
+            operations,
+            new SettingsStore(new(Path.Combine(root, "portable.json"), Path.Combine(root, "user.json"))),
+            () => Task.CompletedTask,
+            TimeProvider.System);
+
+        try
+        {
+            await vm.InitializeAsync([root]);
+            await WaitForAsync(operations.PendingGitWork, vm.PendingWork);
+
+            await vm.OpenWorkingTreeHeadDiffAsync(SourcePath.Create(bigFile, root));
+            await WaitForAsync(operations.PendingGitWork, vm.PendingWork);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(vm.IsVirtualDiffActive, Is.True);
+                Assert.That(vm.DiffViewer.CanToggleFullContext, Is.False);
+            });
+
+            await vm.SetDiffContextModeAsync(GitDiffContextMode.Full);
+            await WaitForAsync(operations.PendingGitWork, vm.PendingWork);
+            Assert.Multiple(() =>
+            {
+                Assert.That(vm.DiffViewer.IsCompactContext, Is.True);
+                Assert.That(vm.Status, Is.EqualTo(UiStrings.GitDiffContextFullTooLarge));
+            });
+        }
+        finally
+        {
+            vm.Stop();
+            await vm.PendingWork;
+            Directory.Delete(root, true);
+        }
+    });
 
     private static async Task WaitForAsync(params Task[] tasks)
     {

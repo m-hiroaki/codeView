@@ -919,7 +919,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         return await Task.Run(() => BuildDocumentFromBytes(key.Path, bytes, choice, ct), ct).ConfigureAwait(false);
     }
 
-    internal Task<(GitUnifiedDiffDocument Document, bool IsStale)?> FetchGitDiffViewerAsync(
+    internal Task<(GitUnifiedDiffDocument Document, bool IsStale, long? WorkingTreeByteLength)?> FetchGitDiffViewerAsync(
         WorkspaceState owner,
         GitDiffRef diffRef,
         GitDiffContextMode contextMode,
@@ -932,13 +932,13 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
 
         if (_stopping || !ReferenceEquals(Workspace, owner) || owner.Status != WorkspaceStatus.Ready
             || owner.GitSnapshot is not { } snapshot)
-            return Task.FromResult<(GitUnifiedDiffDocument, bool)?>(null);
+            return Task.FromResult<(GitUnifiedDiffDocument, bool, long?)?>(null);
 
         if (snapshot.FetchState == GitFetchState.NotAvailable)
-            return Task.FromResult<(GitUnifiedDiffDocument, bool)?>((GitUnifiedDiffDocument.Status(GitFetchState.NotAvailable, GitDiffContentKind.NotFound), false));
+            return Task.FromResult<(GitUnifiedDiffDocument, bool, long?)?>((GitUnifiedDiffDocument.Status(GitFetchState.NotAvailable, GitDiffContentKind.NotFound), false, null));
 
         if (snapshot.FetchState == GitFetchState.Failed || snapshot.Repository is null)
-            return Task.FromResult<(GitUnifiedDiffDocument, bool)?>((GitUnifiedDiffDocument.Status(GitFetchState.Failed, GitDiffContentKind.Failed), false));
+            return Task.FromResult<(GitUnifiedDiffDocument, bool, long?)?>((GitUnifiedDiffDocument.Status(GitFetchState.Failed, GitDiffContentKind.Failed), false, null));
 
         ReplaceGitCancellation(ref _gitDiffViewerCancellation);
         var linked = CancellationTokenSource.CreateLinkedTokenSource(owner.Token, ct);
@@ -952,7 +952,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         return task;
     }
 
-    private async Task<(GitUnifiedDiffDocument Document, bool IsStale)?> RunGitDiffViewerAsync(
+    private async Task<(GitUnifiedDiffDocument Document, bool IsStale, long? WorkingTreeByteLength)?> RunGitDiffViewerAsync(
         WorkspaceState owner,
         GitWorkspaceSnapshot snapshot,
         GitDiffRef diffRef,
@@ -1000,7 +1000,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
                     isStale = true;
             }
 
-            return (doc, isStale);
+            return (doc, isStale, preStamp?.LengthBytes);
         }
         catch (OperationCanceledException) when (linked.IsCancellationRequested || _stopping || owner.Token.IsCancellationRequested)
         {
@@ -1057,6 +1057,13 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         }
     }
 
+    internal async Task<long?> CheckFileLengthAsync(SourcePath path, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        var check = await reader.CheckStampAsync(path, ct).ConfigureAwait(false);
+        return check.Status == OperationStatus.Success ? check.Value.LengthBytes : null;
+    }
+
     internal Task<SyntaxHighlighting?> HighlightDiffTextAsync(string filePath, string text, CancellationToken ct)
     {
         if (_stopping || string.IsNullOrEmpty(text) || text.Length > SyntaxHighlighting.MaximumChars
@@ -1068,12 +1075,12 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         return Task.Run(async () =>
         {
             var started = TimeProvider.System.GetTimestamp();
-            if (!await _syntaxSlot.WaitAsync(SyntaxHighlighting.PreHighlightTimeout, ct).ConfigureAwait(false))
+            if (!await _syntaxSlot.WaitAsync(SyntaxHighlighting.TotalTimeout, ct).ConfigureAwait(false))
                 return null;
             try
             {
-                var remaining = SyntaxHighlighting.PreHighlightTimeout - TimeProvider.System.GetElapsedTime(started);
-                if (remaining <= TimeSpan.Zero || _stopping)
+                var remaining = SyntaxHighlighting.TotalTimeout - TimeProvider.System.GetElapsedTime(started);
+                if (remaining <= TimeSpan.Zero || _stopping || ct.IsCancellationRequested)
                     return null;
 
                 using var builder = documents.CreateBuilder();

@@ -913,12 +913,18 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             nameof(ThemeToggleGlyph), nameof(ThemeToggleTooltip));
         if (_displayedTab?.File is { } activeFile && _document is not null)
         {
+            InvalidateDiffSyntaxCache();
             CancelSyntax();
             RefreshSyntax(activeFile);
         }
         else if (_displayedTab is { IsVirtualDiff: true })
         {
+            InvalidateDiffSyntaxCache();
             RefreshActiveDiffSyntax();
+        }
+        else
+        {
+            InvalidateDiffSyntaxCache();
         }
     }
 
@@ -1321,6 +1327,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     public void CloseTab(TabViewModel tab)
     {
         if (_stopping || !_tabManager.Close(tab.State)) return;
+        _diffFullContextDisallowedTabIds.Remove(tab.State.Id);
         if (_tabManager.Tabs.Count == 0) operations.ClearSyntaxGrammarCache();
         SyncTabs();
         DisplayActiveTab();

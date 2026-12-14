@@ -110,16 +110,32 @@ internal sealed partial class DiffViewerControl : UserControl
         GitDiffViewMode viewMode,
         SyntaxHighlighting? leftSyntax,
         SyntaxHighlighting? rightSyntax,
-        SyntaxHighlighting? unifiedSyntax)
+        SyntaxHighlighting? unifiedSyntax,
+        int currentHunkIndex = 0)
     {
         var generation = checked(++_attachGeneration);
+        var sameDiffDocument = ReferenceEquals(_currentDocument, document) && document is { ContentKind: GitDiffContentKind.Diff };
         _currentDocument = document;
         _currentViewMode = viewMode;
-        _unifiedEditor.IsVisible = document?.ContentKind == GitDiffContentKind.Diff && viewMode == GitDiffViewMode.Unified;
 
         if (diffRef is null || document is null || document.ContentKind != GitDiffContentKind.Diff)
         {
             ClearEditors();
+            return;
+        }
+
+        if (sameDiffDocument)
+        {
+            if (leftSyntax is not null || rightSyntax is not null || unifiedSyntax is not null)
+                UpdateSyntaxOnly(leftSyntax, rightSyntax, unifiedSyntax);
+
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (generation != _attachGeneration || _currentDocument != document)
+                    return;
+                if (document.Hunks.Count > 0)
+                    ScrollToHunk(Math.Max(0, currentHunkIndex));
+            }, DispatcherPriority.Loaded);
             return;
         }
 
@@ -140,7 +156,7 @@ internal sealed partial class DiffViewerControl : UserControl
             if (generation != _attachGeneration || _currentDocument != document)
                 return;
             if (document.Hunks.Count > 0)
-                ScrollToHunk(0);
+                ScrollToHunk(Math.Max(0, currentHunkIndex));
         }, DispatcherPriority.Loaded);
     }
 
