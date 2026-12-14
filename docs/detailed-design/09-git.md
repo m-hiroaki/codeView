@@ -1,6 +1,6 @@
 # 09 Git 連携（Phase 1・読み取り専用・実装済 #91）
 
-[索引](README.md) / 関連：[Git 履歴・過去リビジョン（Phase 2 実装済）](10-git-history.md)、[Git Diff ビューア（Phase 3 詳細設計）](11-git-diff.md)、[契約・予算](01-contracts.md)、[起動・操作・画面状態](02-runtime-ui.md)、[ファイル・文字コード・ツリー](03-files-tree.md)、[本文・タブ・表示](04-documents-tabs.md)、[試験・性能評価](08-validation.md) / 上位：[基本設計 6.7 章](../basic-design.md#67-git-連携読み取り専用phase-12-実装済-9192--phase-3-設計案-93)、[アーキテクチャ設計 3・7 章](../architecture.md)、[Issue #91](https://github.com/m-hiroaki/codeView/issues/91)
+[索引](README.md) / 関連：[Git 履歴・過去リビジョン（Phase 2 実装済）](10-git-history.md)、[Git Diff ビューア（Phase 3 実装済）](11-git-diff.md)、[契約・予算](01-contracts.md)、[起動・操作・画面状態](02-runtime-ui.md)、[ファイル・文字コード・ツリー](03-files-tree.md)、[本文・タブ・表示](04-documents-tabs.md)、[試験・性能評価](08-validation.md) / 上位：[基本設計 6.7 章](../basic-design.md#67-git-連携読み取り専用phase-123-実装済-919293)、[アーキテクチャ設計 3・7 章](../architecture.md)、[Issue #91](https://github.com/m-hiroaki/codeView/issues/91)
 
 本書は Git 連携 Phase 1 の実装着手前に確定すべき詳細仕様・内部契約・境界条件・UI 統合規則を定義する。型名およびメソッド署名は実装用の C# 内部設計であり、外部公開 API ではない。
 
@@ -152,7 +152,7 @@ Finder 起動の GUI アプリでは `PATH` に `/opt/homebrew/bin` 等が含ま
 | 環境変数 | `GIT_OPTIONAL_LOCKS=0` | サブコマンド内部でのオプショナルロック取得 |
 | 環境変数 | `GIT_TERMINAL_PROMPT=0` | 端末・GUI 認証プロンプトによるハング |
 | 環境変数 | `GIT_PAGER=cat` | ページャー起動 |
-| 環境変数 | `GIT_NO_LAZY_FETCH=1` | 部分クローンでの Promisor Remote からの暗黙遅延取得（Phase 3 追加予定・[11](11-git-diff.md#31-gitprocessrunner-の-git_no_lazy_fetch1-強化と部分クローン対策)） |
+| 環境変数 | `GIT_NO_LAZY_FETCH=1` | 部分クローンでの Promisor Remote からの暗黙遅延取得（Phase 3 実装済・[11](11-git-diff.md#31-gitprocessrunner-の-git_no_lazy_fetch1-強化と部分クローン対策)） |
 | 環境変数 | `LC_ALL=C` | `Binary files ... differ`・`dubious ownership` 等の出力メッセージ言語を固定（`core.quotepath=false` により UTF-8 パス出力は維持） |
 
 さらに、子プロセスの振る舞いを変質させ得る親環境変数（`GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_CONFIG`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`, `GIT_EXTERNAL_DIFF`, `GIT_ASKPASS`, `SSH_ASKPASS`, `GIT_SSH`, `GIT_SSH_COMMAND`, `GIT_EDITOR`, `GIT_SEQUENCE_EDITOR`）は子プロセス環境（`ProcessStartInfo.Environment`）から明示的に除去し、`PATH`・`HOME`/`USERPROFILE`・OS 必須変数のみ引き継ぐ。

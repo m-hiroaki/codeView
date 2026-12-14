@@ -111,7 +111,7 @@ internal sealed partial class MainWindow : Window
             Run(() =>
             {
                 viewModel.CycleTab(key.KeyModifiers.HasFlag(KeyModifiers.Shift) ? -1 : 1);
-                if (viewModel.HasDocument) FocusActiveDocument();
+                if (viewModel.HasDocument || viewModel.IsVirtualDiffActive) FocusActiveDocument();
             });
         }, RoutingStrategies.Tunnel);
         AddHandler(PointerPressedEvent, (_, _) => viewModel.RecordUserInteraction(), RoutingStrategies.Tunnel, handledEventsToo: true);
@@ -252,6 +252,7 @@ internal sealed partial class MainWindow : Window
             identifierMarkers.InvalidateVisual();
             RefreshMarkdownTheme();
             ApplyLightboxCardTheme();
+            _diffSurface.RefreshTheme();
         };
         viewModel.InFileSearch.FatalFailure += FailAndClose;
         // Text drag/drop is disabled in editor options. Its detach handler sets a local false,
@@ -369,6 +370,7 @@ internal sealed partial class MainWindow : Window
             CancelFontViewportRestore(editor);
             HideFileDropOverlay();
             SetBracketFoldings(editor, null);
+            _diffSurface.Detach();
             _stickyCancellation?.Cancel();
             _symbolsCancellation?.Cancel();
             recentStartupGate?.TrySetResult();
@@ -1265,8 +1267,19 @@ internal sealed partial class MainWindow : Window
     {
         Run(() =>
         {
-            if (ReferenceEquals(args.Source, sender) && _viewModel.HasDocument) FocusActiveDocument();
+            if (ReferenceEquals(args.Source, sender) && (_viewModel.HasDocument || _viewModel.IsVirtualDiffActive))
+            {
+                FocusActiveDocument();
+            }
         });
+    }
+
+    private void TabDoubleTapped(object? sender, TappedEventArgs args)
+    {
+        if (args.Source is Control control && control.DataContext is TabViewModel tab)
+        {
+            _viewModel.PinTab(tab);
+        }
     }
     private void CloseTabClicked(object? sender, RoutedEventArgs args)
     {

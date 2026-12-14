@@ -37,6 +37,7 @@ internal sealed class GitProcessRunnerTests
                 Assert.That(startInfo.Environment["GIT_TERMINAL_PROMPT"], Is.EqualTo("0"));
                 Assert.That(startInfo.Environment["GIT_PAGER"], Is.EqualTo("cat"));
                 Assert.That(startInfo.Environment["LC_ALL"], Is.EqualTo("C"));
+                Assert.That(startInfo.Environment["GIT_NO_LAZY_FETCH"], Is.EqualTo("1"));
             });
         }
         finally

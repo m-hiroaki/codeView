@@ -41,7 +41,8 @@ internal sealed class GitCommitFileRow(
     public string DirectoryText { get; } = directoryText;
     public bool HasDirectoryText => DirectoryText.Length > 0;
     public bool CanOpenRevision => Entry.CanOpenRevision;
-    public double RowOpacity => CanOpenRevision ? 1.0 : 0.55;
+    public bool CanOpenDiff => !Entry.IsSubmodule && !Entry.IsSymlink;
+    public double RowOpacity => CanOpenDiff ? 1.0 : 0.55;
     public string Tooltip { get; } = tooltip;
     public string AccessibleName { get; } = accessibleName;
 }

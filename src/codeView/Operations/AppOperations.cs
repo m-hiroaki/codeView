@@ -43,17 +43,20 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
     private readonly SemaphoreSlim _gitWorkspaceSlot = new(1, 1);
     private readonly SemaphoreSlim _gitDocumentSlot = new(1, 1);
     private readonly SemaphoreSlim _gitHistorySlot = new(1, 1);
+    private readonly SemaphoreSlim _gitDiffViewerSlot = new(1, 1);
     private GitClient? _gitClient = gitClient;
     private readonly OperationIdentity _gitWorkspaceRefreshIds = new();
     private readonly OperationIdentity _gitDiffRequestIds = new();
     private readonly OperationIdentity _gitBlameRequestIds = new();
     private readonly OperationIdentity _gitHistoryListRequestIds = new();
     private readonly OperationIdentity _gitHistoryDetailRequestIds = new();
+    private readonly OperationIdentity _gitDiffViewerRequestIds = new();
     private CancellationTokenSource? _gitWorkspaceCancellation;
     private CancellationTokenSource? _gitDiffCancellation;
     private CancellationTokenSource? _gitBlameCancellation;
     private CancellationTokenSource? _gitHistoryListCancellation;
     private CancellationTokenSource? _gitHistoryDetailCancellation;
+    private CancellationTokenSource? _gitDiffViewerCancellation;
     private readonly List<Task> _retiredGitWork = [];
     private SyntaxGrammarCache? _grammarCache;
     private int _clearGrammarCache;
@@ -256,7 +259,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
     internal Func<WorkspaceSearchRequest, CancellationToken, WorkspaceSearchSession>? PrepareSemanticSearch(
         LoadedFile file, int offset, long revision, bool definitions, bool requireCppCompilationDatabase = false)
     {
-        if (_tabs?.ActiveTab is { IsVirtualRevision: true }) return null;
+        if (_tabs?.ActiveTab is { IsVirtual: true }) return null;
         if (Workspace is not { CanSearch: true, ResolvedPath: { } root } owner
             || LanguageOf(file.Path.FullPath) is not { } language || SemanticOptions is not { } options
             || options.Executable(language) is not { } executable) return null;
@@ -758,6 +761,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         CancelOne(ref _gitBlameCancellation);
         CancelOne(ref _gitHistoryListCancellation);
         CancelOne(ref _gitHistoryDetailCancellation);
+        CancelOne(ref _gitDiffViewerCancellation);
 
         void CancelOne(ref CancellationTokenSource? field)
         {
@@ -913,6 +917,183 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
 
         var bytes = content.Bytes;
         return await Task.Run(() => BuildDocumentFromBytes(key.Path, bytes, choice, ct), ct).ConfigureAwait(false);
+    }
+
+    internal Task<(GitUnifiedDiffDocument Document, bool IsStale)?> FetchGitDiffViewerAsync(
+        WorkspaceState owner,
+        GitDiffRef diffRef,
+        GitDiffContextMode contextMode,
+        SourcePath? workingTreePath,
+        SourceStamp? expectedWorkingTreeStamp,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentNullException.ThrowIfNull(diffRef);
+
+        if (_stopping || !ReferenceEquals(Workspace, owner) || owner.Status != WorkspaceStatus.Ready
+            || owner.GitSnapshot is not { } snapshot)
+            return Task.FromResult<(GitUnifiedDiffDocument, bool)?>(null);
+
+        if (snapshot.FetchState == GitFetchState.NotAvailable)
+            return Task.FromResult<(GitUnifiedDiffDocument, bool)?>((GitUnifiedDiffDocument.Status(GitFetchState.NotAvailable, GitDiffContentKind.NotFound), false));
+
+        if (snapshot.FetchState == GitFetchState.Failed || snapshot.Repository is null)
+            return Task.FromResult<(GitUnifiedDiffDocument, bool)?>((GitUnifiedDiffDocument.Status(GitFetchState.Failed, GitDiffContentKind.Failed), false));
+
+        ReplaceGitCancellation(ref _gitDiffViewerCancellation);
+        var linked = CancellationTokenSource.CreateLinkedTokenSource(owner.Token, ct);
+        _gitDiffViewerCancellation = linked;
+        var requestId = _gitDiffViewerRequestIds.Advance();
+        var epoch = owner.Epoch;
+
+        var task = RunGitDiffViewerAsync(
+            owner, snapshot, diffRef, contextMode, workingTreePath, expectedWorkingTreeStamp, epoch, requestId, linked);
+        TrackGitWork(task);
+        return task;
+    }
+
+    private async Task<(GitUnifiedDiffDocument Document, bool IsStale)?> RunGitDiffViewerAsync(
+        WorkspaceState owner,
+        GitWorkspaceSnapshot snapshot,
+        GitDiffRef diffRef,
+        GitDiffContextMode contextMode,
+        SourcePath? workingTreePath,
+        SourceStamp? expectedWorkingTreeStamp,
+        long epoch,
+        long requestId,
+        CancellationTokenSource linked)
+    {
+        var entered = false;
+        try
+        {
+            await _gitDiffViewerSlot.WaitAsync(linked.Token);
+            entered = true;
+            if (!CanAdopt()) return null;
+
+            SourceStamp? preStamp = null;
+            var isStale = false;
+            if (diffRef.TargetKind == GitDiffTargetKind.WorkingTreeVsHead && workingTreePath is not null)
+            {
+                var preCheck = await reader.CheckStampAsync(workingTreePath, linked.Token);
+                if (!CanAdopt()) return null;
+                if (preCheck.Status == OperationStatus.Success)
+                {
+                    preStamp = preCheck.Value;
+                    if (expectedWorkingTreeStamp is { } expected && expected != preCheck.Value)
+                        isStale = true;
+                }
+            }
+
+            var doc = await Git.FetchUnifiedDiffAsync(
+                snapshot,
+                diffRef,
+                contextMode,
+                static sample => FileReader.DetectDiffBodyEncoding(sample),
+                linked.Token);
+            if (!CanAdopt()) return null;
+
+            if (diffRef.TargetKind == GitDiffTargetKind.WorkingTreeVsHead && workingTreePath is not null && preStamp is { } stamp)
+            {
+                var postCheck = await reader.CheckStampAsync(workingTreePath, linked.Token);
+                if (!CanAdopt()) return null;
+                if (postCheck.Status != OperationStatus.Success || postCheck.Value != stamp)
+                    isStale = true;
+            }
+
+            return (doc, isStale);
+        }
+        catch (OperationCanceledException) when (linked.IsCancellationRequested || _stopping || owner.Token.IsCancellationRequested)
+        {
+            return null;
+        }
+        finally
+        {
+            if (entered) _gitDiffViewerSlot.Release();
+            if (ReferenceEquals(_gitDiffViewerCancellation, linked))
+                _gitDiffViewerCancellation = null;
+            linked.Dispose();
+        }
+
+        bool CanAdopt() => !_stopping
+            && ReferenceEquals(Workspace, owner)
+            && owner.Epoch == epoch
+            && ReferenceEquals(owner.GitSnapshot, snapshot)
+            && _gitDiffViewerRequestIds.Current == requestId
+            && !linked.IsCancellationRequested
+            && !owner.Token.IsCancellationRequested;
+    }
+
+    internal Task<long?> FetchGitDiffBlobLengthAsync(
+        WorkspaceState owner,
+        GitDiffRef diffRef,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentNullException.ThrowIfNull(diffRef);
+
+        if (_stopping || !ReferenceEquals(Workspace, owner) || owner.Status != WorkspaceStatus.Ready
+            || owner.GitSnapshot is not { Repository: not null } snapshot)
+            return Task.FromResult<long?>(null);
+
+        var task = RunGitDiffBlobLengthAsync(owner, snapshot, diffRef, ct);
+        TrackGitWork(task);
+        return task;
+    }
+
+    private async Task<long?> RunGitDiffBlobLengthAsync(
+        WorkspaceState owner,
+        GitWorkspaceSnapshot snapshot,
+        GitDiffRef diffRef,
+        CancellationToken ct)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(owner.Token, ct);
+        try
+        {
+            return await Git.FetchBlobByteLengthAsync(snapshot, diffRef, linked.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (linked.IsCancellationRequested || _stopping || owner.Token.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
+
+    internal Task<SyntaxHighlighting?> HighlightDiffTextAsync(string filePath, string text, CancellationToken ct)
+    {
+        if (_stopping || string.IsNullOrEmpty(text) || text.Length > SyntaxHighlighting.MaximumChars
+            || BundledGrammars.ScopeForPath(filePath) is not { } scope)
+        {
+            return Task.FromResult<SyntaxHighlighting?>(null);
+        }
+
+        return Task.Run(async () =>
+        {
+            var started = TimeProvider.System.GetTimestamp();
+            if (!await _syntaxSlot.WaitAsync(SyntaxHighlighting.PreHighlightTimeout, ct).ConfigureAwait(false))
+                return null;
+            try
+            {
+                var remaining = SyntaxHighlighting.PreHighlightTimeout - TimeProvider.System.GetElapsedTime(started);
+                if (remaining <= TimeSpan.Zero || _stopping)
+                    return null;
+
+                using var builder = documents.CreateBuilder();
+                builder.Append(text.AsMemory());
+                using var doc = builder.Complete(ct);
+                using var lease = documents.AcquireReadView(doc);
+                var cache = AcquireGrammarCacheLocked();
+                var (highlighting, _, _, _) = SyntaxHighlighting.Read(
+                    lease, scope, cache, ct, remaining, allowPartialOnTimeout: true);
+                return highlighting;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested || _stopping)
+            {
+                return null;
+            }
+            finally
+            {
+                ReleaseSyntaxSlot();
+            }
+        }, ct);
     }
 
     private OperationResult<LoadedFile> BuildDocumentFromBytes(

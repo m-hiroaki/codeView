@@ -1,6 +1,6 @@
 # 10 Git 連携 Phase 2（コミット履歴・過去リビジョン閲覧・実装済 #92）
 
-[索引](README.md) / 関連：[Git 連携基盤・Phase 1](09-git.md)、[Git Diff ビューア（Phase 3 詳細設計）](11-git-diff.md)、[契約・予算](01-contracts.md)、[起動・操作・画面状態](02-runtime-ui.md)、[ファイル・文字コード・ツリー](03-files-tree.md)、[本文・タブ・表示](04-documents-tabs.md)、[試験・性能評価](08-validation.md) / 上位：[基本設計 6.7.4 節](../basic-design.md#674-phase-2コミット履歴パネルと過去リビジョンの読み取り専用タブ閲覧実装済-92)、[アーキテクチャ設計 3・4・13 章](../architecture.md)、[Issue #92](https://github.com/m-hiroaki/codeView/issues/92)
+[索引](README.md) / 関連：[Git 連携基盤・Phase 1](09-git.md)、[Git Diff ビューア（Phase 3 実装済）](11-git-diff.md)、[契約・予算](01-contracts.md)、[起動・操作・画面状態](02-runtime-ui.md)、[ファイル・文字コード・ツリー](03-files-tree.md)、[本文・タブ・表示](04-documents-tabs.md)、[試験・性能評価](08-validation.md) / 上位：[基本設計 6.7.4 節](../basic-design.md#674-phase-2コミット履歴パネルと過去リビジョンの読み取り専用タブ閲覧実装済-92)、[アーキテクチャ設計 3・4・13 章](../architecture.md)、[Issue #92](https://github.com/m-hiroaki/codeView/issues/92)
 
 本書は Git 連携 Phase 2（コミット履歴パネルおよび過去リビジョンの仮想読み取り専用タブ閲覧）の詳細仕様・内部契約・境界条件・UI 統合規則を定義する。Phase 1（PR #95）の `CodeView.Git` 実行基盤を前提とし、型名・メソッド署名は実装用の C# 内部設計であって外部公開 API ではない。Diff ビューア（[#93](https://github.com/m-hiroaki/codeView/issues/93)・詳細設計は [11 Git 連携 Phase 3](11-git-diff.md)）およびブランチ切替（[#94](https://github.com/m-hiroaki/codeView/issues/94)）は本書の対象外とする。
 
@@ -420,7 +420,7 @@ sequenceDiagram
 3. **下段：コミット詳細＋変更ファイル一覧（`ListBox x:Name="GitHistoryFilesList"` + `VirtualizingStackPanel`）**:
    - 詳細ヘッダー：フルハッシュ（選択コピー可またはツールチップ）、`Author`、絶対日時（`yyyy-MM-dd HH:mm:ss`）、フルメッセージ（最大 `64 KiB`、`ScrollViewer` 内、`IsBodyTruncated` 時は丸め注記）。
    - 変更ファイル一覧ヘッダー：`変更ファイル (N)`（`IsFilesTruncated == true` 時は「先頭 500 件まで表示」等の注記）。
-   - 変更ファイル行：`[バッジ A/M/D/R]` ＋ ファイル名＋親相対パス。`CanOpenRevision == false`（`D` 削除 / `160000` サブモジュール / `120000` シンボリックリンク）は `Opacity="0.55"` でディム表示とし、クリックおよび `Enter` によるオープンを抑止し理由ツールチップを表示する。通常ファイル（`100644` / `100755` かつ `D` 以外）のクリックまたは `Enter` で `OpenRevisionTabAsync` を実行する（なお Phase 3 導入時はクリック/`Enter` を Diff 切替、右クリック「このリビジョンのファイルを開く」／補助ボタンを `OpenRevisionTabAsync` へ役割分離する設計。詳細は [11 Git 連携 Phase 3（6.1 節）](11-git-diff.md#61-起動導線と-phase-2-との役割分離)）。
+   - 変更ファイル行：`[バッジ A/M/D/R]` ＋ ファイル名＋親相対パス。`CanOpenRevision == false`（`D` 削除 / `160000` サブモジュール / `120000` シンボリックリンク）は `Opacity="0.55"` でディム表示とし、クリックおよび `Enter` によるオープンを抑止し理由ツールチップを表示する（Phase 2 実装）。Phase 3 実装後は変更ファイル行のクリック/`Enter` で Diff ビューア表示切替（ただし `IsSubmodule` / `IsSymlink` は専用ステータス表示）へ役割分離し、右クリック「このリビジョンのファイルを開く」および補助ボタン（`↗`）から `OpenRevisionTabAsync` を実行できる（`100644` / `100755` かつ `D` 以外）。詳細は [11 Git 連携 Phase 3（6.1 節）](11-git-diff.md#61-起動導線と-phase-2-との役割分離) を参照。
 4. **デバウンス・自動追従・リロード規則（`TimeProvider` 注入可能）**:
    - **通常タブ切替時**: パネル表示中かつ `CurrentFile` スコープ選択中にアクティブタブが別の通常タブ（`Revision == null`）へ切り替わった場合は、先行の遅延・一覧/詳細取得をキャンセルし、キャッシュヒットなら即反映、キャッシュミス時は **`180ms` デバウンス**（仕様範囲 `150〜200ms`）後に先頭ページを取得する。
    - **仮想リビジョンタブ切替時**: アクティブなまま仮想リビジョンタブが開かれた／選択された場合は、現在の履歴一覧および選択コミットを維持して比較閲覧を妨げない（閉じた状態から仮想タブ上で履歴パネルを新規に開いた場合のみ、その仮想タブの元ファイルの履歴を取得する）。

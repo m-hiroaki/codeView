@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Text;
 using CodeView.Contracts;
+using CodeView.Files;
 using CodeView.Git;
 
 namespace CodeView.Tests.Git;
@@ -288,6 +290,155 @@ internal sealed class GitIntegrationTests
             Assert.That(content.Kind, Is.EqualTo(GitRevisionContentKind.Success));
             Assert.That(System.Text.Encoding.UTF8.GetString(content.Bytes!), Is.EqualTo("class Sha256Item { }\n"));
         });
+    }
+
+    [Test]
+    public async Task ReadsUnifiedDiffAcrossRootNormalRenameMergeWorkingTreeCp932Utf16AndNoLazyFetch()
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        var repoDir = Path.Combine(_root, "diff-repo");
+        Directory.CreateDirectory(repoDir);
+        RunGit(repoDir, "init", "-b", "main");
+        ConfigureIdentity(repoDir);
+
+        // 1. Initial root commit + CP932 file + UTF-16LE file + PureRename candidate.
+        await File.WriteAllTextAsync(Path.Combine(repoDir, "Main.cs"), "class Main { int a = 1; }\n");
+        var cp932 = Encoding.GetEncoding(932);
+        await File.WriteAllBytesAsync(Path.Combine(repoDir, "sjis.txt"), cp932.GetBytes("初回日本語\n"));
+        var utf16Le = new UnicodeEncoding(false, true);
+        await File.WriteAllBytesAsync(Path.Combine(repoDir, "u16.txt"),
+            utf16Le.GetPreamble().Concat(utf16Le.GetBytes("hello\n")).ToArray());
+        await File.WriteAllTextAsync(Path.Combine(repoDir, "MoveOnly.cs"), "class MoveOnly { }\n");
+        RunGit(repoDir, "add", ".");
+        RunGit(repoDir, "commit", "-m", "root commit");
+        var rootHash = RunGitOutput(repoDir, "rev-parse", "HEAD").Trim();
+
+        // 2. Normal commit + CP932 update + UTF-16 update + PureRename.
+        await File.WriteAllTextAsync(Path.Combine(repoDir, "Main.cs"), "class Main { int a = 2; }\n");
+        await File.WriteAllBytesAsync(Path.Combine(repoDir, "sjis.txt"), cp932.GetBytes("更新日本語\n"));
+        await File.WriteAllBytesAsync(Path.Combine(repoDir, "u16.txt"),
+            utf16Le.GetPreamble().Concat(utf16Le.GetBytes("hello world\n")).ToArray());
+        RunGit(repoDir, "mv", "MoveOnly.cs", "MovedCleanly.cs");
+        RunGit(repoDir, "add", "Main.cs", "sjis.txt", "u16.txt");
+        RunGit(repoDir, "commit", "-m", "second commit");
+        var secondHash = RunGitOutput(repoDir, "rev-parse", "HEAD").Trim();
+
+        // 3. Branch + merge --no-ff commit to verify ^1 comparison.
+        RunGit(repoDir, "checkout", "-b", "feat");
+        await File.WriteAllTextAsync(Path.Combine(repoDir, "Main.cs"), "class Main { int a = 2; int feat = 1; }\n");
+        RunGit(repoDir, "add", "Main.cs");
+        RunGit(repoDir, "commit", "-m", "feature commit");
+        RunGit(repoDir, "checkout", "main");
+        RunGit(repoDir, "merge", "--no-ff", "feat", "-m", "merge feat");
+        var mergeHash = RunGitOutput(repoDir, "rev-parse", "HEAD").Trim();
+
+        // 4. Modify Main.cs in Working Tree vs HEAD.
+        await File.WriteAllTextAsync(Path.Combine(repoDir, "Main.cs"), "class Main { int a = 2; int feat = 1; int wt = 3; }\n");
+
+        var client = new GitClient();
+        var snap = await client.FetchWorkspaceSnapshotAsync(1, SourcePath.Create(repoDir, _root), CancellationToken.None);
+
+        // Root commit (^1 fallback / IsRootCommit), normal CP932, UTF-16 -> Binary, PureRename, Merge ^1, WorkingTree vs HEAD.
+        var rootDoc = await client.FetchUnifiedDiffAsync(
+            snap,
+            new GitDiffRef(GitDiffTargetKind.CommitVsParent, $"{rootHash}^1", rootHash, rootHash[..7], "Main.cs"),
+            GitDiffContextMode.Compact,
+            bytes => FileReader.DetectDiffBodyEncoding(bytes),
+            CancellationToken.None);
+
+        var cp932Doc = await client.FetchUnifiedDiffAsync(
+            snap,
+            new GitDiffRef(GitDiffTargetKind.CommitVsParent, $"{secondHash}^1", secondHash, secondHash[..7], "sjis.txt"),
+            GitDiffContextMode.Compact,
+            bytes => FileReader.DetectDiffBodyEncoding(bytes),
+            CancellationToken.None);
+
+        var utf16Doc = await client.FetchUnifiedDiffAsync(
+            snap,
+            new GitDiffRef(GitDiffTargetKind.CommitVsParent, $"{secondHash}^1", secondHash, secondHash[..7], "u16.txt"),
+            GitDiffContextMode.Compact,
+            bytes => FileReader.DetectDiffBodyEncoding(bytes),
+            CancellationToken.None);
+
+        var renameDoc = await client.FetchUnifiedDiffAsync(
+            snap,
+            new GitDiffRef(GitDiffTargetKind.CommitVsParent, $"{secondHash}^1", secondHash, secondHash[..7], "MovedCleanly.cs", "MoveOnly.cs"),
+            GitDiffContextMode.Compact,
+            bytes => FileReader.DetectDiffBodyEncoding(bytes),
+            CancellationToken.None);
+
+        var mergeDoc = await client.FetchUnifiedDiffAsync(
+            snap,
+            new GitDiffRef(GitDiffTargetKind.CommitVsParent, $"{mergeHash}^1", mergeHash, mergeHash[..7], "Main.cs"),
+            GitDiffContextMode.Compact,
+            bytes => FileReader.DetectDiffBodyEncoding(bytes),
+            CancellationToken.None);
+
+        var wtDoc = await client.FetchUnifiedDiffAsync(
+            snap,
+            new GitDiffRef(GitDiffTargetKind.WorkingTreeVsHead, "HEAD", null, "HEAD", "Main.cs"),
+            GitDiffContextMode.Full,
+            bytes => FileReader.DetectDiffBodyEncoding(bytes),
+            CancellationToken.None);
+
+        var headBlobBytes = await client.FetchBlobByteLengthAsync(
+            snap,
+            new GitDiffRef(GitDiffTargetKind.WorkingTreeVsHead, "HEAD", null, "HEAD", "Main.cs"),
+            CancellationToken.None);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(rootDoc.ContentKind, Is.EqualTo(GitDiffContentKind.Diff));
+            Assert.That(rootDoc.AddedLineCount, Is.EqualTo(1));
+
+            Assert.That(cp932Doc.ContentKind, Is.EqualTo(GitDiffContentKind.Diff));
+            Assert.That(cp932Doc.DetectedEncodingName, Is.EqualTo("shift_jis"));
+            Assert.That(cp932Doc.UnifiedLines.Any(l => l.Kind == GitDiffLineKind.Added && l.Text == "更新日本語"), Is.True);
+
+            Assert.That(utf16Doc.ContentKind, Is.EqualTo(GitDiffContentKind.Binary));
+            Assert.That(renameDoc.ContentKind, Is.EqualTo(GitDiffContentKind.PureRename));
+
+            Assert.That(mergeDoc.ContentKind, Is.EqualTo(GitDiffContentKind.Diff));
+            Assert.That(mergeDoc.UnifiedLines.Any(l => l.Kind == GitDiffLineKind.Added && l.Text.Contains("int feat = 1;")), Is.True);
+
+            Assert.That(wtDoc.ContentKind, Is.EqualTo(GitDiffContentKind.Diff));
+            Assert.That(wtDoc.UnifiedLines.Any(l => l.Kind == GitDiffLineKind.Added && l.Text.Contains("int wt = 3;")), Is.True);
+            Assert.That(headBlobBytes, Is.GreaterThan(0));
+            Assert.That(File.Exists(Path.Combine(repoDir, ".git", "index.lock")), Is.False);
+        });
+
+        // Partial clone offline missing-object protection via GIT_NO_LAZY_FETCH=1.
+        var originRepo = Path.Combine(_root, "partial-origin");
+        Directory.CreateDirectory(originRepo);
+        RunGit(originRepo, "init", "-b", "main");
+        ConfigureIdentity(originRepo);
+        RunGit(originRepo, "config", "uploadpack.allowFilter", "true");
+        await File.WriteAllTextAsync(Path.Combine(originRepo, "Lazy.txt"), "v1\n");
+        RunGit(originRepo, "add", "Lazy.txt");
+        RunGit(originRepo, "commit", "-m", "v1");
+        await File.WriteAllTextAsync(Path.Combine(originRepo, "Lazy.txt"), "v2\n");
+        RunGit(originRepo, "add", "Lazy.txt");
+        RunGit(originRepo, "commit", "-m", "v2");
+        var v2Hash = RunGitOutput(originRepo, "rev-parse", "HEAD").Trim();
+
+        var partialClone = Path.Combine(_root, "partial-clone");
+        if (TryRunGit(_root, "clone", "--filter=blob:none", new Uri(originRepo).AbsoluteUri, partialClone))
+        {
+            var partialSnap = await client.FetchWorkspaceSnapshotAsync(2, SourcePath.Create(partialClone, _root), CancellationToken.None);
+            // Diffing against v1 (parent commit whose Lazy.txt blob was not fetched in sparse checkout of HEAD)
+            // fails offline with PartialCloneMissingObject because GIT_NO_LAZY_FETCH=1 blocks promisor fetch.
+            var missingDoc = await client.FetchUnifiedDiffAsync(
+                partialSnap,
+                new GitDiffRef(GitDiffTargetKind.CommitVsParent, $"{v2Hash}^1", v2Hash, v2Hash[..7], "Lazy.txt"),
+                GitDiffContextMode.Compact,
+                bytes => FileReader.DetectDiffBodyEncoding(bytes),
+                CancellationToken.None);
+            Assert.Multiple(() =>
+            {
+                Assert.That(missingDoc.ContentKind, Is.EqualTo(GitDiffContentKind.PartialCloneMissingObject));
+                Assert.That(File.Exists(Path.Combine(partialClone, ".git", "index.lock")), Is.False);
+            });
+        }
     }
 
     private string RunGitOutput(string workingDirectory, params string[] args)

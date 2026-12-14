@@ -17,9 +17,10 @@ internal readonly record struct EditorContextMenuState(
     bool CanFindReferences,
     bool CanWebSearch,
     bool CanCopy,
-    bool CanRevealInFileManager = false)
+    bool CanRevealInFileManager = false,
+    bool CanShowHeadDiff = false)
 {
-    public bool AnyEnabled => CanGoToDefinition || CanFindReferences || CanWebSearch || CanCopy || CanRevealInFileManager;
+    public bool AnyEnabled => CanGoToDefinition || CanFindReferences || CanWebSearch || CanCopy || CanRevealInFileManager || CanShowHeadDiff;
 }
 
 /// <summary>Evaluates read-only editor context menu state and constructs bounded https web search URIs.</summary>
@@ -105,14 +106,14 @@ internal static class EditorContextMenuLogic
 
     internal static EditorContextMenuState Evaluate(bool hasDocument, bool canSearchWorkspace,
         bool canRevealInFileManager, string? filePath, TextDocument? document, int caret,
-        int selectionStart, int selectionLength, bool isRectangleSelection)
+        int selectionStart, int selectionLength, bool isRectangleSelection, bool canShowHeadDiff = false)
     {
         if (!hasDocument)
             return default;
 
         var reveal = canRevealInFileManager;
         if (document is null)
-            return new EditorContextMenuState(false, false, false, false, reveal);
+            return new EditorContextMenuState(false, false, false, false, reveal, canShowHeadDiff);
 
         var validRange = (uint)selectionStart <= (uint)document.TextLength
             && selectionLength > 0
@@ -131,7 +132,7 @@ internal static class EditorContextMenuLogic
             canGoToDefinition = IsDefinitionSupportedPath(filePath);
         }
 
-        return new EditorContextMenuState(canGoToDefinition, canFindReferences, canWebSearch, canCopy, reveal);
+        return new EditorContextMenuState(canGoToDefinition, canFindReferences, canWebSearch, canCopy, reveal, canShowHeadDiff);
     }
 
     private static bool IsCSharpPath(string? filePath) =>
@@ -153,6 +154,7 @@ internal sealed partial class MainWindow
         var webSearchItem = this.FindControl<MenuItem>("EditorContextWebSearch")!;
         var copyItem = this.FindControl<MenuItem>("EditorContextCopy")!;
         var revealItem = this.FindControl<MenuItem>("EditorContextRevealInFileManager")!;
+        var showHeadDiffItem = this.FindControl<MenuItem>("EditorContextShowHeadDiff")!;
         var pointerBlankHit = false;
 
         editor.AddHandler(InputElement.ContextRequestedEvent, (_, args) =>
@@ -217,14 +219,15 @@ internal sealed partial class MainWindow
             var state = canEvaluate
                 ? EditorContextMenuLogic.Evaluate(
                     hasDocument: true,
-                    canSearchWorkspace: _viewModel.CanSearchWorkspace && !_viewModel.IsVirtualRevisionActive,
+                    canSearchWorkspace: _viewModel.CanSearchWorkspace && !_viewModel.IsVirtualActive,
                     canRevealInFileManager: _viewModel.CanRevealInFileManager,
                     filePath: _viewModel.FilePath,
                     document: blankHit ? null : editor.Document,
                     caret: blankHit ? 0 : editor.CaretOffset,
                     selectionStart: blankHit ? 0 : editor.SelectionStart,
                     selectionLength: blankHit ? 0 : editor.SelectionLength,
-                    isRectangleSelection: editor.TextArea.Selection is RectangleSelection)
+                    isRectangleSelection: editor.TextArea.Selection is RectangleSelection,
+                    canShowHeadDiff: _viewModel.CanShowHeadDiffForActiveFile)
                 : default;
 
             definitionsItem.IsEnabled = state.CanGoToDefinition;
@@ -232,6 +235,7 @@ internal sealed partial class MainWindow
             webSearchItem.IsEnabled = state.CanWebSearch;
             copyItem.IsEnabled = state.CanCopy;
             revealItem.IsEnabled = state.CanRevealInFileManager;
+            showHeadDiffItem.IsEnabled = state.CanShowHeadDiff;
 
             if (!state.AnyEnabled && args is CancelEventArgs cancelArgs)
                 cancelArgs.Cancel = true;
@@ -286,4 +290,7 @@ internal sealed partial class MainWindow
 
     private async void RevealInFileManagerClicked(object? sender, RoutedEventArgs args) =>
         await RunAsync(_viewModel.RevealInFileManagerAsync);
+
+    private async void ShowHeadDiffForActiveFileClicked(object? sender, RoutedEventArgs args) =>
+        await RunAsync(_viewModel.OpenWorkingTreeHeadDiffForActiveFileAsync);
 }

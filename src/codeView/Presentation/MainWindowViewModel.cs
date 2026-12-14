@@ -31,6 +31,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     private TabViewModel? _selectedTab;
     private TabState? _displayedTab;
     private DocumentHandle? _displayedHandle;
+    private long _displayedDiffVersion;
     private bool _originalSourceOffsetsAvailable = true;
     private CancellationTokenSource? _syntaxRequest;
     private CancellationTokenSource? _cppIndexRequest;
@@ -85,9 +86,9 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             || CppDeclarationScanner.IncludesPath(file.Path.FullPath)) ? file : null;
     internal LoadedFile? SymbolsFile => _originalSourceOffsetsAvailable && operations.CurrentFile is { } file
         && DocumentSymbolScanner.SupportsPath(file.Path.FullPath) ? file : null;
-    public bool CanReopenEncoding => _tabManager.ActiveTab is not null;
-    public bool CanReload => _tabManager.ActiveTab is { IsVirtualRevision: false };
-    public bool CanRevealInFileManager => _tabManager.ActiveTab is { IsVirtualRevision: false };
+    public bool CanReopenEncoding => _tabManager.ActiveTab is { IsVirtualDiff: false };
+    public bool CanReload => _tabManager.ActiveTab is { IsVirtual: false };
+    public bool CanRevealInFileManager => _tabManager.ActiveTab is { IsVirtual: false };
     public string RevealInFileManagerMenuLabel => OperatingSystem.IsMacOS()
         ? UiStrings.RevealInFinder
         : UiStrings.RevealInExplorer;
@@ -97,7 +98,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     public bool CanJumpForward => !_stopping && !_restoringJump && _jumpIndex < (_jumps?.Count ?? 0);
     public bool HasTabs => Tabs.Count > 0;
     public bool IsWelcomeVisible => !HasTabs && !HasWorkspace;
-    public bool IsEmptyWorkspaceVisible => !HasDocument && !IsWelcomeVisible;
+    public bool IsEmptyWorkspaceVisible => !HasDocument && !IsVirtualDiffActive && !IsWelcomeVisible;
     public string OpenFolderShortcutLabel => OperatingSystem.IsMacOS() ? "⌘⇧O" : "Ctrl+Shift+O";
     public string OpenFileShortcutLabel => OperatingSystem.IsMacOS() ? "⌘O" : "Ctrl+O";
     public string SearchWorkspaceShortcutLabel => OperatingSystem.IsMacOS() ? "⌘⇧F" : "Ctrl+Shift+F";
@@ -127,12 +128,16 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     }
     public string FilePath => _filePath;
     public string WindowTitle => FilePath.Length == 0 ? "codeView"
+        : _displayedTab?.Diff is { } diff
+            ? string.Format(UiStrings.WindowFileTitle, $"{FilePath} (Diff: {diff.ShortLabel})")
+            : _displayedTab?.Revision is { } rev
+                ? string.Format(UiStrings.WindowFileTitle, $"{FilePath} @ {rev.ShortHash}")
+                : string.Format(UiStrings.WindowFileTitle, FilePath);
+    public string Breadcrumb => _displayedTab?.Diff is { } diff
+        ? $"{FormatBreadcrumb(WorkspacePath, FilePath)} (Diff: {diff.ShortLabel})"
         : _displayedTab?.Revision is { } rev
-            ? string.Format(UiStrings.WindowFileTitle, $"{FilePath} @ {rev.ShortHash}")
-            : string.Format(UiStrings.WindowFileTitle, FilePath);
-    public string Breadcrumb => _displayedTab?.Revision is { } rev
-        ? $"{FormatBreadcrumb(WorkspacePath, FilePath)} @ {rev.ShortHash}"
-        : FormatBreadcrumb(WorkspacePath, FilePath);
+            ? $"{FormatBreadcrumb(WorkspacePath, FilePath)} @ {rev.ShortHash}"
+            : FormatBreadcrumb(WorkspacePath, FilePath);
     public string BreadcrumbPath => FilePath.Length == 0 ? WorkspacePath : FilePath;
 
     internal static string FormatBreadcrumb(string workspace, string file)
@@ -153,7 +158,10 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     }
     public string Status => _status;
     public string EncodingName => _encodingName;
-    public string EncodingLabel => HasDocument ? _encodingName : UiStrings.SpecifyEncoding;
+    public string EncodingLabel => HasDocument ? _encodingName
+        : _displayedTab is { IsVirtualDiff: true, DiffDocument.DetectedEncodingName: { Length: > 0 } enc }
+            ? FormatEncodingDisplayName(enc)
+            : UiStrings.SpecifyEncoding;
     public string Position => _position;
     public bool HasWorkspace => operations.Workspace is not null;
     public bool CanSearchWorkspace => operations.Workspace?.CanSearch == true;
@@ -240,7 +248,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
 
     private async Task FindSymbolAsync(int caret, int selectionStart, int selectionLength, bool definitions)
     {
-        if (_stopping || _displayedTab?.IsVirtualRevision == true) return;
+        if (_stopping || _displayedTab?.IsVirtual == true) return;
         var document = _document;
 #if CODEVIEW_PERFORMANCE_PROBE
         if (GuiPerformanceProbe.HasContextualRows && GuiPerformanceProbe.TryGetOriginalPosition(out _, out var source))
@@ -422,13 +430,13 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         double Horizontal, double Vertical);
 
     internal SymbolJumpOrigin? CaptureSymbolJumpOrigin() =>
-        !_originalSourceOffsetsAvailable || _displayedTab is not { Status: TabStatus.Ready, IsVirtualRevision: false } tab
+        !_originalSourceOffsetsAvailable || _displayedTab is not { Status: TabStatus.Ready, IsVirtual: false } tab
             ? null
             : new(tab.Path.FullPath, tab.Position, tab.EncodingChoice, tab.HorizontalOffset, tab.VerticalOffset);
 
     internal void CommitSymbolJump(SymbolJumpOrigin? origin)
     {
-        if (_stopping || origin is null || _displayedTab?.IsVirtualRevision == true || CaptureJumpLocation() is not { } to) return;
+        if (_stopping || origin is null || _displayedTab?.IsVirtual == true || CaptureJumpLocation() is not { } to) return;
         if (origin.Path != to.Path.FullPath || origin.Position == to.Position) return;
         var jumps = _jumps ??= [];
         jumps.RemoveRange(_jumpIndex, jumps.Count - _jumpIndex);
@@ -440,7 +448,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     }
 
     private JumpLocation? CaptureJumpLocation(bool resolveTrailSymbol = false) =>
-        !_originalSourceOffsetsAvailable || _displayedTab is not { Status: TabStatus.Ready, IsVirtualRevision: false } tab
+        !_originalSourceOffsetsAvailable || _displayedTab is not { Status: TabStatus.Ready, IsVirtual: false } tab
             ? null : new(tab.Path, tab.EncodingChoice, tab.Position, tab.HorizontalOffset, tab.VerticalOffset,
                 CaptureTrailLocation(tab, resolveTrailSymbol || _trail.IsRecording));
 
@@ -908,6 +916,10 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             CancelSyntax();
             RefreshSyntax(activeFile);
         }
+        else if (_displayedTab is { IsVirtualDiff: true })
+        {
+            RefreshActiveDiffSyntax();
+        }
     }
 
     private Task PersistStickyScrollAsync() => _stickySettingsWrite.IsCompleted
@@ -1072,7 +1084,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
 
     private async Task RevealInFileManagerCoreAsync()
     {
-        if (_stopping || _tabManager.ActiveTab is not { IsVirtualRevision: false } tab) return;
+        if (_stopping || _tabManager.ActiveTab is not { IsVirtual: false } tab) return;
         var result = await RevealFileInOsAsync(tab.Path.FullPath, _lifetime.Token);
         if (_stopping) return;
         if (result == FileManagerRevealResult.NotFound)
@@ -1083,14 +1095,14 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
 
     public async Task ReloadAsync()
     {
-        if (!_stopping && _tabManager.ActiveTab is { IsVirtualRevision: false } tab)
+        if (!_stopping && _tabManager.ActiveTab is { IsVirtual: false } tab)
             await TrackManualAsync(ReloadTabAsync(tab, null));
     }
 
     public async Task ReopenEncodingAsync(EncodingChoice choice)
     {
         if (!Enum.IsDefined(choice)) throw new ArgumentOutOfRangeException(nameof(choice));
-        if (!_stopping && _tabManager.ActiveTab is { } tab)
+        if (!_stopping && _tabManager.ActiveTab is { IsVirtualDiff: false } tab)
             await TrackManualAsync(ReloadTabAsync(tab, choice));
     }
 
@@ -1104,7 +1116,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         SyncTabs();
         var isActive = ReferenceEquals(_tabManager.ActiveTab, tab);
         if (isActive) DisplayActiveTab();
-        if (!tab.IsVirtualRevision && result.Status == OperationStatus.Success && operations.Workspace is { Status: WorkspaceStatus.Ready })
+        if (!tab.IsVirtual && result.Status == OperationStatus.Success && operations.Workspace is { Status: WorkspaceStatus.Ready })
             _ = StartGitWorkspaceRefreshAsync();
         if (result.Status == OperationStatus.Failure)
         {
@@ -1171,14 +1183,24 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             foreach (var tab in _tabManager.Tabs)
                 if (!Tabs.Any(row => ReferenceEquals(row.State, tab))) Tabs.Add(new(tab));
             var duplicateNames = Tabs
-                .GroupBy(row => (Name: row.Name.ToUpperInvariant(), IsVirtual: row.IsVirtualRevision, ShortHash: (row.State.Revision?.ShortHash ?? "").ToUpperInvariant()))
+                .GroupBy(row => (
+                    Name: row.Name.ToUpperInvariant(),
+                    IsVirtualRev: row.IsVirtualRevision,
+                    IsVirtualDiff: row.IsVirtualDiff,
+                    DiffKind: row.State.Diff?.TargetKind ?? default,
+                    ShortHash: (row.State.Revision?.ShortHash ?? row.State.Diff?.ShortLabel ?? "").ToUpperInvariant()))
                 .Where(group => group.Count() > 1
                     && group.Select(row => Path.GetDirectoryName(row.FullPath)).Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1)
                 .Select(group => group.Key)
                 .ToHashSet();
             foreach (var row in Tabs)
             {
-                var dupKey = (Name: row.Name.ToUpperInvariant(), IsVirtual: row.IsVirtualRevision, ShortHash: (row.State.Revision?.ShortHash ?? "").ToUpperInvariant());
+                var dupKey = (
+                    Name: row.Name.ToUpperInvariant(),
+                    IsVirtualRev: row.IsVirtualRevision,
+                    IsVirtualDiff: row.IsVirtualDiff,
+                    DiffKind: row.State.Diff?.TargetKind ?? default,
+                    ShortHash: (row.State.Revision?.ShortHash ?? row.State.Diff?.ShortLabel ?? "").ToUpperInvariant());
                 row.Refresh(duplicateNames.Contains(dupKey));
             }
             _selectedTab = Tabs.FirstOrDefault(row => ReferenceEquals(row.State, _tabManager.ActiveTab));
@@ -1192,7 +1214,9 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     {
         var tab = _tabManager.ActiveTab;
         var file = tab?.File;
-        var changedDocument = !ReferenceEquals(_displayedTab, tab) || !ReferenceEquals(_displayedHandle, file?.Document);
+        var changedDocument = !ReferenceEquals(_displayedTab, tab)
+            || !ReferenceEquals(_displayedHandle, file?.Document)
+            || (tab?.IsVirtualDiff == true && _displayedDiffVersion != tab.DocumentVersion);
         var position = tab?.Position ?? new TextPosition(1, 1);
         var horizontal = tab?.HorizontalOffset ?? 0;
         var vertical = tab?.VerticalOffset ?? 0;
@@ -1219,24 +1243,21 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
 #endif
                 _displayedTab = tab;
                 _displayedHandle = file?.Document;
+                _displayedDiffVersion = tab?.IsVirtualDiff == true ? tab.DocumentVersion : 0;
             }
             _filePath = tab?.Path.FullPath ?? "";
-            _encodingName = file?.EncodingName.ToLowerInvariant() switch
-            {
-                "utf-16" => "UTF-16 LE", "utf-16be" => "UTF-16 BE",
-                "utf-32" => "UTF-32 LE", "utf-32be" => "UTF-32 BE",
-                "shift_jis" => "Shift_JIS（CP932）", null => "",
-                _ => file!.EncodingName.ToUpperInvariant()
-            };
+            _encodingName = FormatEncodingDisplayName(file?.EncodingName);
             if (updateStatus)
-                SetStatus(tab is null ? UiStrings.WelcomeStatus : tab.Status switch
-                {
-                    TabStatus.Loading => string.Format(UiStrings.FileLoading, tab.Path.DisplayPath),
-                    TabStatus.Reloading => string.Format(UiStrings.FileReloading, tab.Path.DisplayPath),
-                    _ when tab.Error is not null => FileErrorText(tab.Error.Code),
-                    _ when tab.WasCancelled => UiStrings.FileReadCancelled,
-                    _ => ""
-                });
+                SetStatus(tab is null ? UiStrings.WelcomeStatus : tab.IsVirtualDiff
+                    ? (tab.Status == TabStatus.Loading ? UiStrings.GitDiffLoading : "")
+                    : tab.Status switch
+                    {
+                        TabStatus.Loading => string.Format(UiStrings.FileLoading, tab.Path.DisplayPath),
+                        TabStatus.Reloading => string.Format(UiStrings.FileReloading, tab.Path.DisplayPath),
+                        _ when tab.Error is not null => FileErrorText(tab.Error.Code),
+                        _ when tab.WasCancelled => UiStrings.FileReadCancelled,
+                        _ => ""
+                    });
             if (changedDocument) Changed(nameof(Document), nameof(HasDocument), nameof(IsEmptyWorkspaceVisible));
             Changed(nameof(FilePath), nameof(WindowTitle), nameof(Breadcrumb), nameof(BreadcrumbPath), nameof(EncodingName), nameof(EncodingLabel), nameof(CanReopenEncoding),
                 nameof(DefinitionMenuLabel), nameof(ReferencesMenuLabel));
@@ -1253,6 +1274,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             RefreshSyntax(file);
             SetPosition((int)Math.Min(int.MaxValue, position.Line), (int)Math.Min(int.MaxValue, position.Column));
             RefreshActiveTabGit();
+            RefreshActiveDiffSurface();
             OnActiveTabChangedForGitHistory(tab);
             if (_document is not null)
             {
@@ -1264,6 +1286,17 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
 #endif
         }
     }
+
+    private static string FormatEncodingDisplayName(string? encodingName) => encodingName?.ToLowerInvariant() switch
+    {
+        "utf-16" => "UTF-16 LE",
+        "utf-16be" => "UTF-16 BE",
+        "utf-32" => "UTF-32 LE",
+        "utf-32be" => "UTF-32 BE",
+        "shift_jis" => "Shift_JIS（CP932）",
+        null or "" => "",
+        _ => encodingName.ToUpperInvariant()
+    };
 
     private static string FileErrorText(ErrorCode code) => code switch
     {

@@ -7,9 +7,11 @@ namespace CodeView.Operations;
 
 internal enum TabStatus { Loading, Ready, Failed, Reloading, Closed }
 
-internal readonly record struct TabDocumentKey(SourcePath Path, GitRevisionRef? Revision = null)
+internal readonly record struct TabDocumentKey(SourcePath Path, GitRevisionRef? Revision = null, GitDiffRef? Diff = null)
 {
     public bool IsVirtualRevision => Revision is not null;
+    public bool IsVirtualDiff => Diff is not null;
+    public bool IsVirtual => Revision is not null || Diff is not null;
 }
 
 internal sealed class TabDocumentKeyComparer : IEqualityComparer<TabDocumentKey>
@@ -20,24 +22,51 @@ internal sealed class TabDocumentKeyComparer : IEqualityComparer<TabDocumentKey>
     {
         if (!StringComparer.Ordinal.Equals(x.Path.FullPath, y.Path.FullPath))
             return false;
-        if (x.Revision is null && y.Revision is null)
-            return true;
-        if (x.Revision is null || y.Revision is null)
-            return false;
 
-        return StringComparer.OrdinalIgnoreCase.Equals(x.Revision.CommitHash, y.Revision.CommitHash)
-            && StringComparer.Ordinal.Equals(x.Revision.RepoRelativePath, y.Revision.RepoRelativePath);
+        if (x.Revision is not null || y.Revision is not null)
+        {
+            if (x.Revision is null || y.Revision is null || x.Diff is not null || y.Diff is not null)
+                return false;
+
+            return StringComparer.OrdinalIgnoreCase.Equals(x.Revision.CommitHash, y.Revision.CommitHash)
+                && StringComparer.Ordinal.Equals(x.Revision.RepoRelativePath, y.Revision.RepoRelativePath);
+        }
+
+        if (x.Diff is not null || y.Diff is not null)
+        {
+            if (x.Diff is null || y.Diff is null)
+                return false;
+
+            return x.Diff.TargetKind == y.Diff.TargetKind
+                && StringComparer.OrdinalIgnoreCase.Equals(x.Diff.BaseHash, y.Diff.BaseHash)
+                && StringComparer.OrdinalIgnoreCase.Equals(x.Diff.TargetHash, y.Diff.TargetHash)
+                && StringComparer.Ordinal.Equals(x.Diff.RepoRelativePath, y.Diff.RepoRelativePath);
+        }
+
+        return true;
     }
 
     public int GetHashCode(TabDocumentKey obj)
     {
-        if (obj.Revision is not { } rev)
-            return StringComparer.Ordinal.GetHashCode(obj.Path.FullPath);
+        if (obj.Revision is { } rev)
+        {
+            return HashCode.Combine(
+                StringComparer.Ordinal.GetHashCode(obj.Path.FullPath),
+                StringComparer.OrdinalIgnoreCase.GetHashCode(rev.CommitHash),
+                StringComparer.Ordinal.GetHashCode(rev.RepoRelativePath));
+        }
 
-        return HashCode.Combine(
-            StringComparer.Ordinal.GetHashCode(obj.Path.FullPath),
-            StringComparer.OrdinalIgnoreCase.GetHashCode(rev.CommitHash),
-            StringComparer.Ordinal.GetHashCode(rev.RepoRelativePath));
+        if (obj.Diff is { } diff)
+        {
+            return HashCode.Combine(
+                StringComparer.Ordinal.GetHashCode(obj.Path.FullPath),
+                diff.TargetKind,
+                StringComparer.OrdinalIgnoreCase.GetHashCode(diff.BaseHash),
+                diff.TargetHash is null ? 0 : StringComparer.OrdinalIgnoreCase.GetHashCode(diff.TargetHash),
+                StringComparer.Ordinal.GetHashCode(diff.RepoRelativePath));
+        }
+
+        return StringComparer.Ordinal.GetHashCode(obj.Path.FullPath);
     }
 }
 
@@ -47,11 +76,20 @@ internal sealed class TabState(long id, TabDocumentKey key, EncodingChoice choic
     public TabDocumentKey Key { get; } = key;
     public SourcePath Path => Key.Path;
     public GitRevisionRef? Revision => Key.Revision;
+    public GitDiffRef? Diff => Key.Diff;
     public bool IsVirtualRevision => Key.IsVirtualRevision;
+    public bool IsVirtualDiff => Key.IsVirtualDiff;
+    public bool IsVirtual => Key.IsVirtual;
+    public bool IsPreviewTab { get; internal set; }
     public long LoadEpoch { get; internal set; }
     public long DocumentVersion { get; internal set; }
     public TabStatus Status { get; internal set; } = TabStatus.Loading;
     public LoadedFile? File { get; internal set; }
+    public GitUnifiedDiffDocument? DiffDocument { get; internal set; }
+    public GitDiffViewMode DiffViewMode { get; internal set; } = GitDiffViewMode.SideBySide;
+    public GitDiffContextMode DiffContextMode { get; internal set; } = GitDiffContextMode.Compact;
+    public int CurrentDiffHunkIndex { get; internal set; } = -1;
+    public bool DiffIsStale { get; internal set; }
     public EncodingChoice EncodingChoice { get; internal set; } = choice;
     public OperationError? Error { get; internal set; }
     public bool WasCancelled { get; internal set; }
@@ -113,7 +151,89 @@ internal sealed class TabManager : IDisposable
     {
         ArgumentNullException.ThrowIfNull(virtualPath);
         ArgumentNullException.ThrowIfNull(revision);
-        return OpenKeyAsync(new TabDocumentKey(virtualPath, revision), choice);
+        return OpenKeyAsync(new TabDocumentKey(virtualPath, Revision: revision), choice);
+    }
+
+    public TabState? OpenDiffTab(SourcePath virtualPath, GitDiffRef diff, bool isPreview)
+    {
+        ArgumentNullException.ThrowIfNull(virtualPath);
+        ArgumentNullException.ThrowIfNull(diff);
+        if (_disposed || _faulted)
+            return null;
+
+        var key = new TabDocumentKey(virtualPath, Diff: diff);
+        if (_paths.TryGetValue(key, out var existing))
+        {
+            if (!isPreview)
+                existing.IsPreviewTab = false;
+            Activate(existing);
+            return existing;
+        }
+
+        if (isPreview)
+        {
+            var previewIndex = _tabs.FindIndex(static t => t.IsVirtualDiff && t.IsPreviewTab);
+            if (previewIndex >= 0)
+            {
+                var oldPreview = _tabs[previewIndex];
+                oldPreview.LoadEpoch = checked(oldPreview.LoadEpoch + 1);
+                CancelRequest(oldPreview);
+                _paths.Remove(oldPreview.Key);
+                oldPreview.File?.Document.Dispose();
+                oldPreview.File = null;
+                oldPreview.ClearGitState();
+                oldPreview.DiffDocument = null;
+                oldPreview.DiffIsStale = false;
+                oldPreview.CurrentDiffHunkIndex = -1;
+                oldPreview.Status = TabStatus.Closed;
+                oldPreview.Error = null;
+
+                var replacement = new TabState(checked(++_nextId), key, EncodingChoice.Auto)
+                {
+                    IsPreviewTab = true,
+                    Status = TabStatus.Loading
+                };
+                _tabs[previewIndex] = replacement;
+                _paths.Add(key, replacement);
+                Activate(replacement);
+                return replacement;
+            }
+        }
+
+        var tab = new TabState(checked(++_nextId), key, EncodingChoice.Auto)
+        {
+            IsPreviewTab = isPreview,
+            Status = TabStatus.Loading
+        };
+        _tabs.Add(tab);
+        _paths.Add(key, tab);
+        Activate(tab);
+        return tab;
+    }
+
+    public bool PinTab(TabState tab)
+    {
+        if (_disposed || !Contains(tab) || !tab.IsPreviewTab)
+            return false;
+        tab.IsPreviewTab = false;
+        return true;
+    }
+
+    public bool ApplyDiffDocument(TabState tab, GitUnifiedDiffDocument document, GitDiffContextMode contextMode, bool isStale)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        if (_disposed || !Contains(tab) || !tab.IsVirtualDiff)
+            return false;
+
+        tab.DiffDocument = document;
+        tab.DiffContextMode = contextMode;
+        tab.DiffIsStale = isStale;
+        tab.CurrentDiffHunkIndex = document.Hunks.Count > 0 ? 0 : -1;
+        tab.DocumentVersion = checked(tab.DocumentVersion + 1);
+        tab.Error = null;
+        tab.WasCancelled = false;
+        tab.Status = TabStatus.Ready;
+        return true;
     }
 
     private Task<OperationResult<TabState>> OpenKeyAsync(TabDocumentKey key, EncodingChoice choice)
@@ -177,6 +297,9 @@ internal sealed class TabManager : IDisposable
             tab.File?.Document.Dispose();
             tab.File = null;
             tab.ClearGitState();
+            tab.DiffDocument = null;
+            tab.DiffIsStale = false;
+            tab.CurrentDiffHunkIndex = -1;
             tab.Status = TabStatus.Closed;
             tab.Error = null;
             if (ReferenceEquals(ActiveTab, tab)) Activate(_tabs.Count == 0 ? null : _tabs[Math.Min(index, _tabs.Count - 1)]);
