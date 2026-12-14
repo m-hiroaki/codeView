@@ -34,7 +34,7 @@ internal sealed partial class MainWindow
             Run(() => SetDocumentFontSize(editor, DefaultDocumentFontSize));
         AddHandler(KeyDownEvent, (_, key) =>
         {
-            if (_closing || !_viewModel.HasDocument) return;
+            if (_closing || (!_viewModel.HasDocument && !_viewModel.IsVirtualDiffActive)) return;
             if (increase.Matches(key))
                 Run(() => SetDocumentFontSize(editor, _documentFontSize + 1));
             else if (decrease.Matches(key))
@@ -44,11 +44,12 @@ internal sealed partial class MainWindow
         }, RoutingStrategies.Tunnel);
         _sourceSurface.AddHandler(PointerWheelChangedEvent, AdjustByWheel, RoutingStrategies.Tunnel);
         _markdownSurface.AddHandler(PointerWheelChangedEvent, AdjustByWheel, RoutingStrategies.Tunnel);
+        _diffSurface.AddHandler(PointerWheelChangedEvent, AdjustByWheel, RoutingStrategies.Tunnel);
         return;
 
         void AdjustByWheel(object? sender, PointerWheelEventArgs wheel)
         {
-            if (_closing || !_viewModel.HasDocument || wheel.KeyModifiers != KeyModifiers.Control)
+            if (_closing || (!_viewModel.HasDocument && !_viewModel.IsVirtualDiffActive) || wheel.KeyModifiers != KeyModifiers.Control)
             {
                 _fontWheelRemainder = 0;
                 return;
@@ -77,15 +78,16 @@ internal sealed partial class MainWindow
 
     private void SetDocumentFontSize(TextEditor editor, double size)
     {
-        if (_closing || !_viewModel.HasDocument) return;
+        if (_closing || (!_viewModel.HasDocument && !_viewModel.IsVirtualDiffActive)) return;
         _fontWheelRemainder = 0;
         var next = LimitDocumentFontSize(size);
         if (next == _documentFontSize) return;
-        if (VisibleMarkdownViewer is null) KeepSourcePositionOnFontChange(editor);
+        if (VisibleMarkdownViewer is null && _viewModel.HasDocument) KeepSourcePositionOnFontChange(editor);
         _documentFontSize = editor.FontSize = next;
         _stickyType.Number.FontSize = _stickyType.Code.FontSize = next;
         _stickyMethod.Number.FontSize = _stickyMethod.Code.FontSize = next;
-        if (VisibleMarkdownViewer is null) editor.TextArea.TextView.InvalidateMeasure();
+        _diffSurface.ApplyFontSize(next);
+        if (VisibleMarkdownViewer is null && _viewModel.HasDocument) editor.TextArea.TextView.InvalidateMeasure();
         if (VisibleMarkdownViewer is { } viewer) ApplyMarkdownFont(viewer);
     }
 

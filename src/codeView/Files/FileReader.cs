@@ -324,6 +324,33 @@ internal sealed class FileReader(ISourceAccess access)
         return Encoding.GetEncoding(932, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
     }
 
+    internal static Encoding? DetectDiffBodyEncoding(ReadOnlySpan<byte> sample)
+    {
+        var (bomChoice, _) = DetectBom(sample);
+        if (bomChoice is EncodingChoice.Utf16Le or EncodingChoice.Utf16Be or EncodingChoice.Utf32Le or EncodingChoice.Utf32Be)
+            return null;
+
+        if (sample.IndexOf((byte)0) >= 0)
+            return null;
+
+        if (bomChoice == EncodingChoice.Utf8)
+            return new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false);
+
+        if (sample.IsEmpty)
+            return new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false);
+
+        try
+        {
+            _ = StrictUtf8.GetCharCount(sample);
+            return new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false);
+        }
+        catch (DecoderFallbackException)
+        {
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+            return Encoding.GetEncoding(932);
+        }
+    }
+
     private static (EncodingChoice? Choice, int Length) DetectBom(ReadOnlySpan<byte> bytes)
     {
         if (bytes.StartsWith(new byte[] { 0xff, 0xfe, 0, 0 })) return (EncodingChoice.Utf32Le, 4);

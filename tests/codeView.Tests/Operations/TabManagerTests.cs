@@ -354,6 +354,89 @@ internal sealed class TabManagerTests
         Assert.That(preservedDoc.IsReleased, Is.True);
     });
 
+    [Test]
+    public void DiffTabsUseThreeWayIdentityReuseSinglePreviewSlotAndRespectPin() => SingleThreadTestContext.Run(async () =>
+    {
+        using var load = new Loader();
+        using var slot = new SemaphoreSlim(1);
+        using var tabs = new TabManager(load.Load, slot, loadRevision: (key, _, ct) =>
+        {
+            using var builder = new AvaloniaEditDocumentAdapter().CreateBuilder();
+            builder.Append("rev".AsMemory());
+            return Task.FromResult(OperationResult<LoadedFile>.Success(
+                new LoadedFile(key.Path, new(3, DateTime.UnixEpoch), "utf-8", builder.Complete(ct))));
+        });
+
+        var filePath = PathOf("Item.cs");
+        var workTab = (await tabs.OpenAsync(filePath)).Value;
+        var revisionRef = new CodeView.Git.GitRevisionRef(
+            "1111111111111111111111111111111111111111", "1111111", "Item.cs", DateTimeOffset.UtcNow, "rev");
+        var revTab = (await tabs.OpenRevisionAsync(filePath, revisionRef)).Value;
+        var diffRef1 = new CodeView.Git.GitDiffRef(
+            CodeView.Git.GitDiffTargetKind.CommitVsParent, "1111111^1", "1111111111111111111111111111111111111111", "1111111", "Item.cs");
+        var diffRef2 = new CodeView.Git.GitDiffRef(
+            CodeView.Git.GitDiffTargetKind.CommitVsParent, "2222222^1", "2222222222222222222222222222222222222222", "2222222", "Other.cs");
+        var headDiffRef = new CodeView.Git.GitDiffRef(
+            CodeView.Git.GitDiffTargetKind.WorkingTreeVsHead, "HEAD", null, "HEAD", "Item.cs");
+
+        // Coexistence: working-tree tab + revision tab + diff preview tab have distinct keys.
+        var preview1 = tabs.OpenDiffTab(filePath, diffRef1, isPreview: true)!;
+        Assert.Multiple(() =>
+        {
+            Assert.That(tabs.Tabs, Has.Count.EqualTo(3));
+            Assert.That(workTab.IsVirtual, Is.False);
+            Assert.That(revTab.IsVirtualRevision, Is.True);
+            Assert.That(preview1.IsVirtualDiff, Is.True);
+            Assert.That(preview1.IsPreviewTab, Is.True);
+            Assert.That(preview1.Status, Is.EqualTo(TabStatus.Loading));
+            Assert.That(tabs.ActiveTab, Is.SameAs(preview1));
+        });
+
+        // Second preview diff replaces the single preview slot in-place at index 2.
+        var preview2 = tabs.OpenDiffTab(PathOf("Other.cs"), diffRef2, isPreview: true)!;
+        Assert.Multiple(() =>
+        {
+            Assert.That(tabs.Tabs, Has.Count.EqualTo(3));
+            Assert.That(tabs.Tabs[2], Is.SameAs(preview2));
+            Assert.That(preview2.IsPreviewTab, Is.True);
+            Assert.That(preview2.Diff, Is.EqualTo(diffRef2));
+            Assert.That(preview1.Status, Is.EqualTo(TabStatus.Closed));
+        });
+
+        // Pinning converts preview into a normal Diff tab; subsequent preview creates a separate slot.
+        Assert.That(tabs.PinTab(preview2), Is.True);
+        Assert.That(tabs.PinTab(preview2), Is.False);
+        Assert.That(preview2.IsPreviewTab, Is.False);
+
+        var headDiff = tabs.OpenDiffTab(filePath, headDiffRef, isPreview: false)!;
+        var preview3 = tabs.OpenDiffTab(filePath, diffRef1, isPreview: true)!;
+        var doc = new CodeView.Git.GitUnifiedDiffDocument(
+            CodeView.Git.GitFetchState.Complete,
+            CodeView.Git.GitDiffContentKind.Diff,
+            1, 0, false, [], [new CodeView.Git.GitDiffLine(null, 1, CodeView.Git.GitDiffLineKind.Added, "new", [])], [], "utf-8");
+        Assert.That(tabs.ApplyDiffDocument(preview3, doc, CodeView.Git.GitDiffContextMode.Full, isStale: true), Is.True);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(tabs.Tabs, Has.Count.EqualTo(5));
+            Assert.That(tabs.Tabs.Contains(preview2), Is.True);
+            Assert.That(headDiff.IsPreviewTab, Is.False);
+            Assert.That(preview3.DiffDocument, Is.SameAs(doc));
+            Assert.That(preview3.DiffContextMode, Is.EqualTo(CodeView.Git.GitDiffContextMode.Full));
+            Assert.That(preview3.DiffIsStale, Is.True);
+            Assert.That(preview3.Status, Is.EqualTo(TabStatus.Ready));
+        });
+
+        // Selecting an already-open non-preview Diff tab promotes nothing awkwardly and reuses identity.
+        var headDup = tabs.OpenDiffTab(filePath, headDiffRef, isPreview: false)!;
+        Assert.That(headDup, Is.SameAs(headDiff));
+        Assert.That(tabs.ApplyDiffDocument(preview1, doc, CodeView.Git.GitDiffContextMode.Compact, isStale: false), Is.False);
+
+        tabs.Close(preview3);
+        Assert.That(preview3.DiffDocument, Is.Null);
+        Assert.That(preview3.Status, Is.EqualTo(TabStatus.Closed));
+    });
+
     private sealed class HoldAfterReadSource(SourcePath path) : ISourceAccess, IDisposable
     {
         private readonly SourceAccess _source = new();

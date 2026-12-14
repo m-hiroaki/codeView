@@ -52,6 +52,12 @@
                     <SolidColorBrush x:Key="GitDeletedBrush" Color="#D95C5C" />
                     <SolidColorBrush x:Key="GitUntrackedBrush" Color="#6BA37C" />
                     <SolidColorBrush x:Key="GitRenamedBrush" Color="#6CB6FF" />
+                    <SolidColorBrush x:Key="DiffAddedLineBackground" Color="#1E3A2A" />
+                    <SolidColorBrush x:Key="DiffAddedIntralineBackground" Color="#2F6B46" />
+                    <SolidColorBrush x:Key="DiffDeletedLineBackground" Color="#3F2024" />
+                    <SolidColorBrush x:Key="DiffDeletedIntralineBackground" Color="#743137" />
+                    <SolidColorBrush x:Key="DiffPaddingLineBackground" Color="#161A21" />
+                    <SolidColorBrush x:Key="DiffHunkHeaderBackground" Color="#1B2332" />
                     <BoxShadows x:Key="CardShadow">0 2 6 0 #40000000</BoxShadows>
                     <BoxShadows x:Key="PopupShadow">0 4 12 0 #55000000</BoxShadows>
                 </ResourceDictionary>
@@ -101,6 +107,12 @@
                     <SolidColorBrush x:Key="GitDeletedBrush" Color="#CF222E" />
                     <SolidColorBrush x:Key="GitUntrackedBrush" Color="#2DA44E" />
                     <SolidColorBrush x:Key="GitRenamedBrush" Color="#0969DA" />
+                    <SolidColorBrush x:Key="DiffAddedLineBackground" Color="#E6FFEC" />
+                    <SolidColorBrush x:Key="DiffAddedIntralineBackground" Color="#ABF2BC" />
+                    <SolidColorBrush x:Key="DiffDeletedLineBackground" Color="#FFEBE9" />
+                    <SolidColorBrush x:Key="DiffDeletedIntralineBackground" Color="#FF818266" />
+                    <SolidColorBrush x:Key="DiffPaddingLineBackground" Color="#F3F5F8" />
+                    <SolidColorBrush x:Key="DiffHunkHeaderBackground" Color="#EDF3FB" />
                     <BoxShadows x:Key="CardShadow">0 2 6 0 #1A000000</BoxShadows>
                     <BoxShadows x:Key="PopupShadow">0 4 12 0 #26000000</BoxShadows>
                 </ResourceDictionary>

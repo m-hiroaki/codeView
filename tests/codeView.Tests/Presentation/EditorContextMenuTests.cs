@@ -318,6 +318,7 @@ internal sealed class EditorContextMenuTests
             Assert.That(UiStrings.Copy, Is.Not.Empty);
             Assert.That(UiStrings.SearchSelectionOnWeb, Is.Not.Empty);
             Assert.That(UiStrings.WebSearchLaunchFailed, Is.Not.Empty);
+            Assert.That(UiStrings.GitDiffShowHeadMenu, Is.Not.Empty);
         });
 
         var root = FindRepositoryRoot();
@@ -336,6 +337,7 @@ internal sealed class EditorContextMenuTests
             "EditorContextReferences",
             "EditorContextWebSearch",
             "EditorContextCopy",
+            "EditorContextShowHeadDiff",
             "EditorContextRevealInFileManager",
         }));
     }

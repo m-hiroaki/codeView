@@ -2479,6 +2479,7 @@ internal sealed partial class GuiPerformanceProbe
             "EditorContextReferences",
             "EditorContextWebSearch",
             "EditorContextCopy",
+            "EditorContextShowHeadDiff",
             "EditorContextRevealInFileManager",
         }), "editor-context-menu-readonly-items");
 
@@ -2486,7 +2487,7 @@ internal sealed partial class GuiPerformanceProbe
         var references = items[1];
         var webSearch = items[2];
         var copy = items[3];
-        var reveal = items[4];
+        var reveal = items[5];
         var revealMenu = _window.FindControl<MenuItem>("RevealInFileManagerMenu")!;
         var expectedRevealLabel = OperatingSystem.IsMacOS() ? UiStrings.RevealInFinder : UiStrings.RevealInExplorer;
         require(revealMenu.IsEnabled

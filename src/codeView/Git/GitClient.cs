@@ -467,6 +467,230 @@ internal sealed class GitClient
         return new(GitRevisionContentKind.Success, result.StdoutBytes);
     }
 
+    public async Task<GitUnifiedDiffDocument> FetchUnifiedDiffAsync(
+        GitWorkspaceSnapshot snapshot,
+        GitDiffRef diffRef,
+        GitDiffContextMode contextMode,
+        Func<byte[], System.Text.Encoding?> detectBodyEncoding,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(diffRef);
+        ArgumentNullException.ThrowIfNull(detectBodyEncoding);
+        if (!Enum.IsDefined(contextMode))
+            throw new ArgumentOutOfRangeException(nameof(contextMode));
+        ct.ThrowIfCancellationRequested();
+
+        if (snapshot.Repository is not { } repo)
+            return GitUnifiedDiffDocument.Status(GitFetchState.NotAvailable, GitDiffContentKind.NotFound);
+
+        if (!GitPathHelper.TryValidateRepoRelativePath(diffRef.RepoRelativePath, out var validRelative))
+            return GitUnifiedDiffDocument.Status(GitFetchState.Failed, GitDiffContentKind.Failed);
+
+        string? validOldRelative = null;
+        if (!string.IsNullOrEmpty(diffRef.OriginalRepoRelativePath))
+        {
+            if (!GitPathHelper.TryValidateRepoRelativePath(diffRef.OriginalRepoRelativePath, out var validatedOld))
+                return GitUnifiedDiffDocument.Status(GitFetchState.Failed, GitDiffContentKind.Failed);
+            if (!string.Equals(validatedOld, validRelative, StringComparison.Ordinal))
+                validOldRelative = validatedOld;
+        }
+
+        string? normalizedTargetHash = null;
+        if (diffRef.TargetKind == GitDiffTargetKind.CommitVsParent)
+        {
+            if (!GitPathHelper.TryNormalizeCommitHash(diffRef.TargetHash, out normalizedTargetHash))
+                return GitUnifiedDiffDocument.Status(GitFetchState.Failed, GitDiffContentKind.Failed);
+        }
+        else if (!string.Equals(diffRef.BaseHash, "HEAD", StringComparison.Ordinal))
+        {
+            return GitUnifiedDiffDocument.Status(GitFetchState.Failed, GitDiffContentKind.Failed);
+        }
+
+        var executable = _resolver.Resolve();
+        if (executable is null)
+            return GitUnifiedDiffDocument.Status(GitFetchState.NotAvailable, GitDiffContentKind.NotFound);
+        if (_unsupportedGitVersion)
+            return GitUnifiedDiffDocument.Status(GitFetchState.Failed, GitDiffContentKind.Failed);
+
+        var contextArg = contextMode == GitDiffContextMode.Full ? "-U999999" : "-U3";
+
+        List<string> args;
+        if (diffRef.TargetKind == GitDiffTargetKind.WorkingTreeVsHead)
+        {
+            if (!repo.HasHeadCommit)
+            {
+                args = ["diff", "--cached", "--no-color", "--no-ext-diff", "--no-textconv", contextArg, "--", validRelative];
+            }
+            else
+            {
+                args = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", contextArg, "-M", "HEAD", "--"];
+                if (validOldRelative is not null)
+                    args.Add(validOldRelative);
+                args.Add(validRelative);
+            }
+        }
+        else if (diffRef.IsRootCommit)
+        {
+            args = ["show", "--no-color", "--no-ext-diff", "--no-textconv", "--root", "--format=", contextArg, normalizedTargetHash!, "--", validRelative];
+        }
+        else
+        {
+            args = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", contextArg, "-M", $"{normalizedTargetHash!}^1", normalizedTargetHash!, "--"];
+            if (validOldRelative is not null)
+                args.Add(validOldRelative);
+            args.Add(validRelative);
+        }
+
+        var result = await _runner.RunBytesAsync(
+            new GitProcessRequest(
+                executable,
+                repo.RepoRootPath,
+                args,
+                GitLimits.DiffViewerTimeout,
+                GitLimits.MaxDiffViewerBytes,
+                GitLimits.StderrMaxBytes),
+            ct).ConfigureAwait(false);
+
+        if (result.ExitKind == GitProcessExitKind.Cancelled)
+            throw new OperationCanceledException(ct);
+
+        if (diffRef.TargetKind == GitDiffTargetKind.CommitVsParent
+            && !diffRef.IsRootCommit
+            && result.ExitKind == GitProcessExitKind.Exited
+            && result.ExitCode == 128
+            && IsMissingFirstParentRevision(result.Stderr, normalizedTargetHash!))
+        {
+            var fallbackArgs = new string[]
+            {
+                "show", "--no-color", "--no-ext-diff", "--no-textconv", "--root", "--format=",
+                contextArg, normalizedTargetHash!, "--", validRelative
+            };
+            result = await _runner.RunBytesAsync(
+                new GitProcessRequest(
+                    executable,
+                    repo.RepoRootPath,
+                    fallbackArgs,
+                    GitLimits.DiffViewerTimeout,
+                    GitLimits.MaxDiffViewerBytes,
+                    GitLimits.StderrMaxBytes),
+                ct).ConfigureAwait(false);
+
+            if (result.ExitKind == GitProcessExitKind.Cancelled)
+                throw new OperationCanceledException(ct);
+        }
+
+        if (IsUnsupportedOption(result.ExitKind, result.ExitCode, result.Stderr))
+        {
+            _unsupportedGitVersion = true;
+            return GitUnifiedDiffDocument.Status(GitFetchState.Failed, GitDiffContentKind.Failed);
+        }
+
+        if (result.ExitKind == GitProcessExitKind.TimedOut)
+            return GitUnifiedDiffDocument.Status(GitFetchState.Failed, GitDiffContentKind.TimedOut);
+
+        if (result.ExitKind == GitProcessExitKind.LaunchFailed || IsDubiousOwnership(result.Stderr))
+            return GitUnifiedDiffDocument.Status(GitFetchState.Failed, GitDiffContentKind.Failed);
+
+        if (result.ExitKind == GitProcessExitKind.Exited && result.ExitCode != 0)
+        {
+            if (IsPartialCloneMissingObject(result.Stderr))
+                return GitUnifiedDiffDocument.Status(GitFetchState.Failed, GitDiffContentKind.PartialCloneMissingObject, result.Stderr.Trim());
+
+            return GitUnifiedDiffDocument.Status(GitFetchState.Failed, GitDiffContentKind.Failed, result.Stderr.Trim());
+        }
+
+        return GitUnifiedDiffParser.Parse(
+            result.StdoutBytes,
+            diffRef,
+            outputTruncated: result.ExitKind == GitProcessExitKind.Truncated,
+            detectBodyEncoding,
+            contextMode);
+    }
+
+    public async Task<long?> FetchBlobByteLengthAsync(
+        GitWorkspaceSnapshot snapshot,
+        GitDiffRef diffRef,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(diffRef);
+        ct.ThrowIfCancellationRequested();
+
+        if (snapshot.Repository is not { } repo)
+            return null;
+
+        if (!GitPathHelper.TryValidateRepoRelativePath(diffRef.RepoRelativePath, out var validRelative))
+            return null;
+
+        string spec;
+        if (diffRef.TargetKind == GitDiffTargetKind.WorkingTreeVsHead)
+        {
+            spec = $"HEAD:{validRelative}";
+        }
+        else if (GitPathHelper.TryNormalizeCommitHash(diffRef.TargetHash, out var normalizedHash))
+        {
+            spec = $"{normalizedHash}:{validRelative}";
+        }
+        else
+        {
+            return null;
+        }
+
+        var executable = _resolver.Resolve();
+        if (executable is null || _unsupportedGitVersion)
+            return null;
+
+        var result = await _runner.RunAsync(
+            new GitProcessRequest(
+                executable,
+                repo.RepoRootPath,
+                ["cat-file", "-s", spec],
+                GitLimits.BlobSizeProbeTimeout,
+                64 * 1024,
+                GitLimits.StderrMaxBytes),
+            ct).ConfigureAwait(false);
+
+        if (result.ExitKind == GitProcessExitKind.Cancelled)
+            throw new OperationCanceledException(ct);
+
+        if (IsUnsupportedOption(result))
+        {
+            _unsupportedGitVersion = true;
+            return null;
+        }
+
+        if (result.ExitKind != GitProcessExitKind.Exited || result.ExitCode != 0)
+            return null;
+
+        return long.TryParse(result.Stdout.Trim(), System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out var bytes) ? bytes : null;
+    }
+
+    private static bool IsMissingFirstParentRevision(string stderr, string commitHash)
+    {
+        if (string.IsNullOrEmpty(stderr))
+            return false;
+
+        return stderr.Contains($"{commitHash}^1", StringComparison.OrdinalIgnoreCase)
+            && (stderr.Contains("bad revision", StringComparison.OrdinalIgnoreCase)
+                || stderr.Contains("unknown revision", StringComparison.OrdinalIgnoreCase)
+                || stderr.Contains("ambiguous argument", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static bool IsPartialCloneMissingObject(string stderr)
+    {
+        if (string.IsNullOrEmpty(stderr))
+            return false;
+
+        return stderr.Contains("promisor", StringComparison.OrdinalIgnoreCase)
+            || stderr.Contains("lazy fetch", StringComparison.OrdinalIgnoreCase)
+            || stderr.Contains("unable to read", StringComparison.OrdinalIgnoreCase)
+            || stderr.Contains("could not open", StringComparison.OrdinalIgnoreCase)
+            || stderr.Contains("bad file", StringComparison.OrdinalIgnoreCase)
+            || stderr.Contains("missing object", StringComparison.OrdinalIgnoreCase);
+    }
+
     private async Task<(GitFetchState State, GitRepositoryInfo? Repo)> ProbeRepositoryAsync(
         string executable,
         string workspaceDirectory,

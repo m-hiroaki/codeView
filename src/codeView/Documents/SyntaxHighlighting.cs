@@ -93,7 +93,7 @@ internal sealed record SyntaxHighlighting(IReadOnlyList<SyntaxSpan> Spans, IRead
     internal const int MaximumLineChars = 8192;
     private const int MaximumSpans = 100_000;
     private static readonly TimeSpan LineTimeout = TimeSpan.FromMilliseconds(500);
-    private static readonly TimeSpan TotalTimeout = TimeSpan.FromSeconds(5);
+    internal static readonly TimeSpan TotalTimeout = TimeSpan.FromSeconds(5);
     internal static readonly TimeSpan PreHighlightTimeout = TimeSpan.FromMilliseconds(120);
 
     internal static bool ShouldPreHighlight(string path, long length)

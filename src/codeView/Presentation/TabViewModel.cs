@@ -9,6 +9,9 @@ internal sealed class TabViewModel(TabState state) : INotifyPropertyChanged
 {
     public TabState State { get; } = state;
     public bool IsVirtualRevision => State.IsVirtualRevision;
+    public bool IsVirtualDiff => State.IsVirtualDiff;
+    public bool IsVirtual => State.IsVirtual;
+    public bool IsPreviewTab => State.IsPreviewTab;
     public string Name => Path.GetFileName(State.Path.FullPath);
     public string FullPath => State.Path.FullPath;
     public string Label { get; private set; } = FormatLabel(state, duplicateName: false);
@@ -29,11 +32,27 @@ internal sealed class TabViewModel(TabState state) : INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new(nameof(Label)));
         PropertyChanged?.Invoke(this, new(nameof(Tooltip)));
         PropertyChanged?.Invoke(this, new(nameof(StatusText)));
+        PropertyChanged?.Invoke(this, new(nameof(IsPreviewTab)));
     }
 
     private static string FormatLabel(TabState state, bool duplicateName)
     {
         var name = Path.GetFileName(state.Path.FullPath);
+        if (state.Diff is { } diff)
+        {
+            var dir = Path.GetDirectoryName(state.Path.FullPath);
+            if (diff.TargetKind == Git.GitDiffTargetKind.WorkingTreeVsHead)
+            {
+                return duplicateName
+                    ? string.Format(CultureInfo.CurrentCulture, UiStrings.GitDiffWorkingTreeDuplicateTabLabel, name, dir)
+                    : string.Format(CultureInfo.CurrentCulture, UiStrings.GitDiffWorkingTreeTabLabel, name);
+            }
+
+            return duplicateName
+                ? string.Format(CultureInfo.CurrentCulture, UiStrings.GitDiffCommitDuplicateTabLabel, name, dir, diff.ShortLabel)
+                : string.Format(CultureInfo.CurrentCulture, UiStrings.GitDiffCommitTabLabel, name, diff.ShortLabel);
+        }
+
         if (state.Revision is { } rev)
         {
             return duplicateName
@@ -50,6 +69,17 @@ internal sealed class TabViewModel(TabState state) : INotifyPropertyChanged
 
     private static string FormatTooltip(TabState state)
     {
+        if (state.Diff is { } diff)
+        {
+            var targetDesc = diff.TargetHash ?? "WORKING_TREE";
+            var compareLabel = diff.TargetKind == Git.GitDiffTargetKind.WorkingTreeVsHead
+                ? UiStrings.GitDiffWorkingTreeBadge
+                : diff.ShortLabel;
+            var baseTip = string.Format(CultureInfo.CurrentCulture, UiStrings.GitDiffTooltip,
+                diff.RepoRelativePath, compareLabel, diff.BaseHash, targetDesc);
+            return state.IsPreviewTab ? $"{baseTip}\n{UiStrings.GitDiffPreviewTabNote}" : baseTip;
+        }
+
         if (state.Revision is not { } rev)
             return state.Path.FullPath;
 

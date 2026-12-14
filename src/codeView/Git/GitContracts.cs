@@ -27,6 +27,15 @@ internal static class GitLimits
     public static readonly TimeSpan HistoryTabSwitchDebounce = TimeSpan.FromMilliseconds(180);
     public static readonly TimeSpan HistoryCommitSelectDebounce = TimeSpan.FromMilliseconds(150);
     public const double GitHistoryPaneMinSectionHeight = 120.0;
+    public static readonly TimeSpan DiffViewerTimeout = TimeSpan.FromSeconds(5);
+    public static readonly TimeSpan BlobSizeProbeTimeout = TimeSpan.FromSeconds(2);
+    public const int MaxDiffViewerBytes = 4 * 1024 * 1024;
+    public const int MaxDiffViewerLines = 50_000;
+    public const long MaxFullContextFileBytes = 2 * 1024 * 1024;
+    public const int MaxIntralineDiffLineChars = 512;
+    public const int MaxIntralineDiffPairs = 2_000;
+    public const int MaxIntralineDpCells = 65_536;
+    public static readonly TimeSpan DiffCommitSelectDebounce = TimeSpan.FromMilliseconds(150);
 }
 
 internal enum GitFetchState
@@ -404,4 +413,101 @@ internal sealed class GitBlameCache
         _order.Clear();
         _documentVersion = -1;
     }
+}
+
+internal enum GitDiffTargetKind
+{
+    CommitVsParent,
+    WorkingTreeVsHead
+}
+
+internal enum GitDiffViewMode
+{
+    SideBySide,
+    Unified
+}
+
+internal enum GitDiffContextMode
+{
+    Compact,
+    Full
+}
+
+internal enum GitDiffContentKind
+{
+    Diff,
+    Empty,
+    Binary,
+    Submodule,
+    Symlink,
+    PureRename,
+    PartialCloneMissingObject,
+    NotFound,
+    TooLarge,
+    Cancelled,
+    TimedOut,
+    Failed
+}
+
+internal enum GitDiffLineKind
+{
+    Context,
+    Added,
+    Deleted,
+    HunkHeader,
+    Padding,
+    Notice
+}
+
+internal sealed record GitDiffRef(
+    GitDiffTargetKind TargetKind,
+    string BaseHash,
+    string? TargetHash,
+    string ShortLabel,
+    string RepoRelativePath,
+    string? OriginalRepoRelativePath = null,
+    bool IsRootCommit = false);
+
+internal readonly record struct GitIntralineSpan(int StartColumn, int Length);
+
+internal sealed record GitDiffLine(
+    int? OldLineNumber,
+    int? NewLineNumber,
+    GitDiffLineKind Kind,
+    string Text,
+    IReadOnlyList<GitIntralineSpan> IntralineSpans)
+{
+    public static readonly GitDiffLine Padding = new(null, null, GitDiffLineKind.Padding, "", []);
+}
+
+internal sealed record GitDiffHunkBlock(
+    int Index,
+    string HeaderText,
+    int OldStart,
+    int OldCount,
+    int NewStart,
+    int NewCount,
+    int UnifiedStartRow,
+    int SideBySideStartRow);
+
+internal sealed record GitAlignedDiffRow(
+    GitDiffLine Left,
+    GitDiffLine Right);
+
+internal sealed record GitUnifiedDiffDocument(
+    GitFetchState FetchState,
+    GitDiffContentKind ContentKind,
+    int AddedLineCount,
+    int DeletedLineCount,
+    bool IsTruncated,
+    IReadOnlyList<GitDiffHunkBlock> Hunks,
+    IReadOnlyList<GitDiffLine> UnifiedLines,
+    IReadOnlyList<GitAlignedDiffRow> AlignedRows,
+    string DetectedEncodingName,
+    string? StatusDetail = null)
+{
+    public static GitUnifiedDiffDocument Status(GitFetchState state, GitDiffContentKind kind, string? detail = null) =>
+        new(state, kind, 0, 0, IsTruncated: false, [], [], [], "", detail);
+
+    public static GitUnifiedDiffDocument Empty() => Status(GitFetchState.Complete, GitDiffContentKind.Empty);
 }

@@ -71,6 +71,7 @@ internal sealed class GitProcessRunner : IGitProcessRunner
         startInfo.Environment["GIT_OPTIONAL_LOCKS"] = "0";
         startInfo.Environment["GIT_TERMINAL_PROMPT"] = "0";
         startInfo.Environment["GIT_PAGER"] = "cat";
+        startInfo.Environment["GIT_NO_LAZY_FETCH"] = "1";
         startInfo.Environment["LC_ALL"] = "C";
 
         return startInfo;

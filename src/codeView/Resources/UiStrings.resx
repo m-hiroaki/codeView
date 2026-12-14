@@ -1296,4 +1296,112 @@
   <data name="ThemeSaveFailed" xml:space="preserve">
     <value>テーマの設定を保存できません。切替はこのセッションに適用されます。</value>
   </data>
+  <data name="GitDiffSideBySide" xml:space="preserve">
+    <value>Side-by-Side</value>
+  </data>
+  <data name="GitDiffUnified" xml:space="preserve">
+    <value>Unified</value>
+  </data>
+  <data name="GitDiffContextCompact" xml:space="preserve">
+    <value>前後 3 行</value>
+  </data>
+  <data name="GitDiffContextFull" xml:space="preserve">
+    <value>全体</value>
+  </data>
+  <data name="GitDiffContextFullTooLarge" xml:space="preserve">
+    <value>2 MiB を超えるファイルでは全体表示を利用できません</value>
+  </data>
+  <data name="GitDiffPrevHunkTooltip" xml:space="preserve">
+    <value>前のハンク</value>
+  </data>
+  <data name="GitDiffNextHunkTooltip" xml:space="preserve">
+    <value>次のハンク</value>
+  </data>
+  <data name="GitDiffHunkCounter" xml:space="preserve">
+    <value>ハンク {0}/{1}</value>
+  </data>
+  <data name="GitDiffPinTab" xml:space="preserve">
+    <value>タブを固定</value>
+  </data>
+  <data name="GitDiffOpenSource" xml:space="preserve">
+    <value>元ファイルを開く</value>
+  </data>
+  <data name="GitDiffShowHeadMenu" xml:space="preserve">
+    <value>HEAD との差分を表示</value>
+  </data>
+  <data name="GitHistoryOpenFileMenu" xml:space="preserve">
+    <value>このリビジョンのファイルを開く</value>
+  </data>
+  <data name="GitHistoryOpenDiffTooltip" xml:space="preserve">
+    <value>差分を表示</value>
+  </data>
+  <data name="GitDiffWorkingTreeTabLabel" xml:space="preserve">
+    <value>{0} (HEAD 差分)</value>
+  </data>
+  <data name="GitDiffWorkingTreeDuplicateTabLabel" xml:space="preserve">
+    <value>{0} ({1}) (HEAD 差分)</value>
+  </data>
+  <data name="GitDiffCommitTabLabel" xml:space="preserve">
+    <value>{0} (差分 @ {1})</value>
+  </data>
+  <data name="GitDiffCommitDuplicateTabLabel" xml:space="preserve">
+    <value>{0} ({1}) (差分 @ {2})</value>
+  </data>
+  <data name="GitDiffTooltip" xml:space="preserve">
+    <value>{0} ({1})&#xA;{2}..{3}</value>
+  </data>
+  <data name="GitDiffPreviewTabNote" xml:space="preserve">
+    <value>プレビュータブ（次のコミット選択で更新）</value>
+  </data>
+  <data name="GitDiffStatusWorkingTree" xml:space="preserve">
+    <value>Diff @ HEAD</value>
+  </data>
+  <data name="GitDiffStatusCommit" xml:space="preserve">
+    <value>Diff @ {0}</value>
+  </data>
+  <data name="GitDiffWorkingTreeBadge" xml:space="preserve">
+    <value>HEAD → 作業ツリー</value>
+  </data>
+  <data name="GitDiffCommitBadge" xml:space="preserve">
+    <value>{0}^1 → {0}</value>
+  </data>
+  <data name="GitDiffRootCommitBadge" xml:space="preserve">
+    <value>初回コミット → {0}</value>
+  </data>
+  <data name="GitDiffTruncatedBanner" xml:space="preserve">
+    <value>大容量差分のため先頭のみ表示しています</value>
+  </data>
+  <data name="GitDiffStaleBanner" xml:space="preserve">
+    <value>作業ツリー側のファイルが外部で更新されました</value>
+  </data>
+  <data name="GitDiffLoading" xml:space="preserve">
+    <value>差分を読み込み中…</value>
+  </data>
+  <data name="GitDiffEmpty" xml:space="preserve">
+    <value>この変更にテキスト差分はありません</value>
+  </data>
+  <data name="GitDiffBinary" xml:space="preserve">
+    <value>バイナリファイルまたは非対応文字コード（UTF-16/UTF-32 等）のため差分を表示できません</value>
+  </data>
+  <data name="GitDiffSubmodule" xml:space="preserve">
+    <value>サブモジュールの参照先変更です（内容の差分は表示対象外）</value>
+  </data>
+  <data name="GitDiffSymlink" xml:space="preserve">
+    <value>シンボリックリンクの変更です（内容の差分は表示対象外）</value>
+  </data>
+  <data name="GitDiffPureRename" xml:space="preserve">
+    <value>内容の変更を伴わないリネームです（{0} → {1}）</value>
+  </data>
+  <data name="GitDiffPartialCloneMissing" xml:space="preserve">
+    <value>部分クローンの不足オブジェクトがローカルに存在しないため差分を取得できません（オフライン保護）</value>
+  </data>
+  <data name="GitDiffTimedOut" xml:space="preserve">
+    <value>差分の取得がタイムアウトしました</value>
+  </data>
+  <data name="GitDiffFailed" xml:space="preserve">
+    <value>差分を取得できませんでした</value>
+  </data>
+  <data name="GitDiffRetry" xml:space="preserve">
+    <value>再試行</value>
+  </data>
 </root>

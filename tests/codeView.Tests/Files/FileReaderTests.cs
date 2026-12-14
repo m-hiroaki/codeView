@@ -646,4 +646,31 @@ public sealed class FileReaderTests
                 Is.EqualTo(ErrorCode.UnsupportedSize));
         });
     }
+
+    [Test]
+    public void DetectDiffBodyEncodingDetectsUtf8AndCp932AndRejectsUtf16Utf32OrNul()
+    {
+        var cp932 = Encoding.GetEncoding(932);
+        var cp932Bytes = cp932.GetBytes("日本語Diffテスト\n");
+        var utf8BomBytes = new UTF8Encoding(true).GetPreamble().Concat("hello 日本語\n"u8.ToArray()).ToArray();
+        var utf16LeBytes = new UnicodeEncoding(false, true).GetPreamble().Concat(Encoding.Unicode.GetBytes("abc\n")).ToArray();
+        var utf16BeBytes = new UnicodeEncoding(true, true).GetPreamble().Concat(Encoding.BigEndianUnicode.GetBytes("abc\n")).ToArray();
+        var utf32LeBytes = new UTF32Encoding(false, true).GetPreamble().Concat(Encoding.UTF32.GetBytes("abc\n")).ToArray();
+        var utf32BeBytes = new UTF32Encoding(true, true).GetPreamble().Concat(new UTF32Encoding(true, false).GetBytes("abc\n")).ToArray();
+        var nulBytes = "abc\0def\n"u8.ToArray();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(FileReader.DetectDiffBodyEncoding([])?.CodePage, Is.EqualTo(65001));
+            Assert.That(FileReader.DetectDiffBodyEncoding("plain ascii\n"u8)?.CodePage, Is.EqualTo(65001));
+            Assert.That(FileReader.DetectDiffBodyEncoding("UTF-8 日本語\n"u8)?.CodePage, Is.EqualTo(65001));
+            Assert.That(FileReader.DetectDiffBodyEncoding(utf8BomBytes)?.CodePage, Is.EqualTo(65001));
+            Assert.That(FileReader.DetectDiffBodyEncoding(cp932Bytes)?.CodePage, Is.EqualTo(932));
+            Assert.That(FileReader.DetectDiffBodyEncoding(utf16LeBytes), Is.Null);
+            Assert.That(FileReader.DetectDiffBodyEncoding(utf16BeBytes), Is.Null);
+            Assert.That(FileReader.DetectDiffBodyEncoding(utf32LeBytes), Is.Null);
+            Assert.That(FileReader.DetectDiffBodyEncoding(utf32BeBytes), Is.Null);
+            Assert.That(FileReader.DetectDiffBodyEncoding(nulBytes), Is.Null);
+        });
+    }
 }
