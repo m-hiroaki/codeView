@@ -363,7 +363,7 @@
                         <TextBlock Text="{Binding InFileSearch.Summary}" TextWrapping="Wrap" />
                     </StackPanel>
                 </Border>
-        <Grid x:Name="SourceSurface" Grid.Row="3" IsVisible="{Binding !IsVirtualDiffActive}">
+        <Grid x:Name="SourceSurface" Grid.Row="3">
             <editor:TextEditor x:Name="Editor"
                                IsVisible="{Binding HasDocument}"
                                Document="{Binding Document}" IsReadOnly="True" ShowLineNumbers="True"
