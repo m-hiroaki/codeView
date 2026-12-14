@@ -91,7 +91,7 @@
                 <TextBlock Text="{resources:UiText GitDiffStaleBanner}" FontSize="11"
                            Foreground="{DynamicResource WarningForeground}" VerticalAlignment="Center" />
                 <Button x:Name="DiffRefreshStaleButton" Grid.Column="1" Classes="ink"
-                        Content="{resources:UiText Reload}" FontSize="11" MinHeight="20" Padding="8,1" />
+                        Content="{resources:UiText ReloadFile}" FontSize="11" MinHeight="20" Padding="8,1" />
             </Grid>
         </Border>
 

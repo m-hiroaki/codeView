@@ -28,7 +28,6 @@ internal sealed partial class MainWindow
         _gitHistoryMenu = this.FindControl<MenuItem>("GitHistoryMenu")!;
         _gitHistorySplitGrid = this.FindControl<Grid>("GitHistorySplitGrid")!;
         _diffSurface = this.FindControl<DiffViewerControl>("DiffSurface")!;
-        _diffSurface.DataContext = _viewModel.DiffViewer;
         _viewModel.DiffSurfaceUpdated += (diffRef, doc, viewMode, leftSyn, rightSyn, unifiedSyn) =>
             _diffSurface.Attach(diffRef, doc, viewMode, leftSyn, rightSyn, unifiedSyn);
         _viewModel.DiffHunkScrollRequested += idx => _diffSurface.ScrollToHunk(idx);

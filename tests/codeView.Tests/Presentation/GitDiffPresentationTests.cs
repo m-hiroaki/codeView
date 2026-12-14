@@ -310,9 +310,17 @@ internal sealed class GitDiffPresentationTests
             .Where(c => !string.IsNullOrEmpty(c))
             .ToHashSet(StringComparer.Ordinal);
 
+        var diffHost = mainDoc.Descendants()
+            .Single(e => (string?)e.Attributes().FirstOrDefault(a => a.Name == XamlNs + "Name" || a.Name.LocalName == "Name") == "DiffSurfaceHost");
+        var diffSurfaceInHost = diffHost.Elements()
+            .Single(e => (string?)e.Attributes().FirstOrDefault(a => a.Name == XamlNs + "Name" || a.Name.LocalName == "Name") == "DiffSurface");
+
         Assert.Multiple(() =>
         {
+            Assert.That(mainNames, Does.Contain("DiffSurfaceHost"));
             Assert.That(mainNames, Does.Contain("DiffSurface"));
+            Assert.That((string?)diffHost.Attribute("IsVisible"), Is.EqualTo("{Binding IsVirtualDiffActive}"));
+            Assert.That((string?)diffSurfaceInHost.Attribute("DataContext"), Is.EqualTo("{Binding DiffViewer}"));
             Assert.That(mainNames, Does.Contain("SourceSurface"));
             Assert.That(mainNames, Does.Contain("FileTreeContextMenu"));
             Assert.That(mainNames, Does.Contain("EditorContextShowHeadDiff"));

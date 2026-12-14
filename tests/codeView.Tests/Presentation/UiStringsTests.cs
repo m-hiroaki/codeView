@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using CodeView.Presentation;
 using CodeView.Resources;
 using CodeView.Search;
@@ -68,5 +69,36 @@ internal sealed class UiStringsTests
         {
             CultureInfo.CurrentUICulture = previous;
         }
+    }
+
+    [Test]
+    public void AllXamlUiTextResourcesResolveWithoutError()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "codeView.slnx")))
+            dir = dir.Parent;
+        Assert.That(dir, Is.Not.Null);
+
+        var presentationDir = Path.Combine(dir!.FullName, "src", "codeView");
+        var axamlFiles = Directory.GetFiles(presentationDir, "*.axaml", SearchOption.AllDirectories);
+        Assert.That(axamlFiles, Is.Not.Empty);
+
+        var pattern = new Regex(@"\{resources:UiText\s+([A-Za-z0-9_]+)\}", RegexOptions.Compiled);
+        var checkedKeys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var file in axamlFiles)
+        {
+            var text = File.ReadAllText(file);
+            foreach (Match match in pattern.Matches(text))
+            {
+                var key = match.Groups[1].Value;
+                if (!checkedKeys.Add(key))
+                    continue;
+
+                var value = new UiTextExtension(key).ProvideValue() as string;
+                Assert.That(value, Is.Not.Null.And.Not.Empty, $"UiText key '{key}' in {Path.GetFileName(file)} resolved empty.");
+            }
+        }
+
+        Assert.That(checkedKeys, Is.Not.Empty);
     }
 }
