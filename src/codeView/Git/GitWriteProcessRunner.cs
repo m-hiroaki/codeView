@@ -135,6 +135,13 @@ internal sealed class GitWriteProcessRunner(
                 FileAccess.ReadWrite,
                 FileShare.Read);
 
+            var afterOpenParentInfo = new DirectoryInfo(parent);
+            if (!afterOpenParentInfo.Exists || (afterOpenParentInfo.Attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                stream.Dispose();
+                return false;
+            }
+
             var afterOpenInfo = new FileInfo(sentinelPath);
             if ((afterOpenInfo.Attributes & FileAttributes.ReparsePoint) != 0
                 || Directory.Exists(sentinelPath))
@@ -220,15 +227,24 @@ internal sealed class GitWriteProcessRunner(
     {
         var buffer = new byte[16 * 1024];
         using var memory = new MemoryStream(Math.Min(Math.Max(maxBytes, 0), 16 * 1024));
-        while (true)
+        try
         {
-            var read = await stream.ReadAsync(buffer.AsMemory()).ConfigureAwait(false);
-            if (read == 0)
-                break;
+            while (true)
+            {
+                var read = await stream.ReadAsync(buffer.AsMemory()).ConfigureAwait(false);
+                if (read == 0)
+                    break;
 
-            var remaining = maxBytes - (int)memory.Length;
-            if (remaining > 0)
-                memory.Write(buffer, 0, Math.Min(read, remaining));
+                var remaining = maxBytes - (int)memory.Length;
+                if (remaining > 0)
+                    memory.Write(buffer, 0, Math.Min(read, remaining));
+            }
+        }
+        catch (IOException)
+        {
+        }
+        catch (ObjectDisposedException)
+        {
         }
         return memory.ToArray();
     }

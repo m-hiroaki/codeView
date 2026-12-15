@@ -1485,4 +1485,25 @@
   <data name="GitBranchIndexLockManualHint" xml:space="preserve">
     <value>.git/index.lock が残存しています。他の Git 操作が完了していることを確認のうえ手動で対処してください</value>
   </data>
+  <data name="GitOperationMerge" xml:space="preserve">
+    <value>マージ</value>
+  </data>
+  <data name="GitOperationRebase" xml:space="preserve">
+    <value>リベース</value>
+  </data>
+  <data name="GitOperationRebaseApply" xml:space="preserve">
+    <value>リベース／patch適用</value>
+  </data>
+  <data name="GitOperationCherryPick" xml:space="preserve">
+    <value>チェリーピック</value>
+  </data>
+  <data name="GitOperationRevert" xml:space="preserve">
+    <value>リバート</value>
+  </data>
+  <data name="GitOperationBisect" xml:space="preserve">
+    <value>バイセクト</value>
+  </data>
+  <data name="GitOperationDefault" xml:space="preserve">
+    <value>Git</value>
+  </data>
 </root>

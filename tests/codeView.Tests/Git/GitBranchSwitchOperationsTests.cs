@@ -403,6 +403,147 @@ internal sealed class GitBranchSwitchOperationsTests
         }
     });
 
+    [Test]
+    public void BlockedBranchSwitchPreservesTreeSessionAndViewModelBlocksCloseWorkspaceWhileSwitching() => SingleThreadTestContext.Run(async () =>
+    {
+        var currentBranch = "main";
+        var subDir = Path.Combine(_root, "sub");
+        Directory.CreateDirectory(subDir);
+        File.WriteAllText(Path.Combine(subDir, "item.cs"), "// item\n");
+
+        var isDirty = true;
+        var writeGate = new TaskCompletionSource<GitWriteProcessResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var baseRunner = CreateMutableRepoReadRunner(() => currentBranch);
+        var runner = new DelegateGitRunner(
+            req =>
+            {
+                if (req.Arguments[0] == "status" && !req.Arguments.Contains("-s") && isDirty)
+                    return Task.FromResult(new GitProcessResult(GitProcessExitKind.Exited, 0, " M shared.cs\0", ""));
+                return baseRunner.RunAsync(req, CancellationToken.None);
+            },
+            req => baseRunner.RunBytesAsync(req, CancellationToken.None).GetAwaiter().GetResult());
+        var writeRunner = new FakeWriteRunner(_ => writeGate.Task);
+
+        var client = new GitClient(CreateStubResolver(), runner, isPathInsideRepo: (_, _) => true, writeRunner: writeRunner);
+        using var ops = new AppOperations(new FileReader(new SourceAccess()), new AvaloniaEditDocumentAdapter(), new DirectoryReader(new SourceAccess()), gitClient: client);
+        var vm = new MainWindowViewModel(
+            ops,
+            new SettingsStore(new(Path.Combine(_root, "p4.json"), Path.Combine(_root, "u4.json"))),
+            () => Task.CompletedTask);
+
+        try
+        {
+            await vm.InitializeAsync([_root, Path.Combine(_root, "shared.cs")]);
+            await vm.PendingWork.WaitAsync(TimeSpan.FromSeconds(5));
+
+            // 1. Guard blocks switch (DirtyWorkingTree) -> TreeSession must remain usable afterwards!
+            var blocked = await vm.SwitchLocalBranchAsync("feat");
+            Assert.That(blocked.Status, Is.EqualTo(GitBranchSwitchStatus.Blocked));
+            var subRow = vm.FileTree.Rows.First(r => !r.IsFile && r.Name == "sub");
+            await vm.ExpandTreeRowAsync(subRow);
+            Assert.Multiple(() =>
+            {
+                Assert.That(subRow.Node.IsExpanded, Is.True);
+                Assert.That(subRow.Node.Status, Is.EqualTo(TreeLoadStatus.Loaded));
+                Assert.That(vm.FileTree.Rows.Any(r => r.Name == "item.cs"), Is.True);
+            });
+
+            // 2. While a branch switch is in progress, ViewModel.CloseWorkspace() MUST NOT clear UI tree or workspace!
+            isDirty = false;
+            var switchTask = vm.SwitchLocalBranchAsync("feat");
+            while (!ops.IsBranchSwitchInProgress)
+                await Task.Delay(5);
+
+            vm.CloseWorkspace();
+            Assert.Multiple(() =>
+            {
+                Assert.That(ops.Workspace, Is.Not.Null);
+                Assert.That(vm.HasWorkspace, Is.True);
+                Assert.That(vm.FileTree.Rows, Is.Not.Empty);
+                Assert.That(vm.IsGitBranchNoticeVisible, Is.True);
+            });
+
+            currentBranch = "feat";
+            writeGate.SetResult(new GitWriteProcessResult(GitWriteProcessExitKind.Exited, 0, "", "", false));
+            var succeeded = await switchTask;
+            Assert.That(succeeded.Status, Is.EqualTo(GitBranchSwitchStatus.Succeeded));
+
+            // 3. In-progress operation label formatting resolves UiStrings.resx values
+            var msg = MainWindowViewModel.FormatBranchSwitchBlockMessage(new GitBranchSwitchResult(
+                GitBranchSwitchStatus.Blocked,
+                GitBranchSwitchBlockReason.OperationInProgress,
+                "main",
+                "1234567",
+                false,
+                "feat",
+                ops.Workspace!.GitSnapshot,
+                false,
+                Detail: "merge"));
+            Assert.That(msg, Does.Contain(UiStrings.GitOperationMerge));
+        }
+        finally
+        {
+            vm.Stop();
+        }
+    });
+
+    [Test]
+    public void ReloadTabsAfterBranchSwitchContinuesAcrossSnapshotRefreshWithinSameContentEpoch() => SingleThreadTestContext.Run(async () =>
+    {
+        var currentBranch = "main";
+        var refreshedSnapshotDuringReload = false;
+        var baseRunner = CreateMutableRepoReadRunner(() => currentBranch);
+        var runner = new DelegateGitRunner(
+            req => baseRunner.RunAsync(req, CancellationToken.None),
+            req => baseRunner.RunBytesAsync(req, CancellationToken.None).GetAwaiter().GetResult());
+        var writeRunner = new FakeWriteRunner(_ =>
+        {
+            currentBranch = "feat";
+            return Task.FromResult(new GitWriteProcessResult(GitWriteProcessExitKind.Exited, 0, "", "", false));
+        });
+
+        var client = new GitClient(CreateStubResolver(), runner, isPathInsideRepo: (_, _) => true, writeRunner: writeRunner);
+        using var ops = new AppOperations(new FileReader(new SourceAccess()), new AvaloniaEditDocumentAdapter(), new DirectoryReader(new SourceAccess()), gitClient: client);
+        var vm = new MainWindowViewModel(
+            ops,
+            new SettingsStore(new(Path.Combine(_root, "p5.json"), Path.Combine(_root, "u5.json"))),
+            () => Task.CompletedTask);
+
+        try
+        {
+            await vm.InitializeAsync([_root, Path.Combine(_root, "shared.cs")]);
+            await vm.PendingWork.WaitAsync(TimeSpan.FromSeconds(5));
+            await vm.OpenFilesAsync([Path.Combine(_root, "only_main.cs")], OpenOrigin.Tree);
+            await vm.PendingWork.WaitAsync(TimeSpan.FromSeconds(5));
+
+            // Replace workspace GitSnapshot with another instance sharing the SAME ContentEpoch while reload runs
+            vm.PropertyChanged += (_, args) =>
+            {
+                if (!refreshedSnapshotDuringReload
+                    && args.PropertyName == nameof(vm.SelectedTab)
+                    && ops.Workspace is { GitSnapshot: { } snap } ws
+                    && ws.ContentEpoch > 0)
+                {
+                    refreshedSnapshotDuringReload = true;
+                    ws.GitSnapshot = snap with { FetchedAtUtc = DateTimeOffset.UtcNow };
+                }
+            };
+
+            var res = await vm.SwitchLocalBranchAsync("feat");
+            await vm.PendingWork.WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(res.Status, Is.EqualTo(GitBranchSwitchStatus.Succeeded));
+                Assert.That(ops.Tabs.Tabs.All(t => t.Status == TabStatus.Ready), Is.True);
+            });
+        }
+        finally
+        {
+            vm.Stop();
+        }
+    });
+
     private DelegateGitRunner CreateMutableRepoReadRunner(
         Func<string> getBranch,
         Func<Task>? onDiff = null,

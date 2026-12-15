@@ -748,6 +748,13 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             return UiStrings.GitBranchSwitchBlocksWorkspaceChange;
         }
         if (WorkspacePath != path.FullPath && !await CanLeaveTrailAsync()) return null;
+        if (_stopping) return null;
+        if (IsBranchSwitchInProgress)
+        {
+            ShowGitBranchNotice(UiStrings.GitBranchSwitchBlocksWorkspaceChange, isError: false, canDismiss: true);
+            SetStatus(UiStrings.GitBranchSwitchBlocksWorkspaceChange);
+            return UiStrings.GitBranchSwitchBlocksWorkspaceChange;
+        }
         _treeRevealGeneration = checked(_treeRevealGeneration + 1);
         if (WorkspacePath != path.FullPath && _jumps is not null)
         {
@@ -1049,6 +1056,12 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
 
     public void CloseWorkspace()
     {
+        if (IsBranchSwitchInProgress)
+        {
+            ShowGitBranchNotice(UiStrings.GitBranchSwitchBlocksWorkspaceChange, isError: false, canDismiss: true);
+            SetStatus(UiStrings.GitBranchSwitchBlocksWorkspaceChange);
+            return;
+        }
         _treeRevealGeneration = checked(_treeRevealGeneration + 1);
         operations.CloseWorkspace();
         FileTree.Clear();

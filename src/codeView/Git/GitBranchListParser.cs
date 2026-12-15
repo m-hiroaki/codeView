@@ -110,6 +110,7 @@ internal static class GitBranchListParser
             var shortHash = SanitizeSingleLine(Utf8.GetString(hashBytes), 32);
             var unixText = Utf8.GetString(unixBytes).Trim();
             DateTimeOffset? committerDate = long.TryParse(unixText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var unixSeconds)
+                && unixSeconds is >= -62135596800L and <= 253402300799L
                 ? DateTimeOffset.FromUnixTimeSeconds(unixSeconds)
                 : null;
             var subject = SanitizeSubject(Utf8.GetString(subjectBytes));

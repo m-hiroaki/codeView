@@ -61,6 +61,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
     private CancellationTokenSource? _gitHistoryListCancellation;
     private CancellationTokenSource? _gitHistoryDetailCancellation;
     private CancellationTokenSource? _gitDiffViewerCancellation;
+    private CancellationTokenSource? _gitBranchListCancellation;
     private readonly List<Task> _retiredGitWork = [];
     private readonly List<Task> _activeGitWork = [];
     private SyntaxGrammarCache? _grammarCache;
@@ -793,6 +794,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         CancelOne(ref _gitHistoryListCancellation);
         CancelOne(ref _gitHistoryDetailCancellation);
         CancelOne(ref _gitDiffViewerCancellation);
+        CancelOne(ref _gitBranchListCancellation);
 
         void CancelOne(ref CancellationTokenSource? field)
         {
@@ -1094,22 +1096,39 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         }
     }
 
-    internal async Task<GitBranchListResult> FetchLocalBranchesAsync(WorkspaceState owner, CancellationToken ct = default)
+    internal Task<GitBranchListResult> FetchLocalBranchesAsync(WorkspaceState owner, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(owner);
         if (_stopping || _isBranchSwitching || !ReferenceEquals(Workspace, owner) || owner.Status != WorkspaceStatus.Ready
             || owner.GitSnapshot is not { Repository: not null } snapshot)
         {
-            return GitBranchListResult.Failed();
+            return Task.FromResult(GitBranchListResult.Failed());
         }
 
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(owner.Token, ct);
+        ReplaceGitCancellation(ref _gitBranchListCancellation);
+        var linked = CancellationTokenSource.CreateLinkedTokenSource(owner.Token, ct);
+        _gitBranchListCancellation = linked;
+        var epoch = owner.Epoch;
+        var contentEpoch = owner.ContentEpoch;
+
+        var task = RunFetchLocalBranchesAsync(owner, snapshot, epoch, contentEpoch, linked);
+        TrackGitWork(task);
+        return task;
+    }
+
+    private async Task<GitBranchListResult> RunFetchLocalBranchesAsync(
+        WorkspaceState owner,
+        GitWorkspaceSnapshot snapshot,
+        long epoch,
+        long contentEpoch,
+        CancellationTokenSource linked)
+    {
         var entered = false;
         try
         {
             await _gitWorkspaceSlot.WaitAsync(linked.Token).ConfigureAwait(false);
             entered = true;
-            if (_stopping || _isBranchSwitching || !ReferenceEquals(Workspace, owner) || !ReferenceEquals(owner.GitSnapshot, snapshot))
+            if (!CanAdopt())
                 return GitBranchListResult.Failed();
 
             return await Git.FetchLocalBranchesAsync(snapshot, linked.Token).ConfigureAwait(false);
@@ -1121,7 +1140,19 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         finally
         {
             if (entered) _gitWorkspaceSlot.Release();
+            if (ReferenceEquals(_gitBranchListCancellation, linked))
+                _gitBranchListCancellation = null;
+            linked.Dispose();
         }
+
+        bool CanAdopt() => !_stopping
+            && !_isBranchSwitching
+            && ReferenceEquals(Workspace, owner)
+            && owner.Epoch == epoch
+            && owner.ContentEpoch == contentEpoch
+            && ReferenceEquals(owner.GitSnapshot, snapshot)
+            && !linked.IsCancellationRequested
+            && !owner.Token.IsCancellationRequested;
     }
 
     internal async Task<GitBranchSwitchResult> SwitchLocalBranchAsync(
@@ -1150,6 +1181,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         }
 
         var pauseApplied = false;
+        TreeSession? pausedTree = null;
         GitRepositoryInfo? initialRepo = null;
         string? previousBranch = null;
         string? previousHash = null;
@@ -1208,6 +1240,8 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
             // Stage 2: pause new intake for search, tree, tabs, Git reads, LSP, and workspace lifecycle
             _isBranchSwitching = true;
             _tabs?.SetIntakePaused(true);
+            pausedTree = owner.Tree;
+            pausedTree?.SetIntakePaused(true);
             pauseApplied = true;
 
             // Stage 3: cancel/retire in-flight work across subsystems
@@ -1216,16 +1250,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
                 await cancelPresentationWork();
             _searches?.InvalidateWorkspace();
             _tabs?.CancelAllPendingRequests();
-            if (owner.Tree is { } existingTree)
-            {
-                try { existingTree.Dispose(); }
-                catch (Exception) { }
-                finally
-                {
-                    _retiredTreeWork.RemoveAll(static t => t.IsCompletedSuccessfully);
-                    _retiredTreeWork.Add(existingTree.PendingWork);
-                }
-            }
+            pausedTree?.CancelAllPendingRequests();
             RetireLanguageServers();
 
             // Stage 4: drain only currently incomplete (!IsCompleted) active tasks up to 5s
@@ -1351,7 +1376,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
                     var hasIndexLock = await SafeCheckIndexLockAsync(activeRepo);
 
                     // Stage 8 (failure/indeterminate path): adopt observed live state & synchronously invalidate stale UI before resuming
-                    ApplySynchronizedBranchState(owner, nextContentEpoch, updatedSnapshot, newTree, beforeResumeUiSync, ref pauseApplied);
+                    ApplySynchronizedBranchState(owner, nextContentEpoch, updatedSnapshot, newTree, pausedTree, beforeResumeUiSync, ref pauseApplied);
 
                     var detail = writeResult.ExitKind == GitWriteProcessExitKind.LaunchFailed
                         ? "launch-failed"
@@ -1375,7 +1400,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
                 }
 
                 // Stage 8 (success path): adopt new ContentEpoch, snapshot & tree, invalidate old tab documents synchronously BEFORE resuming intake
-                ApplySynchronizedBranchState(owner, nextContentEpoch, updatedSnapshot, newTree, beforeResumeUiSync, ref pauseApplied);
+                ApplySynchronizedBranchState(owner, nextContentEpoch, updatedSnapshot, newTree, pausedTree, beforeResumeUiSync, ref pauseApplied);
 
                 return new GitBranchSwitchResult(
                     GitBranchSwitchStatus.Succeeded,
@@ -1408,6 +1433,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         {
             if (pauseApplied)
             {
+                pausedTree?.SetIntakePaused(false);
                 _tabs?.SetIntakePaused(false);
                 _isBranchSwitching = false;
             }
@@ -1420,19 +1446,22 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         long nextContentEpoch,
         GitWorkspaceSnapshot updatedSnapshot,
         TreeSession? newTree,
+        TreeSession? pausedTree,
         Action<long, GitWorkspaceSnapshot?, TreeSession?>? beforeResumeUiSync,
         ref bool pauseApplied)
     {
+        var previousTree = owner.Tree;
         owner.GitSnapshot = updatedSnapshot;
-        if (newTree is not null)
+        owner.Tree = newTree;
+        if (previousTree is not null && !ReferenceEquals(previousTree, newTree))
         {
-            owner.Tree = newTree;
-        }
-        else if (owner.Tree is { } oldTree)
-        {
-            try { oldTree.Dispose(); }
+            try { previousTree.Dispose(); }
             catch (Exception) { }
-            owner.Tree = null;
+            finally
+            {
+                _retiredTreeWork.RemoveAll(static t => t.IsCompletedSuccessfully);
+                _retiredTreeWork.Add(previousTree.PendingWork);
+            }
         }
 
         owner.GitHistoryCache.Clear();
@@ -1449,6 +1478,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         {
             if (pauseApplied)
             {
+                pausedTree?.SetIntakePaused(false);
                 _tabs?.SetIntakePaused(false);
                 _isBranchSwitching = false;
                 pauseApplied = false;

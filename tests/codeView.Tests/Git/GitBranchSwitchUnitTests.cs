@@ -140,6 +140,19 @@ internal sealed class GitBranchSwitchUnitTests
             Assert.That(capped.Branches[499].Name, Is.EqualTo("b-499"));
         });
 
+        // Out-of-range unix committer date does NOT crash parser (falls back to null)
+        raw.SetLength(0);
+        WriteRecord("*", "main", "1111111", long.MaxValue, "extreme future");
+        WriteRecord(" ", "old", "2222222", -999999999999L, "extreme past");
+        var outOfRange = GitBranchListParser.Parse(raw.ToArray(), GitProcessExitKind.Exited, 0, version);
+        Assert.Multiple(() =>
+        {
+            Assert.That(outOfRange.FetchState, Is.EqualTo(GitFetchState.Complete));
+            Assert.That(outOfRange.Branches, Has.Count.EqualTo(2));
+            Assert.That(outOfRange.Branches[0].CommitterDateUtc, Is.Null);
+            Assert.That(outOfRange.Branches[1].CommitterDateUtc, Is.Null);
+        });
+
         // Malformed output fails closed
         var malformed = GitBranchListParser.Parse(Encoding.UTF8.GetBytes("*\0main\0hash\0"), GitProcessExitKind.Exited, 0, version);
         Assert.That(malformed.FetchState, Is.EqualTo(GitFetchState.Failed));
@@ -323,6 +336,7 @@ internal sealed class GitBranchSwitchUnitTests
         {
             Assert.That(mergeBlocked.IsSafe, Is.False);
             Assert.That(mergeBlocked.BlockReason, Is.EqualTo(GitBranchSwitchBlockReason.OperationInProgress));
+            Assert.That(mergeBlocked.Detail, Is.EqualTo("merge"));
         });
         File.Delete(mergePath);
 
@@ -390,6 +404,43 @@ internal sealed class GitBranchSwitchUnitTests
             Assert.That(dirtyRes.IsSafe, Is.False);
             Assert.That(dirtyRes.BlockReason, Is.EqualTo(GitBranchSwitchBlockReason.DirtyWorkingTree));
         });
+
+        // Untracked dir and untracked file alone pass Guard 3 when clean on target diff
+        var untrackedOnlyGuard = new GitBranchSwitchGuard(
+            CreateGuardRunner(statusStdout: "?? untracked.txt\0?? untracked-dir/\0"),
+            isWindows: false);
+        var untrackedOnlyRes = await untrackedOnlyGuard.EvaluateAsync("git", repo, "feat", CancellationToken.None);
+        Assert.That(untrackedOnlyRes.IsSafe, Is.True);
+
+        // Guard 3 strict -z checks fail closed on malformed status, missing NUL terminator, missing rename target, and POSIX backslash paths
+        var posixDirtyBackslashGuard = new GitBranchSwitchGuard(
+            CreateGuardRunner(statusStdout: " M src/my\\file.cs\0"),
+            isWindows: false);
+        var posixDirtyRes = await posixDirtyBackslashGuard.EvaluateAsync("git", repo, "feat", CancellationToken.None);
+        Assert.Multiple(() =>
+        {
+            Assert.That(posixDirtyRes.IsSafe, Is.False);
+            Assert.That(posixDirtyRes.BlockReason, Is.EqualTo(GitBranchSwitchBlockReason.DirtyWorkingTree));
+            Assert.That(posixDirtyRes.Detail, Is.EqualTo("src/my\\file.cs"));
+        });
+
+        var missingNulStatusGuard = new GitBranchSwitchGuard(
+            CreateGuardRunner(statusStdout: " M src/no-nul.cs"),
+            isWindows: false);
+        Assert.That((await missingNulStatusGuard.EvaluateAsync("git", repo, "feat", CancellationToken.None)).BlockReason,
+            Is.EqualTo(GitBranchSwitchBlockReason.SafetyCheckFailed));
+
+        var malformedRecordGuard = new GitBranchSwitchGuard(
+            CreateGuardRunner(statusStdout: "BAD_RECORD\0"),
+            isWindows: false);
+        Assert.That((await malformedRecordGuard.EvaluateAsync("git", repo, "feat", CancellationToken.None)).BlockReason,
+            Is.EqualTo(GitBranchSwitchBlockReason.SafetyCheckFailed));
+
+        var truncatedRenameGuard = new GitBranchSwitchGuard(
+            CreateGuardRunner(statusStdout: "R  newname.cs\0"),
+            isWindows: false);
+        Assert.That((await truncatedRenameGuard.EvaluateAsync("git", repo, "feat", CancellationToken.None)).BlockReason,
+            Is.EqualTo(GitBranchSwitchBlockReason.SafetyCheckFailed));
     }
 
     private FakeRunner CreateGuardRunner(

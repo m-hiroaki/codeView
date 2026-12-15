@@ -8,14 +8,14 @@ internal sealed class GitBranchSwitchGuard(
     Func<string, (bool Exists, bool IsDirectory, bool IsSymlink)>? probePath = null)
 {
     private static readonly Encoding Utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false);
-    private static readonly (string GitPathArg, string OperationLabel)[] InProgressOperationMarkers =
+    private static readonly (string GitPathArg, string OperationKey)[] InProgressOperationMarkers =
     [
-        ("MERGE_HEAD", "マージ"),
-        ("rebase-merge", "リベース"),
-        ("rebase-apply", "リベース／patch適用"),
-        ("CHERRY_PICK_HEAD", "チェリーピック"),
-        ("REVERT_HEAD", "リバート"),
-        ("BISECT_LOG", "バイセクト")
+        ("MERGE_HEAD", "merge"),
+        ("rebase-merge", "rebase"),
+        ("rebase-apply", "rebase-apply"),
+        ("CHERRY_PICK_HEAD", "cherry-pick"),
+        ("REVERT_HEAD", "revert"),
+        ("BISECT_LOG", "bisect")
     ];
 
     private readonly IGitProcessRunner _runner = runner ?? throw new ArgumentNullException(nameof(runner));
@@ -97,7 +97,7 @@ internal sealed class GitBranchSwitchGuard(
         {
             var markerPath = Path.GetFullPath(resolvedLines[i].Trim(), repo.RepoRootPath);
             if (_probePath(markerPath).Exists)
-                return GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.OperationInProgress, InProgressOperationMarkers[i].OperationLabel);
+                return GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.OperationInProgress, InProgressOperationMarkers[i].OperationKey);
         }
 
         // Guard 2: external smudge/process filter check
@@ -146,19 +146,11 @@ internal sealed class GitBranchSwitchGuard(
         if (statusResult.ExitKind != GitProcessExitKind.Exited || statusResult.ExitCode != 0)
             return GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.SafetyCheckFailed);
 
-        var parsedStatus = GitStatusParser.Parse(
-            statusResult.Stdout,
-            repo.RepoRootPath,
-            repo.RepoRootPath,
-            outputTruncated: false);
-        if (parsedStatus.IsTruncated)
+        if (!TryInspectPorcelainStatusZ(statusResult.Stdout, _isWindows, out var firstDirtyPath))
             return GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.SafetyCheckFailed);
 
-        foreach (var entry in parsedStatus.FilesByWorkspaceRelativePath.Values)
-        {
-            if (entry.IndexStatus != GitChangeKind.None || IsTrackedWorkingTreeChange(entry.WorkingTreeStatus))
-                return GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.DirtyWorkingTree, entry.RepoRelativePath);
-        }
+        if (firstDirtyPath is not null)
+            return GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.DirtyWorkingTree, firstDirtyPath);
 
         // Guard 4: untracked/ignored & file/dir/ancestor collisions against newly placed files on targetBranch
         var diffAddedResult = await _runner.RunBytesAsync(
@@ -240,12 +232,70 @@ internal sealed class GitBranchSwitchGuard(
         return true;
     }
 
-    private static bool IsTrackedWorkingTreeChange(GitChangeKind kind) => kind switch
+    internal static bool TryInspectPorcelainStatusZ(string stdout, bool isWindows, out string? firstDirtyPath)
     {
-        GitChangeKind.Modified or GitChangeKind.Added or GitChangeKind.Deleted or GitChangeKind.Renamed
-            or GitChangeKind.Copied or GitChangeKind.TypeChanged or GitChangeKind.Conflicted => true,
-        _ => false
-    };
+        firstDirtyPath = null;
+        if (string.IsNullOrEmpty(stdout))
+            return true;
+
+        var span = stdout.AsSpan();
+        var index = 0;
+        var parsedEntries = 0;
+
+        while (index < span.Length)
+        {
+            var nextNull = span[index..].IndexOf('\0');
+            if (nextNull < 0)
+                return false;
+
+            var record = span.Slice(index, nextNull);
+            index += nextNull + 1;
+
+            if (record.Length < 4 || record[2] != ' ')
+                return false;
+
+            var x = record[0];
+            var y = record[1];
+            if (!IsValidStatusChar(x) || !IsValidStatusChar(y) || (x == ' ' && y == ' '))
+                return false;
+
+            var isUntrackedOrIgnored = (x == '?' && y == '?') || (x == '!' && y == '!');
+            var rawPath = record[3..].ToString();
+            var pathForValidation = isUntrackedOrIgnored && rawPath.EndsWith('/')
+                ? rawPath[..^1]
+                : rawPath;
+
+            if (!GitPathHelper.TryValidateRepoRelativePath(pathForValidation, out var validatedPath, isWindows))
+                return false;
+
+            if (x is 'R' or 'C' || y is 'R' or 'C')
+            {
+                if (index >= span.Length)
+                    return false;
+
+                var oldNull = span[index..].IndexOf('\0');
+                if (oldNull < 0)
+                    return false;
+
+                var originalRaw = span.Slice(index, oldNull).ToString();
+                index += oldNull + 1;
+
+                if (!GitPathHelper.TryValidateRepoRelativePath(originalRaw, out _, isWindows))
+                    return false;
+            }
+
+            parsedEntries++;
+            if (parsedEntries > GitLimits.MaxStatusEntries)
+                return false;
+
+            if (!isUntrackedOrIgnored)
+                firstDirtyPath ??= validatedPath;
+        }
+
+        return true;
+
+        static bool IsValidStatusChar(char c) => c is ' ' or 'M' or 'T' or 'A' or 'D' or 'R' or 'C' or 'U' or '?' or '!';
+    }
 
     private static bool TryDetectConfiguredFilter(byte[] stdoutBytes, out string? firstConfiguredKey)
     {

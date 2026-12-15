@@ -1721,6 +1721,7 @@ internal sealed partial class MainWindowViewModel
             {
                 CancelGitPresentationWork();
                 SearchPanel.Clear();
+                InFileSearch.CancelActiveWork();
                 return Task.CompletedTask;
             },
             getPresentationPendingWork: () => Task.WhenAll(
@@ -1832,7 +1833,9 @@ internal sealed partial class MainWindowViewModel
 
         foreach (var tab in ordered)
         {
-            if (_stopping || !ReferenceEquals(operations.Workspace, workspace) || !ReferenceEquals(operations.Workspace.GitSnapshot, result.UpdatedSnapshot))
+            if (_stopping || !ReferenceEquals(operations.Workspace, workspace)
+                || result.UpdatedSnapshot is null
+                || operations.Workspace.ContentEpoch != result.UpdatedSnapshot.ContentEpoch)
                 return;
 
             if (tab.IsVirtualRevision)
@@ -1864,11 +1867,11 @@ internal sealed partial class MainWindowViewModel
         }
     }
 
-    private static string FormatBranchSwitchBlockMessage(GitBranchSwitchResult result) => result.BlockReason switch
+    internal static string FormatBranchSwitchBlockMessage(GitBranchSwitchResult result) => result.BlockReason switch
     {
         GitBranchSwitchBlockReason.DirtyWorkingTree => UiStrings.GitBranchBlockedDirty,
         GitBranchSwitchBlockReason.OperationInProgress => string.Format(
-            CultureInfo.CurrentCulture, UiStrings.GitBranchBlockedOperationInProgress, result.Detail ?? "Git"),
+            CultureInfo.CurrentCulture, UiStrings.GitBranchBlockedOperationInProgress, FormatInProgressGitOperation(result.Detail)),
         GitBranchSwitchBlockReason.IndexLocked => UiStrings.GitBranchBlockedIndexLocked,
         GitBranchSwitchBlockReason.ExternalFilterConfigured => string.Format(
             CultureInfo.CurrentCulture, UiStrings.GitBranchBlockedExternalFilter, result.Detail ?? "filter"),
@@ -1878,6 +1881,17 @@ internal sealed partial class MainWindowViewModel
         GitBranchSwitchBlockReason.UnsupportedGitVersion => UiStrings.GitBranchVersionUnsupported,
         GitBranchSwitchBlockReason.UnbornHead => UiStrings.GitBranchUnbornHead,
         _ => UiStrings.GitBranchBlockedSafetyCheckFailed
+    };
+
+    internal static string FormatInProgressGitOperation(string? operationKey) => operationKey switch
+    {
+        "merge" => UiStrings.GitOperationMerge,
+        "rebase" => UiStrings.GitOperationRebase,
+        "rebase-apply" => UiStrings.GitOperationRebaseApply,
+        "cherry-pick" => UiStrings.GitOperationCherryPick,
+        "revert" => UiStrings.GitOperationRevert,
+        "bisect" => UiStrings.GitOperationBisect,
+        _ => UiStrings.GitOperationDefault
     };
 
     private static string FormatBranchSwitchFailureMessage(GitBranchSwitchResult result)
