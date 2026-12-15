@@ -1404,4 +1404,106 @@
   <data name="GitDiffRetry" xml:space="preserve">
     <value>再試行</value>
   </data>
+  <data name="TabMissingOnBranch" xml:space="preserve">
+    <value>不在</value>
+  </data>
+  <data name="GitBranchFilterPlaceholder" xml:space="preserve">
+    <value>ローカルブランチを絞り込み...</value>
+  </data>
+  <data name="GitBranchTruncatedNotice" xml:space="preserve">
+    <value>直近 500 件を表示しています（一部の古いブランチは表示されていません）</value>
+  </data>
+  <data name="GitBranchVersionUnsupported" xml:space="preserve">
+    <value>Git 2.23 以降が必要なためブランチ切替は無効です</value>
+  </data>
+  <data name="GitBranchUnbornHead" xml:space="preserve">
+    <value>初回コミット前のためブランチを切り替えられません</value>
+  </data>
+  <data name="GitBranchNoMatch" xml:space="preserve">
+    <value>一致するローカルブランチがありません</value>
+  </data>
+  <data name="GitBranchListFailed" xml:space="preserve">
+    <value>ローカルブランチ一覧を取得できませんでした</value>
+  </data>
+  <data name="GitBranchRefreshTooltip" xml:space="preserve">
+    <value>Git 状態とブランチ一覧を最新化</value>
+  </data>
+  <data name="GitBranchSwitchSlowNotice" xml:space="preserve">
+    <value>ブランチ切替を継続しています（安全のため中断しません）…</value>
+  </data>
+  <data name="GitBranchSwitchBlocksWorkspaceChange" xml:space="preserve">
+    <value>ブランチ切替中はフォルダを切り替えられません</value>
+  </data>
+  <data name="GitBranchSwitchWaitingShutdown" xml:space="preserve">
+    <value>ブランチ切替の完了を待ってから終了します（安全のため中断しません）…</value>
+  </data>
+  <data name="GitBranchDetachedConfirmTitle" xml:space="preserve">
+    <value>Detached HEAD からのブランチ切替</value>
+  </data>
+  <data name="GitBranchDetachedConfirmBody" xml:space="preserve">
+    <value>現在は特定のコミット（@ {0}）を直接開いています。ブランチ「{1}」へ切り替えると、コミット番号を控えていない限り元の位置へ戻りづらくなります。切り替えますか？</value>
+  </data>
+  <data name="GitBranchDetachedConfirmAction" xml:space="preserve">
+    <value>切替を実行</value>
+  </data>
+  <data name="GitBranchMissingOnBranchTitle" xml:space="preserve">
+    <value>このファイルはブランチ「{0}」には存在しません</value>
+  </data>
+  <data name="GitBranchSwitchBackAction" xml:space="preserve">
+    <value>元のブランチへ戻す（{0}）</value>
+  </data>
+  <data name="GitBranchCloseTabAction" xml:space="preserve">
+    <value>このタブを閉じる</value>
+  </data>
+  <data name="GitBranchBlockedDirty" xml:space="preserve">
+    <value>未コミットの変更があるためブランチを切り替えられません</value>
+  </data>
+  <data name="GitBranchBlockedOperationInProgress" xml:space="preserve">
+    <value>進行中の Git 操作（{0}）があるためブランチを切り替えられません</value>
+  </data>
+  <data name="GitBranchBlockedIndexLocked" xml:space="preserve">
+    <value>.git/index.lock が存在するためブランチを切り替えられません</value>
+  </data>
+  <data name="GitBranchBlockedExternalFilter" xml:space="preserve">
+    <value>外部フィルター（{0}）が設定されているため安全上ブランチを切り替えられません</value>
+  </data>
+  <data name="GitBranchBlockedCollision" xml:space="preserve">
+    <value>切替先のファイルと衝突するローカルファイル（{0}）があるため切り替えられません</value>
+  </data>
+  <data name="GitBranchBlockedDrainTimeout" xml:space="preserve">
+    <value>バックグラウンド処理の停止完了を待機できなかったため切替を中断しました</value>
+  </data>
+  <data name="GitBranchBlockedSafetyCheckFailed" xml:space="preserve">
+    <value>安全確認に失敗したためブランチ切替を中断しました（リポジトリ状態は変更していません）</value>
+  </data>
+  <data name="GitBranchSwitchUsedByWorktree" xml:space="preserve">
+    <value>ブランチ「{0}」は別の Worktree で使用中のため切り替えられません</value>
+  </data>
+  <data name="GitBranchSwitchFailedIndeterminate" xml:space="preserve">
+    <value>ブランチ切替が完了できませんでした。現在のブランチを確認してください</value>
+  </data>
+  <data name="GitBranchIndexLockManualHint" xml:space="preserve">
+    <value>.git/index.lock が残存しています。他の Git 操作が完了していることを確認のうえ手動で対処してください</value>
+  </data>
+  <data name="GitOperationMerge" xml:space="preserve">
+    <value>マージ</value>
+  </data>
+  <data name="GitOperationRebase" xml:space="preserve">
+    <value>リベース</value>
+  </data>
+  <data name="GitOperationRebaseApply" xml:space="preserve">
+    <value>リベース／patch適用</value>
+  </data>
+  <data name="GitOperationCherryPick" xml:space="preserve">
+    <value>チェリーピック</value>
+  </data>
+  <data name="GitOperationRevert" xml:space="preserve">
+    <value>リバート</value>
+  </data>
+  <data name="GitOperationBisect" xml:space="preserve">
+    <value>バイセクト</value>
+  </data>
+  <data name="GitOperationDefault" xml:space="preserve">
+    <value>Git</value>
+  </data>
 </root>

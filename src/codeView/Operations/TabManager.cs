@@ -98,6 +98,9 @@ internal sealed class TabState(long id, TabDocumentKey key, EncodingChoice choic
     public double VerticalOffset { get; internal set; }
     public GitFileDiff? GitDiff { get; internal set; }
     public GitBlameCache GitBlame { get; } = new();
+    public bool IsMissingOnBranch { get; internal set; }
+    public string? MissingOnBranchName { get; internal set; }
+    public string? MissingOnBranchPreviousBranch { get; internal set; }
 
     internal void ClearGitState()
     {
@@ -122,12 +125,87 @@ internal sealed class TabManager : IDisposable
     private bool _pumping;
     private bool _disposed;
     private bool _faulted;
+    private volatile bool _isIntakePaused;
+    private long _contentEpoch;
     private long _nextId;
 
     public ReadOnlyCollection<TabState> Tabs { get; }
     public TabState? ActiveTab { get; private set; }
     public long SelectionEpoch { get; private set; }
+    internal bool IsFaulted => _faulted;
     public Task PendingWork => ObservePendingAsync();
+
+    internal void SetIntakePaused(bool paused) => _isIntakePaused = paused;
+
+    internal void SetContentEpoch(long contentEpoch) => _contentEpoch = contentEpoch;
+
+    internal void CancelAllPendingRequests()
+    {
+        foreach (var tab in _requests.Keys.ToArray())
+            CancelRequest(tab);
+    }
+
+    internal void InvalidateNormalTabsForBranchSwitch(long nextContentEpoch)
+    {
+        _contentEpoch = nextContentEpoch;
+        foreach (var tab in _tabs)
+        {
+            if (tab.IsVirtual)
+            {
+                if (tab.Diff is { TargetKind: GitDiffTargetKind.WorkingTreeVsHead })
+                {
+                    tab.DiffIsStale = true;
+                    if (ReferenceEquals(tab, ActiveTab))
+                    {
+                        tab.DiffDocument = null;
+                        tab.CurrentDiffHunkIndex = -1;
+                        tab.Status = TabStatus.Loading;
+                        tab.Error = null;
+                    }
+                }
+                continue;
+            }
+
+            CancelRequest(tab);
+            tab.LoadEpoch = checked(tab.LoadEpoch + 1);
+            tab.DocumentVersion = checked(tab.DocumentVersion + 1);
+            tab.File?.Document.Dispose();
+            tab.File = null;
+            tab.ClearGitState();
+            ClearMissingOnBranch(tab);
+            tab.Error = null;
+            tab.WasCancelled = false;
+            tab.Status = TabStatus.Loading;
+        }
+    }
+
+    internal void MarkMissingOnBranch(TabState tab, string targetBranch, string? previousBranch)
+    {
+        ArgumentNullException.ThrowIfNull(tab);
+        if (!Contains(tab) || tab.IsVirtual)
+            return;
+
+        CancelRequest(tab);
+        tab.LoadEpoch = checked(tab.LoadEpoch + 1);
+        tab.DocumentVersion = checked(tab.DocumentVersion + 1);
+        tab.File?.Document.Dispose();
+        tab.File = null;
+        tab.ClearGitState();
+        tab.IsMissingOnBranch = true;
+        tab.MissingOnBranchName = targetBranch;
+        tab.MissingOnBranchPreviousBranch = string.IsNullOrWhiteSpace(previousBranch) ? null : previousBranch;
+        tab.Status = TabStatus.Failed;
+        tab.Error = new(ErrorCode.NotFound, tab.Path.DisplayPath);
+        tab.WasCancelled = false;
+    }
+
+    internal void ClearMissingOnBranch(TabState tab)
+    {
+        ArgumentNullException.ThrowIfNull(tab);
+        tab.IsMissingOnBranch = false;
+        tab.MissingOnBranchName = null;
+        tab.MissingOnBranchPreviousBranch = null;
+    }
 
     public TabManager(Func<SourcePath, EncodingChoice, CancellationToken, OperationResult<LoadedFile>> load,
         SemaphoreSlim slot, int maxWaiting = StartupOpenQueue.MaxPaths,
@@ -158,7 +236,7 @@ internal sealed class TabManager : IDisposable
     {
         ArgumentNullException.ThrowIfNull(virtualPath);
         ArgumentNullException.ThrowIfNull(diff);
-        if (_disposed || _faulted)
+        if (_disposed || _faulted || _isIntakePaused)
             return null;
 
         var key = new TabDocumentKey(virtualPath, Diff: diff);
@@ -238,7 +316,7 @@ internal sealed class TabManager : IDisposable
 
     private Task<OperationResult<TabState>> OpenKeyAsync(TabDocumentKey key, EncodingChoice choice)
     {
-        if (_disposed || _faulted) return Cancelled();
+        if (_disposed || _faulted || _isIntakePaused) return Cancelled();
         if (!Enum.IsDefined(choice)) throw new ArgumentOutOfRangeException(nameof(choice));
         if (_paths.TryGetValue(key, out var existing))
         {
@@ -258,7 +336,7 @@ internal sealed class TabManager : IDisposable
 
     public Task<OperationResult<TabState>> ReloadAsync(TabState tab, EncodingChoice? choice = null)
     {
-        if (_disposed || _faulted || !Contains(tab)) return Cancelled();
+        if (_disposed || _faulted || _isIntakePaused || !Contains(tab)) return Cancelled();
         var selected = choice ?? tab.EncodingChoice;
         if (!Enum.IsDefined(selected)) throw new ArgumentOutOfRangeException(nameof(choice));
         var replacesWaiting = _requests.TryGetValue(tab, out var previous) && previous.Node is not null;
@@ -331,7 +409,7 @@ internal sealed class TabManager : IDisposable
         tab.Status = tab.File is null ? TabStatus.Loading : TabStatus.Reloading;
         tab.Error = null;
         tab.WasCancelled = false;
-        var request = new Request(tab, tab.LoadEpoch, choice);
+        var request = new Request(tab, tab.LoadEpoch, _contentEpoch, choice);
         request.Node = _queue.AddLast(request);
         _requests[tab] = request;
         if (!_pumping) _pump = PumpAsync();
@@ -380,6 +458,7 @@ internal sealed class TabManager : IDisposable
                         tab.EncodingChoice = request.Choice;
                         tab.DocumentVersion = nextVersion;
                         tab.ClearGitState();
+                        ClearMissingOnBranch(tab);
                         tab.Status = TabStatus.Ready;
                         unadopted = null;
                         old?.Document.Dispose();
@@ -415,7 +494,9 @@ internal sealed class TabManager : IDisposable
     }
 
     private bool CanAdopt(Request request) => !_disposed && Contains(request.Tab)
-        && request.Tab.LoadEpoch == request.Epoch && !request.Cancellation.IsCancellationRequested;
+        && request.Tab.LoadEpoch == request.Epoch
+        && (request.Tab.IsVirtual || request.ContentEpoch == _contentEpoch)
+        && !request.Cancellation.IsCancellationRequested;
 
     private static void Fail(TabState tab, OperationError? error, bool cancelled)
     {
@@ -456,10 +537,11 @@ internal sealed class TabManager : IDisposable
         if (failures is not null) throw new AggregateException(failures);
     }
 
-    private sealed class Request(TabState tab, long epoch, EncodingChoice choice)
+    private sealed class Request(TabState tab, long epoch, long contentEpoch, EncodingChoice choice)
     {
         public TabState Tab { get; } = tab;
         public long Epoch { get; } = epoch;
+        public long ContentEpoch { get; } = contentEpoch;
         public EncodingChoice Choice { get; } = choice;
         public CancellationTokenSource Cancellation { get; } = new();
         public LinkedListNode<Request>? Node { get; set; }

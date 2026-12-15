@@ -54,6 +54,7 @@ internal sealed class GitProcessRunner : IGitProcessRunner
             WorkingDirectory = request.WorkingDirectory,
             UseShellExecute = false,
             CreateNoWindow = true,
+            RedirectStandardInput = request.StdinBytes is not null,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             StandardOutputEncoding = Utf8,
@@ -112,6 +113,10 @@ internal sealed class GitProcessRunner : IGitProcessRunner
         var stdoutTruncated = 0;
         var stderrTruncated = 0;
 
+        var stdinTask = request.StdinBytes is { } stdinBytes
+            ? WriteStdinAsync(process.StandardInput.BaseStream, stdinBytes, readStopCts.Token)
+            : Task.CompletedTask;
+
         var stdoutTask = ReadBoundedAsync(
             process.StandardOutput.BaseStream,
             request.MaxStdoutBytes,
@@ -139,7 +144,7 @@ internal sealed class GitProcessRunner : IGitProcessRunner
 
         try
         {
-            await Task.WhenAll(stdoutTask, stderrTask).ConfigureAwait(false);
+            await Task.WhenAll(stdinTask, stdoutTask, stderrTask).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -149,7 +154,7 @@ internal sealed class GitProcessRunner : IGitProcessRunner
             truncated = Volatile.Read(ref stdoutTruncated) != 0;
             cancelled = ct.IsCancellationRequested;
             timedOut = !cancelled && timeoutCts.IsCancellationRequested && !truncated;
-            await ObserveAndEnsureExitAsync(process, stdoutTask, stderrTask, cancelled || timedOut || truncated).ConfigureAwait(false);
+            await ObserveAndEnsureExitAsync(process, stdinTask, stdoutTask, stderrTask, cancelled || timedOut || truncated).ConfigureAwait(false);
         }
 
         truncated = truncated || Volatile.Read(ref stdoutTruncated) != 0;
@@ -211,8 +216,32 @@ internal sealed class GitProcessRunner : IGitProcessRunner
         return memory.ToArray();
     }
 
+    private static async Task WriteStdinAsync(Stream stream, byte[] bytes, CancellationToken ct)
+    {
+        try
+        {
+            if (bytes.Length > 0)
+                await stream.WriteAsync(bytes, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (IOException)
+        {
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            try { stream.Dispose(); }
+            catch (Exception) { }
+        }
+    }
+
     private static async Task ObserveAndEnsureExitAsync(
         Process process,
+        Task stdinTask,
         Task<byte[]> stdoutTask,
         Task<byte[]> stderrTask,
         bool killRequired)
@@ -232,6 +261,8 @@ internal sealed class GitProcessRunner : IGitProcessRunner
             catch (Exception) { }
         }
 
+        try { await stdinTask.ConfigureAwait(false); }
+        catch (Exception) { }
         try { await stdoutTask.ConfigureAwait(false); }
         catch (Exception) { }
         try { await stderrTask.ConfigureAwait(false); }

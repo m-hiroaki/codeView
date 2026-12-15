@@ -1,6 +1,6 @@
 # 09 Git 連携（Phase 1・読み取り専用・実装済 #91）
 
-[索引](README.md) / 関連：[Git 履歴・過去リビジョン（Phase 2 実装済）](10-git-history.md)、[Git Diff ビューア（Phase 3 実装済）](11-git-diff.md)、[契約・予算](01-contracts.md)、[起動・操作・画面状態](02-runtime-ui.md)、[ファイル・文字コード・ツリー](03-files-tree.md)、[本文・タブ・表示](04-documents-tabs.md)、[試験・性能評価](08-validation.md) / 上位：[基本設計 6.7 章](../basic-design.md#67-git-連携読み取り専用phase-123-実装済-919293)、[アーキテクチャ設計 3・7 章](../architecture.md)、[Issue #91](https://github.com/m-hiroaki/codeView/issues/91)
+[索引](README.md) / 関連：[Git 履歴・過去リビジョン（Phase 2 実装済）](10-git-history.md)、[Git Diff ビューア（Phase 3 実装済）](11-git-diff.md)、[Git ブランチ切替（Phase 4 詳細設計済）](12-git-branch-switch.md)、[契約・予算](01-contracts.md)、[起動・操作・画面状態](02-runtime-ui.md)、[ファイル・文字コード・ツリー](03-files-tree.md)、[本文・タブ・表示](04-documents-tabs.md)、[試験・性能評価](08-validation.md) / 上位：[基本設計 6.7 章](../basic-design.md#67-git-連携phase-13-実装済-9193phase-4-設計確定-94)、[アーキテクチャ設計 3・7 章](../architecture.md)、[Issue #91](https://github.com/m-hiroaki/codeView/issues/91)
 
 本書は Git 連携 Phase 1 の実装着手前に確定すべき詳細仕様・内部契約・境界条件・UI 統合規則を定義する。型名およびメソッド署名は実装用の C# 内部設計であり、外部公開 API ではない。
 

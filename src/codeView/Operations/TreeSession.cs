@@ -33,18 +33,21 @@ internal sealed class TreeSession : IDisposable
     private readonly Dictionary<TreeNodeState, LinkedListNode<TreeNodeState>> _cached = [];
     private int _cachedNodes;
     private bool _disposed;
+    private volatile bool _isIntakePaused;
 
     public TreeNodeState Root { get; }
+    public long ContentEpoch { get; }
     public int CachedNodeCount => _cachedNodes;
     public Task PendingWork => Task.WhenAll(_work.Select(request => request.Task));
 
     public TreeSession(DirectoryReader reader, SemaphoreSlim slot, ExclusionPolicy policy,
-        CancellationToken workspaceToken, DirectoryListing listing, int queueLimit = 64, int cacheLimit = 10_000)
+        CancellationToken workspaceToken, DirectoryListing listing, int queueLimit = 64, int cacheLimit = 10_000,
+        long contentEpoch = 0)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(queueLimit, 1);
         ArgumentOutOfRangeException.ThrowIfNegative(cacheLimit);
-        (_reader, _slot, _policy, _workspaceToken, _queueLimit, _cacheLimit) =
-            (reader, slot, policy, workspaceToken, queueLimit, cacheLimit);
+        (_reader, _slot, _policy, _workspaceToken, _queueLimit, _cacheLimit, ContentEpoch) =
+            (reader, slot, policy, workspaceToken, queueLimit, cacheLimit, contentEpoch);
         Root = new(this, new(listing.Path, listing.Path.DisplayPath, SourceEntryKind.Directory, false)) { IsExpanded = true };
         AdoptListing(Root, listing);
     }
@@ -52,7 +55,7 @@ internal sealed class TreeSession : IDisposable
     public Task<OperationResult<TreeNodeState>> ExpandAsync(TreeNodeState node, bool reload = false)
     {
         ValidateOwner(node);
-        if (_disposed || _workspaceToken.IsCancellationRequested || !node.IsAttached)
+        if (_disposed || _isIntakePaused || _workspaceToken.IsCancellationRequested || !node.IsAttached)
             return Task.FromResult(OperationResult<TreeNodeState>.Cancelled());
         if (ReferenceEquals(node, Root) && (reload || node.Status != TreeLoadStatus.Loaded))
             throw new InvalidOperationException("ルートの再読込はワークスペース操作から行ってください。");
@@ -84,7 +87,7 @@ internal sealed class TreeSession : IDisposable
     public void Collapse(TreeNodeState node)
     {
         ValidateOwner(node);
-        if (_disposed || !node.IsAttached || ReferenceEquals(node, Root)) return;
+        if (_disposed || _isIntakePaused || !node.IsAttached || ReferenceEquals(node, Root)) return;
         CancelRequest(node);
         node.Generation = checked(node.Generation + 1);
         node.IsExpanded = false;
@@ -149,8 +152,30 @@ internal sealed class TreeSession : IDisposable
             if (entered) _slot.Release();
         }
 
-        bool CanAdopt() => !_disposed && !_workspaceToken.IsCancellationRequested && !request.Cancellation.IsCancellationRequested
+        bool CanAdopt() => !_disposed && !_isIntakePaused && !_workspaceToken.IsCancellationRequested && !request.Cancellation.IsCancellationRequested
             && node.IsAttached && node.IsExpanded && node.Generation == request.Generation;
+    }
+
+    internal void SetIntakePaused(bool paused) => _isIntakePaused = paused;
+
+    internal void CancelAllPendingRequests()
+    {
+        foreach (var node in _requests.Keys.ToArray())
+        {
+            CancelRequest(node);
+            if (node.Status == TreeLoadStatus.Loading)
+            {
+                node.IsExpanded = false;
+                node.Status = TreeLoadStatus.NotLoaded;
+                node.Error = null;
+            }
+        }
+
+        foreach (var request in _work.ToArray())
+        {
+            try { request.Cancellation.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }
     }
 
     private void AdoptListing(TreeNodeState node, DirectoryListing listing)

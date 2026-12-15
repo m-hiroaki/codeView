@@ -224,6 +224,12 @@ internal sealed partial class MainWindowViewModel
 
     internal async Task CloseWorkspaceWithTrailAsync()
     {
+        if (IsBranchSwitchInProgress)
+        {
+            ShowGitBranchNotice(UiStrings.GitBranchSwitchBlocksWorkspaceChange, isError: false, canDismiss: true);
+            SetStatus(UiStrings.GitBranchSwitchBlocksWorkspaceChange);
+            return;
+        }
         if (await CanLeaveTrailAsync()) CloseWorkspace();
     }
 

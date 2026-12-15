@@ -10,11 +10,16 @@ internal enum WorkspaceStatus { Loading, Ready, Failed }
 /// <summary>State is adopted on the serialized operation entry point; no UI/document references.</summary>
 internal sealed class WorkspaceState(SourcePath requestedPath, SettingsSnapshot settings, long epoch, CancellationToken token)
 {
+    private long _contentEpoch;
+
     public SourcePath RequestedPath { get; } = requestedPath;
     public SettingsSnapshot Settings { get; } = settings;
     public ExclusionPolicy Policy { get; } = new(settings.ExcludedDirectoryNames);
     public long Epoch { get; } = epoch;
+    public long ContentEpoch => Volatile.Read(ref _contentEpoch);
     public CancellationToken Token { get; } = token;
+
+    internal long AdvanceContentEpoch() => Interlocked.Increment(ref _contentEpoch);
     public WorkspaceStatus Status { get; private set; } = WorkspaceStatus.Loading;
     public SourcePath? ResolvedPath { get; private set; }
     public DirectoryListing? RootListing { get; private set; }

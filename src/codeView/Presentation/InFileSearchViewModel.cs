@@ -496,6 +496,12 @@ internal sealed class InFileSearchViewModel(AppOperations operations) : INotifyP
         Notify();
     }
 
+    internal void CancelActiveWork()
+    {
+        Cancel();
+        SuspendIdentifier();
+    }
+
     private async void Track(Task task, bool notifyFailure)
     {
         _work.Add(task);

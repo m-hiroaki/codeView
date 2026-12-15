@@ -345,11 +345,12 @@ WindowsとmacOSで同じAvalonia `Menu` を使用する。☰を押すか、Alt�
   - 構文ハイライト（`BundledGrammars`）は `ThemeName.DarkPlus` / `ThemeName.LightPlus` を切り替え、テーマ変更時に `AppOperations.SetSyntaxTheme` で文法キャッシュと各タブの色キャッシュを破棄してアクティブタブを再ハイライトする。
   - 括弧色分け（`BracketColorizer`）・検索／識別子ハイライト（`InFileMatchRenderer`）・縦スクロールマーカー（`IdentifierScrollMarkers`）・Reading Trail タイムライン（`TrailTimelineGlyph`）・Markdown プレビューおよびライトボックス（PlantUML は常時白台紙、Mermaid／ローカル画像はテーマ連動）を即時再描画する。
 
-### 7.13 Git 連携（Phase 1〜3 実装済 #91〜#93）
+### 7.13 Git 連携（Phase 1〜3 実装済 #91〜#93・Phase 4 詳細設計済 #94）
 
 - **Phase 1（実装済 #91）**: `Operations`（`AppOperations` / `WorkspaceState` / `TabState`）が `CodeView.Git` モジュールをオンデマンドで利用し、ステータスバーのブランチ表示／オンデマンド簡易 `Blame` トグル、ファイルツリー状態バッジ、エディタ左ガター差分（`GitDiffMargin`）を接続する。起動パスでの実行および自動監視（`FileSystemWatcher`）は行わず、フォルダ Open・ワークスペース／ルート再読込・ファイル手動再読込およびタブ切替／オンデマンド操作時のみ専用枠（`_gitWorkspaceSlot`・`_gitDocumentSlot` 各 1 件）で実行する。外部編集による行番号ずれ防止（`SourceStamp`・`DocumentVersion` 二重照合）、タイムアウト・終了待ち（`PendingGitWork`）および詳細仕様は [09 Git 連携](09-git.md) を参照する。
 - **Phase 2（実装済 #92）**: 右サイドバーに `GitHistoryPane`（`SymbolsPane` / `MarkdownContentsPane` / `SearchResultsPane` と排他表示、上下 `GridSplitter` リサイズ、`NotAvailable` 時のボタン非表示・自動クローズ）を追加し、専用枠 `_gitHistorySlot`、先頭ページ有界キャッシュ（最大 8 件）、タブ切替 `180ms`・コミット選択 `150ms` デバウンス、および `TabDocumentKey` による仮想リビジョンタブと操作境界（再読込・ファイルマネージャ・Diff・Blame・LSP・`RecentFiles` / `Trail` / `NavigationHistory` 除外）を統合した。詳細は [10 Git 連携 Phase 2](10-git-history.md) を参照する。
 - **Phase 3（実装済 #93）**: 専用枠 `_gitDiffViewerSlot`（同時数 1、キャンセル時 `null` 完了保証）、`GIT_NO_LAZY_FETCH=1` による部分クローン遅延取得抑止、履歴パネル連動プレビュータブ 1 枠再利用、Side-by-Side 既定＋Unified 切替・縦同期スクロール（横独立）による Diff ビューア、作業ツリー `HEAD` 差分右クリック導線を実装した。詳細は [11 Git 連携 Phase 3](11-git-diff.md) を参照する。
+- **Phase 4（詳細設計済 #94）**: ステータスバーの `GitBranchButton` クリックからインクリメンタル絞り込みポップアップを開き、Git 2.23+ 判定・8 段階排他ゲート・5 段階フェイルクローズ安全ガード・`core.hooksPath` 無効化（Windows 排他ハンドル付き 0 バイト空センチネルファイル）・非 Kill 書き込み専用ランナー（30 秒超過時は継続通知、異常終了時は `.git/index.lock` 非削除で再照会）・ワークスペース切替／ウィンドウ終了時の `PendingGitWriteWork` 完了待機・`WorkspaceState.ContentEpoch` 次世代採番と再開前旧本文同期無効化・不在タブ維持表示（「元のブランチへ戻す」「このタブを閉じる」）を統合する設計を確定した。詳細は [12 Git 連携 Phase 4](12-git-branch-switch.md) を参照する。
 
 ## 8. 例外境界と終了
 

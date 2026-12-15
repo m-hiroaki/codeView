@@ -280,7 +280,7 @@
             <GridSplitter x:Name="FileTreeSplitter" Classes="reading-splitter" Width="6" HorizontalAlignment="Right" VerticalAlignment="Stretch"
                           ResizeDirection="Columns" ResizeBehavior="CurrentAndNext" Focusable="True"
                           IsVisible="{Binding IsTreeVisible}" AutomationProperties.Name="{resources:UiText ResizeFileTree}" />
-            <Grid Grid.Column="1" RowDefinitions="Auto,Auto,Auto,*">
+            <Grid Grid.Column="1" RowDefinitions="Auto,Auto,Auto,Auto,*">
                 <ListBox x:Name="TabList" Foreground="{DynamicResource MutedForeground}" MinHeight="28" IsVisible="{Binding HasTabs}" ItemsSource="{Binding Tabs}"
                          SelectedItem="{Binding SelectedTab, Mode=TwoWay}" SelectionMode="Single"
                          SelectionChanged="TabSelectionChanged"
@@ -324,7 +324,31 @@
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>
-                <Border x:Name="VirtualRevisionBanner" Grid.Row="1" IsVisible="{Binding IsVirtualRevisionActive}"
+                <Border x:Name="GitBranchNoticeBar" Grid.Row="1"
+                        IsVisible="{Binding IsGitBranchNoticeVisible}"
+                        Classes.error="{Binding IsGitBranchNoticeError}"
+                        Background="{DynamicResource GitNoticeBarWarningBackground}"
+                        BorderBrush="{DynamicResource GitNoticeBarWarningBorder}"
+                        BorderThickness="0,0,0,1" Padding="10,4">
+                    <Border.Styles>
+                        <Style Selector="Border#GitBranchNoticeBar.error">
+                            <Setter Property="Background" Value="{DynamicResource GitNoticeBarErrorBackground}" />
+                            <Setter Property="BorderBrush" Value="{DynamicResource GitNoticeBarErrorBorder}" />
+                        </Style>
+                    </Border.Styles>
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBlock x:Name="GitBranchNoticeTextBlock" Text="{Binding GitBranchNoticeText}"
+                                   FontSize="11" Foreground="{DynamicResource ReadingForeground}"
+                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                   ToolTip.Tip="{Binding GitBranchNoticeText}" />
+                        <Button x:Name="GitBranchNoticeDismissButton" Grid.Column="1" Classes="ink quiet icon"
+                                Content="×" Width="22" Height="22"
+                                IsVisible="{Binding CanDismissGitBranchNotice}"
+                                Click="DismissGitBranchNoticeClicked"
+                                AutomationProperties.Name="{resources:UiText Close}" />
+                    </Grid>
+                </Border>
+                <Border x:Name="VirtualRevisionBanner" Grid.Row="2" IsVisible="{Binding IsVirtualRevisionActive}"
                         Background="{DynamicResource PanelBackground}"
                         BorderBrush="{DynamicResource SystemControlHighlightListAccentMediumBrush}" BorderThickness="0,0,0,1"
                         Padding="10,4">
@@ -343,7 +367,7 @@
                                 FontSize="11" MinHeight="22" Padding="8,2" />
                     </Grid>
                 </Border>
-                <Border x:Name="InFileSearchBar" Grid.Row="2" Background="{DynamicResource PanelBackground}" Padding="8,5" IsVisible="{Binding InFileSearch.IsVisible}">
+                <Border x:Name="InFileSearchBar" Grid.Row="3" Background="{DynamicResource PanelBackground}" Padding="8,5" IsVisible="{Binding InFileSearch.IsVisible}">
                     <StackPanel Spacing="4">
                         <Grid ColumnDefinitions="*,Auto,Auto,Auto">
                             <TextBox x:Name="InFileQuery" Text="{Binding InFileSearch.Query, Mode=TwoWay}"
@@ -363,7 +387,7 @@
                         <TextBlock Text="{Binding InFileSearch.Summary}" TextWrapping="Wrap" />
                     </StackPanel>
                 </Border>
-        <Grid x:Name="SourceSurface" Grid.Row="3">
+        <Grid x:Name="SourceSurface" Grid.Row="4">
             <editor:TextEditor x:Name="Editor"
                                IsVisible="{Binding HasDocument}"
                                Document="{Binding Document}" IsReadOnly="True" ShowLineNumbers="True"
@@ -405,11 +429,32 @@
             </Border>
             <vm:IdentifierScrollMarkers x:Name="IdentifierMarkers" IsHitTestVisible="False" />
         </Grid>
-        <Border x:Name="MarkdownSurface" Grid.Row="3" IsVisible="False" />
-        <Border x:Name="DiffSurfaceHost" Grid.Row="3" IsVisible="{Binding IsVirtualDiffActive}">
+        <Border x:Name="MarkdownSurface" Grid.Row="4" IsVisible="False" />
+        <Border x:Name="DiffSurfaceHost" Grid.Row="4" IsVisible="{Binding IsVirtualDiffActive}">
             <vm:DiffViewerControl x:Name="DiffSurface" DataContext="{Binding DiffViewer}" />
         </Border>
-        <Border x:Name="GoToLineBar" Grid.Row="3" IsVisible="False"
+        <Border x:Name="MissingOnBranchOverlay" Grid.Row="4"
+                IsVisible="{Binding IsActiveTabMissingOnBranch}"
+                Background="{DynamicResource ReadingBackground}">
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="460" Margin="32,20" Spacing="14">
+                <TextBlock x:Name="MissingOnBranchTitleText" Text="{Binding MissingOnBranchTitle}"
+                           FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource ReadingForeground}"
+                           TextWrapping="Wrap" HorizontalAlignment="Center" TextAlignment="Center" />
+                <TextBlock x:Name="MissingOnBranchPathText" Text="{Binding MissingOnBranchFilePath}"
+                           FontSize="11" FontFamily="Menlo,Consolas,monospace" Foreground="{DynamicResource MutedForeground}"
+                           TextWrapping="Wrap" HorizontalAlignment="Center" TextAlignment="Center" />
+                <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center">
+                    <Button x:Name="MissingOnBranchSwitchBackButton" Classes="ink primary"
+                            Content="{Binding MissingOnBranchSwitchBackLabel}"
+                            IsVisible="{Binding CanSwitchBackToPreviousBranch}"
+                            Click="SwitchBackFromMissingTabClicked" />
+                    <Button x:Name="MissingOnBranchCloseTabButton" Classes="ink"
+                            Content="{resources:UiText GitBranchCloseTabAction}"
+                            Click="CloseMissingTabClicked" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+        <Border x:Name="GoToLineBar" Grid.Row="4" IsVisible="False"
                 HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,12,8" Width="284"
                 Padding="10,8" CornerRadius="8"
                 Background="{DynamicResource PanelBackground}"
@@ -433,9 +478,9 @@
                            Foreground="{DynamicResource WarningForeground}" TextWrapping="Wrap" />
             </StackPanel>
         </Border>
-        <Border Grid.Row="3" x:Name="WelcomeBackground" IsVisible="{Binding IsWelcomeVisible}" IsHitTestVisible="False"
+        <Border Grid.Row="4" x:Name="WelcomeBackground" IsVisible="{Binding IsWelcomeVisible}" IsHitTestVisible="False"
                 Background="{DynamicResource WelcomeBackground}" />
-        <Grid Grid.Row="3" x:Name="WelcomeView" IsVisible="{Binding IsWelcomeVisible}"
+        <Grid Grid.Row="4" x:Name="WelcomeView" IsVisible="{Binding IsWelcomeVisible}"
               MaxWidth="1100" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
               Margin="44,16">
             <Grid.ColumnDefinitions>
@@ -532,7 +577,7 @@
                            Foreground="{DynamicResource WelcomeSubtleForeground}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0" TextWrapping="Wrap" />
             </Grid>
         </Grid>
-        <Grid Grid.Row="3" x:Name="EmptyWorkspaceView" IsVisible="{Binding IsEmptyWorkspaceVisible}"
+        <Grid Grid.Row="4" x:Name="EmptyWorkspaceView" IsVisible="{Binding IsEmptyWorkspaceVisible}"
               Background="{DynamicResource ReadingBackground}">
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Width="288" Margin="32,20">
                 <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center" VerticalAlignment="Center">
@@ -983,12 +1028,91 @@
                 <Button Classes="ink quiet" x:Name="GitBranchButton" Grid.Column="1" FontSize="11" MinHeight="20" Padding="6,1" Margin="0,0,10,0"
                         VerticalAlignment="Center"
                         IsVisible="{Binding HasGitBranch}"
-                        Click="RefreshGitClicked"
+                        IsEnabled="{Binding !IsBranchSwitchInProgress}"
+                        Click="GitBranchButtonClicked"
                         ToolTip.Tip="{Binding GitBranchTooltip}"
                         AutomationProperties.Name="{Binding GitBranchAccessibleName}">
                     <TextBlock Text="{Binding GitBranchLabel}" FontSize="11" MaxLines="1" TextTrimming="CharacterEllipsis" MaxWidth="180"
                                Foreground="{DynamicResource MutedForeground}" VerticalAlignment="Center" />
                 </Button>
+                <Popup x:Name="GitBranchSwitcherPopup"
+                       Placement="TopEdgeAlignedLeft"
+                       IsLightDismissEnabled="True"
+                       VerticalOffset="-4">
+                    <Border Width="360" MaxHeight="380" Padding="10" CornerRadius="8"
+                            Background="{DynamicResource PanelBackground}"
+                            BorderBrush="{DynamicResource SystemControlHighlightListAccentMediumBrush}" BorderThickness="1"
+                            BoxShadow="{DynamicResource PopupShadow}">
+                        <Grid RowDefinitions="Auto,Auto,Auto,*" RowSpacing="6">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                <TextBox x:Name="GitBranchFilterInput"
+                                         Text="{Binding BranchSwitcher.FilterText, Mode=TwoWay}"
+                                         PlaceholderText="{resources:UiText GitBranchFilterPlaceholder}"
+                                         AutomationProperties.Name="{resources:UiText GitBranchFilterPlaceholder}"
+                                         KeyDown="GitBranchFilterInputKeyDown" />
+                                <Button x:Name="GitBranchPopupRefreshButton" Grid.Column="1" Classes="ink quiet icon"
+                                        Content="↻" Width="28" Height="28"
+                                        ToolTip.Tip="{resources:UiText GitBranchRefreshTooltip}"
+                                        Click="RefreshGitFromSwitcherClicked"
+                                        AutomationProperties.Name="{resources:UiText GitBranchRefreshTooltip}" />
+                            </Grid>
+                            <TextBlock x:Name="GitBranchTruncatedNoticeText" Grid.Row="1"
+                                       Text="{resources:UiText GitBranchTruncatedNotice}"
+                                       IsVisible="{Binding BranchSwitcher.IsTruncated}"
+                                       FontSize="10" Foreground="{DynamicResource WarningForeground}" TextWrapping="Wrap" />
+                            <TextBlock x:Name="GitBranchSwitcherStatusText" Grid.Row="2"
+                                       Text="{Binding BranchSwitcher.ErrorMessage}"
+                                       IsVisible="{Binding BranchSwitcher.HasErrorMessage}"
+                                       FontSize="11" Foreground="{DynamicResource WarningForeground}" TextWrapping="Wrap" />
+                            <Grid Grid.Row="3">
+                                <TextBlock Text="{resources:UiText GitBranchNoMatch}"
+                                           IsVisible="{Binding BranchSwitcher.ShowEmptyFilterMessage}"
+                                           FontSize="11" Foreground="{DynamicResource MutedForeground}" Margin="4,8" />
+                                <ListBox x:Name="GitBranchList"
+                                         MaxHeight="280"
+                                         ItemsSource="{Binding BranchSwitcher.FilteredBranches}"
+                                         SelectedItem="{Binding BranchSwitcher.SelectedBranch, Mode=TwoWay}"
+                                         SelectionMode="Single"
+                                         IsVisible="{Binding !BranchSwitcher.HasErrorMessage}"
+                                         Background="Transparent" BorderThickness="0" Padding="0"
+                                         Tapped="GitBranchListTapped"
+                                         KeyDown="GitBranchListKeyDown">
+                                    <ListBox.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <VirtualizingStackPanel />
+                                        </ItemsPanelTemplate>
+                                    </ListBox.ItemsPanel>
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:GitBranchRowViewModel">
+                                            <Grid Classes.current="{Binding IsCurrent}"
+                                                  ColumnDefinitions="16,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="6" Margin="2,3"
+                                                  AutomationProperties.Name="{Binding AccessibleName}">
+                                                <Grid.Styles>
+                                                    <Style Selector="Grid.current">
+                                                        <Setter Property="Background" Value="{DynamicResource GitBranchPopupCurrentBackground}" />
+                                                    </Style>
+                                                </Grid.Styles>
+                                                <TextBlock Grid.Column="0" Grid.RowSpan="2" Text="{Binding CurrentMarker}"
+                                                           FontSize="11" FontWeight="Bold" Foreground="{DynamicResource ReadingAccent}"
+                                                           VerticalAlignment="Center" HorizontalAlignment="Center" />
+                                                <TextBlock Grid.Column="1" Grid.Row="0" Text="{Binding Name}"
+                                                           FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource ReadingForeground}"
+                                                           TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Grid.Column="2" Grid.Row="0" Text="{Binding ShortHash}"
+                                                           FontSize="10" FontFamily="Menlo,Consolas,monospace"
+                                                           Foreground="{DynamicResource MutedForeground}" VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="1" Grid.ColumnSpan="2" Grid.Row="1" Text="{Binding Subject}"
+                                                           IsVisible="{Binding HasSubject}"
+                                                           FontSize="10" Foreground="{DynamicResource MutedForeground}"
+                                                           TextTrimming="CharacterEllipsis" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                            </Grid>
+                        </Grid>
+                    </Border>
+                </Popup>
                 <TextBlock x:Name="DocumentStatus" Grid.Column="2" Text="{Binding Status}" MaxLines="1" TextTrimming="CharacterEllipsis"
                            IsVisible="{Binding Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                            VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource MutedForeground}">

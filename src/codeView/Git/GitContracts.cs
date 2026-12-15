@@ -36,6 +36,17 @@ internal static class GitLimits
     public const int MaxIntralineDiffPairs = 2_000;
     public const int MaxIntralineDpCells = 65_536;
     public static readonly TimeSpan DiffCommitSelectDebounce = TimeSpan.FromMilliseconds(150);
+    public const int MaxLocalBranches = 500;
+    public const int BranchListFetchCount = 501;
+    public static readonly TimeSpan BranchListTimeout = TimeSpan.FromSeconds(3);
+    public const int MaxBranchListStdoutBytes = 1 * 1024 * 1024;
+    public const int MaxBranchSubjectChars = 200;
+    public static readonly TimeSpan SwitchGuardTimeout = TimeSpan.FromSeconds(5);
+    public static readonly TimeSpan SwitchDiffTimeout = TimeSpan.FromSeconds(5);
+    public const int MaxSwitchDiffStdoutBytes = 4 * 1024 * 1024;
+    public static readonly TimeSpan BranchSwitchDrainTimeout = TimeSpan.FromSeconds(5);
+    public static readonly TimeSpan SwitchSlowNotificationThreshold = TimeSpan.FromSeconds(30);
+    public const int MaxSwitchStdoutBytes = 1 * 1024 * 1024;
 }
 
 internal enum GitFetchState
@@ -93,7 +104,8 @@ internal sealed record GitProcessRequest(
     IReadOnlyList<string> Arguments,
     TimeSpan Timeout,
     int MaxStdoutBytes,
-    int MaxStderrBytes);
+    int MaxStderrBytes,
+    byte[]? StdinBytes = null);
 
 internal sealed record GitProcessResult(
     GitProcessExitKind ExitKind,
@@ -293,14 +305,15 @@ internal sealed record GitWorkspaceSnapshot(
     IReadOnlySet<string> DirtyFolderRelativePaths,
     IReadOnlySet<string>? NormalizedFallbackDirtyFolders,
     int ParsedEntryCount,
-    string WorkspaceSubfolderPrefix = "")
+    string WorkspaceSubfolderPrefix = "",
+    long ContentEpoch = 0)
 {
     private static readonly IReadOnlyDictionary<string, GitFileStatus> EmptyFiles =
         new Dictionary<string, GitFileStatus>(StringComparer.Ordinal);
     private static readonly IReadOnlySet<string> EmptyFolders =
         new HashSet<string>(StringComparer.Ordinal);
 
-    public static GitWorkspaceSnapshot NotAvailable(long workspaceEpoch) => new(
+    public static GitWorkspaceSnapshot NotAvailable(long workspaceEpoch, long contentEpoch = 0) => new(
         workspaceEpoch,
         GitFetchState.NotAvailable,
         null,
@@ -309,9 +322,11 @@ internal sealed record GitWorkspaceSnapshot(
         null,
         EmptyFolders,
         null,
-        0);
+        0,
+        "",
+        contentEpoch);
 
-    public static GitWorkspaceSnapshot Failed(long workspaceEpoch, GitRepositoryInfo? repository = null) => new(
+    public static GitWorkspaceSnapshot Failed(long workspaceEpoch, GitRepositoryInfo? repository = null, long contentEpoch = 0) => new(
         workspaceEpoch,
         GitFetchState.Failed,
         repository,
@@ -320,7 +335,9 @@ internal sealed record GitWorkspaceSnapshot(
         null,
         EmptyFolders,
         null,
-        0);
+        0,
+        "",
+        contentEpoch);
 
     public bool TryGetFileStatus(string workspaceRelativePath, out GitFileStatus status)
     {
@@ -511,3 +528,101 @@ internal sealed record GitUnifiedDiffDocument(
 
     public static GitUnifiedDiffDocument Empty() => Status(GitFetchState.Complete, GitDiffContentKind.Empty);
 }
+
+internal readonly record struct GitVersionInfo(int Major, int Minor, int Patch, string RawText)
+{
+    public bool SupportsSwitch => Major > 2 || (Major == 2 && Minor >= 23);
+}
+
+internal sealed record GitLocalBranchEntry(
+    string Name,
+    string ShortHash,
+    DateTimeOffset? CommitterDateUtc,
+    string Subject,
+    bool IsCurrent);
+
+internal sealed record GitBranchListResult(
+    GitFetchState FetchState,
+    IReadOnlyList<GitLocalBranchEntry> Branches,
+    bool IsTruncated,
+    bool IsVersionUnsupported,
+    GitVersionInfo? DetectedVersion)
+{
+    public static GitBranchListResult Failed(GitVersionInfo? version = null) =>
+        new(GitFetchState.Failed, [], IsTruncated: false, IsVersionUnsupported: false, version);
+
+    public static GitBranchListResult UnsupportedVersion(GitVersionInfo? version) =>
+        new(GitFetchState.NotAvailable, [], IsTruncated: false, IsVersionUnsupported: true, version);
+}
+
+internal sealed record GitWriteProcessRequest(
+    string ExecutablePath,
+    string WorkingDirectory,
+    IReadOnlyList<string> Arguments,
+    TimeSpan SlowNotificationThreshold,
+    int MaxStdoutBytes,
+    int MaxStderrBytes);
+
+internal enum GitWriteProcessExitKind
+{
+    Exited,
+    LaunchFailed,
+    HooksPathPreparationFailed
+}
+
+internal sealed record GitWriteProcessResult(
+    GitWriteProcessExitKind ExitKind,
+    int ExitCode,
+    string Stdout,
+    string Stderr,
+    bool SlowNotificationTriggered);
+
+internal enum GitBranchSwitchBlockReason
+{
+    None,
+    NotGitRepository,
+    UnsupportedGitVersion,
+    UnbornHead,
+    InvalidTargetBranch,
+    TargetBranchNotFound,
+    OperationInProgress,
+    IndexLocked,
+    ExternalFilterConfigured,
+    DirtyWorkingTree,
+    UntrackedOrIgnoredCollision,
+    DrainTimeout,
+    SafetyCheckFailed
+}
+
+internal sealed record GitBranchSwitchSafetyResult(
+    bool IsSafe,
+    GitBranchSwitchBlockReason BlockReason,
+    string? Detail = null)
+{
+    public static readonly GitBranchSwitchSafetyResult Safe = new(true, GitBranchSwitchBlockReason.None);
+
+    public static GitBranchSwitchSafetyResult Block(GitBranchSwitchBlockReason reason, string? detail = null) =>
+        new(false, reason, detail);
+}
+
+internal enum GitBranchSwitchStatus
+{
+    Succeeded,
+    NoOpSameBranch,
+    Blocked,
+    DrainTimedOut,
+    Failed,
+    Indeterminate,
+    Cancelled
+}
+
+internal sealed record GitBranchSwitchResult(
+    GitBranchSwitchStatus Status,
+    GitBranchSwitchBlockReason BlockReason,
+    string? PreviousBranchName,
+    string? PreviousShortHash,
+    bool WasDetachedHead,
+    string TargetBranchName,
+    GitWorkspaceSnapshot? UpdatedSnapshot,
+    bool HasIndexLock,
+    string? Detail = null);

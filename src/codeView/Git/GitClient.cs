@@ -6,21 +6,28 @@ internal sealed class GitClient
 {
     private readonly GitExecutableResolver _resolver;
     private readonly IGitProcessRunner _runner;
+    private readonly IGitWriteProcessRunner _writeRunner;
+    private readonly GitBranchSwitchGuard _switchGuard;
     private readonly TimeProvider _timeProvider;
     private readonly Func<string, string, bool> _isPathInsideRepo;
     private readonly Func<string, bool> _hasGitMarker;
     private volatile bool _unsupportedGitVersion;
+    private (string Executable, GitVersionInfo Version)? _cachedGitVersion;
 
     public GitClient(
         GitExecutableResolver? resolver = null,
         IGitProcessRunner? runner = null,
         TimeProvider? timeProvider = null,
         Func<string, string, bool>? isPathInsideRepo = null,
-        Func<string, bool>? hasGitMarker = null)
+        Func<string, bool>? hasGitMarker = null,
+        IGitWriteProcessRunner? writeRunner = null,
+        GitBranchSwitchGuard? switchGuard = null)
     {
         _resolver = resolver ?? new GitExecutableResolver();
         _runner = runner ?? new GitProcessRunner();
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _writeRunner = writeRunner ?? new GitWriteProcessRunner(_timeProvider);
+        _switchGuard = switchGuard ?? new GitBranchSwitchGuard(_runner);
         _isPathInsideRepo = isPathInsideRepo ?? DefaultIsPathInsideRepo;
         _hasGitMarker = hasGitMarker ?? (runner is null ? HasGitMarkerInAncestors : static _ => true);
     }
@@ -28,27 +35,28 @@ internal sealed class GitClient
     public async Task<GitWorkspaceSnapshot> FetchWorkspaceSnapshotAsync(
         long workspaceEpoch,
         SourcePath workspacePath,
-        CancellationToken ct)
+        CancellationToken ct,
+        long contentEpoch = 0)
     {
         ArgumentNullException.ThrowIfNull(workspacePath);
         ct.ThrowIfCancellationRequested();
 
         if (!_hasGitMarker(workspacePath.FullPath))
-            return GitWorkspaceSnapshot.NotAvailable(workspaceEpoch);
+            return GitWorkspaceSnapshot.NotAvailable(workspaceEpoch, contentEpoch);
 
         var executable = _resolver.Resolve();
         if (executable is null)
-            return GitWorkspaceSnapshot.NotAvailable(workspaceEpoch);
+            return GitWorkspaceSnapshot.NotAvailable(workspaceEpoch, contentEpoch);
 
         if (_unsupportedGitVersion)
-            return GitWorkspaceSnapshot.Failed(workspaceEpoch);
+            return GitWorkspaceSnapshot.Failed(workspaceEpoch, contentEpoch: contentEpoch);
 
         var (repoState, repo) = await ProbeRepositoryAsync(executable, workspacePath.FullPath, ct).ConfigureAwait(false);
         if (repoState != GitFetchState.Complete || repo is null)
         {
             return repoState == GitFetchState.NotAvailable
-                ? GitWorkspaceSnapshot.NotAvailable(workspaceEpoch)
-                : GitWorkspaceSnapshot.Failed(workspaceEpoch, repo);
+                ? GitWorkspaceSnapshot.NotAvailable(workspaceEpoch, contentEpoch)
+                : GitWorkspaceSnapshot.Failed(workspaceEpoch, repo, contentEpoch);
         }
 
         var statusResult = await _runner.RunAsync(
@@ -67,14 +75,14 @@ internal sealed class GitClient
         if (IsUnsupportedOption(statusResult))
         {
             _unsupportedGitVersion = true;
-            return GitWorkspaceSnapshot.Failed(workspaceEpoch, repo);
+            return GitWorkspaceSnapshot.Failed(workspaceEpoch, repo, contentEpoch);
         }
 
         if (statusResult.ExitKind is GitProcessExitKind.TimedOut or GitProcessExitKind.LaunchFailed
             || IsDubiousOwnership(statusResult.Stderr)
             || (statusResult.ExitKind == GitProcessExitKind.Exited && statusResult.ExitCode != 0))
         {
-            return GitWorkspaceSnapshot.Failed(workspaceEpoch, repo);
+            return GitWorkspaceSnapshot.Failed(workspaceEpoch, repo, contentEpoch);
         }
 
         var parsed = GitStatusParser.Parse(
@@ -94,7 +102,8 @@ internal sealed class GitClient
             parsed.DirtyFolderRelativePaths,
             parsed.NormalizedFallbackDirtyFolders,
             parsed.ParsedEntryCount,
-            parsed.WorkspaceSubfolderPrefix);
+            parsed.WorkspaceSubfolderPrefix,
+            contentEpoch);
     }
 
     public async Task<GitFileDiff> FetchFileDiffAsync(
@@ -938,6 +947,171 @@ internal sealed class GitClient
 
     private static bool IsUnsupportedOption(GitProcessResult result) =>
         IsUnsupportedOption(result.ExitKind, result.ExitCode, result.Stderr);
+
+    public async Task<GitVersionInfo?> ProbeGitVersionAsync(string executable, string workingDirectory, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(executable);
+        ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
+        ct.ThrowIfCancellationRequested();
+
+        if (_cachedGitVersion is { } cached && string.Equals(cached.Executable, executable, StringComparison.Ordinal))
+            return cached.Version;
+
+        var result = await _runner.RunAsync(
+            new GitProcessRequest(
+                executable,
+                workingDirectory,
+                ["--version"],
+                GitLimits.ProbeTimeout,
+                16 * 1024,
+                GitLimits.StderrMaxBytes),
+            ct).ConfigureAwait(false);
+
+        if (result.ExitKind == GitProcessExitKind.Cancelled)
+            throw new OperationCanceledException(ct);
+
+        if (result.ExitKind != GitProcessExitKind.Exited || result.ExitCode != 0)
+            return null;
+
+        var parsed = GitBranchListParser.ParseVersion(result.Stdout);
+        if (parsed is { } valid)
+            _cachedGitVersion = (executable, valid);
+        return parsed;
+    }
+
+    public async Task<GitBranchListResult> FetchLocalBranchesAsync(
+        GitWorkspaceSnapshot snapshot,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ct.ThrowIfCancellationRequested();
+
+        if (snapshot.Repository is not { } repo)
+            return GitBranchListResult.Failed();
+
+        var executable = _resolver.Resolve();
+        if (executable is null || _unsupportedGitVersion)
+            return GitBranchListResult.Failed();
+
+        var version = await ProbeGitVersionAsync(executable, repo.RepoRootPath, ct).ConfigureAwait(false);
+        if (version is null)
+            return GitBranchListResult.Failed();
+        if (!version.Value.SupportsSwitch)
+            return GitBranchListResult.UnsupportedVersion(version);
+
+        var result = await _runner.RunBytesAsync(
+            new GitProcessRequest(
+                executable,
+                repo.RepoRootPath,
+                [
+                    "for-each-ref",
+                    $"--count={GitLimits.BranchListFetchCount}",
+                    "--format=%(HEAD)%00%(refname:short)%00%(objectname:short)%00%(committerdate:unix)%00%(contents:subject)%00",
+                    "--sort=-committerdate",
+                    "refs/heads/"
+                ],
+                GitLimits.BranchListTimeout,
+                GitLimits.MaxBranchListStdoutBytes,
+                GitLimits.StderrMaxBytes),
+            ct).ConfigureAwait(false);
+
+        if (result.ExitKind == GitProcessExitKind.Cancelled)
+            throw new OperationCanceledException(ct);
+
+        if (IsDubiousOwnership(result.Stderr))
+            return GitBranchListResult.Failed(version);
+
+        return GitBranchListParser.Parse(result.StdoutBytes, result.ExitKind, result.ExitCode, version);
+    }
+
+    public async Task<(GitBranchSwitchSafetyResult Safety, GitRepositoryInfo? LiveRepo)> CheckBranchSwitchSafetyAsync(
+        GitWorkspaceSnapshot snapshot,
+        string targetBranch,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ct.ThrowIfCancellationRequested();
+
+        if (snapshot.Repository is not { } repo)
+            return (GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.NotGitRepository), null);
+
+        var executable = _resolver.Resolve();
+        if (executable is null || _unsupportedGitVersion)
+            return (GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.SafetyCheckFailed), repo);
+
+        var version = await ProbeGitVersionAsync(executable, repo.RepoRootPath, ct).ConfigureAwait(false);
+        if (version is null)
+            return (GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.SafetyCheckFailed), repo);
+        if (!version.Value.SupportsSwitch)
+            return (GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.UnsupportedGitVersion, version.Value.RawText), repo);
+
+        var (probeState, liveRepo) = await ProbeRepositoryAsync(executable, repo.RepoRootPath, ct).ConfigureAwait(false);
+        if (probeState != GitFetchState.Complete || liveRepo is null)
+            return (GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.SafetyCheckFailed), repo);
+
+        var safety = await _switchGuard.EvaluateAsync(executable, liveRepo, targetBranch, ct).ConfigureAwait(false);
+        return (safety, liveRepo);
+    }
+
+    public Task<GitWriteProcessResult> ExecuteSwitchAsync(
+        GitRepositoryInfo repo,
+        string targetBranch,
+        Action? onSlowRunning)
+    {
+        ArgumentNullException.ThrowIfNull(repo);
+        ArgumentException.ThrowIfNullOrWhiteSpace(targetBranch);
+
+        var executable = _resolver.Resolve();
+        if (executable is null)
+        {
+            return Task.FromResult(new GitWriteProcessResult(
+                GitWriteProcessExitKind.LaunchFailed,
+                -1,
+                "",
+                "",
+                SlowNotificationTriggered: false));
+        }
+
+        return _writeRunner.RunAsync(
+            new GitWriteProcessRequest(
+                executable,
+                repo.RepoRootPath,
+                ["switch", "--no-guess", "--no-recurse-submodules", "--", targetBranch],
+                GitLimits.SwitchSlowNotificationThreshold,
+                GitLimits.MaxSwitchStdoutBytes,
+                GitLimits.StderrMaxBytes),
+            onSlowRunning);
+    }
+
+    public async Task<bool> CheckIndexLockExistsAsync(GitRepositoryInfo repo, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(repo);
+        var executable = _resolver.Resolve();
+        if (executable is null)
+            return false;
+
+        return await _switchGuard.CheckIndexLockExistsAsync(executable, repo, ct).ConfigureAwait(false);
+    }
+
+    internal static string? ClassifySwitchErrorDetail(string? stderr, string targetBranch)
+    {
+        if (string.IsNullOrWhiteSpace(stderr))
+            return null;
+
+        if (stderr.Contains("already used by worktree", StringComparison.OrdinalIgnoreCase)
+            || stderr.Contains("already checked out at", StringComparison.OrdinalIgnoreCase))
+            return "worktree-in-use";
+
+        if (stderr.Contains("index.lock", StringComparison.OrdinalIgnoreCase)
+            || stderr.Contains("Unable to create", StringComparison.OrdinalIgnoreCase))
+            return "index-lock";
+
+        if (stderr.Contains("would be overwritten", StringComparison.OrdinalIgnoreCase)
+            || stderr.Contains("local changes to the following files", StringComparison.OrdinalIgnoreCase))
+            return "external-change-conflict";
+
+        return targetBranch;
+    }
 
     private static bool IsUnsupportedOption(GitProcessExitKind exitKind, int exitCode, string stderr) =>
         exitKind == GitProcessExitKind.Exited
