@@ -219,7 +219,10 @@ internal sealed class GitBranchSwitchUnitTests
     public async Task WriteRunnerFiresSlowNotificationAfter30SecondsWithoutKillingProcess()
     {
         var fakeTime = new FakeTimeProvider();
-        var runner = new GitWriteProcessRunner(fakeTime, isWindows: false);
+        var runner = new GitWriteProcessRunner(
+            fakeTime,
+            isWindows: OperatingSystem.IsWindows(),
+            windowsSentinelPath: OperatingSystem.IsWindows() ? Path.Combine(_tempDir, "slow-test-sentinel") : null);
         var slowNotified = 0;
 
         // Run a real benign child command that prints >1.2 MiB and waits briefly, or runs dotnet/shell-free sleep.
@@ -316,6 +319,71 @@ internal sealed class GitBranchSwitchUnitTests
             Assert.That(filterBlocked.BlockReason, Is.EqualTo(GitBranchSwitchBlockReason.ExternalFilterConfigured));
             Assert.That(filterBlocked.Detail, Is.EqualTo("filter.lfs.process"));
         });
+
+        // 2b. System/global filter ONLY (local empty) with clean .gitattributes + unspecified check-attr passes safely
+        var globalOnlyCleanGuard = new GitBranchSwitchGuard(
+            CreateGuardRunner(
+                filterResult: new(GitProcessExitKind.Exited, 0,
+                    Encoding.UTF8.GetBytes("filter.lfs.smudge\ngit-lfs smudge -- %f\0filter.lfs.process\ngit-lfs filter-process\0"), ""),
+                localFilterResult: new(GitProcessExitKind.Exited, 1, [], ""),
+                diffAllBytes: Encoding.UTF8.GetBytes("src/Program.cs\0README.md\0"),
+                checkAttrResult: new(GitProcessExitKind.Exited, 0,
+                    Encoding.UTF8.GetBytes("src/Program.cs\0filter\0unspecified\0README.md\0filter\0unset\0"), "")),
+            isWindows: false);
+        Assert.That((await globalOnlyCleanGuard.EvaluateAsync("git", repo, "feat", CancellationToken.None)).IsSafe, Is.True);
+
+        // 2c. Global filter overridden locally to empty also passes cleanly
+        var clearedFilterGuard = new GitBranchSwitchGuard(
+            CreateGuardRunner(filterResult: new(GitProcessExitKind.Exited, 0,
+                Encoding.UTF8.GetBytes("filter.lfs.smudge\ngit-lfs smudge -- %f\0filter.lfs.smudge\n\0"), "")),
+            isWindows: false);
+        Assert.That((await clearedFilterGuard.EvaluateAsync("git", repo, "feat", CancellationToken.None)).IsSafe, Is.True);
+
+        // 2d. System/global filter blocks when check-attr reports an active filter on changed file
+        var globalActiveAttrGuard = new GitBranchSwitchGuard(
+            CreateGuardRunner(
+                filterResult: new(GitProcessExitKind.Exited, 0,
+                    Encoding.UTF8.GetBytes("filter.lfs.process\ngit-lfs filter-process\0"), ""),
+                localFilterResult: new(GitProcessExitKind.Exited, 1, [], ""),
+                diffAllBytes: Encoding.UTF8.GetBytes("assets/logo.png\0"),
+                checkAttrResult: new(GitProcessExitKind.Exited, 0,
+                    Encoding.UTF8.GetBytes("assets/logo.png\0filter\0lfs\0"), "")),
+            isWindows: false);
+        var activeAttrBlocked = await globalActiveAttrGuard.EvaluateAsync("git", repo, "feat", CancellationToken.None);
+        Assert.Multiple(() =>
+        {
+            Assert.That(activeAttrBlocked.IsSafe, Is.False);
+            Assert.That(activeAttrBlocked.BlockReason, Is.EqualTo(GitBranchSwitchBlockReason.ExternalFilterConfigured));
+            Assert.That(activeAttrBlocked.Detail, Is.EqualTo("filter.lfs"));
+        });
+
+        // 2e. System/global filter blocks when .gitattributes (or nested sub/.gitattributes) changes across switch
+        var gitAttributesChangedGuard = new GitBranchSwitchGuard(
+            CreateGuardRunner(
+                filterResult: new(GitProcessExitKind.Exited, 0,
+                    Encoding.UTF8.GetBytes("filter.lfs.process\ngit-lfs filter-process\0"), ""),
+                localFilterResult: new(GitProcessExitKind.Exited, 1, [], ""),
+                diffAllBytes: Encoding.UTF8.GetBytes("sub/.gitattributes\0")),
+            isWindows: false);
+        var attrFileBlocked = await gitAttributesChangedGuard.EvaluateAsync("git", repo, "feat", CancellationToken.None);
+        Assert.Multiple(() =>
+        {
+            Assert.That(attrFileBlocked.IsSafe, Is.False);
+            Assert.That(attrFileBlocked.BlockReason, Is.EqualTo(GitBranchSwitchBlockReason.ExternalFilterConfigured));
+        });
+
+        // 2f. System/global filter fails closed on malformed or count-mismatched check-attr output
+        var malformedCheckAttrGuard = new GitBranchSwitchGuard(
+            CreateGuardRunner(
+                filterResult: new(GitProcessExitKind.Exited, 0,
+                    Encoding.UTF8.GetBytes("filter.lfs.process\ngit-lfs filter-process\0"), ""),
+                localFilterResult: new(GitProcessExitKind.Exited, 1, [], ""),
+                diffAllBytes: Encoding.UTF8.GetBytes("a.cs\0b.cs\0"),
+                checkAttrResult: new(GitProcessExitKind.Exited, 0,
+                    Encoding.UTF8.GetBytes("a.cs\0filter\0unspecified\0"), "")),
+            isWindows: false);
+        Assert.That((await malformedCheckAttrGuard.EvaluateAsync("git", repo, "feat", CancellationToken.None)).BlockReason,
+            Is.EqualTo(GitBranchSwitchBlockReason.SafetyCheckFailed));
 
         // 3. In-progress operation & index.lock block
         var lockPath = Path.Combine(_tempDir, ".git", "index.lock");
@@ -445,9 +513,12 @@ internal sealed class GitBranchSwitchUnitTests
 
     private FakeRunner CreateGuardRunner(
         GitProcessBinaryResult? filterResult = null,
+        GitProcessBinaryResult? localFilterResult = null,
         string statusStdout = "",
         byte[]? diffAddedBytes = null,
-        GitProcessExitKind diffExitKind = GitProcessExitKind.Exited) =>
+        byte[]? diffAllBytes = null,
+        GitProcessExitKind diffExitKind = GitProcessExitKind.Exited,
+        GitProcessBinaryResult? checkAttrResult = null) =>
         new(
             textHandler: req => req.Arguments[0] switch
             {
@@ -459,8 +530,14 @@ internal sealed class GitBranchSwitchUnitTests
             },
             bytesHandler: req => req.Arguments[0] switch
             {
+                "config" when req.Arguments.Contains("--local") =>
+                    localFilterResult ?? filterResult ?? new GitProcessBinaryResult(GitProcessExitKind.Exited, 1, [], ""),
                 "config" => filterResult ?? new GitProcessBinaryResult(GitProcessExitKind.Exited, 1, [], ""),
-                "diff" => new GitProcessBinaryResult(diffExitKind, diffExitKind == GitProcessExitKind.Exited ? 0 : -1, diffAddedBytes ?? [], ""),
+                "diff" when req.Arguments.Contains("--diff-filter=A") =>
+                    new GitProcessBinaryResult(diffExitKind, diffExitKind == GitProcessExitKind.Exited ? 0 : -1, diffAddedBytes ?? [], ""),
+                "diff" =>
+                    new GitProcessBinaryResult(diffExitKind, diffExitKind == GitProcessExitKind.Exited ? 0 : -1, diffAllBytes ?? diffAddedBytes ?? [], ""),
+                "check-attr" => checkAttrResult ?? new GitProcessBinaryResult(GitProcessExitKind.Exited, 0, [], ""),
                 _ => new GitProcessBinaryResult(GitProcessExitKind.Exited, 0, [], "")
             });
 

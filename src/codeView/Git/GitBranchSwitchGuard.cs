@@ -101,34 +101,9 @@ internal sealed class GitBranchSwitchGuard(
         }
 
         // Guard 2: external smudge/process filter check
-        var filterResult = await _runner.RunBytesAsync(
-            new GitProcessRequest(
-                executable,
-                repo.RepoRootPath,
-                ["config", "--null", "--get-regexp", @"^filter\..*\.(smudge|process)$"],
-                GitLimits.SwitchGuardTimeout,
-                GitLimits.StdoutMaxBytes,
-                GitLimits.StderrMaxBytes),
-            ct).ConfigureAwait(false);
-
-        if (filterResult.ExitKind == GitProcessExitKind.Cancelled)
-            throw new OperationCanceledException(ct);
-
-        if (filterResult.ExitKind == GitProcessExitKind.Exited && filterResult.ExitCode == 1 && filterResult.StdoutBytes.Length == 0)
-        {
-            // No active external smudge/process filter defined.
-        }
-        else if (filterResult.ExitKind == GitProcessExitKind.Exited && filterResult.ExitCode == 0)
-        {
-            if (!TryDetectConfiguredFilter(filterResult.StdoutBytes, out var configuredFilterKey))
-                return GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.SafetyCheckFailed);
-            if (configuredFilterKey is not null)
-                return GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.ExternalFilterConfigured, configuredFilterKey);
-        }
-        else
-        {
-            return GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.SafetyCheckFailed);
-        }
+        var filterGuard = await EvaluateExternalFilterGuardAsync(executable, repo, targetBranch, ct).ConfigureAwait(false);
+        if (!filterGuard.IsSafe)
+            return filterGuard;
 
         // Guard 3: repo-wide status check for any tracked changes or conflicts
         var statusResult = await _runner.RunAsync(
@@ -168,7 +143,7 @@ internal sealed class GitBranchSwitchGuard(
         if (diffAddedResult.ExitKind != GitProcessExitKind.Exited || diffAddedResult.ExitCode != 0)
             return GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.SafetyCheckFailed);
 
-        if (!TryParseAddedPaths(diffAddedResult.StdoutBytes, out var addedPaths))
+        if (!TryParseNulPaths(diffAddedResult.StdoutBytes, out var addedPaths))
             return GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.SafetyCheckFailed);
 
         foreach (var relPath in addedPaths)
@@ -297,9 +272,138 @@ internal sealed class GitBranchSwitchGuard(
         static bool IsValidStatusChar(char c) => c is ' ' or 'M' or 'T' or 'A' or 'D' or 'R' or 'C' or 'U' or '?' or '!';
     }
 
-    private static bool TryDetectConfiguredFilter(byte[] stdoutBytes, out string? firstConfiguredKey)
+    private async Task<GitBranchSwitchSafetyResult> EvaluateExternalFilterGuardAsync(
+        string executable,
+        GitRepositoryInfo repo,
+        string targetBranch,
+        CancellationToken ct)
     {
-        firstConfiguredKey = null;
+        var globalAndLocalResult = await _runner.RunBytesAsync(
+            new GitProcessRequest(
+                executable,
+                repo.RepoRootPath,
+                ["config", "--null", "--get-regexp", @"^filter\..*\.(smudge|process)$"],
+                GitLimits.SwitchGuardTimeout,
+                GitLimits.StdoutMaxBytes,
+                GitLimits.StderrMaxBytes),
+            ct).ConfigureAwait(false);
+
+        if (globalAndLocalResult.ExitKind == GitProcessExitKind.Cancelled)
+            throw new OperationCanceledException(ct);
+
+        if (globalAndLocalResult.ExitKind == GitProcessExitKind.Exited
+            && globalAndLocalResult.ExitCode == 1
+            && globalAndLocalResult.StdoutBytes.Length == 0)
+        {
+            return GitBranchSwitchSafetyResult.Safe;
+        }
+
+        if (globalAndLocalResult.ExitKind != GitProcessExitKind.Exited || globalAndLocalResult.ExitCode != 0)
+            return GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.SafetyCheckFailed);
+
+        if (!TryDetectConfiguredFilters(globalAndLocalResult.StdoutBytes, out var activeFilterKeys))
+            return GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.SafetyCheckFailed);
+
+        if (activeFilterKeys.Count == 0)
+            return GitBranchSwitchSafetyResult.Safe;
+
+        // Repo-local filter configuration always blocks regardless of .gitattributes.
+        var localFilterResult = await _runner.RunBytesAsync(
+            new GitProcessRequest(
+                executable,
+                repo.RepoRootPath,
+                ["config", "--local", "--null", "--get-regexp", @"^filter\..*\.(smudge|process)$"],
+                GitLimits.SwitchGuardTimeout,
+                GitLimits.StdoutMaxBytes,
+                GitLimits.StderrMaxBytes),
+            ct).ConfigureAwait(false);
+
+        if (localFilterResult.ExitKind == GitProcessExitKind.Cancelled)
+            throw new OperationCanceledException(ct);
+
+        if (localFilterResult.ExitKind == GitProcessExitKind.Exited
+            && localFilterResult.ExitCode == 1
+            && localFilterResult.StdoutBytes.Length == 0)
+        {
+            // System/global filter only; allow switch only if no changed file uses any filter attribute
+            // and .gitattributes itself is untouched by the switch.
+        }
+        else if (localFilterResult.ExitKind == GitProcessExitKind.Exited && localFilterResult.ExitCode == 0)
+        {
+            if (!TryDetectConfiguredFilters(localFilterResult.StdoutBytes, out var localFilterKeys))
+                return GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.SafetyCheckFailed);
+            if (localFilterKeys.Count > 0)
+                return GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.ExternalFilterConfigured, localFilterKeys[0]);
+        }
+        else
+        {
+            return GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.SafetyCheckFailed);
+        }
+
+        var allDiffResult = await _runner.RunBytesAsync(
+            new GitProcessRequest(
+                executable,
+                repo.RepoRootPath,
+                ["diff", "--no-renames", "--name-only", "-z", "HEAD", $"refs/heads/{targetBranch}", "--"],
+                GitLimits.SwitchDiffTimeout,
+                GitLimits.MaxSwitchDiffStdoutBytes,
+                GitLimits.StderrMaxBytes),
+            ct).ConfigureAwait(false);
+
+        if (allDiffResult.ExitKind == GitProcessExitKind.Cancelled)
+            throw new OperationCanceledException(ct);
+        if (allDiffResult.ExitKind != GitProcessExitKind.Exited || allDiffResult.ExitCode != 0)
+            return GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.SafetyCheckFailed);
+
+        if (allDiffResult.StdoutBytes.Length == 0)
+            return GitBranchSwitchSafetyResult.Safe;
+
+        if (!TryParseNulPaths(allDiffResult.StdoutBytes, out var changedPaths))
+            return GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.SafetyCheckFailed);
+
+        foreach (var changedPath in changedPaths)
+        {
+            if (!GitPathHelper.TryValidateRepoRelativePath(changedPath, out var validChangedPath, _isWindows))
+                return GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.SafetyCheckFailed, changedPath);
+            if (IsGitAttributesPath(validChangedPath, _isWindows))
+                return GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.ExternalFilterConfigured, activeFilterKeys[0]);
+        }
+
+        var checkAttrResult = await _runner.RunBytesAsync(
+            new GitProcessRequest(
+                executable,
+                repo.RepoRootPath,
+                ["check-attr", "-z", "filter", "--stdin"],
+                GitLimits.SwitchDiffTimeout,
+                GitLimits.MaxSwitchDiffStdoutBytes,
+                GitLimits.StderrMaxBytes,
+                StdinBytes: allDiffResult.StdoutBytes),
+            ct).ConfigureAwait(false);
+
+        if (checkAttrResult.ExitKind == GitProcessExitKind.Cancelled)
+            throw new OperationCanceledException(ct);
+        if (checkAttrResult.ExitKind != GitProcessExitKind.Exited || checkAttrResult.ExitCode != 0)
+            return GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.SafetyCheckFailed);
+
+        if (!TryFindActiveFilterAttribute(checkAttrResult.StdoutBytes, changedPaths.Count, out var activeAttrValue))
+            return GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.SafetyCheckFailed);
+
+        if (activeAttrValue is not null)
+        {
+            var detail = string.Equals(activeAttrValue, "set", StringComparison.Ordinal)
+                ? activeFilterKeys[0]
+                : $"filter.{activeAttrValue}";
+            return GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.ExternalFilterConfigured, detail);
+        }
+
+        return GitBranchSwitchSafetyResult.Safe;
+    }
+
+    internal static bool TryDetectConfiguredFilters(byte[] stdoutBytes, out List<string> activeFilterKeys)
+    {
+        activeFilterKeys = [];
+        var orderedKeys = new List<string>();
+        var latestValues = new Dictionary<string, string>(StringComparer.Ordinal);
         var span = stdoutBytes.AsSpan();
         var pos = 0;
         while (pos < span.Length)
@@ -317,16 +421,84 @@ internal sealed class GitBranchSwitchGuard(
 
             var key = Utf8.GetString(record[..newlineIndex]).Trim();
             var value = Utf8.GetString(record[(newlineIndex + 1)..]);
-            if (!string.IsNullOrWhiteSpace(value))
-            {
-                firstConfiguredKey ??= key;
-                return true;
-            }
+            if (!latestValues.ContainsKey(key))
+                orderedKeys.Add(key);
+            latestValues[key] = value;
+        }
+
+        foreach (var key in orderedKeys)
+        {
+            if (!string.IsNullOrWhiteSpace(latestValues[key]))
+                activeFilterKeys.Add(key);
         }
         return true;
     }
 
-    private static bool TryParseAddedPaths(byte[] stdoutBytes, out List<string> paths)
+    internal static bool TryFindActiveFilterAttribute(
+        byte[] stdoutBytes,
+        int expectedPathCount,
+        out string? activeFilterValue)
+    {
+        activeFilterValue = null;
+        if (expectedPathCount == 0)
+            return stdoutBytes.Length == 0;
+
+        var span = stdoutBytes.AsSpan();
+        var pos = 0;
+        var entryCount = 0;
+        while (pos < span.Length)
+        {
+            if (!TryReadNulField(span, ref pos, out _)
+                || !TryReadNulField(span, ref pos, out var attrBytes)
+                || !TryReadNulField(span, ref pos, out var valueBytes))
+            {
+                return false;
+            }
+
+            var attr = Utf8.GetString(attrBytes);
+            if (!string.Equals(attr, "filter", StringComparison.Ordinal))
+                return false;
+
+            entryCount++;
+            var value = Utf8.GetString(valueBytes);
+            if (!string.Equals(value, "unspecified", StringComparison.Ordinal)
+                && !string.Equals(value, "unset", StringComparison.Ordinal))
+            {
+                activeFilterValue ??= value;
+            }
+        }
+
+        return entryCount == expectedPathCount;
+    }
+
+    private static bool TryReadNulField(ReadOnlySpan<byte> span, ref int pos, out ReadOnlySpan<byte> field)
+    {
+        if (pos >= span.Length)
+        {
+            field = default;
+            return false;
+        }
+
+        var nulIndex = span[pos..].IndexOf((byte)0);
+        if (nulIndex < 0)
+        {
+            field = default;
+            return false;
+        }
+
+        field = span.Slice(pos, nulIndex);
+        pos += nulIndex + 1;
+        return true;
+    }
+
+    private static bool IsGitAttributesPath(string repoRelativePath, bool isWindows)
+    {
+        var comparison = isWindows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return string.Equals(repoRelativePath, ".gitattributes", comparison)
+            || repoRelativePath.EndsWith("/.gitattributes", comparison);
+    }
+
+    private static bool TryParseNulPaths(byte[] stdoutBytes, out List<string> paths)
     {
         paths = [];
         if (stdoutBytes.Length == 0)

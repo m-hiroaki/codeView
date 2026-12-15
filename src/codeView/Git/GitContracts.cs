@@ -104,7 +104,8 @@ internal sealed record GitProcessRequest(
     IReadOnlyList<string> Arguments,
     TimeSpan Timeout,
     int MaxStdoutBytes,
-    int MaxStderrBytes);
+    int MaxStderrBytes,
+    byte[]? StdinBytes = null);
 
 internal sealed record GitProcessResult(
     GitProcessExitKind ExitKind,

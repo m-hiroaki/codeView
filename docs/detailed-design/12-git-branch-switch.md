@@ -177,10 +177,15 @@ flowchart LR
   2. `MERGE_HEAD`・`rebase-merge`・`rebase-apply`・`CHERRY_PICK_HEAD`・`REVERT_HEAD`・`BISECT_LOG` のいずれかが `File.Exists || Directory.Exists` → **`OperationInProgress`**（`Detail` に操作種別を設定）。
 
 #### Guard 2：外部 smudge / process filter 検知
-- `git config --null --get-regexp "^filter\..*\.(smudge|process)$"` を `RunBytesAsync`（`SwitchGuardTimeout = 5秒`）で実行する。
-  - **終了コード `1` かつ stdout が空**：有効な smudge / process フィルター定義なし → 安全通過。
-  - **終了コード `0`**：`\0` 区切りで `<key>\n<value>\0` エントリを全件解析し、値が非空白文字を 1 文字でも含む定義（例：`filter.lfs.smudge = git-lfs smudge -- %f` や `filter.lfs.process = git-lfs filter-process`）が 1 件でも存在する場合は、任意プログラム実行およびポインタ未展開による作業ツリー破損を防ぐため **`ExternalFilterConfigured`** として安全ブロックする（該当フィルター名/設定キーを `Detail` に記録）。
+- まず `git config --null --get-regexp "^filter\..*\.(smudge|process)$"` を `RunBytesAsync`（`SwitchGuardTimeout = 5秒`）で実行し、キーごとの最終有効値を解析する（ローカルで空値上書き解除された定義は無視する）。
+  - **終了コード `1` かつ stdout が空**（または有効値 0 件）：外部フィルター定義なし → 安全通過。
   - **終了コードが `0`/`1` 以外（または構文不正、`Truncated`、`TimedOut`、`LaunchFailed`）**：`SafetyCheckFailed`。
+  - **有効な定義あり（終了コード `0`）**：続いて `git config --local --null --get-regexp "^filter\..*\.(smudge|process)$"` でリポジトリローカル定義を確認する。
+    - **ローカル定義に非空白値あり**：`.gitattributes` の有無を問わず任意プログラム実行防止のため即座に **`ExternalFilterConfigured`** でブロックする。
+    - **システム／グローバル定義のみ（ローカル定義が空、`exitCode == 1`）**：Git for Windows 標準同梱の `filter.lfs.*` 等により LFS 非使用リポジトリまで一律ブロックされるのを防ぐため、`git diff --no-renames --name-only -z HEAD refs/heads/<targetBranch> --` および `git check-attr -z filter --stdin`（`StdinBytes` 経由）で変更対象ファイルの `filter` 属性を検証する。
+      - `.gitattributes`（直下またはサブディレクトリ配下）自体が変更対象に含まれる場合、またはいずれかの変更ファイルの `filter` 属性が `unspecified` / `unset` 以外（`lfs`・カスタムフィルター・`set` 等）の場合は **`ExternalFilterConfigured`** でブロックする。
+      - コマンド異常・タイムアウト・`Truncated`・`check-attr` 出力形式／件数不一致時は **`SafetyCheckFailed`** でフェイルクローズする。
+      - 変更ファイル 0 件、または全変更ファイルの `filter` 属性が `unspecified` / `unset` かつ `.gitattributes` 未変更の場合のみ安全通過する。
 
 #### Guard 3：リポジトリ全体の追跡ファイル変更・競合検知
 - ワークスペースでサブフォルダを開いている場合でも、ブランチ切替はリポジトリ全体へ影響するため、**`repo.RepoRootPath` 基準のリポジトリ全体**に対して `git status --porcelain=v1 -z -unormal` を再実行する。

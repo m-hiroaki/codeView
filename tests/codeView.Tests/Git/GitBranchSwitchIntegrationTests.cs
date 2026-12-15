@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using CodeView.Contracts;
 using CodeView.Documents;
 using CodeView.Files;
@@ -221,6 +222,37 @@ internal sealed class GitBranchSwitchIntegrationTests
             Assert.That(ws.GitSnapshot?.Repository?.BranchName, Is.EqualTo("main"));
         });
         RunGit(repoDir, "worktree", "remove", wtPath);
+
+        // 7. GitProcessRunner StdinBytes + real `git check-attr -z filter --stdin` roundtrip
+        var infoDir = Path.Combine(repoDir, ".git", "info");
+        Directory.CreateDirectory(infoDir);
+        var infoAttrs = Path.Combine(infoDir, "attributes");
+        await File.WriteAllTextAsync(infoAttrs, "other/*.cs filter=lfs\n");
+        try
+        {
+            var runner = new GitProcessRunner();
+            var attrRes = await runner.RunBytesAsync(
+                new GitProcessRequest(
+                    _gitExe,
+                    repoDir,
+                    ["check-attr", "-z", "filter", "--stdin"],
+                    GitLimits.SwitchDiffTimeout,
+                    GitLimits.MaxSwitchDiffStdoutBytes,
+                    GitLimits.StderrMaxBytes,
+                    StdinBytes: Encoding.UTF8.GetBytes("sub/a.cs\0other/b.cs\0")),
+                CancellationToken.None);
+            Assert.Multiple(() =>
+            {
+                Assert.That(attrRes.ExitKind, Is.EqualTo(GitProcessExitKind.Exited));
+                Assert.That(attrRes.ExitCode, Is.Zero);
+                Assert.That(GitBranchSwitchGuard.TryFindActiveFilterAttribute(attrRes.StdoutBytes, 2, out var filterName), Is.True);
+                Assert.That(filterName, Is.EqualTo("lfs"));
+            });
+        }
+        finally
+        {
+            if (File.Exists(infoAttrs)) File.Delete(infoAttrs);
+        }
     }
 
     private void ConfigureIdentity(string repoDir)
