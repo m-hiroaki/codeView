@@ -21,8 +21,8 @@
 | 新規（`Git/`） | `src/codeView/Git/GitBranchListParser.cs` | `git for-each-ref`（`%00` 区切り）の解析、500 件上限（501 件目検知）および `%(contents:subject)` サニタイズ、Git バージョン文字列解析 |
 | 新規（`Git/`） | `src/codeView/Git/GitBranchSwitchGuard.cs` | 進行中操作・`index.lock`・外部 smudge/process filter・リポジトリ全体追跡変更・Ignored/未追跡/階層衝突の 5 段階フェイルクローズ検査 |
 | 新規（`Git/`） | `src/codeView/Git/GitWriteProcessRunner.cs` | `--no-optional-locks` 非付与・`core.hooksPath` 無効化・開始後非キャンセル・30 秒超過非 Kill 通知対応の書き込み専用プロセスランナー |
-| 拡張（`Git/`） | `GitContracts.cs`, `GitClient.cs`, `GitPathHelper.cs` | Phase 4 契約型・`GitLimits` 定数追加、`ProbeGitVersionAsync` / `FetchLocalBranchesAsync` / `CheckBranchSwitchSafetyAsync` / `SwitchLocalBranchAsync` / `CheckIndexLockExistsAsync`、祖先パス列挙とシンボリックリンク判定ヘルパー |
-| 拡張（`Operations/`） | `WorkspaceState.cs`, `TabManager.cs`, `AppOperations.cs` | `ContentEpoch` 追加、ブランチ不在状態 `IsMissingOnBranch` と専用操作、8 段階排他ゲート・新規受付一時停止・完全終了待機・切替後再同期 |
+| 拡張（`Git/`） | `GitContracts.cs`, `GitClient.cs`, `GitPathHelper.cs` | Phase 4 契約型・`GitLimits` 定数追加、`ProbeGitVersionAsync` / `FetchLocalBranchesAsync` / `CheckBranchSwitchSafetyAsync` / `SwitchLocalBranchAsync` / `CheckIndexLockExistsAsync`、POSIX `\` 許容対応 `TryValidateRepoRelativePath`、祖先パス列挙とシンボリックリンク判定ヘルパー |
+| 拡張（`Operations/`） | `WorkspaceState.cs`, `TabManager.cs`, `AppOperations.cs` | `ContentEpoch` 追加・スナップショット伝播、`TabManager` の `ContentEpoch` 照合・切替前旧本文同期無効化・`IsMissingOnBranch`、8 段階排他ゲート・ワークスペース破棄/終了排他・未完了タスク限定ドレイン |
 | 新規（`Presentation/`） | `src/codeView/Presentation/GitBranchSwitcherViewModel.cs` | ステータスバー起点のブランチ選択ポップアップ状態、インクリメンタル絞り込み、500 件上限注記、Detached HEAD 確認状態 |
 | 新規（`Presentation/`） | `src/codeView/Presentation/MainWindow.GitBranchSwitch.cs` | ポップアップ開閉・キーボード移動、Detached HEAD 確認モーダル、上部 1 行通知バー制御、消失タブ操作（「元のブランチへ戻す」「このタブを閉じる」） |
 | 拡張（`Presentation/`・`Resources/`） | `MainWindow.axaml`, `MainWindow.axaml.cs`, `MainWindowViewModel.cs`, `MainWindowViewModel.Git.cs`, `TabViewModel.cs`, `App.axaml`, `UiStrings.resx` | `GitBranchButton` のポップアップ接続、`GitBranchNoticeBar` と `MissingOnBranchOverlay` 配置、テーマ配色、日本語文言キー追加 |
@@ -56,8 +56,8 @@ flowchart LR
 **不変条件**：
 1. **起動パス非実行（`Q-01`）**：起動時およびブランチボタン未クリック時は、`git --version` や `git for-each-ref` を起動しない。
 2. **自動監視・ポーリング禁止（`AD-06`）**：`FileSystemWatcher` やタイマーポーリングによる自動ブランチ監視・自動切替は行わない。
-3. **完全オフライン・任意プログラム非実行（`Q-05`）**：`GIT_TERMINAL_PROMPT=0`・`GIT_NO_LAZY_FETCH=1`・`-c credential.helper=`・`-c core.fsmonitor=false`・`-c diff.external=`・`-c diff.textconv=`・`-c gc.auto=0` に加え、`-c core.hooksPath=<無効パス>` により `post-checkout` 等の全フックを抑止し、外部 smudge/process filter が設定された環境では強制バイパスせず安全ブロックする。
-4. **データ保全・非 Kill・ロックファイル非削除（`Q-04`）**：`git switch` 開始後はプロセスを強制 Kill せず、30 秒超過時は通知して終了まで待機する。異常終了時も `.git/index.lock` を自動削除せず、実状態を再照会して手動復旧を案内する。
+3. **完全オフライン・任意プログラム非実行（`Q-05`）**：`GIT_TERMINAL_PROMPT=0`・`GIT_NO_LAZY_FETCH=1`・`-c credential.helper=`・`-c core.fsmonitor=false`・`-c diff.external=`・`-c diff.textconv=`・`-c gc.auto=0` に加え、`-c core.hooksPath=<無効パス>`（Unix/macOS `/dev/null`、Windows 排他ハンドル保持中の 0 バイト空センチネルファイル）により `post-checkout` 等の全フックの作成・実行を OS レベルで抑止し、外部 smudge/process filter が設定された環境では強制バイパスせず安全ブロックする。
+4. **データ保全・非 Kill・終了排他・旧本文即時無効化（`Q-04`）**：`git switch` 開始後はプロセスを強制 Kill せず、30 秒超過時は通知して終了まで待機する。異常終了時も `.git/index.lock` を自動削除せず実状態を再照会する。また切替完了と旧本文無効化・ツリー差し替えが完了するまでワークスペース切替・破棄・アプリ終了（`PendingGitWriteWork` 完了待機）を排他し、旧ブランチのソースコードが新ブランチ画面へ残存することを防ぐ。
 5. **有界メモリ・入力無害化（`Q-03`）**：ブランチ一覧は最大 500 件（501 件目で上限到達判定）・stdout 1 MiB で打ち切り、`%(contents:subject)` の制御文字・改行・Bidi 制御文字を UI 表示前に無害化する。
 
 ### 1.3 影響範囲と移行順
@@ -96,20 +96,24 @@ flowchart LR
     - `public long ContentEpoch => Volatile.Read(ref _contentEpoch);`
     - `internal long AdvanceContentEpoch() => Interlocked.Increment(ref _contentEpoch);`
 - **`TabState` / `TabManager`（`src/codeView/Operations/TabManager.cs`）**：
+  - 既存の `TabManager.ReloadAsync()` は再読込中も旧 `LoadedFile` を維持し、失敗時も旧 `File` が残っていると `TabStatus.Ready` に戻す仕様であるため、ブランチ切替時には通常再開前に旧本文を必ず同期的に無効化する契約を追加する。
   - `TabState` に以下を追加する：
     - `public bool IsMissingOnBranch { get; internal set; }`
     - `public string? MissingOnBranchName { get; internal set; }`
     - `public string? MissingOnBranchPreviousBranch { get; internal set; }`
-  - `TabManager` に以下を追加する：
-    - `internal void MarkMissingOnBranch(TabState tab, string targetBranch, string? previousBranch)`：旧ブランチの本文が誤表示され続けないよう `tab.File?.Document.Dispose()`・`tab.File = null`・`tab.ClearGitState()` を実行し、`tab.LoadEpoch = checked(tab.LoadEpoch + 1)`、`tab.DocumentVersion = checked(tab.DocumentVersion + 1)`、`tab.IsMissingOnBranch = true`、`tab.MissingOnBranchName = targetBranch`、`tab.MissingOnBranchPreviousBranch = previousBranch`、`tab.Status = TabStatus.Failed`、`tab.Error = new(ErrorCode.NotFound, tab.Path.DisplayPath)` へ遷移させる（タブ自体は閉じない）。
+  - `TabManager` の世代追跡と状態遷移に以下を追加する：
+    - `private long _contentEpoch;` と `internal void SetContentEpoch(long contentEpoch)`。内部 `Request` クラスに `public long ContentEpoch { get; }` を持たせ、`CanAdopt(Request request)` で通常の作業ツリータブ（`!request.Tab.IsVirtual`）について `request.ContentEpoch == _contentEpoch` を `LoadEpoch` とあわせて検証する（切替前世代の遅延完了を確実に破棄）。
+    - `internal void InvalidateNormalTabsForBranchSwitch(long nextContentEpoch)`：`SetContentEpoch(nextContentEpoch)` を設定したうえで、開いている全通常タブ（`!tab.IsVirtual`）について進行中/待機中要求をキャンセルし、`LoadEpoch` / `DocumentVersion` を更新、`tab.File?.Document.Dispose()`・`tab.File = null`・`tab.ClearGitState()`・`ClearMissingOnBranch(tab)` を実行して `tab.Status = TabStatus.Loading`、`tab.Error = null` に同期遷移させる。`WorkingTreeVsHead` 仮想 Diff タブには `tab.DiffIsStale = true` を設定する（アクティブな `WorkingTreeVsHead` タブは `DiffDocument = null`・`Status = TabStatus.Loading` とする）。Phase 2 過去リビジョンタブおよび Phase 3 コミット Diff タブは変更しない。
+    - `internal void MarkMissingOnBranch(TabState tab, string targetBranch, string? previousBranch)`：旧ブランチの本文が誤表示され続けないよう `tab.File?.Document.Dispose()`・`tab.File = null`・`tab.ClearGitState()` を確実化したうえで、`tab.LoadEpoch = checked(tab.LoadEpoch + 1)`、`tab.DocumentVersion = checked(tab.DocumentVersion + 1)`、`tab.IsMissingOnBranch = true`、`tab.MissingOnBranchName = targetBranch`、`tab.MissingOnBranchPreviousBranch = previousBranch`、`tab.Status = TabStatus.Failed`、`tab.Error = new(ErrorCode.NotFound, tab.Path.DisplayPath)` へ遷移させる（タブ自体は閉じない）。
     - `internal void ClearMissingOnBranch(TabState tab)`：通常読込・再読込成功時に 3 プロパティを `false` / `null` へ戻す。
     - `private bool _isIntakePaused;` / `internal void SetIntakePaused(bool paused)`：切替中の新規タブ Open・Reload 要求を抑止し、実行開始前の即時拒否または安全キャンセルを可能にする。
 - **`AppOperations`（`src/codeView/Operations/AppOperations.cs`）**：
   - `private readonly SemaphoreSlim _branchSwitchLock = new(1, 1);`
   - `private volatile bool _isBranchSwitching;` / `public bool IsBranchSwitchInProgress => _isBranchSwitching;`
-  - `public Task PendingGitWriteWork => ...`（開始済み `git switch` タスクの追跡用。終了時・再起動時に未観測のまま破棄しない）。
+  - `private Task _activeGitWriteWork = Task.CompletedTask;` / `public Task PendingGitWriteWork => _activeGitWriteWork;`（開始済み `git switch` およびその直後の実態再照会完了まで追跡し、アプリ終了時に未完了のまま `Dispose()` させない）。
+  - `OpenFolderAsync` / `CloseWorkspace` にも `_isBranchSwitching` 検査を設け、ブランチ切替中はワークスペース切替・破棄を拒否する。
   - `internal Task<GitBranchListResult> FetchLocalBranchesAsync(WorkspaceState owner, CancellationToken ct)`
-  - `internal Task<GitBranchSwitchResult> SwitchLocalBranchAsync(WorkspaceState owner, string targetBranchName, Action? onSlowRunning = null, CancellationToken preStartCt = default)`
+  - `internal Task<GitBranchSwitchResult> SwitchLocalBranchAsync(WorkspaceState owner, string targetBranchName, Action? onSlowRunning = null, Action<long, GitWorkspaceSnapshot?, TreeSession?>? beforeResumeUiSync = null, CancellationToken preStartCt = default)`
 
 ### 2.3 境界インターフェースとコンポーネント責務
 
@@ -123,7 +127,7 @@ flowchart LR
 ### 2.4 所有権と寿命
 
 - `for-each-ref`・`git config --null`・`git diff --name-only -z` が返した `byte[] StdoutBytes` はパーサー完了直後にメソッド外へ参照を残さず破棄する。
-- Windows のフック無効化用空ディレクトリ（`%LOCALAPPDATA%\codeView\git-empty-hooks`）は `GitWriteProcessRunner` が実行前に毎回安全性検証して使用する（共有キャッシュ領域管理。リポジトリ配下へは一切ファイルを作成しない）。
+- Windows のフック無効化用 0 バイト空センチネルファイル（`%LOCALAPPDATA%\codeView\git-no-hooks`）は、`GitWriteProcessRunner` が `git switch` 起動直前にリパースポイント検証のうえ開いた `FileStream`（`FileShare.Read` のみ・書込/削除共有なし）をプロセス完了後の `finally` まで保持し、完了直後に確実にクローズする（リポジトリ配下へは一切ファイルを作成しない）。
 - `TabState.IsMissingOnBranch` 状態のタブは旧ブランチの `DocumentHandle` を即時解放済みであり、メモリ上にはパス文字列・元のブランチ名・カーソル位置のみを保持する。ユーザーがタブを閉じれば完全に解放される。
 
 ---
@@ -187,9 +191,11 @@ flowchart LR
 - `git diff --no-renames --name-only --diff-filter=A -z HEAD refs/heads/<targetBranch> --`（引数 `["diff", "--no-renames", "--name-only", "--diff-filter=A", "-z", "HEAD", "refs/heads/" + targetBranch, "--"]`）を `RunBytesAsync`（`SwitchDiffTimeout = 5秒`, `MaxSwitchDiffStdoutBytes = 4 MiB`）で実行する。
   - **注意**：`--no-renames` を指定し、切替先で別パスへリネームされて新規配置されるパスも漏れなく `--diff-filter=A` として列挙する。
 - 終了コード非 0・タイムアウト・`Truncated`（4 MiB 超過）時は `SafetyCheckFailed` としてフェイルクローズする。
-- 返却された NUL 区切り各パス `relPath` について、`GitPathHelper.TryValidateRepoRelativePath` で脱出（`..`）・ルートパスを拒否したうえ、次のすべてを検査する：
-  1. **ファイル本体・リンク衝突**：`fullPath = Path.Combine(repo.RepoRootPath, ...)` に通常ファイル・ディレクトリ・シンボリックリンク（切れたリンク含む：`FileInfo.LinkTarget is not null || DirectoryInfo.LinkTarget is not null`）のいずれかが存在するか（Ignored file・未追跡 file・未追跡ディレクトリとの同名衝突）。
-  2. **祖先ディレクトリのファイル↔ディレクトリ衝突**：`relPath` の各親セグメント `parentRel`（例：`config/app.json` に対して `config`、さらに下位ネストがあれば各階層）について、ローカルに **ファイルまたはシンボリックリンク**（ディレクトリ以外）として存在するか（例：ローカルに Ignored/未追跡ファイル `config` がある状態で、切替先に `config/app.json` を配置しようとするケース）。
+- 返却された NUL 区切り各パス `relPath` について、`GitPathHelper.TryValidateRepoRelativePath(relPath, out var validated, isWindows: OperatingSystem.IsWindows())` で脱出（`..`）・ルートパスを拒否したうえ、次のすべてを検査する：
+  - **POSIX 環境での `\` を含む正当なファイル名許容**：既存の `GitPathHelper.TryValidateRepoRelativePath` は OS を問わず `value.Contains('\\')` を一律拒否していたが、macOS / Linux では `\` が有効なファイル名文字として許容される（例：`src/my\source.cs`）。`TryValidateRepoRelativePath` へ `bool? isWindows = null`（既定値 `OperatingSystem.IsWindows()`）を追加し、`isWindows == false`（POSIX）では先頭/末尾 `/`・`\0`・制御文字・`.` / `..` / 空セグメントのみを拒否して `\` を含むファイル名を正当として受け入れる（`isWindows == true` では引き続き `\` および `Path.IsPathRooted` を拒否）。
+  - Guard 4 でローカルファイルパスを組み立てる際は POSIX 上で `\` を区切り文字に誤変換せず、`validated.Split('/')` の各セグメントを順次 `Path.Combine` して検査対象パスを構築する。
+  1. **ファイル本体・リンク衝突**：構築した `fullPath` に通常ファイル・ディレクトリ・シンボリックリンク（切れたリンク含む：`FileInfo.LinkTarget is not null || DirectoryInfo.LinkTarget is not null`）のいずれかが存在するか（Ignored file・未追跡 file・未追跡ディレクトリとの同名衝突）。
+  2. **祖先ディレクトリのファイル↔ディレクトリ衝突**：`validated` の各親セグメント列について、ローカルに **ファイルまたはシンボリックリンク**（ディレクトリ以外）として存在するか（例：ローカルに Ignored/未追跡ファイル `config` がある状態で、切替先に `config/app.json` を配置しようとするケース）。
   3. **逆方向（親パス側の通常ファイルにディレクトリが置き換わるケース）** は手順 1 の `Directory.Exists(fullPath)` で検知される（例：ローカルに Ignored ディレクトリ `build/` がある状態で、切替先にファイル `build` を配置しようとするケース）。
   4. **大文字小文字対策**：Windows では OS の `File.Exists` / `Directory.Exists` 自体が大文字小文字を区別しないため、`Foo.txt` と `foo.txt` の衝突も同一ルールで自動検知される。
 - 1 件でも衝突を検知した場合は、`Detail` に最初の衝突相対パスを記録して **`UntrackedOrIgnoredCollision`** として安全ブロックする。
@@ -232,19 +238,29 @@ flowchart TD
 
 ### 4.2 OS 別 `core.hooksPath` 無効化と事前検証
 
-空文字 `""` へのフォールバックは Git の実装やバージョンにより設定無視・既定フック実行を招く恐れがあるため禁止し、OS 別に確実に存在し実行不能な無効フック先を指定する。
+空文字 `""` へのフォールバックは Git の実装やバージョンにより設定無視・既定フック実行を招く恐れがあるため禁止する。また、Windows でディレクトリに対して `FileAttributes.ReadOnly` を設定しても配下へのファイル作成・削除は禁止されない（OS 仕様上、書込防止のアクセス制御にならない）ため、ディレクトリ属性には依存しない。OS ごとに「検証から `git switch` 完了まで第三者がフックスクリプトを作成・差し替えできない」次の方式を採用する。
 
-| OS | `core.hooksPath` 指定値 | 起動前検証（フェイルクローズ） |
+| OS | `core.hooksPath` 指定値 | 起動前検証および実行中ロック（フェイルクローズ） |
 | --- | --- | --- |
-| macOS / Unix | `/dev/null` | OS のヌルデバイス指定。起動前にフック作成不可が保証される |
-| Windows | アプリキャッシュ配下の専用読み取り専用空ディレクトリ（`%LOCALAPPDATA%\codeView\git-empty-hooks`） | 起動のたびに（1）シンボリックリンク／リパースポイントでない実ディレクトリであること、（2）配下にファイル・サブディレクトリが 0 件であること、（3）`FileAttributes.ReadOnly` 付与を試行し 0 件であることを確認する。違反や作成失敗時は `git` を起動せず **`HooksPathPreparationFailed`** で中断する |
+| macOS / Unix | `/dev/null` | OS のヌルデバイス指定。ディレクトリでないため配下にフックを作成不能であり、`/dev/null` がシンボリックリンク等で差し替えられていないことを確認する |
+| Windows | **排他ハンドル保持中の 0 バイト通常ファイル**（`%LOCALAPPDATA%\codeView\git-no-hooks`） | 起動前に（1）親ディレクトリ `%LOCALAPPDATA%\codeView` および対象パスがリパースポイント／シンボリックリンクでない（`FileAttributes.ReparsePoint == 0`）こと、（2）ディレクトリでないこと（`!Directory.Exists`）を確認する。続いて（3）`FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read)` で開いて長さ `0` へ切り詰めて（または空の既存ファイルを `FileAccess.Read, FileShare.Read` で開き直して長さが `0` であることを検証し）、**`FileShare.Write` / `FileShare.Delete` を一切許可しないオープンハンドルを `git switch` 起動前から `WaitForExitAsync()` 完了後の `finally` まで保持し続ける**。検証失敗または共有ロック取得失敗時は `git` を起動せず **`HooksPathPreparationFailed`** で中断する |
+
+**Windows 方式で「作成不可・TOCTOU 防止・フック非実行」が成立する根拠**：
+1. **通常ファイル指定による OS レベルのフック作成不能**：`core.hooksPath` にディレクトリではなく 0 バイト通常ファイルを渡すことで、Git が実行しようとする `<hooksPath>\post-checkout` は通常ファイル配下へのパス解決（`ENOTDIR` / `ERROR_PATH_NOT_FOUND`）となり、どのユーザー・別プロセスであっても同位置にフックファイルを配置できない（Unix の `/dev/null` と同一原理）。
+2. **オープンハンドルによる差し替え（TOCTOU）完全防止**：`FileShare.Delete` と `FileShare.Write` を除いたハンドルを `codeView` が起動前から終了後まで握り続けるため、検証と `git switch` 起動・実行の隙間に別プロセスが当該ファイルまたは親フォルダを削除・リネーム・置換しようとしても Windows カーネル（`ERROR_SHARING_VIOLATION`）で拒否される。
+3. **将来のフォールバック注記**：万一将来の Git for Windows が `core.hooksPath` に通常ファイルを許容しない仕様へ変更された場合でも、`FileAttributes.ReadOnly` は使わず、専用空ディレクトリに対する明示的 NTFS ACL（`DirectorySecurity` による `CreateFiles | CreateDirectories | WriteData | AppendData | Delete | DeleteSubdirectoriesAndFiles` の Deny）とディレクトリハンドルロックを併用する方式へ切り替える。
 
 ### 4.3 非キャンセル・30 秒非 Kill 継続通知と終了時ポリシー
 
 1. `process.Start()` が成功した瞬間から、**タイムアウトやユーザー操作・終了処理による `process.Kill()` は絶対に行わない**（`GitWriteProcessRunner.RunAsync` は強制停止用 `CancellationToken` を受け取らない）。
 2. `StandardOutput`（上限 `MaxSwitchStdoutBytes = 1 MiB`）および `StandardError`（上限 `StderrMaxBytes = 64 KiB`）は、読み取り専用ランナーと同じデッドロック防止のために並列非同期ドレインするが、**`stopOnLimit: false`** を指定する。すなわち保持バッファが上限に達してもストリーム読み込み自体は `EOF` まで読み捨て継続し、プロセスを破棄・ブロックさせない。
 3. プロセス起動と同時に `TimeProvider` ベースのタイマー（`SwitchSlowNotificationThreshold = 30秒`）を開始する。30 秒以内にプロセスが終了しなければ `onSlowRunning?.Invoke()` を 1 回だけ発火して UI 上部バーに「ブランチ切替を継続しています（安全のため中断しません）…」を表示し、プロセス完了（`WaitForExitAsync` ＋ 両ストリーム完了）まで待機を継続する。
-4. **アプリ終了時の扱い**：万一 `git switch` 実行中にウィンドウ閉鎖が要求された場合は、`PendingGitWriteWork` 完了待ち上限を超えてもプロセスを強制 Kill せず、OS 側で `git switch` が自然に完了できる状態を保つ（終了画面または操作中ガードで `git` のデータ破壊を防ぐ）。
+4. **アプリ終了時・ワークスペース破棄時の排他および終了シーケンス**：
+   - ワークスペースの切替・クローズ（`OpenFolderAsync` / `CloseWorkspace`）はブランチ切替実行中（Stage 1〜Stage 8・UI 同期完了まで）禁止し、既存ワークスペースやタブを破棄させない。
+   - ウィンドウ終了（`MainWindow.Closing`）時に `IsBranchSwitchInProgress == true` の場合：
+     - **Stage 1〜5（`git switch` 未開始）**：`preStartCt` をキャンセルし、安全ガード中止とロック解放の完了を待ってから通常の終了処理へ進む。
+     - **Stage 6 以降（`git switch` 開始済み）**：通常の 2 秒 `ShutdownWait` 打ち切りや `AppOperations.Dispose()` へは進まず、`Closing` を保留したまま上部バーへ「ブランチ切替の完了を待ってから終了します（安全のため中断しません）…」を表示し、**`PendingGitWriteWork`（`git switch` 終了 ＋ 異常時再照会・`ContentEpoch` 確定まで）の実完了を完全に待機した後に**、通常の `viewModel.Stop()` → `AppOperations.Dispose()` → `StopAndWaitAsync` を実行してウィンドウを閉じる。
+   - `AppOperations.Dispose()` 内でも防御的に、`GitWriteProcessRunner` が起動した書き込みプロセスへ `KillProcessTree` を呼ぶ経路を一切持たせない。
 
 ### 4.4 異常終了分類と不確定状態からの再確認
 
@@ -265,37 +281,40 @@ flowchart TD
 
 ## 5. `AppOperations` 8 段階排他フローと `WorkspaceState.ContentEpoch`
 
-### 5.1 8 段階排他ゲートと新規受付一時停止
+### 5.1 8 段階排他ゲートと新規受付一時停止・世代／再同期順序
 
-`AppOperations.SwitchLocalBranchAsync(WorkspaceState owner, string targetBranchName, Action? onSlowRunning, CancellationToken preStartCt)` は以下の 8 段階を厳密な順序で実行する。
+`AppOperations.SwitchLocalBranchAsync(WorkspaceState owner, string targetBranchName, Action? onSlowRunning, Action<long, GitWorkspaceSnapshot?, TreeSession?>? beforeResumeUiSync, CancellationToken preStartCt)` は以下の 8 段階を厳密な順序で実行する。`nextContentEpoch` は Stage 6 終了直後に確定させ、Stage 7 で構築する `GitWorkspaceSnapshot`・`TreeSession` に新世代番号を直接付与してから Stage 8 で採用する。また、通常操作の再開前に UI スレッド同期コールバック `beforeResumeUiSync` で旧ブランチの本文・派生状態を同期的に無効化する。
 
 | 段階 | 処理内容 | 失敗／タイムアウト時の挙動 |
 | --- | --- | --- |
-| **1. 排他ロック取得** | `_branchSwitchLock.Wait(0)` で切替の二重実行を防止する。取得できなければ即 `Cancelled`（または「切替処理中」）で終了 | ロック未取得のため副作用なし |
-| **2. 新規受付一時停止** | `_isBranchSwitching = true` とし、`Tabs.SetIntakePaused(true)`、検索新規受付・ツリー遅延展開・Git 全 4 枠（`_gitWorkspaceSlot` / `_gitDocumentSlot` / `_gitHistorySlot` / `_gitDiffViewerSlot`）・`GetLanguageServer` の新規受付を一時停止する | 以降の解除は `finally` で保証 |
-| **3. 実行中処理の停止通知** | `CancelGitOperations`、Presentation 側 Git CTS 取消、`_searches?.Cancel(...)` / 結果無効化、実行中ツリー列挙キャンセル、待機/読込中タブキャンセル、`RetireLanguageServers()`、`CppDefinitionIndex` 更新中断を通知する | `git switch` 未開始のため安全 |
-| **4. 完全終了待機** | `Task.WhenAll(PendingTabWork, PendingTreeWork, PendingSearchWork, PendingGitWork, PendingPresentationGitWork, _retiredLanguageServers)` を `BranchSwitchDrainTimeout`（5 秒・`TimeProvider`）付きで待機する | **5 秒超過時は `git switch` を絶対開始せず**、一時停止を解除し `DrainTimedOut` を返却（必要ならステータスバー／ツリーを再同期） |
+| **1. 排他ロック取得** | `_branchSwitchLock.Wait(0)` で二重実行を防止する。既に切替中、または終了開始済み（`_stopping`）なら即 `Cancelled` で終了 | ロック未取得のため副作用なし |
+| **2. 全処理・ライフサイクル受付停止** | `_isBranchSwitching = true` とし、`OpenFolderAsync`・`CloseWorkspace`・アプリ終了の進行、`Tabs.SetIntakePaused(true)`、検索新規受付・ツリー遅延展開・Git 全 4 枠（`_gitWorkspaceSlot` / `_gitDocumentSlot` / `_gitHistorySlot` / `_gitDiffViewerSlot`）・`GetLanguageServer` の新規受付を一時停止する | 以降の解除は `finally` で保証（ただし `Closing` 時は `PendingGitWriteWork` 完了後に終了へ進む） |
+| **3. 実行中処理の停止通知** | `CancelGitOperations`、Presentation 側 Git CTS 取消、`_searches?.Cancel(...)` / 結果無効化、実行中ツリー列挙キャンセル、待機/読込中タブキャンセル、`RetireLanguageServers()`、`CppDefinitionIndex` 更新中断を通知する。ここで `TabManager` が既に回復不能な例外故障状態（`_faulted`）であればフェイルクローズで中止する | `git switch` 未開始のため安全 |
+| **4. 進行中タスク限定ドレイン待機** | 開始時点で未完了（`!t.IsCompleted`）の進行中タスク（タブ・ツリー・検索・Git 読み取り・Presentation Git・退役 LSP）だけをスナップショットして `BranchSwitchDrainTimeout`（5 秒・`TimeProvider`）付きで待機する（既存 `_retiredGitWork` に残っていた過去セッションの例外タスクを再観測して後続切替を巻き込まない設計。下記注記参照） | **5 秒超過または待機中の進行中タスクの予期しない例外時は `git switch` を絶対開始せず**、一時停止を解除し `DrainTimedOut`（または `SafetyCheckFailed`）を返却 |
 | **5. 多層安全ガード再確認** | Stage 4 完了後の最新状態で `GitClient.CheckBranchSwitchSafetyAsync`（Guard 0〜4）を実行する | ブロック時は一時停止を解除して `Blocked` と理由を返却。作業ツリー不変 |
-| **6. 書き込み専用切替実行** | `GitClient.ExecuteSwitchAsync` を `GitWriteProcessRunner` で実行（非キャンセル・30 秒超過時 `onSlowRunning` 通知・非 Kill） | `ExitCode != 0` 時は `.git/index.lock` 非削除のまま `HEAD`/`status`/ロック再確認を行い、`Failed` / `Indeterminate` と `UpdatedSnapshot` を返却 |
-| **7. 実態再取得** | 新ブランチで `GitClient.FetchWorkspaceSnapshotAsync` および `DirectoryReader.ReadChildrenAsync` を実行し、新 `TreeSession` を準備する | 切替自体は完了しているため失敗時も実態を反映 |
-| **8. `ContentEpoch` 更新・再開** | `owner.AdvanceContentEpoch()` を実行し、`owner.GitSnapshot = newSnapshot`、`owner.Tree = newTree` を確定させ、`GitHistoryCache.Clear()`・`InvalidateCppIndex()` の後、`_isBranchSwitching = false`・`Tabs.SetIntakePaused(false)` で通常受付を再開し、`finally` で排他ロックを解放する | UI 層がタブ・ツリー・パネルを一括再同期 |
+| **6. 書き込み専用切替実行** | `GitClient.ExecuteSwitchAsync` を `GitWriteProcessRunner` で実行（Windows は 0 バイトファイル保持ロック・非キャンセル・30 秒超過時 `onSlowRunning` 通知・非 Kill）。この時点で開始済みタスクを `_activeGitWriteWork`（`PendingGitWriteWork`）へ追跡する | `ExitCode != 0` 時は `.git/index.lock` 非削除のまま `nextContentEpoch = owner.AdvanceContentEpoch()` を採番し、その世代で `HEAD`/`status`/ロック再確認とツリー再構築・旧本文同期無効化を行ったうえで `Failed` / `Indeterminate` を返却 |
+| **7. 次世代採番と実態再取得** | まず `var nextContentEpoch = owner.AdvanceContentEpoch();`（例：`4 -> 5`）で新世代を確保する。続いてこの `nextContentEpoch` を渡して `GitClient.FetchWorkspaceSnapshotAsync(owner.Epoch, nextContentEpoch, ...)` を実行し、`GitWorkspaceSnapshot.ContentEpoch == nextContentEpoch` を持つスナップショットと `nextContentEpoch` 紐付きの `DirectoryReader` / `TreeSession` を構築する | 切替自体は完了しているため失敗時も新 `ContentEpoch` と取得できた状態を同期 |
+| **8. 同期無効化・採用・再開** | （1）`owner.GitSnapshot = newSnapshot`・`owner.Tree = newTree` を確定し、`GitHistoryCache.Clear()`・`InvalidateCppIndex()` を実行する。（2）`_workspaceSearchEpoch.Advance()`・`_searches?.Clear()`。（3）**受付再開前に** `TabManager.InvalidateNormalTabsForBranchSwitch(nextContentEpoch)` と UI 同期コールバック `beforeResumeUiSync(nextContentEpoch, newSnapshot, newTree)` を呼び出し、旧ブランチの本文（`Editor`/`MarkdownSurface` 接続と `LoadedFile`）・ガター差分・Blame・検索結果・ジャンプ履歴を同期的に消去／無効化し、新ツリー・ステータスバーを反映する。（4）以上完了後に `_isBranchSwitching = false`・`Tabs.SetIntakePaused(false)` で通常受付を再開し、`MainWindowViewModel` がバックグラウンドでタブ再読込（アクティブタブ優先）と作業ツリー Diff 再取得を開始する | 旧本文の 1 フレーム残留を防いだ状態で安全に再読込へ移行 |
 
-> **注意**：`PendingTabWork` / `PendingTreeWork` / `PendingGitWork` 等は停止待機中に `Cancel` による `OperationCanceledException` を飲み込んで正常完了する既存規約に従っているため、Stage 4 では例外再送出を抑制しつつ実 I/O タスクおよび `LanguageServerSession.DisposeAsync()` の実終了を待つ。
+> **Stage 4 の過去失敗タスク分離規約（`TrackGitWork` / `WaitForActiveWorkDrainAsync`）**：
+> 既存の `AppOperations.TrackGitWork` は `_retiredGitWork.RemoveAll(static t => t.IsCompletedSuccessfully)` のため、`CancellationToken` で取消終了したタスク（`TaskStatus.Canceled`）や過去の読み取りで失敗済みのタスクがリストに残り得る。終了時監視（`PendingGitWork` in `StopAndWaitAsync`）での未観測例外報告責務は維持しつつ、ブランチ切替の Stage 4 では以下の 2 点で分離する：
+> 1. `TrackGitWork` 側では正常完了だけでなくキャンセル終了（`t.IsCompletedSuccessfully || t.IsCanceled`）も回収対象に含め、不要な `Canceled` タスクの蓄積を防ぐ（`IsFaulted` タスクのみ未観測監視用に残すか、`StopAndWaitAsync` 用一覧へ分離する）。
+> 2. Stage 4 のドレイン待機（`WaitForActiveWorkDrainAsync`）は待機開始時点で **`!t.IsCompleted` のアクティブ実行中タスクのみ** を対象とし、各タスク内の正規キャンセル（`OperationCanceledException`）は正常停止として扱う。過去の完了済み例外タスクが後続のブランチ切替を永続ブロックしない一方、当該待機中に新たに `Faulted` した実行中タスクはフェイルクローズとして切替を中止する。
 
 ### 5.2 `WorkspaceState.ContentEpoch` の採用ガード適用マトリクス
 
-`ContentEpoch` は `WorkspaceState` ごとに保持し、起動時・フォルダ切替時は `0`、ブランチ切替の Stage 8（または異常終了後の実態再同期時）に `AdvanceContentEpoch()` でインクリメントする。各非同期ワーカーは着手時点で `var contentEpoch = owner.ContentEpoch;` を捕捉し、`CanAdopt()` で照合する。
+`ContentEpoch` は `WorkspaceState` ごとに保持し、起動時・フォルダ切替時は `0`、ブランチ切替の Stage 7（および異常終了後の実態再同期時）に `AdvanceContentEpoch()` で単調増加させる（例：`4 -> 5`）。新たに生成される `GitWorkspaceSnapshot`・`TreeSession`・`TabManager._contentEpoch` には同じ世代 `5` が即時設定され、各非同期ワーカーは着手時点で `var contentEpoch = owner.ContentEpoch;`（タブ要求は `TabManager._contentEpoch`）を捕捉して `CanAdopt()` で照合する。
 
 | 非同期処理 | 捕捉する世代キー | `CanAdopt()` 追加条件 | 旧ブランチ世代後着時の挙動 |
 | --- | --- | --- | --- |
-| Git Workspace 取得（`RefreshWorkspaceGitAsync`） | `Epoch`, `ContentEpoch`, `requestId` | `owner.ContentEpoch == contentEpoch` | 旧ブランチのスナップショットを破棄 |
+| Git Workspace 取得（`RefreshWorkspaceGitAsync`） | `Epoch`, `ContentEpoch`, `requestId` | `owner.ContentEpoch == contentEpoch`（生成される `GitWorkspaceSnapshot.ContentEpoch` にも `contentEpoch` を格納） | 旧ブランチのスナップショットを破棄 |
 | Git ファイル差分（`RefreshTabGitDiffAsync`） | `Epoch`, `ContentEpoch`, `TabId`, `DocumentVersion`, `SourceStamp`, `requestId` | `owner.ContentEpoch == contentEpoch && !tab.IsMissingOnBranch` | ガター差分へ不採用 |
 | Git 簡易 Blame（`FetchGitLineBlameAsync`） | `Epoch`, `ContentEpoch`, `TabId`, `DocumentVersion`, `SourceStamp`, `requestId` | `owner.ContentEpoch == contentEpoch && !tab.IsMissingOnBranch` | ステータスバーへ不採用 |
 | Git 履歴一覧・詳細（`FetchGitCommitHistoryAsync` / `DetailAsync`） | `Epoch`, `ContentEpoch`, `GitSnapshot`, `requestId` | `owner.ContentEpoch == contentEpoch` | 旧キャッシュ書込・パネル反映を抑止 |
 | Git Diff ビューア（`FetchGitDiffViewerAsync`） | `Epoch`, `ContentEpoch`, `GitSnapshot`, `requestId` | `owner.ContentEpoch == contentEpoch` | 旧 `HEAD` 差分を不採用 |
-| 通常タブ読込・再読込（`TabManager` / `BuildDocument`） | `LoadEpoch`, `ContentEpoch` | 切替前 `ContentEpoch` の再読込結果は採用せず、`ErrorCode.NotFound` 時は `MarkMissingOnBranch` へ分岐 | 旧本文をタブへ接続せず即時 `Dispose()` |
-| ツリーノード展開（`TreeSession`） | `Workspace.Token`, `TreeSession` インスタンス, `ContentEpoch` | 切替時に旧 `TreeSession.Dispose()` ＋新 `TreeSession` 差し替え | 旧ノード一覧を不採用 |
-| 全文・識別子・定義/参照検索（`SearchCoordinator`） | `_workspaceEpoch`, `_workspaceSearchEpoch`, `ContentEpoch` | 切替時 `_workspaceSearchEpoch.Advance()` ＋ `ContentEpoch` 不一致チェック | 旧一致行の UI ドレイン停止 |
+| 通常タブ読込・再読込（`TabManager` / `BuildDocument`） | `LoadEpoch`, **`Request.ContentEpoch`** | `(!request.Tab.IsVirtual ? request.ContentEpoch == _contentEpoch : true) && request.Tab.LoadEpoch == request.Epoch` | 切替前の読込結果を不採用とし生成物を即時 `Dispose()`。さらに `InvalidateNormalTabsForBranchSwitch` で切替完了時に旧 `File` を先に解放済みのため、`Fail()` 時も旧本文が復活しない |
+| ツリーノード展開（`TreeSession`） | `Workspace.Token`, `TreeSession` インスタンス, `ContentEpoch` | 切替時に旧 `TreeSession.Dispose()` ＋新 `ContentEpoch` 紐付け `TreeSession` 差し替え | 旧ノード一覧を不採用 |
+| 全文・識別子・定義/参照検索（`SearchCoordinator`） | `_workspaceEpoch`, `_workspaceSearchEpoch`, `ContentEpoch` | 切替時 `_workspaceSearchEpoch.Advance()` ＋ `owner.ContentEpoch == contentEpoch` | 旧一致行の UI ドレイン停止 |
 | LSP セッション（Roslyn / clangd） | `owner.Token`, `ContentEpoch` | Stage 3 で `RetireLanguageServers()`、次回利用時は新 `ContentEpoch` 下でオンデマンド再起動 | 旧プロセス通知破棄 |
 
 ### 5.3 シーケンス図
@@ -320,17 +339,19 @@ sequenceDiagram
     User->>UI: "対象ブランチ選択 (Detached時のみ確認モーダル)"
     UI->>VM: "SwitchBranchAsync(targetBranch)"
     VM->>Ops: "SwitchLocalBranchAsync(workspace, targetBranch)"
-    Note over Ops: "Stage 1〜3: 排他ロック取得・新規受付停止・進行中キャンセル/LSP Retire"
-    Ops->>Ops: "Stage 4: PendingWork & LSP 完全終了待機 (最大5秒)"
+    Note over Ops: "Stage 1〜3: 排他ロック取得・OpenFolder/Close/終了排他・進行中キャンセル/LSP Retire"
+    Ops->>Ops: "Stage 4: 未完了アクティブタスク限定待機 (最大5秒)"
     Ops->>Guard: "Stage 5: Guard 0〜4 再確認"
     Guard->>Read: "show-ref / rev-parse --git-path / config --null / status -z / diff -z"
     Read-->>Guard: "すべて安全通過"
-    Ops->>Write: "Stage 6: git -c core.hooksPath=... switch --no-guess --no-recurse-submodules -- <branch>"
+    Ops->>Write: "Stage 6: git -c core.hooksPath=<Sentinel/null> switch --no-guess --no-recurse-submodules -- <branch>"
     Write-->>Ops: "ExitCode 0 (30秒未満・非Kill)"
-    Ops->>Read: "Stage 7: HEAD / status 再取得 & ルート再列挙"
-    Ops->>Ops: "Stage 8: ContentEpoch 更新・キャッシュ破棄・受付再開"
+    Ops->>Ops: "Stage 7a: nextContentEpoch = AdvanceContentEpoch() (例 4->5)"
+    Ops->>Read: "Stage 7b: ContentEpoch=5 で HEAD/status 再取得 & 新ツリー構築"
+    Ops->>Ops: "Stage 8a: 再開前に通常タブ旧本文・派生状態を同期無効化 & Snapshot/Tree 反映"
+    Ops->>Ops: "Stage 8b: 受付再開・ロック解放"
     Ops-->>VM: "Succeeded(UpdatedSnapshot)"
-    VM->>VM: "タブ再同期(不在タブ維持)・Search/History/Tree更新・通知バー非表示"
+    VM->>VM: "新ブランチのタブ非同期再読込(不在時は MarkMissingOnBranch)・通知バー非表示"
     VM-->>UI: "ステータスバー静かに更新"
 ```
 
@@ -365,32 +386,29 @@ sequenceDiagram
 
 ## 6. 切替後の一貫性再同期とタブ別挙動
 
-### 6.1 ワークスペース状態リセット対象
+### 6.1 再開前の同期無効化と再開後の再同期対象
 
-Stage 8 完了後、`MainWindowViewModel` は UI スレッド上で以下を直列に同期する：
+旧ブランチのソースコードや派生情報が新ブランチのUIへ 1 フレームも残留しないよう、Stage 8 の受付再開（`_isBranchSwitching = false`）の**前**と**後**で同期タイミングを明確に分離する。
 
-| 対象 | 切替成功時の扱い | 備考 |
-| --- | --- | --- |
-| `WorkspaceState.GitHistoryCache` | 全破棄（`Clear()`） | 旧ブランチの履歴ページを新ブランチへ持ち越さない |
-| C/C++ 定義タグキャッシュ | `AppOperations.InvalidateCppIndex()` | 次回 F12 時に鮮度再検査・再構築 |
-| `SearchCoordinator` / `SearchResultsPane` | `Clear()` で結果と進捗を消去 | 旧ブランチの検索結果行ジャンプによる行番号ずれを防止 |
-| `NavigationHistory`（進む／戻る履歴） | `_jumps.Clear()`, `_jumpIndex = 0`, `Changed(CanJumpBack, CanJumpForward)` | ファイル不在・行ズレ不整合を防止 |
-| `ReadingTrail` | 経路ノード自体は保持 | クリック復元時は既存の `CheckTrailStampAsync` で整合性検証・案内 |
-| `TreeSession` / `FileTreeViewModel` | Stage 7 で再構築したルート一覧へ差し替え、`ApplyGitSnapshot` を適用 | 展開していた既存フォルダのうち切替先に残るものは表示維持または再展開可能とする |
-| `GitHistoryPanel` | 表示中（`IsVisible == true`）であれば `bypassCache: true` で再読込。非表示なら次回表示時まで遅延 | 起動/切替時の不要 CLI 抑制 |
-| LSP（Roslyn / clangd） | Stage 3 で既に停止済み。切替直後には自動起動せず次回 F12/F1 でオンデマンド起動 | 性能・起動負荷抑止 |
+| 実行時期 | 対象 | 切替時の扱い | 備考 |
+| --- | --- | --- | --- |
+| **受付再開前（UI 同期）** | 通常タブ（`!tab.IsVirtual`）・`Editor` / `MarkdownSurface` | `TabManager.InvalidateNormalTabsForBranchSwitch(nextContentEpoch)` により全通常タブの旧 `LoadedFile`（`DocumentHandle`）を即時破棄・`null` 化し `TabStatus.Loading` へ遷移させ、`Editor.Document` / `MarkdownSurface` を即時デタッチ（読込中表示）する | **`TabManager.ReloadAsync` や `Fail()` が旧 `LoadedFile` を残して `Ready` に戻す経路を構造上遮断**し、切替先にないファイルの旧本文が残存しない |
+| **受付再開前（UI 同期）** | ガター差分・Blame・検索・履歴キャッシュ・ジャンプ履歴・C++タグ | ガター差分クリア、`GitBlameSummary` クリア、`WorkspaceState.GitHistoryCache.Clear()`、`InvalidateCppIndex()`、`SearchCoordinator.Clear()`、`NavigationHistory`（`_jumps.Clear()`, `_jumpIndex = 0`）を同期クリアする | 旧ブランチの位置／結果でのジャンプを即時遮断 |
+| **受付再開前（UI 同期）** | ステータスバー・`TreeSession` / `FileTreeViewModel` | Stage 7 で新 `ContentEpoch` と共に構築した `GitSnapshot`（ブランチ名・バッジ）と新 `TreeSession` を反映する | ツリーとステータスバーは再開時点で新ブランチに一致 |
+| **常時保持** | `ReadingTrail` | 経路ノード自体は保持する | クリック復元時は既存の `CheckTrailStampAsync` で整合性検証・案内 |
+| **受付再開後（非同期）** | 通常タブの再読込・`GitHistoryPanel`・LSP | `_isBranchSwitching = false` 後に **アクティブタブを最優先** に `TabManager.ReloadAsync`（`Request.ContentEpoch == nextContentEpoch`）を投入する。`GitHistoryPanel` は表示中なら `bypassCache: true` で再取得。LSP は切替直後に起動せず次回 F12/F1 でオンデマンド再起動する | 不在タブ（`ErrorCode.NotFound`）は旧 `File == null` のまま確実に `MarkMissingOnBranch` へ遷移 |
 
 ### 6.2 タブ種別ごとの再同期マトリクス
 
-切替成功後、開いている全タブを次の規則で再同期する。完了後のフォーカスは現在アクティブだったタブを維持し、UI 応答性を保つため **アクティブタブを先頭（優先）** に再読込する。
+受付再開前に通常タブの旧 `LoadedFile` を同期無効化したうえで、受付再開後に開いている全タブを次の規則で再同期する。アクティブタブを先頭（最優先）に再読込する。
 
-| タブ種別 | 判定条件 | 切替後の挙動 |
+| タブ種別 | 判定条件 | 切替時の同期処理（再開前 → 再開後） |
 | --- | --- | --- |
-| 通常タブ（切替先に存在） | `!tab.IsVirtual` かつ新ブランチ上にファイル存在 | `TabManager.ReloadAsync(tab)` を実行。`DocumentVersion` を更新し `ClearGitState()` のうえ、構文ハイライト・Markdown 表示・左ガター差分・（有効なら）Blame を再取得する。表示位置は既存の行範囲補正で復元する |
-| 通常タブ（切替先に不在） | `!tab.IsVirtual` かつ `ReloadAsync` が `ErrorCode.NotFound` を返す | **タブを自動クローズしない**。`MarkMissingOnBranch(tab, targetBranch, previousBranch)` で旧本文を破棄し、専用画面（「元のブランチへ戻す」「このタブを閉じる」）へ切り替える |
-| Phase 2 過去リビジョン仮想タブ | `tab.IsVirtualRevision` | **そのまま維持**（特定コミットハッシュ不変スナップショットのため再読込しない） |
-| Phase 3 コミット Diff タブ | `tab.IsVirtualDiff && TargetKind == CommitVsParent` | **そのまま維持**（コミット間の不変比較のため再取得しない） |
-| Phase 3 作業ツリー Diff タブ | `tab.IsVirtualDiff && TargetKind == WorkingTreeVsHead` | 比較基準 `HEAD` が変わったため、アクティブタブは新 `HEAD` に対して即時再取得する。非アクティブタブには `DiffIsStale = true` を設定し、タブ選択時に自動再取得（ファイルが新ブランチで消滅していれば専用案内・クローズ導線を表示）する |
+| 通常タブ（切替先に存在） | `!tab.IsVirtual` かつ新ブランチ上にファイル存在 | 再開前に旧 `LoadedFile` 破棄＆デタッチ → 再開後に `TabManager.ReloadAsync(tab)` を実行。`Request.ContentEpoch == _contentEpoch` を検証して新本文を接続し、構文ハイライト・Markdown 表示・左ガター差分・（有効なら）Blame を再取得する。表示位置は既存の行範囲補正で復元する |
+| 通常タブ（切替先に不在） | `!tab.IsVirtual` かつ再読込で `ErrorCode.NotFound` | **再開前の時点で既に旧 `LoadedFile` 破棄済み（画面非表示）** → 再読込 `NotFound` により自動クローズせず `MarkMissingOnBranch(tab, targetBranch, previousBranch)` へ確定し、専用画面（「元のブランチへ戻す」「このタブを閉じる」）を表示する |
+| Phase 2 過去リビジョン仮想タブ | `tab.IsVirtualRevision` | **そのまま維持**（特定コミットハッシュ不変スナップショットのため無効化・再読込しない） |
+| Phase 3 コミット Diff タブ | `tab.IsVirtualDiff && TargetKind == CommitVsParent` | **そのまま維持**（コミット間の不変比較のため無効化・再取得しない） |
+| Phase 3 作業ツリー Diff タブ | `tab.IsVirtualDiff && TargetKind == WorkingTreeVsHead` | 比較基準 `HEAD` が変わったため、再開前に `DiffIsStale = true`（アクティブタブは `DiffDocument = null`・`Status = Loading` にして旧 Diff 非表示化）を設定し、再開後にアクティブタブは新 `HEAD` に対して即時再取得、背景タブはタブ選択時に自動再取得する |
 
 ### 6.3 切替先不在ファイルタブ（`IsMissingOnBranch`）の動作境界
 
@@ -435,10 +453,11 @@ Stage 8 完了後、`MainWindowViewModel` は UI スレッド上で以下を直�
   - 現在の `RowDefinitions="Auto,Auto,Auto,*"`（TabList, VirtualRevisionBanner, InFileSearchBar, Surface）を **`RowDefinitions="Auto,Auto,Auto,Auto,*"`** とし、`Row 1`（`TabList` 直下・各バナーの上）に `GitBranchNoticeBar` を配置する（以降 `VirtualRevisionBanner`=`Row 2`, `InFileSearchBar`=`Row 3`, 本文/Markdown/Diff/`MissingOnBranchOverlay`=`Row 4`）。
 - **静かな正常完了原則**：
   - 通常の切替が成功した際は `GitBranchNoticeBar.IsVisible` を **`false`** のまま維持し、通知バーは出さない（ステータスバーの `GitBranchLabel` のみ静かに更新する）。
-- **1 行上部バー表示条件（以下の 3 ケース限定）**：
-  1. **30 秒超過継続中**：`ブランチ切替を継続しています（安全のため中断しません）…`（閉じる `×` ボタン非表示または無効）。完了・終了時に自動で閉じる。
+- **1 行上部バー表示条件（以下の 4 ケース限定）**：
+  1. **30 秒超過継続中・終了待機中**：`ブランチ切替を継続しています（安全のため中断しません）…`、または終了保留時 `ブランチ切替の完了を待ってから終了します（安全のため中断しません）…`（閉じる `×` ボタン非表示または無効）。完了時に自動で閉じる。
   2. **多層安全ガードによるブロック・5 秒待機超過**：ブロック種別ごとの簡潔な理由と対処ヒント（例：`未コミットの変更があるためブランチを切り替えられません`、`外部フィルター（Git LFS 等）が設定されているため安全上ブランチ切替を無効化しています`、`他の操作と衝突する Ignored/未追跡ファイル「<Detail>」があるため切り替えられません` 等）＋右端に閉じる `×` ボタン。
-  3. **切替失敗・不確定状態**：エラー理由（別 Worktree 使用中・外部変更衝突等）＋ `HasIndexLock` 時は手動確認案内（`.git/index.lock` が残存していること・他 Git プロセス終了後の手動確認が必要である旨）＋閉じる `×` ボタン。
+  3. **切替中のワークスペース切替ブロック**：`ブランチ切替中はフォルダを切り替えられません`（フォルダ切替・再読込・ドロップ等の抑止通知）＋閉じる `×` ボタン。
+  4. **切替失敗・不確定状態**：エラー理由（別 Worktree 使用中・外部変更衝突等）＋ `HasIndexLock` 時は手動確認案内（`.git/index.lock` が残存していること・他 Git プロセス終了後の手動確認が必要である旨）＋閉じる `×` ボタン。
 - **消失タブ専用ビュー（`MissingOnBranchOverlay`）**：
   - `Grid.Row="4"` 内で `IsVisible="{Binding IsActiveTabMissingOnBranch}"`（かつ他の本文/`MarkdownSurface`/`DiffSurfaceHost` は非表示）として中央表示し、`元のブランチへ戻す（<previousBranch>）` ボタンと `このタブを閉じる` ボタンを配置する。
 
@@ -464,6 +483,8 @@ Stage 8 完了後、`MainWindowViewModel` は UI スレッド上で以下を直�
 | `GitBranchUnbornHead` | `初回コミット前のためブランチを切り替えられません` |
 | `GitBranchNoMatch` | `一致するローカルブランチがありません` |
 | `GitBranchSwitchSlowNotice` | `ブランチ切替を継続しています（安全のため中断しません）…` |
+| `GitBranchSwitchBlocksWorkspaceChange` | `ブランチ切替中はフォルダを切り替えられません` |
+| `GitBranchSwitchWaitingShutdown` | `ブランチ切替の完了を待ってから終了します（安全のため中断しません）…` |
 | `GitBranchDetachedConfirmTitle` | `Detached HEAD からのブランチ切替` |
 | `GitBranchDetachedConfirmBody` | `現在は特定のコミット（@ {0}）を直接開いています。ブランチ「{1}」へ切り替えると、コミット番号を控えていない限り元の位置へ戻りづらくなります。切り替えますか？` |
 | `GitBranchDetachedConfirmAction` | `切替を実行` |
@@ -509,7 +530,7 @@ Stage 8 完了後、`MainWindowViewModel` は UI スレッド上で以下を直�
 
 | テスト ID | 区分 | 正常系観点 | 異常系・境界値観点 |
 | --- | --- | --- | --- |
-| `GIT-17` | 単体（バージョン判定・ブランチ一覧パーサー・書込ランナー） | `git --version` 各種文字列解析（2.23.0 / 2.45.2.windows.1 / Apple Git）、`for-each-ref %00` の 5 フィールド解析・更新日時降順・現在ブランチ `*` 判定、書込ランナーへの `--literal-pathspecs`・`-c core.hooksPath` 付与と `--no-optional-locks` / `GIT_OPTIONAL_LOCKS=0` **非付与** | Git 2.22.x での `SupportsSwitch == false`（Phase 1〜3 は継続動作）、500 件 / **501 件目検知**（`IsTruncated == true`）、stdout 1 MiB 超過境界、subject 内の `\n`/`\r`/`\t`/Bidi 制御文字サニタイズと 200 文字切り詰め、`git switch` の **30 秒通知発火かつ非 Kill 完了**、stdout 1 MiB 超でもパイプ詰まりなく完了すること、Windows 空ディレクトリ `core.hooksPath` 事前検証失敗（リパースポイント／非空）時の起動前ブロック |
-| `GIT-18` | 単体・結合（多層安全ガード `GitBranchSwitchGuard`） | クリーンなローカルリポジトリでの Guard 0〜4 全通過、Unborn 回避時の `NoOpSameBranch` 判定、マージ等のマーカー不存在確認、`config --null` 終了コード `1` 空出力での通過 | Guard 0（空・制御文字・タグ/リモート名指定・`!HasHeadCommit`）、Guard 1（`MERGE_HEAD`・`rebase-merge`・`rebase-apply`・`CHERRY_PICK_HEAD`・`REVERT_HEAD`・`BISECT_LOG`・`index.lock`・各コマンド失敗）、Guard 2（`filter.lfs.smudge` / `filter.*.process` 定義検出・空白のみの値は許容・失敗時フェイルクローズ）、Guard 3（サブフォルダを開いている状態での**リポジトリ別サブディレクトリ追跡変更**検知、`Truncated` 時フェイルクローズ）、Guard 4（Ignored file 衝突・未追跡ファイル衝突・リネーム先ファイル衝突・祖先パス衝突 `config` 対 `config/app.json`・`build/` 対 `build`・`--diff` 4 MiB 超過/失敗時のフェイルクローズ） |
-| `GIT-19` | 結合（`AppOperations` 8 段階ゲート・`ContentEpoch`・UI 状態同期） | `BranchSwitch` 成功後の `ContentEpoch` 更新・`GitHistoryCache` クリア・`NavigationHistory` クリア・C/C++ タグ無効化・LSP 退役・`TreeSession` 再列挙・存在タブ再読込・不在タブ `IsMissingOnBranch` 保持（「元のブランチへ戻す」「このタブを閉じる」）・過去リビジョンタブ＆コミット Diff タブ保持・作業ツリー Diff 再取得、正常完了時に上部通知バーが非表示であること | 二重切替呼び出しのロック拒否、切替中の新規検索/ツリー/タブ/Git 要求ブロック、Stage 4 で `PendingGitWork` や LSP 終了が 5 秒タイムアウトした際に **`git switch` を起動せず復帰する**こと、切替前 `ContentEpoch` の遅延 Diff/Blame/検索/履歴完了が完全不採用になること、Detached HEAD からのみ確認モーダルが出ること、同一ブランチ選択の完全無操作、30 秒通知表示、`Indeterminate` 時の再確認・`.git/index.lock` 非削除・案内表示 |
-| `GIT-20` | 実リポジトリ結合 | 一時実 Git リポジトリ（`git >= 2.23`）での `main` ↔ `feat` 実切替、ファイル追加・削除・変更のツリー/タブ反映、通常テキストタブと消失タブ切替→「元のブランチへ戻す」での自動復帰、Detached HEAD からの復帰、`post-checkout` フックを配置しても **`core.hooksPath` によりフックが絶対実行されないこと**、`--no-recurse-submodules` によるサブモジュール非変更 | ダミー `filter.test.smudge` を設定した実リポジトリでの切替安全ブロック、`.gitignore` 対象ファイルや未追跡ファイルと切替先追加ファイル／リネーム先／祖先階層が衝突する場合の安全ブロック、リンク Worktree 使用中ブランチへの切替失敗と実態維持、事前生成した `.git/index.lock` 存在時の安全ブロックかつ **ファイルが自動削除されないこと**の確認 |
+| `GIT-17` | 単体（バージョン判定・ブランチ一覧パーサー・書込ランナー） | `git --version` 各種文字列解析（2.23.0 / 2.45.2.windows.1 / Apple Git）、`for-each-ref %00` の 5 フィールド解析・更新日時降順・現在ブランチ `*` 判定、書込ランナーへの `--literal-pathspecs`・`-c core.hooksPath` 付与と `--no-optional-locks` / `GIT_OPTIONAL_LOCKS=0` **非付与** | Git 2.22.x での `SupportsSwitch == false`（Phase 1〜3 は継続動作）、500 件 / **501 件目検知**（`IsTruncated == true`）、stdout 1 MiB 超過境界、subject 内の `\n`/`\r`/`\t`/Bidi 制御文字サニタイズと 200 文字切り詰め、`git switch` の **30 秒通知発火かつ非 Kill 完了**、stdout 1 MiB 超でもパイプ詰まりなく完了すること、Windows の 0 バイト通常ファイル `core.hooksPath` 保持ロック中に `<hooksPath>\post-checkout` 作成・ファイル削除/リネームが OS レベルで失敗すること、リパースポイント検知時の起動前ブロック（`HooksPathPreparationFailed`） |
+| `GIT-18` | 単体・結合（多層安全ガード `GitBranchSwitchGuard`） | クリーンなローカルリポジトリでの Guard 0〜4 全通過、Unborn 回避時の `NoOpSameBranch` 判定、マージ等のマーカー不存在確認、`config --null` 終了コード `1` 空出力での通過、**POSIX（`isWindows: false`）で `src/my\source.cs` のような `\` を含む正当な相対パスを受理すること** | Guard 0（空・制御文字・タグ/リモート名指定・`!HasHeadCommit`）、Guard 1（`MERGE_HEAD`・`rebase-merge`・`rebase-apply`・`CHERRY_PICK_HEAD`・`REVERT_HEAD`・`BISECT_LOG`・`index.lock`・各コマンド失敗）、Guard 2（`filter.lfs.smudge` / `filter.*.process` 定義検出・空白のみの値は許容・失敗時フェイルクローズ）、Guard 3（サブフォルダを開いている状態での**リポジトリ別サブディレクトリ追跡変更**検知、`Truncated` 時フェイルクローズ）、Guard 4（Ignored file 衝突・未追跡ファイル衝突・リネーム先ファイル衝突・祖先パス衝突 `config` 対 `config/app.json`・`build/` 対 `build`・POSIX の `src/my\source.cs` 衝突検査・`isWindows: true` で `\` 拒否・`--diff` 4 MiB 超過/失敗時のフェイルクローズ） |
+| `GIT-19` | 結合（`AppOperations` 8 段階ゲート・`ContentEpoch`・ライフサイクル排他・UI 状態同期） | Stage 7 で採番した新 `ContentEpoch` が `GitWorkspaceSnapshot`・`TreeSession`・`TabManager` へ同一値で設定されること、**受付再開前に全通常タブの旧 `LoadedFile` 破棄＆本文デタッチと派生状態クリアが同期完了すること**、存在タブ再読込・不在タブ `IsMissingOnBranch` 保持（「元のブランチへ戻す」「このタブを閉じる」）・過去リビジョンタブ＆コミット Diff タブ保持・作業ツリー Diff 再取得、正常完了時に上部通知バーが非表示であること | 二重切替呼び出しのロック拒否、切替中の **`OpenFolderAsync`・`CloseWorkspace` 拒否と `MainWindow.Closing` の `PendingGitWriteWork` ＋再照会完了待機（`Dispose()` 先行防止）**、切替中の新規検索/ツリー/タブ/Git 要求ブロック、Stage 4 で `PendingGitWork` や LSP 終了が 5 秒タイムアウトした際に **`git switch` を起動せず復帰する**こと、過去セッションの完了済み失敗/キャンセルタスクが Stage 4 を阻害しない一方、新規例外はフェイルクローズすること、切替前 `ContentEpoch` の遅延 Diff/Blame/検索/履歴/タブ読込完了が完全不採用になること、再読込失敗/`NotFound` 時に旧ブランチ本文が決して復活しないこと、Detached HEAD からのみ確認モーダルが出ること、同一ブランチ選択の完全無操作、30 秒通知表示、`Indeterminate` 時の再確認・`.git/index.lock` 非削除・案内表示 |
+| `GIT-20` | 実リポジトリ結合 | 一時実 Git リポジトリ（`git >= 2.23`）での `main` ↔ `feat` 実切替、ファイル追加・削除・変更のツリー/タブ反映、通常テキストタブと消失タブ切替→「元のブランチへ戻す」での自動復帰、Detached HEAD からの復帰、`post-checkout` フックを配置しても **`core.hooksPath`（Unix `/dev/null`・Windows オープンロック付き 0 バイト通常ファイル）によりフックが絶対作成・実行されないこと**、`--no-recurse-submodules` によるサブモジュール非変更 | ダミー `filter.test.smudge` を設定した実リポジトリでの切替安全ブロック、`.gitignore` 対象ファイルや未追跡ファイルと切替先追加ファイル／リネーム先／祖先階層が衝突する場合の安全ブロック、リンク Worktree 使用中ブランチへの切替失敗と実態維持、事前生成した `.git/index.lock` 存在時の安全ブロックかつ **ファイルが自動削除されないこと**の確認 |

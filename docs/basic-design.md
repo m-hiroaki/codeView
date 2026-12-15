@@ -449,13 +449,13 @@ Phase 1・2 の読み取り専用 CLI 基盤と Git 履歴パネルを発展さ�
   - **ブランチ切替コマンド**：`git switch --no-guess --no-recurse-submodules -- <branchName>`（`git checkout` は使用しない）。引数はすべて `ProcessStartInfo.ArgumentList` 経由で渡す。
   - **オフライン保護・フック／外部フィルター抑止**：
     - 安全引数・環境変数として `--literal-pathspecs`・`-c core.quotepath=false`・`-c core.fsmonitor=false`・`-c diff.external=`・`-c diff.textconv=`・`-c gc.auto=0`・`-c credential.helper=`、`GIT_TERMINAL_PROMPT=0`・`GIT_PAGER=cat`・`GIT_NO_LAZY_FETCH=1`・`LC_ALL=C` を維持する（`--no-optional-locks` / `GIT_OPTIONAL_LOCKS=0` は読み取りコマンド専用とし、`git switch` 本体には付与しない）。
-    - **Git hooks 無効化**：`-c core.hooksPath=<無効パス>`（Unix/macOS は `/dev/null`、Windows は専用の読み取り専用空ディレクトリ等、空文字フォールバックを避ける指定）を付与し、`post-checkout` を含む全フックを実行させない。
+    - **Git hooks 無効化**：`-c core.hooksPath=<無効パス>`（Unix/macOS は `/dev/null`、Windows は排他ハンドルロック付き 0 バイト空センチネルファイル等、書き込みおよび差し替え不能な無効パス）を付与し、`post-checkout` を含む全フックの作成・実行を OS レベルで阻止する。
     - **外部 smudge / process filter 抑止**：切替前に `git config --get-regexp '^filter\..*\.(smudge|process)$'` 等で有効な外部 filter ドライバー（Git LFS 等）を検知した場合は、filter を強制無効化してポインタ展開になる事故を防ぐため、理由を表示して切替を安全ブロックする。
 - **多層安全ガード・排他制御・書き込み専用プロセス管理**：
   - **フェイルクローズ原則**：安全確認コマンドの起動失敗・タイムアウト・stdout 上限超過・パース失敗・不正な NUL 区切り・進行中操作の検出失敗はいずれも「変更なし」と見なさず必ず切替を中断する。
   - **8 段階の排他実行フロー**：`AppOperations` にブランチ切替用の排他ゲート（切替中フラグ＋排他ロック）を設け、以下の順で実行する。
     1. 排他ロックを取得し二重実行を防止する。
-    2. 検索・ツリー列挙・タブ読込・全 Git 読み取り（`_gitWorkspaceSlot` / `_gitDocumentSlot` / `_gitHistorySlot` / `_gitDiffViewerSlot`）・LSP の新規受付を一時停止する。
+    2. 検索・ツリー列挙・タブ読込・全 Git 読み取り（`_gitWorkspaceSlot` / `_gitDocumentSlot` / `_gitHistorySlot` / `_gitDiffViewerSlot`）・LSP の新規受付を一時停止し、切替完了・UI 再同期までワークスペース切替／クローズおよびアプリ終了（`PendingGitWriteWork` 完了待機）を排他制御する。
     3. 実行中の各 Coordinator・Git 読み取り処理・LSP（`RetireLanguageServers()`）へキャンセル／停止を通知する。
     4. `PendingTabWork`・`PendingTreeWork`・`PendingSearchWork`・`PendingGitWork` および LSP プロセスの完全終了を待機する（待機タイムアウト［例：5 秒］超過時は `git switch` を開始せず安全中断し通常状態へ復帰する）。
     5. 多層安全ガードを再確認する：
@@ -464,8 +464,8 @@ Phase 1・2 の読み取り専用 CLI 基盤と Git 履歴パネルを発展さ�
        - `git status --porcelain=v1 -z -unormal` を再実行し、追跡ファイル（`M`/`A`/`D`/`R`/`C`/`T`/`U`）の変更・競合が 1 件でもあればブロックする。
        - `git diff --name-only --diff-filter=A -z HEAD <targetBranch>` で切替先に新規配置されるファイル一覧を取得し、各パスおよび祖先パスについてローカルの `File.Exists` / `Directory.Exists` を照合する。Ignored file の上書きやファイル↔ディレクトリ衝突（例：`config/` 対 `config`）を 1 件でも検知した場合は中断する（差分取得失敗・上限超過時もフェイルクローズ）。
     6. 読み取り専用の `GitProcessRunner` と分離した**書き込み専用実行経路**で `git switch` を排他実行する。開始後は手動キャンセル不可とし、**タイムアウト（30 秒）到達時にプロセスを強制 Kill しない**（30 秒超過時は UI 上部バーで処理継続中を通知し終了まで待機）。異常終了（別 Worktree 使用中・外部変更衝突・起動失敗等）またはやむを得ない中断時はリポジトリ状態を「不確定」として扱い、`.git/index.lock` を自動削除せず、`HEAD`・`git status`・ロックファイル有無を再確認して必要に応じ手動復旧を案内する。
-    7. 新ブランチの `HEAD`・`git status`・ファイルツリーを再取得する。
-    8. `WorkspaceState.ContentEpoch` を更新し、UI を再同期して通常操作の受付を再開する。
+    7. 次の `WorkspaceState.ContentEpoch` を採番し、その世代を付与して新ブランチの `HEAD`・`git status`・ファイルツリーを再取得する。
+    8. 通常操作再開前に旧ブランチの通常タブ本文（`LoadedFile` 破棄・画面デタッチ）と派生 UI 状態を同期的に無効化し、新スナップショット・新ツリーを確定したうえで受付を再開し、バックグラウンドでタブを再読込する。
 - **切替後のアプリ状態の一貫性再同期**：
   - ワークスペース寿命を表す読み取り専用の `WorkspaceState.Epoch` とは別に、ブランチ・作業ツリー世代を表す `WorkspaceState.ContentEpoch` を新設し、Git 取得・履歴・Diff・タブ再読込・検索・LSP の結果採用条件に含めることで旧ブランチ世代の遅延完了通知を全遮断する。
   - `SearchCoordinator` の結果と `NavigationHistory` をクリアし、`TreeSession` を再列挙する。
