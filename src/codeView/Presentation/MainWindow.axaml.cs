@@ -363,6 +363,7 @@ internal sealed partial class MainWindow : Window
             eventArgs.Cancel = true;
             if (_closing || checkingTrailClose) return;
             checkingTrailClose = true;
+            await viewModel.PrepareShutdownDuringBranchSwitchAsync();
             var canClose = await viewModel.CanLeaveTrailAsync();
             checkingTrailClose = false;
             if (!canClose) return;
@@ -1175,7 +1176,6 @@ internal sealed partial class MainWindow : Window
             await dialog.ShowDialog(this);
         });
     private async void RefreshWorkspaceClicked(object? sender, RoutedEventArgs args) => await RunAsync(_viewModel.RefreshWorkspaceAsync);
-    private async void RefreshGitClicked(object? sender, RoutedEventArgs args) => await RunAsync(_viewModel.RefreshGitWorkspaceAsync);
     private void ToggleGitBlameClicked(object? sender, RoutedEventArgs args) => Run(_viewModel.ToggleGitBlame);
 
     private async Task OpenParentWorkspaceAsync()

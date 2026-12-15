@@ -170,7 +170,8 @@ internal sealed class GitHistoryParserTests
             Assert.That(GitPathHelper.TryValidateRepoRelativePath("src/日本語 ファイル.cs", out _), Is.True);
             Assert.That(GitPathHelper.TryValidateRepoRelativePath("../secret.txt", out _), Is.False);
             Assert.That(GitPathHelper.TryValidateRepoRelativePath("/abs/path.txt", out _), Is.False);
-            Assert.That(GitPathHelper.TryValidateRepoRelativePath("win\\path.txt", out _), Is.False);
+            Assert.That(GitPathHelper.TryValidateRepoRelativePath("win\\path.txt", out _, isWindows: true), Is.False);
+            Assert.That(GitPathHelper.TryValidateRepoRelativePath("src/my\\source.cs", out _, isWindows: false), Is.True);
             Assert.That(GitPathHelper.TryValidateRepoRelativePath("a\nb.txt", out _), Is.False);
         });
     }

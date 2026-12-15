@@ -20,7 +20,9 @@ internal sealed class TabViewModel(TabState state) : INotifyPropertyChanged
     {
         TabStatus.Loading => UiStrings.TabLoading,
         TabStatus.Reloading => UiStrings.TabReloading,
-        TabStatus.Failed => State.WasCancelled ? UiStrings.TabCancelled : UiStrings.TabFailed,
+        TabStatus.Failed => State.IsMissingOnBranch ? UiStrings.TabMissingOnBranch
+            : State.WasCancelled ? UiStrings.TabCancelled
+            : UiStrings.TabFailed,
         _ => ""
     };
     public event PropertyChangedEventHandler? PropertyChanged;

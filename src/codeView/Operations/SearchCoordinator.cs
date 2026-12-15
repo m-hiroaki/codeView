@@ -11,6 +11,7 @@ internal sealed class WorkspaceSearchOperation
     private readonly TaskCompletionSource<bool> _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource<OperationResult<SearchCompletion>> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal WorkspaceState Workspace { get; }
+    internal long CapturedContentEpoch { get; }
     internal CancellationTokenSource? Lifetime { get; set; }
     internal CancellationToken Token { get; }
     internal WorkspaceSearchSession? Session { get; set; }
@@ -24,7 +25,7 @@ internal sealed class WorkspaceSearchOperation
     internal WorkspaceSearchOperation(WorkspaceState workspace, WorkspaceSearchRequest request,
         Func<WorkspaceSearchRequest, CancellationToken, WorkspaceSearchSession> startWorker)
     {
-        (Workspace, Request, StartWorker) = (workspace, request, startWorker);
+        (Workspace, CapturedContentEpoch, Request, StartWorker) = (workspace, workspace.ContentEpoch, request, startWorker);
         Lifetime = CancellationTokenSource.CreateLinkedTokenSource(workspace.Token);
         Token = Lifetime.Token;
     }
@@ -45,7 +46,8 @@ internal sealed class WorkspaceSearchOperation
 internal sealed class SearchCoordinator(Func<WorkspaceSearchRequest, CancellationToken, WorkspaceSearchSession> start,
     Func<WorkspaceState?> workspace, OperationIdentity epoch, OperationIdentity requestIds,
     Func<WorkspaceSearchRequest, CancellationToken, WorkspaceSearchSession>? findReferences = null,
-    Func<WorkspaceSearchRequest, CancellationToken, WorkspaceSearchSession>? findCppDefinitions = null) : IDisposable
+    Func<WorkspaceSearchRequest, CancellationToken, WorkspaceSearchSession>? findCppDefinitions = null,
+    Func<bool>? isPaused = null) : IDisposable
 {
     private WorkspaceSearchOperation? _waiting;
     private WorkspaceSearchOperation? _active;
@@ -54,7 +56,7 @@ internal sealed class SearchCoordinator(Func<WorkspaceSearchRequest, Cancellatio
     private bool _pumping, _disposed, _faulted;
 
     public WorkspaceSearchOperation? Current { get; private set; }
-    public bool CanStart => !_disposed && !_faulted && workspace()?.CanSearch == true;
+    public bool CanStart => !_disposed && !_faulted && workspace()?.CanSearch == true && isPaused?.Invoke() != true;
     internal bool HasSearchWork => Volatile.Read(ref _active) is not null || Volatile.Read(ref _waiting) is not null;
     public Task PendingWork => ObservePendingAsync();
 
@@ -139,6 +141,7 @@ internal sealed class SearchCoordinator(Func<WorkspaceSearchRequest, Cancellatio
     private bool IsCurrent(WorkspaceSearchOperation operation) => !_disposed && !_faulted
         && ReferenceEquals(Current, operation) && ReferenceEquals(workspace(), operation.Workspace)
         && operation.Workspace.CanSearch && operation.Request.WorkspaceEpoch == operation.Workspace.Epoch
+        && operation.CapturedContentEpoch == operation.Workspace.ContentEpoch
         && operation.Request.SearchEpoch == epoch.Current;
 
     private void Stop(WorkspaceSearchOperation operation, SearchCancellationCause cause)

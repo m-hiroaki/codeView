@@ -18,6 +18,13 @@ internal sealed partial class MainWindowViewModel
     private CancellationTokenSource? _gitHistoryDetailUiCts;
     private CancellationTokenSource? _gitDiffViewerUiCts;
     private CancellationTokenSource? _diffSyntaxUiCts;
+    private CancellationTokenSource? _gitBranchListUiCts;
+    private CancellationTokenSource? _branchSwitchPreStartCts;
+    private Task<GitBranchSwitchResult>? _activeBranchSwitchTask;
+    private bool _isGitBranchNoticeVisible;
+    private string _gitBranchNoticeText = "";
+    private bool _isGitBranchNoticeError;
+    private bool _canDismissGitBranchNotice = true;
     private readonly List<Task> _retiredPresentationGitWork = [];
     private readonly HashSet<long> _diffFullContextDisallowedTabIds = [];
     private (long TabId, long DocumentVersion, int Line)? _gitBlameTargetKey;
@@ -41,6 +48,9 @@ internal sealed partial class MainWindowViewModel
 
     private GitHistoryPanelViewModel? _gitHistoryPanel;
     public GitHistoryPanelViewModel GitHistoryPanel => _gitHistoryPanel ??= CreateGitHistoryPanel();
+
+    private GitBranchSwitcherViewModel? _branchSwitcher;
+    public GitBranchSwitcherViewModel BranchSwitcher => _branchSwitcher ??= new GitBranchSwitcherViewModel();
 
     private DiffViewerViewModel? _diffViewer;
     public DiffViewerViewModel DiffViewer => _diffViewer ??= new DiffViewerViewModel();
@@ -76,10 +86,32 @@ internal sealed partial class MainWindowViewModel
     public bool IsVirtualActive => _displayedTab?.IsVirtual == true;
 
     public bool CanShowHeadDiffForActiveFile => !_stopping
+        && !IsBranchSwitchInProgress
         && IsGitRepositoryActive
-        && _displayedTab is { Status: TabStatus.Ready, IsVirtual: false } tab
+        && _displayedTab is { Status: TabStatus.Ready, IsVirtual: false, IsMissingOnBranch: false } tab
         && operations.Workspace is { GitSnapshot: { } snapshot }
         && operations.TryResolveTrackedRepoRelativePath(snapshot, tab.Path, out _);
+
+    public bool IsBranchSwitchInProgress => operations.IsBranchSwitchInProgress;
+    public Task PendingGitWriteWork => operations.PendingGitWriteWork;
+    public bool IsDetachedHead => _gitSnapshot?.Repository?.IsDetachedHead == true;
+    public string CurrentDetachedShortHash => _gitSnapshot?.Repository?.HeadShortHash ?? "?";
+
+    public bool IsGitBranchNoticeVisible => _isGitBranchNoticeVisible;
+    public string GitBranchNoticeText => _gitBranchNoticeText;
+    public bool IsGitBranchNoticeError => _isGitBranchNoticeError;
+    public bool CanDismissGitBranchNotice => _canDismissGitBranchNotice;
+
+    public bool IsActiveTabMissingOnBranch => _displayedTab is { IsMissingOnBranch: true };
+    public string MissingOnBranchTitle => _displayedTab is { IsMissingOnBranch: true, MissingOnBranchName: { } branch }
+        ? string.Format(CultureInfo.CurrentCulture, UiStrings.GitBranchMissingOnBranchTitle, branch)
+        : "";
+    public string MissingOnBranchFilePath => _displayedTab is { IsMissingOnBranch: true } tab ? tab.Path.DisplayPath : "";
+    public bool CanSwitchBackToPreviousBranch => _displayedTab is { IsMissingOnBranch: true, MissingOnBranchPreviousBranch.Length: > 0 }
+        && !IsBranchSwitchInProgress;
+    public string MissingOnBranchSwitchBackLabel => _displayedTab is { IsMissingOnBranch: true, MissingOnBranchPreviousBranch: { } prev }
+        ? string.Format(CultureInfo.CurrentCulture, UiStrings.GitBranchSwitchBackAction, prev)
+        : "";
 
     public string ReadOnlyStatusText => _displayedTab?.Diff is { } diff
         ? diff.TargetKind == GitDiffTargetKind.WorkingTreeVsHead
@@ -147,7 +179,7 @@ internal sealed partial class MainWindowViewModel
 
     public bool IsGitBlameEnabled => _isGitBlameEnabled;
 
-    public bool ShowGitBlameToggle => IsGitRepositoryActive && HasDocument && _originalSourceOffsetsAvailable && !IsVirtualActive;
+    public bool ShowGitBlameToggle => IsGitRepositoryActive && HasDocument && _originalSourceOffsetsAvailable && !IsVirtualActive && !IsActiveTabMissingOnBranch;
 
     public bool CanToggleGitBlame => !_stopping
         && ShowGitBlameToggle
@@ -544,6 +576,7 @@ internal sealed partial class MainWindowViewModel
         ClearGitBlameSummary();
         GitDiffChanged?.Invoke(false, []);
         NotifyGitBranchAndBlameProperties();
+        OnBranchSwitchContextInvalidated();
     }
 
     private void CancelGitPresentationWork()
@@ -553,6 +586,7 @@ internal sealed partial class MainWindowViewModel
         CancelGitBlame();
         CancelGitHistory();
         CancelGitDiffViewer();
+        CancelAndReplace(ref _gitBranchListUiCts);
     }
 
     private void CancelGitDiff() => CancelAndReplace(ref _gitDiffUiCts);
@@ -1513,5 +1547,351 @@ internal sealed partial class MainWindowViewModel
         nameof(ShowGitBlameSummary),
         nameof(GitBlameSummary),
         nameof(GitBlameTooltip),
-        nameof(IsGitStale));
+        nameof(IsGitStale),
+        nameof(IsBranchSwitchInProgress),
+        nameof(IsDetachedHead),
+        nameof(CurrentDetachedShortHash),
+        nameof(IsActiveTabMissingOnBranch),
+        nameof(MissingOnBranchTitle),
+        nameof(MissingOnBranchFilePath),
+        nameof(CanSwitchBackToPreviousBranch),
+        nameof(MissingOnBranchSwitchBackLabel));
+
+    public void DismissGitBranchNotice()
+    {
+        if (!_canDismissGitBranchNotice && IsBranchSwitchInProgress)
+            return;
+        ClearGitBranchNotice();
+    }
+
+    private void ClearGitBranchNotice()
+    {
+        if (!_isGitBranchNoticeVisible && _gitBranchNoticeText.Length == 0 && !_isGitBranchNoticeError && _canDismissGitBranchNotice)
+            return;
+        _isGitBranchNoticeVisible = false;
+        _gitBranchNoticeText = "";
+        _isGitBranchNoticeError = false;
+        _canDismissGitBranchNotice = true;
+        Changed(nameof(IsGitBranchNoticeVisible), nameof(GitBranchNoticeText), nameof(IsGitBranchNoticeError), nameof(CanDismissGitBranchNotice));
+    }
+
+    internal void ShowGitBranchNotice(string text, bool isError, bool canDismiss)
+    {
+        _isGitBranchNoticeVisible = !string.IsNullOrEmpty(text);
+        _gitBranchNoticeText = text;
+        _isGitBranchNoticeError = isError;
+        _canDismissGitBranchNotice = canDismiss;
+        Changed(nameof(IsGitBranchNoticeVisible), nameof(GitBranchNoticeText), nameof(IsGitBranchNoticeError), nameof(CanDismissGitBranchNotice));
+    }
+
+    private void OnBranchSwitchContextInvalidated() => ClearGitBranchNotice();
+
+    public Task OpenBranchSwitcherAsync() => TrackManualAsync(LoadLocalBranchesCoreAsync());
+
+    private async Task LoadLocalBranchesCoreAsync()
+    {
+        if (_stopping || IsBranchSwitchInProgress || operations.Workspace is not { Status: WorkspaceStatus.Ready } workspace)
+            return;
+
+        CancelAndReplace(ref _gitBranchListUiCts);
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(workspace.Token, _lifetime.Token);
+        _gitBranchListUiCts = cts;
+        BranchSwitcher.BeginLoading();
+
+        try
+        {
+            var result = await operations.FetchLocalBranchesAsync(workspace, cts.Token);
+            if (_stopping || cts.IsCancellationRequested || !ReferenceEquals(operations.Workspace, workspace))
+                return;
+
+            BranchSwitcher.ApplyResult(result, _gitSnapshot?.Repository);
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested || _stopping || _lifetime.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            if (ReferenceEquals(_gitBranchListUiCts, cts))
+                _gitBranchListUiCts = null;
+            cts.Dispose();
+        }
+    }
+
+    public Task<GitBranchSwitchResult> SwitchLocalBranchAsync(string targetBranchName) =>
+        SwitchLocalBranchCoreAsync(targetBranchName);
+
+    public async Task SwitchBackFromMissingTabAsync()
+    {
+        if (_displayedTab is { IsMissingOnBranch: true, MissingOnBranchPreviousBranch: { } previous })
+            await SwitchLocalBranchAsync(previous);
+    }
+
+    public void CloseMissingTab()
+    {
+        if (_stopping || _displayedTab is not { IsMissingOnBranch: true } tab)
+            return;
+        if (_tabManager.Close(tab))
+        {
+            _diffFullContextDisallowedTabIds.Remove(tab.Id);
+            if (_tabManager.Tabs.Count == 0) operations.ClearSyntaxGrammarCache();
+            SyncTabs();
+            DisplayActiveTab();
+        }
+    }
+
+    internal async Task PrepareShutdownDuringBranchSwitchAsync()
+    {
+        if (!IsBranchSwitchInProgress && _activeBranchSwitchTask is not { IsCompleted: false })
+            return;
+
+        try { _branchSwitchPreStartCts?.Cancel(); }
+        catch (ObjectDisposedException) { }
+
+        ShowGitBranchNotice(UiStrings.GitBranchSwitchWaitingShutdown, isError: false, canDismiss: false);
+
+        if (_activeBranchSwitchTask is { } activeTask)
+        {
+            try { await activeTask; }
+            catch (Exception) { }
+        }
+
+        try { await operations.PendingGitWriteWork; }
+        catch (Exception) { }
+    }
+
+    private async Task<GitBranchSwitchResult> SwitchLocalBranchCoreAsync(string targetBranchName)
+    {
+        if (_stopping || operations.Workspace is not { Status: WorkspaceStatus.Ready } workspace
+            || _gitSnapshot?.Repository is not { } repo)
+        {
+            return new GitBranchSwitchResult(
+                GitBranchSwitchStatus.Blocked,
+                GitBranchSwitchBlockReason.NotGitRepository,
+                PreviousBranchName: null,
+                PreviousShortHash: null,
+                WasDetachedHead: false,
+                TargetBranchName: targetBranchName ?? "",
+                UpdatedSnapshot: null,
+                HasIndexLock: false);
+        }
+
+        if (!repo.IsDetachedHead && string.Equals(repo.BranchName, targetBranchName, StringComparison.Ordinal))
+        {
+            return new GitBranchSwitchResult(
+                GitBranchSwitchStatus.NoOpSameBranch,
+                GitBranchSwitchBlockReason.None,
+                repo.BranchName,
+                repo.HeadShortHash,
+                repo.IsDetachedHead,
+                targetBranchName,
+                _gitSnapshot,
+                HasIndexLock: false);
+        }
+
+        CancelAndReplace(ref _branchSwitchPreStartCts);
+        var preStartCts = new CancellationTokenSource();
+        _branchSwitchPreStartCts = preStartCts;
+        var uiContext = SynchronizationContext.Current;
+        ClearGitBranchNotice();
+        Changed(nameof(IsBranchSwitchInProgress), nameof(CanShowHeadDiffForActiveFile), nameof(CanSwitchBackToPreviousBranch));
+
+        void PostToUi(Action action)
+        {
+            if (uiContext is not null && !ReferenceEquals(SynchronizationContext.Current, uiContext))
+                uiContext.Post(_ => action(), null);
+            else
+                action();
+        }
+
+        var task = operations.SwitchLocalBranchAsync(
+            workspace,
+            targetBranchName,
+            onSlowRunning: () => PostToUi(() =>
+            {
+                if (!_stopping)
+                    ShowGitBranchNotice(UiStrings.GitBranchSwitchSlowNotice, isError: false, canDismiss: false);
+            }),
+            beforeResumeUiSync: (nextContentEpoch, updatedSnapshot, newTree) =>
+            {
+                // Operations already paused intake and invalidated TabState.File / cleared search & caches.
+                // Synchronously clear UI state & detach old document before intake resumes!
+                ClearWorkspaceUiForBranchSwitch(workspace, updatedSnapshot, newTree);
+            },
+            cancelPresentationWork: () =>
+            {
+                CancelGitPresentationWork();
+                SearchPanel.Clear();
+                return Task.CompletedTask;
+            },
+            getPresentationPendingWork: () => Task.WhenAll(
+                PendingPresentationGitWork,
+                SearchPanel.PendingWork,
+                InFileSearch.PendingWork),
+            preStartCt: preStartCts.Token);
+
+        _activeBranchSwitchTask = task;
+        _ = TrackManualAsync(task);
+
+        try
+        {
+            var result = await task;
+
+            if (result.Status == GitBranchSwitchStatus.NoOpSameBranch)
+            {
+                ClearGitBranchNotice();
+                return result;
+            }
+
+            if (result.Status is GitBranchSwitchStatus.Blocked or GitBranchSwitchStatus.DrainTimedOut)
+            {
+                ShowGitBranchNotice(FormatBranchSwitchBlockMessage(result), isError: false, canDismiss: true);
+                return result;
+            }
+
+            if (result.Status == GitBranchSwitchStatus.Cancelled)
+            {
+                ClearGitBranchNotice();
+                return result;
+            }
+
+            if (result.UpdatedSnapshot is not null && !_stopping && ReferenceEquals(operations.Workspace, workspace))
+            {
+                await FileTree.BindAsync(workspace.Tree);
+                if (!ReferenceEquals(operations.Workspace, workspace))
+                    return result;
+
+                FileTree.ApplyGitSnapshot(IsGitRepositoryActive ? _gitSnapshot : null,
+                    workspace.ResolvedPath?.FullPath ?? workspace.RequestedPath.FullPath);
+
+                await ReloadTabsAfterBranchSwitchAsync(result, workspace);
+            }
+
+            if (result.Status == GitBranchSwitchStatus.Succeeded)
+            {
+                ClearGitBranchNotice();
+                if (ShowGitHistoryButton && GitHistoryPanel.IsVisible)
+                    _ = StartGitHistoryListLoadAsync(append: false, immediate: true, bypassCache: true);
+            }
+            else
+            {
+                ShowGitBranchNotice(FormatBranchSwitchFailureMessage(result), isError: true, canDismiss: true);
+            }
+
+            return result;
+        }
+        finally
+        {
+            if (ReferenceEquals(_activeBranchSwitchTask, task))
+                _activeBranchSwitchTask = null;
+            if (ReferenceEquals(_branchSwitchPreStartCts, preStartCts))
+                _branchSwitchPreStartCts = null;
+            preStartCts.Dispose();
+            NotifyGitBranchAndBlameProperties();
+        }
+    }
+
+    private void ClearWorkspaceUiForBranchSwitch(
+        WorkspaceState workspace,
+        GitWorkspaceSnapshot? updatedSnapshot,
+        TreeSession? newTree)
+    {
+        if (!ReferenceEquals(operations.Workspace, workspace))
+            return;
+
+        _treeRevealGeneration = checked(_treeRevealGeneration + 1);
+        _jumps = null;
+        _jumpIndex = 0;
+        Changed(nameof(CanJumpBack), nameof(CanJumpForward));
+
+        _gitSnapshot = updatedSnapshot;
+        _isGitStale = false;
+        _isCurrentFileGitSkipped = false;
+        ClearGitBlameSummary();
+        GitDiffChanged?.Invoke(false, []);
+
+        if (GitHistoryPanel.IsVisible)
+        {
+            CancelGitHistory();
+            GitHistoryPanel.Clear();
+        }
+
+        FileTree.Clear();
+        SyncTabs();
+        DisplayActiveTab(updateStatus: false);
+        NotifyGitBranchAndBlameProperties();
+        Changed(nameof(WorkspacePath));
+    }
+
+    private async Task ReloadTabsAfterBranchSwitchAsync(GitBranchSwitchResult result, WorkspaceState workspace)
+    {
+        var tabsSnapshot = _tabManager.Tabs.ToArray();
+        var active = _tabManager.ActiveTab;
+        var ordered = active is not null
+            ? new[] { active }.Concat(tabsSnapshot.Where(t => !ReferenceEquals(t, active))).ToArray()
+            : tabsSnapshot;
+
+        foreach (var tab in ordered)
+        {
+            if (_stopping || !ReferenceEquals(operations.Workspace, workspace) || !ReferenceEquals(operations.Workspace.GitSnapshot, result.UpdatedSnapshot))
+                return;
+
+            if (tab.IsVirtualRevision)
+                continue;
+
+            if (tab.IsVirtualDiff)
+            {
+                if (tab.Diff is { TargetKind: GitDiffTargetKind.WorkingTreeVsHead } && ReferenceEquals(tab, _displayedTab))
+                    RefreshActiveDiffSurface();
+                continue;
+            }
+
+            var reloadResult = await _tabManager.ReloadAsync(tab);
+            if (_stopping || !ReferenceEquals(operations.Workspace, workspace))
+                return;
+
+            if (reloadResult.Status == OperationStatus.Failure && reloadResult.Error?.Code == ErrorCode.NotFound)
+            {
+                var currentBranch = result.UpdatedSnapshot?.Repository?.BranchName
+                    ?? result.UpdatedSnapshot?.Repository?.HeadShortHash
+                    ?? result.TargetBranchName;
+                var prevBranch = result.WasDetachedHead ? null : result.PreviousBranchName;
+                _tabManager.MarkMissingOnBranch(tab, currentBranch, prevBranch);
+            }
+
+            SyncTabs();
+            if (ReferenceEquals(_tabManager.ActiveTab, tab))
+                DisplayActiveTab();
+        }
+    }
+
+    private static string FormatBranchSwitchBlockMessage(GitBranchSwitchResult result) => result.BlockReason switch
+    {
+        GitBranchSwitchBlockReason.DirtyWorkingTree => UiStrings.GitBranchBlockedDirty,
+        GitBranchSwitchBlockReason.OperationInProgress => string.Format(
+            CultureInfo.CurrentCulture, UiStrings.GitBranchBlockedOperationInProgress, result.Detail ?? "Git"),
+        GitBranchSwitchBlockReason.IndexLocked => UiStrings.GitBranchBlockedIndexLocked,
+        GitBranchSwitchBlockReason.ExternalFilterConfigured => string.Format(
+            CultureInfo.CurrentCulture, UiStrings.GitBranchBlockedExternalFilter, result.Detail ?? "filter"),
+        GitBranchSwitchBlockReason.UntrackedOrIgnoredCollision => string.Format(
+            CultureInfo.CurrentCulture, UiStrings.GitBranchBlockedCollision, result.Detail ?? ""),
+        GitBranchSwitchBlockReason.DrainTimeout => UiStrings.GitBranchBlockedDrainTimeout,
+        GitBranchSwitchBlockReason.UnsupportedGitVersion => UiStrings.GitBranchVersionUnsupported,
+        GitBranchSwitchBlockReason.UnbornHead => UiStrings.GitBranchUnbornHead,
+        _ => UiStrings.GitBranchBlockedSafetyCheckFailed
+    };
+
+    private static string FormatBranchSwitchFailureMessage(GitBranchSwitchResult result)
+    {
+        var baseMessage = result.Detail switch
+        {
+            "worktree-in-use" => string.Format(CultureInfo.CurrentCulture, UiStrings.GitBranchSwitchUsedByWorktree, result.TargetBranchName),
+            "index-lock" => UiStrings.GitBranchBlockedIndexLocked,
+            "external-change-conflict" => UiStrings.GitBranchBlockedDirty,
+            _ => UiStrings.GitBranchSwitchFailedIndeterminate
+        };
+
+        return result.HasIndexLock
+            ? $"{baseMessage} {UiStrings.GitBranchIndexLockManualHint}"
+            : baseMessage;
+    }
 }

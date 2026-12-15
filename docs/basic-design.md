@@ -724,7 +724,7 @@ L1の暫定合格基準は、初回ツリー表示と直下展開が各1秒以�
 | Git連携 Phase 1（#91） | `GitExecutableResolver`・読み取り専用 CLI 基盤・ブランチ表示・ツリー状態バッジ・`GitDiffMargin`・オンデマンド簡易 Blame を実装（PR #95） | 実装・単体/GuiProbe検証済 |
 | Git連携 Phase 2（#92） | コミット履歴パネル（右サイドバー排他・上下 `GridSplitter` リサイズ）、過去リビジョンの仮想読み取り専用タブ（`TabDocumentKey`）、バイナリ安全な `git show`＋`FileReader` 再利用を実装（PR #96） | 実装・マージ済 |
 | Git連携 Phase 3（#93） | Diff ビューア一本化（Side-by-Side 既定＋Unified 切替、コミット選択自動連動・プレビュータブ 1 枠再利用、`AvaloniaEdit`＋自前差分描画、UTF-8/CP932 デコード［UTF-16/UTF-32 はバイナリ扱い］・マージ第1親/リネーム・2 MiB 全体表示上限・縦のみ同期スクロール対策）。ガター差分プレビューと Pickaxe は別 Issue 送り | 実装・単体/結合検証済 |
-| Git連携 Phase 4（#94） | 安全ガード付きローカルブランチ切替（Q-05 例外規定、Git 2.23+、`WorkspaceState.ContentEpoch`、8 段階排他・完全待機、Ignored/未追跡衝突防止、hooks 無効化・外部 filter 安全ブロック、非 Kill 書き込み経路、消失タブ専用表示） | 詳細設計済（実装待ち・[詳細設計12](detailed-design/12-git-branch-switch.md)） |
+| Git連携 Phase 4（#94） | 安全ガード付きローカルブランチ切替（Q-05 例外規定、Git 2.23+、`WorkspaceState.ContentEpoch`、8 段階排他・完全待機、Ignored/未追跡衝突防止、hooks 無効化・外部 filter 安全ブロック、非 Kill 書き込み経路、消失タブ専用表示） | 実装済（単体・結合検証済・[詳細設計12](detailed-design/12-git-branch-switch.md)） |
 
 特に性能を伴う表示方式の変更、レイヤ・依存方向・公開API・データ構造の変更は、引き続き理由、メリット、デメリット、影響範囲、移行計画を提示して承認を得た後に実施する。
 

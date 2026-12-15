@@ -35,16 +35,18 @@ internal sealed class TreeSession : IDisposable
     private bool _disposed;
 
     public TreeNodeState Root { get; }
+    public long ContentEpoch { get; }
     public int CachedNodeCount => _cachedNodes;
     public Task PendingWork => Task.WhenAll(_work.Select(request => request.Task));
 
     public TreeSession(DirectoryReader reader, SemaphoreSlim slot, ExclusionPolicy policy,
-        CancellationToken workspaceToken, DirectoryListing listing, int queueLimit = 64, int cacheLimit = 10_000)
+        CancellationToken workspaceToken, DirectoryListing listing, int queueLimit = 64, int cacheLimit = 10_000,
+        long contentEpoch = 0)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(queueLimit, 1);
         ArgumentOutOfRangeException.ThrowIfNegative(cacheLimit);
-        (_reader, _slot, _policy, _workspaceToken, _queueLimit, _cacheLimit) =
-            (reader, slot, policy, workspaceToken, queueLimit, cacheLimit);
+        (_reader, _slot, _policy, _workspaceToken, _queueLimit, _cacheLimit, ContentEpoch) =
+            (reader, slot, policy, workspaceToken, queueLimit, cacheLimit, contentEpoch);
         Root = new(this, new(listing.Path, listing.Path.DisplayPath, SourceEntryKind.Directory, false)) { IsExpanded = true };
         AdoptListing(Root, listing);
     }

@@ -172,13 +172,16 @@ internal static class GitPathHelper
         return true;
     }
 
-    public static bool TryValidateRepoRelativePath(string? value, out string normalized)
+    public static bool TryValidateRepoRelativePath(string? value, out string normalized, bool? isWindows = null)
     {
         normalized = "";
         if (string.IsNullOrWhiteSpace(value))
             return false;
 
-        if (value[0] == '/' || value[^1] == '/' || value.Contains('\\') || value.Contains('\0'))
+        var win = isWindows ?? OperatingSystem.IsWindows();
+        if (value[0] == '/' || value[^1] == '/' || value.Contains('\0'))
+            return false;
+        if (win && value.Contains('\\'))
             return false;
 
         foreach (var ch in value)
@@ -188,6 +191,9 @@ internal static class GitPathHelper
         }
 
         var parts = value.Split('/');
+        if (win && (parts[0].Contains(':') || Path.IsPathRooted(value)))
+            return false;
+
         foreach (var part in parts)
         {
             if (part.Length == 0 || part is "." or "..")
@@ -196,5 +202,55 @@ internal static class GitPathHelper
 
         normalized = value;
         return true;
+    }
+
+    public static string CombineRepoRelativePath(string repoRootPath, string validatedRepoRelativeSlashPath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(repoRootPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(validatedRepoRelativeSlashPath);
+
+        var current = repoRootPath;
+        foreach (var segment in validatedRepoRelativeSlashPath.Split('/'))
+            current = Path.Combine(current, segment);
+        return current;
+    }
+
+    public static IEnumerable<string> EnumerateAncestorPaths(string repoRootPath, string validatedRepoRelativeSlashPath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(repoRootPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(validatedRepoRelativeSlashPath);
+
+        var segments = validatedRepoRelativeSlashPath.Split('/');
+        if (segments.Length <= 1)
+            yield break;
+
+        var current = repoRootPath;
+        for (var i = 0; i < segments.Length - 1; i++)
+        {
+            current = Path.Combine(current, segments[i]);
+            yield return current;
+        }
+    }
+
+    public static (bool Exists, bool IsDirectory, bool IsSymlink) ProbePathEntry(string fullPath)
+    {
+        try
+        {
+            var dirInfo = new DirectoryInfo(fullPath);
+            var isDirLink = dirInfo.LinkTarget is not null;
+            if (dirInfo.Exists || isDirLink)
+                return (true, !isDirLink, isDirLink);
+
+            var fileInfo = new FileInfo(fullPath);
+            var isFileLink = fileInfo.LinkTarget is not null;
+            if (fileInfo.Exists || isFileLink)
+                return (true, false, isFileLink);
+
+            return (false, false, false);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        {
+            return (true, false, false);
+        }
     }
 }

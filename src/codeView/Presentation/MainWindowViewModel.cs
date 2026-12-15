@@ -86,9 +86,9 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             || CppDeclarationScanner.IncludesPath(file.Path.FullPath)) ? file : null;
     internal LoadedFile? SymbolsFile => _originalSourceOffsetsAvailable && operations.CurrentFile is { } file
         && DocumentSymbolScanner.SupportsPath(file.Path.FullPath) ? file : null;
-    public bool CanReopenEncoding => _tabManager.ActiveTab is { IsVirtualDiff: false };
+    public bool CanReopenEncoding => _tabManager.ActiveTab is { IsVirtualDiff: false, IsMissingOnBranch: false };
     public bool CanReload => _tabManager.ActiveTab is { IsVirtual: false };
-    public bool CanRevealInFileManager => _tabManager.ActiveTab is { IsVirtual: false };
+    public bool CanRevealInFileManager => _tabManager.ActiveTab is { IsVirtual: false, IsMissingOnBranch: false };
     public string RevealInFileManagerMenuLabel => OperatingSystem.IsMacOS()
         ? UiStrings.RevealInFinder
         : UiStrings.RevealInExplorer;
@@ -98,7 +98,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     public bool CanJumpForward => !_stopping && !_restoringJump && _jumpIndex < (_jumps?.Count ?? 0);
     public bool HasTabs => Tabs.Count > 0;
     public bool IsWelcomeVisible => !HasTabs && !HasWorkspace;
-    public bool IsEmptyWorkspaceVisible => !HasDocument && !IsVirtualDiffActive && !IsWelcomeVisible;
+    public bool IsEmptyWorkspaceVisible => !HasDocument && !IsVirtualDiffActive && !IsActiveTabMissingOnBranch && !IsWelcomeVisible;
     public string OpenFolderShortcutLabel => OperatingSystem.IsMacOS() ? "⌘⇧O" : "Ctrl+Shift+O";
     public string OpenFileShortcutLabel => OperatingSystem.IsMacOS() ? "⌘O" : "Ctrl+O";
     public string SearchWorkspaceShortcutLabel => OperatingSystem.IsMacOS() ? "⌘⇧F" : "Ctrl+Shift+F";
@@ -741,6 +741,12 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     {
         var settings = operations.Startup.Settings?.Snapshot;
         if (settings is null || _stopping) return null;
+        if (IsBranchSwitchInProgress)
+        {
+            ShowGitBranchNotice(UiStrings.GitBranchSwitchBlocksWorkspaceChange, isError: false, canDismiss: true);
+            SetStatus(UiStrings.GitBranchSwitchBlocksWorkspaceChange);
+            return UiStrings.GitBranchSwitchBlocksWorkspaceChange;
+        }
         if (WorkspacePath != path.FullPath && !await CanLeaveTrailAsync()) return null;
         _treeRevealGeneration = checked(_treeRevealGeneration + 1);
         if (WorkspacePath != path.FullPath && _jumps is not null)
@@ -777,6 +783,12 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     public async Task OpenParentWorkspaceAsync()
     {
         if (_stopping || operations.Workspace is not { } workspace) return;
+        if (IsBranchSwitchInProgress)
+        {
+            ShowGitBranchNotice(UiStrings.GitBranchSwitchBlocksWorkspaceChange, isError: false, canDismiss: true);
+            SetStatus(UiStrings.GitBranchSwitchBlocksWorkspaceChange);
+            return;
+        }
         var previousPath = workspace.RequestedPath.FullPath;
         if (TryGetParentWorkspacePath(previousPath) is not { } parentPath) return;
         await TrackManualAsync(OpenFolderAsync(SourcePath.Create(parentPath, parentPath), selectChildPath: previousPath));
@@ -820,6 +832,12 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
 
     public async Task RefreshWorkspaceAsync()
     {
+        if (IsBranchSwitchInProgress)
+        {
+            ShowGitBranchNotice(UiStrings.GitBranchSwitchBlocksWorkspaceChange, isError: false, canDismiss: true);
+            SetStatus(UiStrings.GitBranchSwitchBlocksWorkspaceChange);
+            return;
+        }
         if (operations.Workspace is { } workspace)
             await TrackManualAsync(OpenFolderAsync(workspace.RequestedPath));
     }
@@ -1122,6 +1140,9 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         SyncTabs();
         var isActive = ReferenceEquals(_tabManager.ActiveTab, tab);
         if (isActive) DisplayActiveTab();
+        if (isActive && tab.IsMissingOnBranch)
+            Changed(nameof(IsActiveTabMissingOnBranch), nameof(MissingOnBranchTitle), nameof(MissingOnBranchFilePath),
+                nameof(CanSwitchBackToPreviousBranch), nameof(MissingOnBranchSwitchBackLabel));
         if (!tab.IsVirtual && result.Status == OperationStatus.Success && operations.Workspace is { Status: WorkspaceStatus.Ready })
             _ = StartGitWorkspaceRefreshAsync();
         if (result.Status == OperationStatus.Failure)
@@ -1264,9 +1285,12 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
                         _ when tab.WasCancelled => UiStrings.FileReadCancelled,
                         _ => ""
                     });
-            if (changedDocument) Changed(nameof(Document), nameof(HasDocument), nameof(IsEmptyWorkspaceVisible));
+            if (changedDocument) Changed(nameof(Document), nameof(HasDocument));
+            Changed(nameof(IsEmptyWorkspaceVisible),
+                nameof(IsActiveTabMissingOnBranch), nameof(MissingOnBranchTitle), nameof(MissingOnBranchFilePath),
+                nameof(CanSwitchBackToPreviousBranch), nameof(MissingOnBranchSwitchBackLabel));
             Changed(nameof(FilePath), nameof(WindowTitle), nameof(Breadcrumb), nameof(BreadcrumbPath), nameof(EncodingName), nameof(EncodingLabel), nameof(CanReopenEncoding),
-                nameof(DefinitionMenuLabel), nameof(ReferencesMenuLabel));
+                nameof(CanRevealInFileManager), nameof(DefinitionMenuLabel), nameof(ReferencesMenuLabel));
             NotifyGitBranchAndBlameProperties();
         }
         finally { _attaching = false; }

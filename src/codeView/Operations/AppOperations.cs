@@ -31,7 +31,7 @@ internal sealed record LoadedFile(SourcePath Path, SourceStamp Stamp, string Enc
 
 internal sealed class AppOperations(FileReader reader, IDocumentAdapter documents, DirectoryReader directories,
     string? semanticCacheDirectory = null, string? semanticAppDirectory = null, string? cppCacheDirectory = null,
-    GitClient? gitClient = null) : IDisposable
+    GitClient? gitClient = null, TimeProvider? timeProvider = null) : IDisposable
 {
     internal Task<OperationResult<SourceStamp>> CheckTrailStampAsync(SourcePath path, CancellationToken ct) =>
         reader.CheckStampAsync(path, ct);
@@ -44,6 +44,10 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
     private readonly SemaphoreSlim _gitDocumentSlot = new(1, 1);
     private readonly SemaphoreSlim _gitHistorySlot = new(1, 1);
     private readonly SemaphoreSlim _gitDiffViewerSlot = new(1, 1);
+    private readonly SemaphoreSlim _branchSwitchLock = new(1, 1);
+    private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
+    private volatile bool _isBranchSwitching;
+    private Task _activeGitWriteWork = Task.CompletedTask;
     private GitClient? _gitClient = gitClient;
     private readonly OperationIdentity _gitWorkspaceRefreshIds = new();
     private readonly OperationIdentity _gitDiffRequestIds = new();
@@ -58,6 +62,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
     private CancellationTokenSource? _gitHistoryDetailCancellation;
     private CancellationTokenSource? _gitDiffViewerCancellation;
     private readonly List<Task> _retiredGitWork = [];
+    private readonly List<Task> _activeGitWork = [];
     private SyntaxGrammarCache? _grammarCache;
     private int _clearGrammarCache;
     private bool _lightSyntaxTheme;
@@ -90,7 +95,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         : throw new ObjectDisposedException(nameof(AppOperations));
     public Task PendingTabWork => _tabs?.PendingWork ?? Task.CompletedTask;
     public SearchCoordinator Searches => !_stopping ? _searches ??= new(StartSearch,
-        () => Workspace, _workspaceSearchEpoch, _requestIds, StartReferences, StartCppDefinitions) : throw new ObjectDisposedException(nameof(AppOperations));
+        () => Workspace, _workspaceSearchEpoch, _requestIds, StartReferences, StartCppDefinitions, () => _isBranchSwitching) : throw new ObjectDisposedException(nameof(AppOperations));
     private WorkspaceSearchSession StartSearch(WorkspaceSearchRequest request, CancellationToken ct)
     {
         var search = new TextSearch(directories, reader);
@@ -226,7 +231,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
     internal LanguageServerSession GetLanguageServer(WorkspaceState owner, SemanticLanguage language,
         Func<LanguageServerSession> create)
     {
-        if (_stopping || !ReferenceEquals(Workspace, owner) || !owner.CanSearch)
+        if (_stopping || _isBranchSwitching || !ReferenceEquals(Workspace, owner) || !owner.CanSearch)
             throw new OperationCanceledException(owner.Token);
         _languageServers ??= [];
         if (!_languageServers.TryGetValue(language, out var server))
@@ -358,6 +363,8 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
     public WorkspaceState? Workspace { get; private set; }
     public long WorkspaceSearchEpoch => _workspaceSearchEpoch.Current;
     public Task PendingTreeWork => Task.WhenAll(_retiredTreeWork.Append(Workspace?.Tree?.PendingWork ?? Task.CompletedTask));
+    public bool IsBranchSwitchInProgress => _isBranchSwitching;
+    public Task PendingGitWriteWork => _activeGitWriteWork;
     public Task PendingGitWork => _retiredGitWork.Count == 0
         ? Task.CompletedTask
         : Task.WhenAll(_retiredGitWork.ToArray());
@@ -370,7 +377,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
     internal Task<GitWorkspaceSnapshot?> RefreshWorkspaceGitAsync(WorkspaceState owner, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(owner);
-        if (_stopping || !ReferenceEquals(Workspace, owner) || owner.Status != WorkspaceStatus.Ready || owner.ResolvedPath is not { } resolved)
+        if (_stopping || _isBranchSwitching || !ReferenceEquals(Workspace, owner) || owner.Status != WorkspaceStatus.Ready || owner.ResolvedPath is not { } resolved)
             return Task.FromResult<GitWorkspaceSnapshot?>(null);
 
         owner.GitHistoryCache.Clear();
@@ -379,8 +386,9 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         _gitWorkspaceCancellation = linked;
         var refreshId = _gitWorkspaceRefreshIds.Advance();
         var epoch = owner.Epoch;
+        var contentEpoch = owner.ContentEpoch;
 
-        var task = RunWorkspaceGitAsync(owner, resolved, epoch, refreshId, linked);
+        var task = RunWorkspaceGitAsync(owner, resolved, epoch, contentEpoch, refreshId, linked);
         TrackGitWork(task);
         return task;
     }
@@ -389,6 +397,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         WorkspaceState owner,
         SourcePath resolvedPath,
         long epoch,
+        long contentEpoch,
         long refreshId,
         CancellationTokenSource linked)
     {
@@ -398,7 +407,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
             await _gitWorkspaceSlot.WaitAsync(linked.Token);
             entered = true;
             if (!CanAdopt()) return null;
-            var snapshot = await Git.FetchWorkspaceSnapshotAsync(epoch, resolvedPath, linked.Token);
+            var snapshot = await Git.FetchWorkspaceSnapshotAsync(epoch, resolvedPath, linked.Token, contentEpoch);
             if (!CanAdopt()) return null;
             owner.GitHistoryCache.Clear();
             owner.GitSnapshot = snapshot;
@@ -417,8 +426,10 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         }
 
         bool CanAdopt() => !_stopping
+            && !_isBranchSwitching
             && ReferenceEquals(Workspace, owner)
             && owner.Epoch == epoch
+            && owner.ContentEpoch == contentEpoch
             && _gitWorkspaceRefreshIds.Current == refreshId
             && !linked.IsCancellationRequested
             && !owner.Token.IsCancellationRequested;
@@ -435,15 +446,16 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         ArgumentNullException.ThrowIfNull(tab);
         ArgumentNullException.ThrowIfNull(file);
 
-        if (_stopping || !ReferenceEquals(Workspace, owner) || owner.GitSnapshot is not { Repository: not null } snapshot)
+        if (_stopping || _isBranchSwitching || !ReferenceEquals(Workspace, owner) || owner.GitSnapshot is not { Repository: not null } snapshot)
             return Task.FromResult<GitFileDiff?>(null);
 
         ReplaceGitCancellation(ref _gitDiffCancellation);
         var linked = CancellationTokenSource.CreateLinkedTokenSource(owner.Token, ct);
         _gitDiffCancellation = linked;
         var requestId = _gitDiffRequestIds.Advance();
+        var contentEpoch = owner.ContentEpoch;
 
-        var task = RunTabGitDiffAsync(owner, snapshot, tab, file, documentVersion, requestId, linked);
+        var task = RunTabGitDiffAsync(owner, snapshot, contentEpoch, tab, file, documentVersion, requestId, linked);
         TrackGitWork(task);
         return task;
     }
@@ -451,6 +463,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
     private async Task<GitFileDiff?> RunTabGitDiffAsync(
         WorkspaceState owner,
         GitWorkspaceSnapshot snapshot,
+        long contentEpoch,
         TabState tab,
         LoadedFile file,
         long documentVersion,
@@ -496,9 +509,12 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         }
 
         bool CanAdopt() => !_stopping
+            && !_isBranchSwitching
             && ReferenceEquals(Workspace, owner)
+            && owner.ContentEpoch == contentEpoch
             && ReferenceEquals(owner.GitSnapshot, snapshot)
             && tab.Status != TabStatus.Closed
+            && !tab.IsMissingOnBranch
             && ReferenceEquals(tab.File, file)
             && tab.DocumentVersion == documentVersion
             && _gitDiffRequestIds.Current == requestId
@@ -518,15 +534,16 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         ArgumentNullException.ThrowIfNull(tab);
         ArgumentNullException.ThrowIfNull(file);
 
-        if (_stopping || !ReferenceEquals(Workspace, owner) || owner.GitSnapshot is not { Repository.HasHeadCommit: true } snapshot)
+        if (_stopping || _isBranchSwitching || !ReferenceEquals(Workspace, owner) || owner.GitSnapshot is not { Repository.HasHeadCommit: true } snapshot)
             return Task.FromResult<(GitBlameLine?, bool)>((null, false));
 
         ReplaceGitCancellation(ref _gitBlameCancellation);
         var linked = CancellationTokenSource.CreateLinkedTokenSource(owner.Token, ct);
         _gitBlameCancellation = linked;
         var requestId = _gitBlameRequestIds.Advance();
+        var contentEpoch = owner.ContentEpoch;
 
-        var task = RunTabGitBlameAsync(owner, snapshot, tab, file, documentVersion, lineNumber, requestId, linked);
+        var task = RunTabGitBlameAsync(owner, snapshot, contentEpoch, tab, file, documentVersion, lineNumber, requestId, linked);
         TrackGitWork(task);
         return task;
     }
@@ -534,6 +551,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
     private async Task<(GitBlameLine? Line, bool IsStale)> RunTabGitBlameAsync(
         WorkspaceState owner,
         GitWorkspaceSnapshot snapshot,
+        long contentEpoch,
         TabState tab,
         LoadedFile file,
         long documentVersion,
@@ -576,9 +594,12 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         }
 
         bool CanAdopt() => !_stopping
+            && !_isBranchSwitching
             && ReferenceEquals(Workspace, owner)
+            && owner.ContentEpoch == contentEpoch
             && ReferenceEquals(owner.GitSnapshot, snapshot)
             && tab.Status != TabStatus.Closed
+            && !tab.IsMissingOnBranch
             && ReferenceEquals(tab.File, file)
             && tab.DocumentVersion == documentVersion
             && _gitBlameRequestIds.Current == requestId
@@ -588,8 +609,10 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
 
     private void TrackGitWork(Task task)
     {
-        _retiredGitWork.RemoveAll(static t => t.IsCompletedSuccessfully);
+        _retiredGitWork.RemoveAll(static t => t.IsCompletedSuccessfully || t.IsCanceled);
         _retiredGitWork.Add(task);
+        _activeGitWork.RemoveAll(static t => t.IsCompleted);
+        _activeGitWork.Add(task);
     }
 
     private static void ReplaceGitCancellation(ref CancellationTokenSource? field)
@@ -613,7 +636,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         ArgumentOutOfRangeException.ThrowIfNegative(skip);
         ArgumentOutOfRangeException.ThrowIfLessThan(pageSize, 1);
 
-        if (_stopping || !ReferenceEquals(Workspace, owner) || owner.Status != WorkspaceStatus.Ready
+        if (_stopping || _isBranchSwitching || !ReferenceEquals(Workspace, owner) || owner.Status != WorkspaceStatus.Ready
             || owner.GitSnapshot is not { } snapshot)
             return Task.FromResult<GitCommitPage?>(GitCommitPage.Empty(GitFetchState.NotAvailable));
 
@@ -632,8 +655,9 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         _gitHistoryListCancellation = linked;
         var requestId = _gitHistoryListRequestIds.Advance();
         var epoch = owner.Epoch;
+        var contentEpoch = owner.ContentEpoch;
 
-        var task = RunGitCommitHistoryAsync(owner, snapshot, scope, repoRelativePath, cacheKey, skip, pageSize, epoch, requestId, linked);
+        var task = RunGitCommitHistoryAsync(owner, snapshot, scope, repoRelativePath, cacheKey, skip, pageSize, epoch, contentEpoch, requestId, linked);
         TrackGitWork(task);
         return task;
     }
@@ -647,6 +671,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         int skip,
         int pageSize,
         long epoch,
+        long contentEpoch,
         long requestId,
         CancellationTokenSource linked)
     {
@@ -678,8 +703,10 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         }
 
         bool CanAdopt() => !_stopping
+            && !_isBranchSwitching
             && ReferenceEquals(Workspace, owner)
             && owner.Epoch == epoch
+            && owner.ContentEpoch == contentEpoch
             && ReferenceEquals(owner.GitSnapshot, snapshot)
             && _gitHistoryListRequestIds.Current == requestId
             && !linked.IsCancellationRequested
@@ -692,7 +719,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(owner);
-        if (_stopping || !ReferenceEquals(Workspace, owner) || owner.Status != WorkspaceStatus.Ready
+        if (_stopping || _isBranchSwitching || !ReferenceEquals(Workspace, owner) || owner.Status != WorkspaceStatus.Ready
             || owner.GitSnapshot is not { } snapshot)
             return Task.FromResult<GitCommitDetail?>(GitCommitDetail.Empty(commitHash ?? "", GitFetchState.NotAvailable));
 
@@ -707,8 +734,9 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         _gitHistoryDetailCancellation = linked;
         var requestId = _gitHistoryDetailRequestIds.Advance();
         var epoch = owner.Epoch;
+        var contentEpoch = owner.ContentEpoch;
 
-        var task = RunGitCommitDetailAsync(owner, snapshot, commitHash, epoch, requestId, linked);
+        var task = RunGitCommitDetailAsync(owner, snapshot, commitHash, epoch, contentEpoch, requestId, linked);
         TrackGitWork(task);
         return task;
     }
@@ -718,6 +746,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         GitWorkspaceSnapshot snapshot,
         string commitHash,
         long epoch,
+        long contentEpoch,
         long requestId,
         CancellationTokenSource linked)
     {
@@ -746,8 +775,10 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         }
 
         bool CanAdopt() => !_stopping
+            && !_isBranchSwitching
             && ReferenceEquals(Workspace, owner)
             && owner.Epoch == epoch
+            && owner.ContentEpoch == contentEpoch
             && ReferenceEquals(owner.GitSnapshot, snapshot)
             && _gitHistoryDetailRequestIds.Current == requestId
             && !linked.IsCancellationRequested
@@ -780,7 +811,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
     {
         ArgumentNullException.ThrowIfNull(path);
         ArgumentNullException.ThrowIfNull(settings);
-        if (_stopping) return OperationResult<WorkspaceState>.Cancelled();
+        if (_stopping || _isBranchSwitching) return OperationResult<WorkspaceState>.Cancelled();
         var epoch = _workspaceEpoch.Advance();
         _workspaceSearchEpoch.Advance();
         _resultNavigator?.Clear();
@@ -832,6 +863,8 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
 
     public void CloseWorkspace()
     {
+        if (_isBranchSwitching && !_stopping)
+            return;
         _workspaceEpoch.Advance();
         _workspaceSearchEpoch.Advance();
         List<Exception>? failures = null;
@@ -930,7 +963,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         ArgumentNullException.ThrowIfNull(owner);
         ArgumentNullException.ThrowIfNull(diffRef);
 
-        if (_stopping || !ReferenceEquals(Workspace, owner) || owner.Status != WorkspaceStatus.Ready
+        if (_stopping || _isBranchSwitching || !ReferenceEquals(Workspace, owner) || owner.Status != WorkspaceStatus.Ready
             || owner.GitSnapshot is not { } snapshot)
             return Task.FromResult<(GitUnifiedDiffDocument, bool, long?)?>(null);
 
@@ -945,9 +978,10 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         _gitDiffViewerCancellation = linked;
         var requestId = _gitDiffViewerRequestIds.Advance();
         var epoch = owner.Epoch;
+        var contentEpoch = owner.ContentEpoch;
 
         var task = RunGitDiffViewerAsync(
-            owner, snapshot, diffRef, contextMode, workingTreePath, expectedWorkingTreeStamp, epoch, requestId, linked);
+            owner, snapshot, diffRef, contextMode, workingTreePath, expectedWorkingTreeStamp, epoch, contentEpoch, requestId, linked);
         TrackGitWork(task);
         return task;
     }
@@ -960,6 +994,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         SourcePath? workingTreePath,
         SourceStamp? expectedWorkingTreeStamp,
         long epoch,
+        long contentEpoch,
         long requestId,
         CancellationTokenSource linked)
     {
@@ -1015,8 +1050,10 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         }
 
         bool CanAdopt() => !_stopping
+            && !_isBranchSwitching
             && ReferenceEquals(Workspace, owner)
             && owner.Epoch == epoch
+            && owner.ContentEpoch == contentEpoch
             && ReferenceEquals(owner.GitSnapshot, snapshot)
             && _gitDiffViewerRequestIds.Current == requestId
             && !linked.IsCancellationRequested
@@ -1031,7 +1068,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         ArgumentNullException.ThrowIfNull(owner);
         ArgumentNullException.ThrowIfNull(diffRef);
 
-        if (_stopping || !ReferenceEquals(Workspace, owner) || owner.Status != WorkspaceStatus.Ready
+        if (_stopping || _isBranchSwitching || !ReferenceEquals(Workspace, owner) || owner.Status != WorkspaceStatus.Ready
             || owner.GitSnapshot is not { Repository: not null } snapshot)
             return Task.FromResult<long?>(null);
 
@@ -1055,6 +1092,469 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         {
             return null;
         }
+    }
+
+    internal async Task<GitBranchListResult> FetchLocalBranchesAsync(WorkspaceState owner, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        if (_stopping || _isBranchSwitching || !ReferenceEquals(Workspace, owner) || owner.Status != WorkspaceStatus.Ready
+            || owner.GitSnapshot is not { Repository: not null } snapshot)
+        {
+            return GitBranchListResult.Failed();
+        }
+
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(owner.Token, ct);
+        var entered = false;
+        try
+        {
+            await _gitWorkspaceSlot.WaitAsync(linked.Token).ConfigureAwait(false);
+            entered = true;
+            if (_stopping || _isBranchSwitching || !ReferenceEquals(Workspace, owner) || !ReferenceEquals(owner.GitSnapshot, snapshot))
+                return GitBranchListResult.Failed();
+
+            return await Git.FetchLocalBranchesAsync(snapshot, linked.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (linked.IsCancellationRequested || _stopping || owner.Token.IsCancellationRequested)
+        {
+            return GitBranchListResult.Failed();
+        }
+        finally
+        {
+            if (entered) _gitWorkspaceSlot.Release();
+        }
+    }
+
+    internal async Task<GitBranchSwitchResult> SwitchLocalBranchAsync(
+        WorkspaceState owner,
+        string targetBranchName,
+        Action? onSlowRunning = null,
+        Action<long, GitWorkspaceSnapshot?, TreeSession?>? beforeResumeUiSync = null,
+        Func<Task>? cancelPresentationWork = null,
+        Func<Task>? getPresentationPendingWork = null,
+        CancellationToken preStartCt = default)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+
+        // Stage 1: acquire exclusive switch lock cleanly
+        if (!_branchSwitchLock.Wait(0))
+        {
+            return new GitBranchSwitchResult(
+                GitBranchSwitchStatus.Cancelled,
+                GitBranchSwitchBlockReason.None,
+                PreviousBranchName: null,
+                PreviousShortHash: null,
+                WasDetachedHead: false,
+                TargetBranchName: targetBranchName ?? "",
+                UpdatedSnapshot: null,
+                HasIndexLock: false);
+        }
+
+        var pauseApplied = false;
+        GitRepositoryInfo? initialRepo = null;
+        string? previousBranch = null;
+        string? previousHash = null;
+        bool wasDetached = false;
+
+        try
+        {
+            if (_stopping || preStartCt.IsCancellationRequested || !ReferenceEquals(Workspace, owner)
+                || owner.Status != WorkspaceStatus.Ready || owner.ResolvedPath is not { } resolvedPath
+                || owner.GitSnapshot is not { Repository: { } repo } snapshot)
+            {
+                var reason = owner.GitSnapshot?.Repository is null ? GitBranchSwitchBlockReason.NotGitRepository : GitBranchSwitchBlockReason.None;
+                return new GitBranchSwitchResult(
+                    reason == GitBranchSwitchBlockReason.NotGitRepository ? GitBranchSwitchStatus.Blocked : GitBranchSwitchStatus.Cancelled,
+                    reason,
+                    PreviousBranchName: null,
+                    PreviousShortHash: null,
+                    WasDetachedHead: false,
+                    TargetBranchName: targetBranchName ?? "",
+                    UpdatedSnapshot: null,
+                    HasIndexLock: false);
+            }
+
+            initialRepo = repo;
+            previousBranch = repo.BranchName;
+            previousHash = repo.HeadShortHash;
+            wasDetached = repo.IsDetachedHead;
+
+            if (!repo.IsDetachedHead && string.Equals(repo.BranchName, targetBranchName, StringComparison.Ordinal))
+            {
+                return new GitBranchSwitchResult(
+                    GitBranchSwitchStatus.NoOpSameBranch,
+                    GitBranchSwitchBlockReason.None,
+                    previousBranch,
+                    previousHash,
+                    wasDetached,
+                    targetBranchName,
+                    snapshot,
+                    HasIndexLock: false);
+            }
+
+            // Fail closed if core tab infrastructure is already faulted
+            if (_tabs?.IsFaulted == true)
+            {
+                return new GitBranchSwitchResult(
+                    GitBranchSwitchStatus.Blocked,
+                    GitBranchSwitchBlockReason.SafetyCheckFailed,
+                    previousBranch,
+                    previousHash,
+                    wasDetached,
+                    targetBranchName,
+                    snapshot,
+                    HasIndexLock: false);
+            }
+
+            // Stage 2: pause new intake for search, tree, tabs, Git reads, LSP, and workspace lifecycle
+            _isBranchSwitching = true;
+            _tabs?.SetIntakePaused(true);
+            pauseApplied = true;
+
+            // Stage 3: cancel/retire in-flight work across subsystems
+            CancelGitOperations(failures: null);
+            if (cancelPresentationWork is not null)
+                await cancelPresentationWork();
+            _searches?.InvalidateWorkspace();
+            _tabs?.CancelAllPendingRequests();
+            if (owner.Tree is { } existingTree)
+            {
+                try { existingTree.Dispose(); }
+                catch (Exception) { }
+                finally
+                {
+                    _retiredTreeWork.RemoveAll(static t => t.IsCompletedSuccessfully);
+                    _retiredTreeWork.Add(existingTree.PendingWork);
+                }
+            }
+            RetireLanguageServers();
+
+            // Stage 4: drain only currently incomplete (!IsCompleted) active tasks up to 5s
+            var drainOutcome = await WaitForActiveWorkDrainAsync(owner, getPresentationPendingWork, preStartCt);
+            if (drainOutcome == DrainOutcome.CancelledBeforeStart)
+            {
+                return new GitBranchSwitchResult(
+                    GitBranchSwitchStatus.Cancelled,
+                    GitBranchSwitchBlockReason.None,
+                    previousBranch,
+                    previousHash,
+                    wasDetached,
+                    targetBranchName,
+                    snapshot,
+                    HasIndexLock: false);
+            }
+            if (drainOutcome != DrainOutcome.Completed)
+            {
+                var blockReason = drainOutcome == DrainOutcome.TimedOut
+                    ? GitBranchSwitchBlockReason.DrainTimeout
+                    : GitBranchSwitchBlockReason.SafetyCheckFailed;
+                return new GitBranchSwitchResult(
+                    drainOutcome == DrainOutcome.TimedOut ? GitBranchSwitchStatus.DrainTimedOut : GitBranchSwitchStatus.Blocked,
+                    blockReason,
+                    previousBranch,
+                    previousHash,
+                    wasDetached,
+                    targetBranchName,
+                    snapshot,
+                    HasIndexLock: false);
+            }
+
+            if (preStartCt.IsCancellationRequested || _stopping)
+            {
+                return new GitBranchSwitchResult(
+                    GitBranchSwitchStatus.Cancelled,
+                    GitBranchSwitchBlockReason.None,
+                    previousBranch,
+                    previousHash,
+                    wasDetached,
+                    targetBranchName,
+                    snapshot,
+                    HasIndexLock: false);
+            }
+
+            // Stage 5: multi-layer fail-closed safety guards
+            var (safety, liveRepo) = await Git.CheckBranchSwitchSafetyAsync(snapshot, targetBranchName, preStartCt);
+            var activeRepo = liveRepo ?? repo;
+            previousBranch = activeRepo.BranchName ?? previousBranch;
+            previousHash = activeRepo.HeadShortHash ?? previousHash;
+            wasDetached = activeRepo.IsDetachedHead;
+
+            if (!activeRepo.IsDetachedHead && string.Equals(activeRepo.BranchName, targetBranchName, StringComparison.Ordinal))
+            {
+                return new GitBranchSwitchResult(
+                    GitBranchSwitchStatus.NoOpSameBranch,
+                    GitBranchSwitchBlockReason.None,
+                    previousBranch,
+                    previousHash,
+                    wasDetached,
+                    targetBranchName,
+                    snapshot,
+                    HasIndexLock: false);
+            }
+
+            if (!safety.IsSafe)
+            {
+                return new GitBranchSwitchResult(
+                    GitBranchSwitchStatus.Blocked,
+                    safety.BlockReason,
+                    previousBranch,
+                    previousHash,
+                    wasDetached,
+                    targetBranchName,
+                    snapshot,
+                    HasIndexLock: safety.BlockReason == GitBranchSwitchBlockReason.IndexLocked,
+                    Detail: safety.Detail);
+            }
+
+            if (preStartCt.IsCancellationRequested || _stopping)
+            {
+                return new GitBranchSwitchResult(
+                    GitBranchSwitchStatus.Cancelled,
+                    GitBranchSwitchBlockReason.None,
+                    previousBranch,
+                    previousHash,
+                    wasDetached,
+                    targetBranchName,
+                    snapshot,
+                    HasIndexLock: false);
+            }
+
+            // Stage 6: execute write-only git switch (non-cancellable & non-kill once started)
+            // Keep PendingGitWriteWork incomplete until git switch exits, live state is re-probed, and ContentEpoch is applied.
+            var writeScope = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _activeGitWriteWork = writeScope.Task;
+            try
+            {
+                var writeResult = await Git.ExecuteSwitchAsync(activeRepo, targetBranchName, onSlowRunning);
+
+                if (writeResult.ExitKind == GitWriteProcessExitKind.HooksPathPreparationFailed)
+                {
+                    return new GitBranchSwitchResult(
+                        GitBranchSwitchStatus.Blocked,
+                        GitBranchSwitchBlockReason.SafetyCheckFailed,
+                        previousBranch,
+                        previousHash,
+                        wasDetached,
+                        targetBranchName,
+                        snapshot,
+                        HasIndexLock: false,
+                        Detail: "hooks-path");
+                }
+
+                // Stage 7: advance ContentEpoch deterministically and re-probe live repo & tree under nextContentEpoch
+                var nextContentEpoch = owner.AdvanceContentEpoch();
+
+                var updatedSnapshot = await SafeReprobeSnapshotAsync(owner.Epoch, nextContentEpoch, resolvedPath);
+                var newTree = await RebuildTreeSessionAsync(owner, resolvedPath, nextContentEpoch);
+
+                if (writeResult.ExitKind != GitWriteProcessExitKind.Exited || writeResult.ExitCode != 0)
+                {
+                    var hasIndexLock = await SafeCheckIndexLockAsync(activeRepo);
+
+                    // Stage 8 (failure/indeterminate path): adopt observed live state & synchronously invalidate stale UI before resuming
+                    ApplySynchronizedBranchState(owner, nextContentEpoch, updatedSnapshot, newTree, beforeResumeUiSync, ref pauseApplied);
+
+                    var detail = writeResult.ExitKind == GitWriteProcessExitKind.LaunchFailed
+                        ? "launch-failed"
+                        : GitClient.ClassifySwitchErrorDetail(writeResult.Stderr, targetBranchName);
+
+                    var status = writeResult.ExitKind == GitWriteProcessExitKind.Exited
+                        && detail is "worktree-in-use" or "index-lock" or "external-change-conflict"
+                        ? GitBranchSwitchStatus.Failed
+                        : GitBranchSwitchStatus.Indeterminate;
+
+                    return new GitBranchSwitchResult(
+                        status,
+                        GitBranchSwitchBlockReason.None,
+                        previousBranch,
+                        previousHash,
+                        wasDetached,
+                        targetBranchName,
+                        updatedSnapshot,
+                        hasIndexLock,
+                        Detail: detail);
+                }
+
+                // Stage 8 (success path): adopt new ContentEpoch, snapshot & tree, invalidate old tab documents synchronously BEFORE resuming intake
+                ApplySynchronizedBranchState(owner, nextContentEpoch, updatedSnapshot, newTree, beforeResumeUiSync, ref pauseApplied);
+
+                return new GitBranchSwitchResult(
+                    GitBranchSwitchStatus.Succeeded,
+                    GitBranchSwitchBlockReason.None,
+                    previousBranch,
+                    previousHash,
+                    wasDetached,
+                    targetBranchName,
+                    updatedSnapshot,
+                    HasIndexLock: false);
+            }
+            finally
+            {
+                writeScope.TrySetResult();
+            }
+        }
+        catch (OperationCanceledException) when (preStartCt.IsCancellationRequested)
+        {
+            return new GitBranchSwitchResult(
+                GitBranchSwitchStatus.Cancelled,
+                GitBranchSwitchBlockReason.None,
+                previousBranch,
+                previousHash,
+                wasDetached,
+                targetBranchName,
+                owner.GitSnapshot,
+                HasIndexLock: false);
+        }
+        finally
+        {
+            if (pauseApplied)
+            {
+                _tabs?.SetIntakePaused(false);
+                _isBranchSwitching = false;
+            }
+            _branchSwitchLock.Release();
+        }
+    }
+
+    private void ApplySynchronizedBranchState(
+        WorkspaceState owner,
+        long nextContentEpoch,
+        GitWorkspaceSnapshot updatedSnapshot,
+        TreeSession? newTree,
+        Action<long, GitWorkspaceSnapshot?, TreeSession?>? beforeResumeUiSync,
+        ref bool pauseApplied)
+    {
+        owner.GitSnapshot = updatedSnapshot;
+        if (newTree is not null)
+        {
+            owner.Tree = newTree;
+        }
+        else if (owner.Tree is { } oldTree)
+        {
+            try { oldTree.Dispose(); }
+            catch (Exception) { }
+            owner.Tree = null;
+        }
+
+        owner.GitHistoryCache.Clear();
+        InvalidateCppIndex();
+        _workspaceSearchEpoch.Advance();
+        _searches?.Clear();
+        _tabs?.InvalidateNormalTabsForBranchSwitch(nextContentEpoch);
+
+        try
+        {
+            beforeResumeUiSync?.Invoke(nextContentEpoch, updatedSnapshot, newTree);
+        }
+        finally
+        {
+            if (pauseApplied)
+            {
+                _tabs?.SetIntakePaused(false);
+                _isBranchSwitching = false;
+                pauseApplied = false;
+            }
+        }
+    }
+
+    private async Task<GitWorkspaceSnapshot> SafeReprobeSnapshotAsync(long workspaceEpoch, long nextContentEpoch, SourcePath resolvedPath)
+    {
+        try
+        {
+            return await Git.FetchWorkspaceSnapshotAsync(workspaceEpoch, resolvedPath, CancellationToken.None, nextContentEpoch)
+                .ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            return GitWorkspaceSnapshot.Failed(workspaceEpoch, repository: null, contentEpoch: nextContentEpoch);
+        }
+    }
+
+    private async Task<bool> SafeCheckIndexLockAsync(GitRepositoryInfo repo)
+    {
+        try
+        {
+            return await Git.CheckIndexLockExistsAsync(repo, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private async Task<TreeSession?> RebuildTreeSessionAsync(WorkspaceState owner, SourcePath resolvedPath, long nextContentEpoch)
+    {
+        var entered = false;
+        try
+        {
+            await _treeSlot.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+            entered = true;
+            var listing = await directories.ReadChildrenAsync(resolvedPath, owner.Policy, CancellationToken.None).ConfigureAwait(false);
+            owner.Complete(listing);
+            return new TreeSession(directories, _treeSlot, owner.Policy, owner.Token, listing, contentEpoch: nextContentEpoch);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+        finally
+        {
+            if (entered) _treeSlot.Release();
+        }
+    }
+
+    private enum DrainOutcome { Completed, TimedOut, Faulted, CancelledBeforeStart }
+
+    private async Task<DrainOutcome> WaitForActiveWorkDrainAsync(
+        WorkspaceState owner,
+        Func<Task>? getPresentationPendingWork,
+        CancellationToken preStartCt)
+    {
+        var pending = new List<Task>();
+        AddIfIncomplete(pending, _tabs?.PendingWork);
+        AddIfIncomplete(pending, owner.Tree?.PendingWork);
+        foreach (var retiredTree in _retiredTreeWork)
+            AddIfIncomplete(pending, retiredTree);
+        if (_searches?.HasSearchWork == true)
+            AddIfIncomplete(pending, _searches.PendingWork);
+        AddIfIncomplete(pending, _retiredLanguageServers);
+        AddIfIncomplete(pending, _roslynPreparation);
+        AddIfIncomplete(pending, _cppRestore);
+        foreach (var activeGit in _activeGitWork)
+            AddIfIncomplete(pending, activeGit);
+        AddIfIncomplete(pending, getPresentationPendingWork?.Invoke());
+
+        if (pending.Count == 0)
+            return preStartCt.IsCancellationRequested ? DrainOutcome.CancelledBeforeStart : DrainOutcome.Completed;
+
+        try
+        {
+            await Task.WhenAll(pending).WaitAsync(GitLimits.BranchSwitchDrainTimeout, _timeProvider, preStartCt).ConfigureAwait(false);
+            return DrainOutcome.Completed;
+        }
+        catch (OperationCanceledException) when (preStartCt.IsCancellationRequested)
+        {
+            return DrainOutcome.CancelledBeforeStart;
+        }
+        catch (TimeoutException)
+        {
+            return DrainOutcome.TimedOut;
+        }
+        catch (Exception)
+        {
+            // Check whether every failure in our snapshot was simply OperationCanceledException or an actual fault
+            foreach (var task in pending)
+            {
+                if (task.IsFaulted)
+                    return DrainOutcome.Faulted;
+            }
+            return preStartCt.IsCancellationRequested ? DrainOutcome.CancelledBeforeStart : DrainOutcome.Completed;
+        }
+    }
+
+    private static void AddIfIncomplete(List<Task> target, Task? task)
+    {
+        if (task is not null && !task.IsCompleted)
+            target.Add(task);
     }
 
     internal async Task<long?> CheckFileLengthAsync(SourcePath path, CancellationToken ct)

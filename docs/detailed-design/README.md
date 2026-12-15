@@ -24,7 +24,7 @@
 | [Git 連携（Phase 1 実装済 #91）](09-git.md) | `Git/` 実行基盤、安全制約、status/diff/blame 解析、UI・予算・試験（#91） |
 | [Git 連携 Phase 2（履歴・過去リビジョン実装済 #92）](10-git-history.md) | コミット履歴パネル、`git log`/`show(--raw)` 解析、`TabDocumentKey`・`RunBytesAsync`・`FileReader` 共通化（#92） |
 | [Git 連携 Phase 3（Diff ビューア実装済 #93）](11-git-diff.md) | Side-by-Side / Unified Diff、`GitUnifiedDiffParser`・プレビュータブ 1 枠再利用・同期スクロール・`GIT_NO_LAZY_FETCH=1`（#93） |
-| [Git 連携 Phase 4（ローカルブランチ切替詳細設計済 #94）](12-git-branch-switch.md) | Q-05 例外規定、Git 2.23+、`for-each-ref` 解析、多層安全ガード、非 Kill 書込ランナー、8 段階排他と `ContentEpoch`、消失タブ専用表示（#94） |
+| [Git 連携 Phase 4（ローカルブランチ切替実装済 #94）](12-git-branch-switch.md) | Q-05 例外規定、Git 2.23+、`for-each-ref` 解析、多層安全ガード、非 Kill 書込ランナー、8 段階排他と `ContentEpoch`、消失タブ専用表示（#94） |
 
 ## 2. 上位設計との関係
 
@@ -83,6 +83,6 @@ Operationsの将来のCoordinator分割やDocumentNavigatorの分離は実施し
 | Git 連携（Phase 1 実装済 #91） | 09・02〜04 | `--no-optional-locks` 読み取り専用 CLI、世代／整合性検査、ブランチ・バッジ・ガター・簡易 Blame |
 | Git 連携（Phase 2 実装済 #92） | 10・02〜04 | コミット履歴パネル、過去リビジョン仮想タブ（`TabDocumentKey`）、バイナリ安全実行・`FileReader` 共通化 |
 | Git 連携（Phase 3 実装済 #93） | 11・02〜04 | Side-by-Side / Unified Diff ビューア、履歴連動プレビュータブ 1 枠再利用、文字コード自動判定・縦同期スクロール |
-| Git 連携（Phase 4 詳細設計済 #94） | 12・01〜04・08 | 安全ガード付きローカルブランチ切替、`WorkspaceState.ContentEpoch`、hooks/filter 安全遮断、非 Kill 書込経路、不在タブ維持・再同期 |
+| Git 連携（Phase 4 実装済 #94） | 12・01〜04・08 | 安全ガード付きローカルブランチ切替、`WorkspaceState.ContentEpoch`、hooks/filter 安全遮断、非 Kill 書込経路、不在タブ維持・再同期 |
 
 詳細設計だけで性能・精度の達成を宣言しない。各文書のテストIDは[試験設計](08-validation.md)で実装・実行状態を追跡する。

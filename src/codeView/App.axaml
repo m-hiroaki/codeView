@@ -60,6 +60,11 @@
                     <SolidColorBrush x:Key="DiffHunkHeaderBackground" Color="#1B2332" />
                     <BoxShadows x:Key="CardShadow">0 2 6 0 #40000000</BoxShadows>
                     <BoxShadows x:Key="PopupShadow">0 4 12 0 #55000000</BoxShadows>
+                    <SolidColorBrush x:Key="GitBranchPopupCurrentBackground" Color="#1E2C3E" />
+                    <SolidColorBrush x:Key="GitNoticeBarWarningBackground" Color="#2B2316" />
+                    <SolidColorBrush x:Key="GitNoticeBarWarningBorder" Color="#664D24" />
+                    <SolidColorBrush x:Key="GitNoticeBarErrorBackground" Color="#311B1D" />
+                    <SolidColorBrush x:Key="GitNoticeBarErrorBorder" Color="#6E3236" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="ReadingBackground" Color="#FFFFFF" />
@@ -72,6 +77,11 @@
                     <SolidColorBrush x:Key="SystemControlHighlightListAccentHighBrush" Color="#C2D7FA" />
                     <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundChecked" Color="#FFFFFF" />
                     <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundCheckedPointerOver" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="GitBranchPopupCurrentBackground" Color="#E6F0FA" />
+                    <SolidColorBrush x:Key="GitNoticeBarWarningBackground" Color="#FFF6E5" />
+                    <SolidColorBrush x:Key="GitNoticeBarWarningBorder" Color="#E2B96F" />
+                    <SolidColorBrush x:Key="GitNoticeBarErrorBackground" Color="#FDECEC" />
+                    <SolidColorBrush x:Key="GitNoticeBarErrorBorder" Color="#E09499" />
                     <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundCheckedPressed" Color="#FFFFFF" />
                     <SolidColorBrush x:Key="InkButtonForeground" Color="#1F2328" />
                     <SolidColorBrush x:Key="InkButtonBorderBrush" Color="#D0D7DE" />
