@@ -38,7 +38,7 @@ Operationsが次を所有する。数値の使い回しを避け、同じパス�
 | `SearchEpoch` | 共用結果の新検索・明示クリア・ルート切替 |
 | `InFileEpoch` | ファイル内の条件変更・本文版変更・取消 |
 
-結果の採用条件は「アプリ受付中、所有者が存在、該当Epoch一致、必要なDocumentVersion一致、不採用の取消ではない」をすべて満たすこと。フォルダ読込はWorkspaceEpoch、本文読込はTabIdとLoadEpoch、共用検索はWorkspaceEpochとSearchEpoch、ファイル内検索はTabId・DocumentVersion・InFileEpochを照合する。
+結果の採用条件は「アプリ受付中、所有者が存在、該当Epoch一致、必要なDocumentVersion一致、不採用の取消ではない」をすべて満たすこと。フォルダ読込はWorkspaceEpoch、本文読込はTabIdとLoadEpoch、共用検索はWorkspaceEpochとSearchEpoch、ファイル内検索はTabId・DocumentVersion・InFileEpochを照合する。加えて Git 連携 Phase 4（詳細設計済 #94）では、ブランチ切替に伴う作業ツリー世代の不整合を防ぐため `WorkspaceState.ContentEpoch` を導入し、Git 読み取り・タブ再読込・検索・LSP の採用判定へ組み込む（[12 Git 連携 Phase 4](12-git-branch-switch.md#52-workspacestatecontentepoch-の採用ガード適用マトリクス)）。
 
 明示した全文検索の取消では、既にUIが採用した結果を残す。まだキュー内にある結果は停止時に破棄してよい。新検索への置換では旧表示もクリアする。この違いを単純なToken有無だけで判断せず、停止理由をOperationsが保持する。
 
@@ -88,7 +88,7 @@ Operationsが次を所有する。数値の使い回しを避け、同じパス�
 | `SettingsBytes` | 64 KiB | 超過する設定は無効として既定値へ |
 | `LexerTokenChars` / `DeclarationTokens` / `DeclarationChars` / `LexerDepth` | 4,096文字 / 256トークン / 16 Ki文字 / 1,024階層 | 宣言解析の上限。超過は未評価として通知し、Phase 5前に固定 |
 
-100msの正規表現上限は1回の評価に対する候補であり、任意のパターンの全体処理や構築まで100msで止められる保証ではない。L3にL1と同じ時間・メモリ予算を課さない。本文の絶対メモリ上限・色分け閾値・検索速度・GC停止予算は[索引の未決事項](README.md)に残す。Git 連携の実行タイムアウト・出力上限・件数上限および契約は、Phase 1（実装済 #91）を [09 Git 連携](09-git.md#8-内部予算定数の初期値) で、Phase 2（実装済 #92）を [10 Git 連携 Phase 2](10-git-history.md#8-内部予算定数の初期値gitlimits-拡張) で、Phase 3（実装済 #93）を [11 Git 連携 Phase 3](11-git-diff.md#8-内部予算定数の初期値gitlimits-拡張) で定義する。
+100msの正規表現上限は1回の評価に対する候補であり、任意のパターンの全体処理や構築まで100msで止められる保証ではない。L3にL1と同じ時間・メモリ予算を課さない。本文の絶対メモリ上限・色分け閾値・検索速度・GC停止予算は[索引の未決事項](README.md)に残す。Git 連携の実行タイムアウト・出力上限・件数上限および契約は、Phase 1（実装済 #91）を [09 Git 連携](09-git.md#8-内部予算定数の初期値) で、Phase 2（実装済 #92）を [10 Git 連携 Phase 2](10-git-history.md#8-内部予算定数の初期値gitlimits-拡張) で、Phase 3（実装済 #93）を [11 Git 連携 Phase 3](11-git-diff.md#8-内部予算定数の初期値gitlimits-拡張) で、Phase 4（詳細設計済 #94）を [12 Git 連携 Phase 4](12-git-branch-switch.md#8-内部予算定数の初期値gitlimits-phase-4-拡張) で定義する。
 
 ## 7. 共通テスト
 

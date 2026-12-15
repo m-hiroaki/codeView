@@ -1,6 +1,6 @@
 # 11 Git 連携 Phase 3（Diff ビューア実装済 #93）
 
-[索引](README.md) / 関連：[Git 連携基盤・Phase 1](09-git.md)、[Git 連携 Phase 2](10-git-history.md)、[契約・予算](01-contracts.md)、[起動・操作・画面状態](02-runtime-ui.md)、[ファイル・文字コード・ツリー](03-files-tree.md)、[本文・タブ・表示](04-documents-tabs.md)、[試験・性能評価](08-validation.md) / 上位：[基本設計 6.7.5 節](../basic-design.md#675-phase-3diff-ビューア実装済-93)、[アーキテクチャ設計 3・4・13 章](../architecture.md)、[Issue #93](https://github.com/m-hiroaki/codeView/issues/93)
+[索引](README.md) / 関連：[Git 連携基盤・Phase 1](09-git.md)、[Git 連携 Phase 2](10-git-history.md)、[Git ブランチ切替（Phase 4 詳細設計済）](12-git-branch-switch.md)、[契約・予算](01-contracts.md)、[起動・操作・画面状態](02-runtime-ui.md)、[ファイル・文字コード・ツリー](03-files-tree.md)、[本文・タブ・表示](04-documents-tabs.md)、[試験・性能評価](08-validation.md) / 上位：[基本設計 6.7.5 節](../basic-design.md#675-phase-3diff-ビューア実装済-93)、[アーキテクチャ設計 3・4・13 章](../architecture.md)、[Issue #93](https://github.com/m-hiroaki/codeView/issues/93)
 
 本書は Git 連携 Phase 3（Diff ビューア一本化：Side-by-Side 既定＋Unified 切替、履歴パネル連動プレビュータブ、作業ツリー対 `HEAD` 差分閲覧）の詳細仕様・内部契約・境界条件・UI 統合規則を定義する。Phase 1（[#91](https://github.com/m-hiroaki/codeView/issues/91) / PR #95）の `CodeView.Git` 実行基盤および Phase 2（[#92](https://github.com/m-hiroaki/codeView/issues/92) / PR #96）の履歴パネル・複合タブキーを前提とし、型名・メソッド署名は実装用の C# 内部設計であって外部公開 API ではない。なお、当初 [#93](https://github.com/m-hiroaki/codeView/issues/93) で検討されていた「ガター差分クリックでのハンクプレビュー」および「履歴検索（Pickaxe: `git log -S`）」は別 Issue 送りとして本書の対象外とし、Phase 1 の `GitDiffMargin.cs` および `MainWindow.StickyScroll.cs` には変更を加えない。
 
