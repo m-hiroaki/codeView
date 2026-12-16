@@ -12,24 +12,68 @@ internal sealed class MarkdownContentsScrollSpyTests
     private static readonly XNamespace AvaloniaNs = "https://github.com/avaloniaui";
     private static readonly XNamespace XamlNs = "http://schemas.microsoft.com/winfx/2006/xaml";
 
-    [Test]
-    public void ResolveActiveHeadingIndexTracksNearestPassedHeadingAcrossScrollPositions()
+    [TestCase(100.0, 48.0)]
+    [TestCase(200.0, 60.0)]
+    [TestCase(500.0, 150.0)]
+    [TestCase(1000.0, 220.0)]
+    [TestCase(0.0, 120.0)]
+    [TestCase(-1.0, 120.0)]
+    [TestCase(double.NaN, 120.0)]
+    public void ComputeReadingZoneHeightScalesWithViewportAndClampsBounds(double viewportHeight, double expectedHeight)
     {
-        var threshold = MarkdownContentsScrollSpy.DefaultActivationThreshold;
+        Assert.That(MarkdownContentsScrollSpy.ComputeReadingZoneHeight(viewportHeight), Is.EqualTo(expectedHeight));
+    }
 
+    [Test]
+    public void ResolveActiveHeadingIndexTracksVisibleUpperReadingZoneWithoutLag()
+    {
+        // Viewport = 800 -> reading zone = 220 DIP (clamped max)
         Assert.Multiple(() =>
         {
+            // Initial top offset selects first heading
             Assert.That(MarkdownContentsScrollSpy.ResolveActiveHeadingIndex(
-                [50.0, 400.0, 900.0, 1400.0], scrollOffsetY: 0, viewportHeight: 800, extentHeight: 2400), Is.EqualTo(0));
+                [12.0, 400.0, 900.0, 1400.0], scrollOffsetY: 0, viewportHeight: 800, extentHeight: 2400), Is.EqualTo(0));
+            // Exact user screenshot scenario: heading 0 scrolled above (-180), heading 1 prominent at y=95 (< 150)
             Assert.That(MarkdownContentsScrollSpy.ResolveActiveHeadingIndex(
-                [threshold, 200.0, 700.0, 1200.0], scrollOffsetY: 80, viewportHeight: 800, extentHeight: 2400), Is.EqualTo(0));
+                [-180.0, 95.0, 480.0], scrollOffsetY: 250, viewportHeight: 500, extentHeight: 2000), Is.EqualTo(1));
+            // Stacked short headings inside reading zone highlight the first visible one (index 0, not index 2)
             Assert.That(MarkdownContentsScrollSpy.ResolveActiveHeadingIndex(
-                [-500.0, threshold, 420.0, 920.0], scrollOffsetY: 600, viewportHeight: 800, extentHeight: 2400), Is.EqualTo(1));
+                [12.0, 65.0, 115.0], scrollOffsetY: 5, viewportHeight: 500, extentHeight: 2000), Is.EqualTo(0));
+            // Subpixel top overshoot stays on index 0
             Assert.That(MarkdownContentsScrollSpy.ResolveActiveHeadingIndex(
-                [-500.0, threshold + 0.01, 420.0, 920.0], scrollOffsetY: 599, viewportHeight: 800, extentHeight: 2400), Is.EqualTo(0));
+                [-2.0, 80.0], scrollOffsetY: 12, viewportHeight: 500, extentHeight: 2000), Is.EqualTo(0));
+            // Long section middle stays on heading scrolled above while next heading is still below reading zone
             Assert.That(MarkdownContentsScrollSpy.ResolveActiveHeadingIndex(
-                [-900.0, -400.0, 10.0, 480.0], scrollOffsetY: 1000, viewportHeight: 800, extentHeight: 2400), Is.EqualTo(2));
+                [-400.0, 350.0], scrollOffsetY: 450, viewportHeight: 500, extentHeight: 2000), Is.EqualTo(0));
+            // Boundary of readingZone (150.0 vs 150.01) for viewportHeight = 500
+            Assert.That(MarkdownContentsScrollSpy.ResolveActiveHeadingIndex(
+                [-100.0, 150.0, 500.0], scrollOffsetY: 120, viewportHeight: 500, extentHeight: 2000), Is.EqualTo(1));
+            Assert.That(MarkdownContentsScrollSpy.ResolveActiveHeadingIndex(
+                [-100.0, 150.01, 500.0], scrollOffsetY: 120, viewportHeight: 500, extentHeight: 2000), Is.EqualTo(0));
         });
+    }
+
+    [Test]
+    public void ResolveActiveHeadingIndexAdvancesMonotonicallyAcrossContinuousScroll()
+    {
+        double[] documentTops = [20.0, 320.0, 740.0, 1180.0];
+        const double viewportHeight = 500.0;
+        const double extentHeight = 1680.0;
+        var previous = -1;
+        var seen = new List<int>();
+
+        for (var offset = 0; offset <= 1180; offset += 25)
+        {
+            var viewportTops = documentTops.Select(y => (double?)(y - offset)).ToArray();
+            var active = MarkdownContentsScrollSpy.ResolveActiveHeadingIndex(
+                viewportTops, offset, viewportHeight, extentHeight);
+            Assert.That(active, Is.GreaterThanOrEqualTo(previous), $"Non-monotonic at offset {offset}");
+            previous = active;
+            if (seen.Count == 0 || seen[^1] != active)
+                seen.Add(active);
+        }
+
+        Assert.That(seen, Is.EqualTo(new[] { 0, 1, 2, 3 }));
     }
 
     [Test]
@@ -50,16 +94,16 @@ internal sealed class MarkdownContentsScrollSpyTests
                 [40.0, 220.0, 380.0], scrollOffsetY: 0, viewportHeight: 800, extentHeight: 500), Is.EqualTo(0));
             Assert.That(MarkdownContentsScrollSpy.ResolveActiveHeadingIndex(
                 [40.0, 220.0, 760.0], scrollOffsetY: 0, viewportHeight: 800, extentHeight: 803), Is.EqualTo(0));
-            // Bottom snap selects final visible heading even before it reaches top threshold
+            // Bottom snap selects final visible heading even before it reaches top reading zone
             Assert.That(MarkdownContentsScrollSpy.ResolveActiveHeadingIndex(
-                [-1400.0, -900.0, -400.0, 150.0], scrollOffsetY: 1597, viewportHeight: 800, extentHeight: 2400), Is.EqualTo(3));
+                [-1400.0, -900.0, -400.0, 350.0], scrollOffsetY: 1597, viewportHeight: 800, extentHeight: 2400), Is.EqualTo(3));
             Assert.That(MarkdownContentsScrollSpy.ResolveActiveHeadingIndex(
-                [-1400.0, -900.0, 150.0, null], scrollOffsetY: 1597, viewportHeight: 800, extentHeight: 2400), Is.EqualTo(2));
+                [-1400.0, -900.0, 350.0, null], scrollOffsetY: 1597, viewportHeight: 800, extentHeight: 2400), Is.EqualTo(2));
             // Font/window resize shifts heading layout without scrolling
             Assert.That(MarkdownContentsScrollSpy.ResolveActiveHeadingIndex(
-                [-50.0, 120.0, 600.0], scrollOffsetY: 300, viewportHeight: 800, extentHeight: 2400), Is.EqualTo(0));
+                [-50.0, 260.0, 600.0], scrollOffsetY: 300, viewportHeight: 800, extentHeight: 2400), Is.EqualTo(0));
             Assert.That(MarkdownContentsScrollSpy.ResolveActiveHeadingIndex(
-                [-20.0, 18.0, 400.0], scrollOffsetY: 300, viewportHeight: 800, extentHeight: 2400), Is.EqualTo(1));
+                [-20.0, 180.0, 500.0], scrollOffsetY: 300, viewportHeight: 800, extentHeight: 2400), Is.EqualTo(1));
         });
     }
 
@@ -68,9 +112,9 @@ internal sealed class MarkdownContentsScrollSpyTests
     {
         var state = new MarkdownContentsScrollSpyState();
 
-        // Programmatic jump suppresses bounce inside suppression window
+        // Long section where next heading is below reading zone (220), then advances when it enters
         state.BeginProgrammaticJump(2, nowMs: 1_000);
-        var suppressed = state.Evaluate([10.0, 200.0, 600.0], 20, 800, 2400, isTocFocused: false, force: false, nowMs: 1_500);
+        var suppressed = state.Evaluate([10.0, 260.0, 600.0], 20, 800, 2400, isTocFocused: false, force: false, nowMs: 1_500);
         Assert.Multiple(() =>
         {
             Assert.That(suppressed.HasTarget, Is.False);
