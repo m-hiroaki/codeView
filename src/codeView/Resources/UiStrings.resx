@@ -1531,10 +1531,10 @@
     <value>等倍 (100%)</value>
   </data>
   <data name="ImageBackgroundToggle" xml:space="preserve">
-    <value>透過背景（市松模様）を切り替え</value>
+    <value>透過背景を切り替え</value>
   </data>
   <data name="ImageBackgroundToggleShort" xml:space="preserve">
-    <value>市松</value>
+    <value>背景切り替え</value>
   </data>
   <data name="ImageStatusTooltip" xml:space="preserve">
     <value>画像形式 / 解像度 / ファイルサイズ</value>
