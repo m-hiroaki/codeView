@@ -99,6 +99,7 @@ internal sealed partial class MainWindow
             if (!_viewerDragging && Point.Distance(current, _viewerPressOrigin) > ImageViewportMath.ClickDragThreshold)
             {
                 _viewerDragging = true;
+                pointer.Pointer.Capture(_imageStage);
                 _imageStage.Cursor = ImageViewerPanCursor;
             }
             if (!_viewerDragging) return;
@@ -111,6 +112,8 @@ internal sealed partial class MainWindow
         _imageStage.PointerReleased += (_, pointer) =>
         {
             if (!_viewerPointerPressed) return;
+            if (ReferenceEquals(pointer.Pointer.Captured, _imageStage))
+                pointer.Pointer.Capture(null);
             ResetImageViewerPointerState();
             pointer.Handled = true;
         };
