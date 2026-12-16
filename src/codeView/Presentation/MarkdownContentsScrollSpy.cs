@@ -64,22 +64,39 @@ internal readonly record struct ScrollSpyUpdate(
 
 internal static class MarkdownContentsScrollSpy
 {
-    internal const double DefaultActivationThreshold = 24.0;
+    internal const double MinReadingZoneHeight = 48.0;
+    internal const double MaxReadingZoneHeight = 220.0;
+    internal const double ReadingZoneRatio = 0.30;
+    internal const double DefaultReadingZoneFallback = 120.0;
+    internal const double TopEdgeTolerance = 4.0;
     internal const double DefaultBottomTolerance = 4.0;
+
+    internal static double ComputeReadingZoneHeight(double viewportHeight)
+    {
+        if (!double.IsFinite(viewportHeight) || viewportHeight <= 0)
+            return DefaultReadingZoneFallback;
+
+        return Math.Clamp(viewportHeight * ReadingZoneRatio, MinReadingZoneHeight, MaxReadingZoneHeight);
+    }
 
     internal static int ResolveActiveHeadingIndex(
         IReadOnlyList<double?> headingViewportTops,
         double scrollOffsetY,
         double viewportHeight,
         double extentHeight,
-        double activationThreshold = DefaultActivationThreshold,
+        double? activationThreshold = null,
         double bottomTolerance = DefaultBottomTolerance)
     {
         ArgumentNullException.ThrowIfNull(headingViewportTops);
 
+        var readingZone = activationThreshold is { } explicitThreshold && double.IsFinite(explicitThreshold)
+            ? Math.Max(0.0, explicitThreshold)
+            : ComputeReadingZoneHeight(viewportHeight);
+
         var firstValidIndex = -1;
         var lastValidIndex = -1;
-        var lastPassedIndex = -1;
+        var lastAboveIndex = -1;
+        var firstInZoneIndex = -1;
 
         for (var i = 0; i < headingViewportTops.Count; i++)
         {
@@ -90,12 +107,17 @@ internal static class MarkdownContentsScrollSpy
                 firstValidIndex = i;
             lastValidIndex = i;
 
-            if (top <= activationThreshold)
-                lastPassedIndex = i;
+            if (top < -TopEdgeTolerance)
+                lastAboveIndex = i;
+            else if (firstInZoneIndex < 0 && top <= readingZone)
+                firstInZoneIndex = i;
         }
 
         if (firstValidIndex < 0)
             return -1;
+
+        if (double.IsFinite(scrollOffsetY) && scrollOffsetY <= 1.0)
+            return firstValidIndex;
 
         var maxOffset = double.IsFinite(extentHeight) && double.IsFinite(viewportHeight)
             ? Math.Max(0.0, extentHeight - viewportHeight)
@@ -107,7 +129,10 @@ internal static class MarkdownContentsScrollSpy
             return lastValidIndex;
         }
 
-        return lastPassedIndex >= 0 ? lastPassedIndex : firstValidIndex;
+        if (firstInZoneIndex >= 0)
+            return firstInZoneIndex;
+
+        return lastAboveIndex >= 0 ? lastAboveIndex : firstValidIndex;
     }
 }
 
