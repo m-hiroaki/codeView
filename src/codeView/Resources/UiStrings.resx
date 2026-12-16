@@ -1506,4 +1506,37 @@
   <data name="GitOperationDefault" xml:space="preserve">
     <value>Git</value>
   </data>
+  <data name="FileImageUnsupportedSize" xml:space="preserve">
+    <value>画像サイズまたは解像度が上限（50 MB / 16384×16384 / 64 MP）を超えています</value>
+  </data>
+  <data name="FileImageDecodeFailed" xml:space="preserve">
+    <value>画像ファイルを読み込めませんでした（破損または非対応形式）</value>
+  </data>
+  <data name="ImageViewerName" xml:space="preserve">
+    <value>画像ビューア</value>
+  </data>
+  <data name="ImageZoomIn" xml:space="preserve">
+    <value>拡大</value>
+  </data>
+  <data name="ImageZoomOut" xml:space="preserve">
+    <value>縮小</value>
+  </data>
+  <data name="ImageZoomFit" xml:space="preserve">
+    <value>ウィンドウに合わせる</value>
+  </data>
+  <data name="ImageZoomFitShort" xml:space="preserve">
+    <value>全体</value>
+  </data>
+  <data name="ImageZoomActual" xml:space="preserve">
+    <value>等倍 (100%)</value>
+  </data>
+  <data name="ImageBackgroundToggle" xml:space="preserve">
+    <value>透過背景（市松模様）を切り替え</value>
+  </data>
+  <data name="ImageBackgroundToggleShort" xml:space="preserve">
+    <value>市松</value>
+  </data>
+  <data name="ImageStatusTooltip" xml:space="preserve">
+    <value>画像形式 / 解像度 / ファイルサイズ</value>
+  </data>
 </root>

@@ -31,8 +31,10 @@ internal sealed record LoadedFile(SourcePath Path, SourceStamp Stamp, string Enc
 
 internal sealed class AppOperations(FileReader reader, IDocumentAdapter documents, DirectoryReader directories,
     string? semanticCacheDirectory = null, string? semanticAppDirectory = null, string? cppCacheDirectory = null,
-    GitClient? gitClient = null, TimeProvider? timeProvider = null) : IDisposable
+    GitClient? gitClient = null, TimeProvider? timeProvider = null,
+    Func<PreparedImage, ImageHandle>? decodeImage = null) : IDisposable
 {
+    private readonly ImageFileReader _images = new(reader.Access);
     internal Task<OperationResult<SourceStamp>> CheckTrailStampAsync(SourcePath path, CancellationToken ct) =>
         reader.CheckStampAsync(path, ct);
     private readonly SemaphoreSlim _loadSlot = new(1, 1);
@@ -92,7 +94,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
 
     public StartupOpenQueue Startup => _startup ??= new(_requestIds);
     public LoadedFile? CurrentFile => _tabs?.ActiveTab?.File;
-    public TabManager Tabs => !_stopping ? _tabs ??= new(BuildDocument, _loadSlot, loadRevision: BuildRevisionDocumentAsync)
+    public TabManager Tabs => !_stopping ? _tabs ??= new(BuildDocument, _loadSlot, loadRevision: BuildRevisionDocumentAsync, loadImage: BuildImage)
         : throw new ObjectDisposedException(nameof(AppOperations));
     public Task PendingTabWork => _tabs?.PendingWork ?? Task.CompletedTask;
     public SearchCoordinator Searches => !_stopping ? _searches ??= new(StartSearch,
@@ -922,6 +924,42 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
 
     private OperationResult<LoadedFile> BuildDocument(SourcePath path, EncodingChoice choice, CancellationToken ct) =>
         BuildDocumentFromPrepared(reader.Prepare(path, choice, ct), path, ct);
+
+    private OperationResult<LoadedImage> BuildImage(SourcePath path, CancellationToken ct)
+    {
+        var preparation = _images.Prepare(path, ct);
+        if (preparation.Status != OperationStatus.Success)
+            return preparation.Status == OperationStatus.Cancelled
+                ? OperationResult<LoadedImage>.Cancelled()
+                : OperationResult<LoadedImage>.Failure(preparation.Error!);
+
+        var prepared = preparation.Value;
+        ct.ThrowIfCancellationRequested();
+        ImageHandle? handle = null;
+        try
+        {
+            handle = decodeImage is null ? new ImageHandle(null) : decodeImage(prepared);
+            return OperationResult<LoadedImage>.Success(new LoadedImage(
+                prepared.Path,
+                prepared.Stamp,
+                prepared.Format,
+                prepared.Width,
+                prepared.Height,
+                prepared.ByteLength,
+                handle));
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            handle?.Dispose();
+            return OperationResult<LoadedImage>.Cancelled();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            handle?.Dispose();
+            return OperationResult<LoadedImage>.Failure(new OperationError(
+                ErrorCode.DecodeFailed, path.DisplayPath));
+        }
+    }
 
     private async Task<OperationResult<LoadedFile>> BuildRevisionDocumentAsync(
         TabDocumentKey key,

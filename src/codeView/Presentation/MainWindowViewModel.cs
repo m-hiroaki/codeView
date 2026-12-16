@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.Text;
 using Avalonia.Input;
 using Avalonia.Collections;
@@ -23,6 +24,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     private readonly string _baseDirectory = Environment.CurrentDirectory;
     private readonly CancellationTokenSource _lifetime = new();
     private TextDocument? _document;
+    private LoadedImage? _activeImage;
     private string _status = UiStrings.WelcomeStatus;
     private string _filePath = "";
     private string _encodingName = "";
@@ -32,6 +34,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     private TabState? _displayedTab;
     private DocumentHandle? _displayedHandle;
     private long _displayedDiffVersion;
+    private long _displayedImageVersion;
     private bool _originalSourceOffsetsAvailable = true;
     private CancellationTokenSource? _syntaxRequest;
     private CancellationTokenSource? _cppIndexRequest;
@@ -74,6 +77,16 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
 
     public TextDocument? Document => _document;
     public bool HasDocument => _document is not null;
+    public LoadedImage? ActiveImage => _activeImage;
+    public bool HasImage => _activeImage is not null;
+    public bool IsImageActive => HasImage && !IsVirtualDiffActive && !IsActiveTabMissingOnBranch;
+    public bool ShowEncodingButton => !IsImageActive;
+    public string ImageFormatLabel => _activeImage is { } image ? ImageFileReader.FormatDisplayName(image.Format) : "";
+    public string ImageDimensionsLabel => _activeImage is { } image
+        ? string.Create(CultureInfo.InvariantCulture, $"{image.PixelWidth} × {image.PixelHeight}")
+        : "";
+    public string ImageFileSizeLabel => _activeImage is { } image ? FormatImageFileSize(image.FileSizeBytes) : "";
+    public string ImageStatusSummary => _activeImage is null ? "" : $"{ImageFormatLabel}  {ImageDimensionsLabel}  {ImageFileSizeLabel}";
     public bool StickyScrollEnabled { get; private set; } = true;
     public AppTheme Theme { get; private set; } = initialTheme;
     public bool IsDarkTheme => Theme == AppTheme.Dark;
@@ -86,7 +99,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             || CppDeclarationScanner.IncludesPath(file.Path.FullPath)) ? file : null;
     internal LoadedFile? SymbolsFile => _originalSourceOffsetsAvailable && operations.CurrentFile is { } file
         && DocumentSymbolScanner.SupportsPath(file.Path.FullPath) ? file : null;
-    public bool CanReopenEncoding => _tabManager.ActiveTab is { IsVirtualDiff: false, IsMissingOnBranch: false };
+    public bool CanReopenEncoding => _tabManager.ActiveTab is { IsVirtualDiff: false, IsMissingOnBranch: false, IsImage: false };
     public bool CanReload => _tabManager.ActiveTab is { IsVirtual: false };
     public bool CanRevealInFileManager => _tabManager.ActiveTab is { IsVirtual: false, IsMissingOnBranch: false };
     public string RevealInFileManagerMenuLabel => OperatingSystem.IsMacOS()
@@ -98,7 +111,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     public bool CanJumpForward => !_stopping && !_restoringJump && _jumpIndex < (_jumps?.Count ?? 0);
     public bool HasTabs => Tabs.Count > 0;
     public bool IsWelcomeVisible => !HasTabs && !HasWorkspace;
-    public bool IsEmptyWorkspaceVisible => !HasDocument && !IsVirtualDiffActive && !IsActiveTabMissingOnBranch && !IsWelcomeVisible;
+    public bool IsEmptyWorkspaceVisible => !HasDocument && !HasImage && !IsVirtualDiffActive && !IsActiveTabMissingOnBranch && !IsWelcomeVisible;
     public string OpenFolderShortcutLabel => OperatingSystem.IsMacOS() ? "⌘⇧O" : "Ctrl+Shift+O";
     public string OpenFileShortcutLabel => OperatingSystem.IsMacOS() ? "⌘O" : "Ctrl+O";
     public string SearchWorkspaceShortcutLabel => OperatingSystem.IsMacOS() ? "⌘⇧F" : "Ctrl+Shift+F";
@@ -194,6 +207,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     public event Action<long, int>? SelectSearchRange;
     public event Action? ClearSearchSelection;
     internal event Action? RevealSource;
+    internal event Action<TabState?, LoadedImage?>? ActiveImageChanged;
     internal event Action<FileTreeRow>? TreeRowRevealed;
     internal long InteractionEpoch => _interactionEpoch;
     public void RecordUserInteraction() => _interactionEpoch = checked(_interactionEpoch + 1);
@@ -248,7 +262,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
 
     private async Task FindSymbolAsync(int caret, int selectionStart, int selectionLength, bool definitions)
     {
-        if (_stopping || _displayedTab?.IsVirtual == true) return;
+        if (_stopping || _displayedTab?.IsVirtual == true || _displayedTab?.IsImage == true) return;
         var document = _document;
 #if CODEVIEW_PERFORMANCE_PROBE
         if (GuiPerformanceProbe.HasContextualRows && GuiPerformanceProbe.TryGetOriginalPosition(out _, out var source))
@@ -1139,7 +1153,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     public async Task ReopenEncodingAsync(EncodingChoice choice)
     {
         if (!Enum.IsDefined(choice)) throw new ArgumentOutOfRangeException(nameof(choice));
-        if (!_stopping && _tabManager.ActiveTab is { IsVirtualDiff: false } tab)
+        if (!_stopping && _tabManager.ActiveTab is { IsVirtualDiff: false, IsMissingOnBranch: false, IsImage: false } tab)
             await TrackManualAsync(ReloadTabAsync(tab, choice));
     }
 
@@ -1155,7 +1169,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         if (isActive) DisplayActiveTab();
         if (isActive && tab.IsMissingOnBranch)
             Changed(nameof(IsActiveTabMissingOnBranch), nameof(MissingOnBranchTitle), nameof(MissingOnBranchFilePath),
-                nameof(CanSwitchBackToPreviousBranch), nameof(MissingOnBranchSwitchBackLabel));
+                nameof(CanSwitchBackToPreviousBranch), nameof(MissingOnBranchSwitchBackLabel), nameof(IsImageActive), nameof(ShowEncodingButton));
         if (!tab.IsVirtual && result.Status == OperationStatus.Success && operations.Workspace is { Status: WorkspaceStatus.Ready })
             _ = StartGitWorkspaceRefreshAsync();
         if (result.Status == OperationStatus.Failure)
@@ -1169,6 +1183,10 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             else if (result.Error!.Code == ErrorCode.QueueFull)
             {
                 SetStatus(UiStrings.ReadQueueFull);
+            }
+            else if (isActive && tab.IsImage && tab.Error is { } imageError)
+            {
+                SetStatus(FileErrorText(imageError.Code, isImage: true));
             }
         }
     }
@@ -1207,7 +1225,8 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             }
             return null;
         }
-        return result.Error!.Code == ErrorCode.QueueFull ? UiStrings.ReadQueueFull : FileErrorText(result.Error.Code);
+        return result.Error!.Code == ErrorCode.QueueFull ? UiStrings.ReadQueueFull
+            : FileErrorText(result.Error.Code, isImage: ImageFileReader.IsSupportedExtension(path.FullPath));
     }
 
     private void AppendRecent(List<RecentItem>? opened, SourcePath path, bool isFolder) =>
@@ -1245,7 +1264,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             }
             _selectedTab = Tabs.FirstOrDefault(row => ReferenceEquals(row.State, _tabManager.ActiveTab));
             Changed(nameof(SelectedTab), nameof(HasTabs), nameof(IsWelcomeVisible), nameof(IsEmptyWorkspaceVisible), nameof(CanReload),
-                nameof(CanRevealInFileManager), nameof(CanReopenEncoding));
+                nameof(CanRevealInFileManager), nameof(CanReopenEncoding), nameof(IsImageActive), nameof(ShowEncodingButton));
         }
         finally { _syncingTabs = false; }
     }
@@ -1254,16 +1273,20 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     {
         var tab = _tabManager.ActiveTab;
         var file = tab?.File;
+        var image = tab?.Image;
         var changedDocument = !ReferenceEquals(_displayedTab, tab)
             || !ReferenceEquals(_displayedHandle, file?.Document)
             || (tab?.IsVirtualDiff == true && _displayedDiffVersion != tab.DocumentVersion);
+        var changedImage = !ReferenceEquals(_displayedTab, tab)
+            || !ReferenceEquals(_activeImage, image)
+            || _displayedImageVersion != (tab?.DocumentVersion ?? 0);
         var position = tab?.Position ?? new TextPosition(1, 1);
         var horizontal = tab?.HorizontalOffset ?? 0;
         var vertical = tab?.VerticalOffset ?? 0;
         _attaching = true;
         try
         {
-            if (changedDocument)
+            if (changedDocument || changedImage)
             {
                 CancelSyntax();
                 SetSyntax(null, "");
@@ -1281,9 +1304,11 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
                 }
                 else GuiPerformanceProbe.ClearDocument();
 #endif
+                _activeImage = image;
                 _displayedTab = tab;
                 _displayedHandle = file?.Document;
                 _displayedDiffVersion = tab?.IsVirtualDiff == true ? tab.DocumentVersion : 0;
+                _displayedImageVersion = tab?.DocumentVersion ?? 0;
             }
             _filePath = tab?.Path.FullPath ?? "";
             _encodingName = FormatEncodingDisplayName(file?.EncodingName);
@@ -1294,12 +1319,18 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
                     {
                         TabStatus.Loading => string.Format(UiStrings.FileLoading, tab.Path.DisplayPath),
                         TabStatus.Reloading => string.Format(UiStrings.FileReloading, tab.Path.DisplayPath),
-                        _ when tab.Error is not null => FileErrorText(tab.Error.Code),
+                        _ when tab.Error is not null => FileErrorText(tab.Error.Code, isImage: tab.IsImage),
                         _ when tab.WasCancelled => UiStrings.FileReadCancelled,
                         _ => ""
                     });
             if (changedDocument) Changed(nameof(Document), nameof(HasDocument));
-            Changed(nameof(IsEmptyWorkspaceVisible),
+            if (changedImage)
+            {
+                Changed(nameof(ActiveImage), nameof(HasImage),
+                    nameof(ImageFormatLabel), nameof(ImageDimensionsLabel),
+                    nameof(ImageFileSizeLabel), nameof(ImageStatusSummary));
+            }
+            Changed(nameof(IsEmptyWorkspaceVisible), nameof(IsImageActive), nameof(ShowEncodingButton),
                 nameof(IsActiveTabMissingOnBranch), nameof(MissingOnBranchTitle), nameof(MissingOnBranchFilePath),
                 nameof(CanSwitchBackToPreviousBranch), nameof(MissingOnBranchSwitchBackLabel));
             Changed(nameof(FilePath), nameof(WindowTitle), nameof(Breadcrumb), nameof(BreadcrumbPath), nameof(EncodingName), nameof(EncodingLabel), nameof(CanReopenEncoding),
@@ -1307,12 +1338,16 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             NotifyGitBranchAndBlameProperties();
         }
         finally { _attaching = false; }
+        if (changedImage || changedDocument)
+            ActiveImageChanged?.Invoke(tab, _activeImage);
+        if (!_stopping && tab is { Status: TabStatus.Ready, Error: null, Image: { HasHandle: false } } && !_tabManager.IsReloading(tab))
+            _ = TrackManualAsync(ReloadTabAsync(tab, null));
         var canSearchOriginal = _originalSourceOffsetsAvailable;
 #if CODEVIEW_PERFORMANCE_PROBE
         canSearchOriginal |= GuiPerformanceProbe.HasContextualRows;
 #endif
         InFileSearch.Attach(tab, _tabManager.Tabs, canSearchOriginal);
-        if (changedDocument)
+        if (changedDocument || changedImage)
         {
             RefreshSyntax(file);
             SetPosition((int)Math.Min(int.MaxValue, position.Line), (int)Math.Min(int.MaxValue, position.Column));
@@ -1341,18 +1376,33 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         _ => encodingName.ToUpperInvariant()
     };
 
-    private static string FileErrorText(ErrorCode code) => code switch
+    private static string FileErrorText(ErrorCode code, bool isImage = false) => (code, isImage) switch
     {
-        ErrorCode.Binary => UiStrings.FileBinary,
-        ErrorCode.DecodeFailed => UiStrings.FileDecodeFailed,
-        ErrorCode.NotFound => UiStrings.FileNotFound,
-        ErrorCode.AccessDenied => UiStrings.FileAccessDenied,
-        ErrorCode.NotRegularFile => UiStrings.FileNotRegular,
-        ErrorCode.BrokenLink => UiStrings.FileBrokenLink,
-        ErrorCode.ChangedDuringRead => UiStrings.FileChangedDuringRead,
-        ErrorCode.UnsupportedSize => UiStrings.FileUnsupportedSize,
+        (ErrorCode.UnsupportedSize, true) => UiStrings.FileImageUnsupportedSize,
+        (ErrorCode.DecodeFailed, true) => UiStrings.FileImageDecodeFailed,
+        (ErrorCode.Binary, _) => UiStrings.FileBinary,
+        (ErrorCode.DecodeFailed, _) => UiStrings.FileDecodeFailed,
+        (ErrorCode.NotFound, _) => UiStrings.FileNotFound,
+        (ErrorCode.AccessDenied, _) => UiStrings.FileAccessDenied,
+        (ErrorCode.NotRegularFile, _) => UiStrings.FileNotRegular,
+        (ErrorCode.BrokenLink, _) => UiStrings.FileBrokenLink,
+        (ErrorCode.ChangedDuringRead, _) => UiStrings.FileChangedDuringRead,
+        (ErrorCode.UnsupportedSize, _) => UiStrings.FileUnsupportedSize,
         _ => UiStrings.FileReadFailed
     };
+
+    internal static string FormatImageFileSize(long bytes)
+    {
+        if (bytes < 1024) return string.Create(CultureInfo.InvariantCulture, $"{bytes} B");
+        if (bytes < 1024 * 1024) return string.Create(CultureInfo.InvariantCulture, $"{bytes / 1024.0:0.#} KB");
+        return string.Create(CultureInfo.InvariantCulture, $"{bytes / (1024.0 * 1024.0):0.#} MB");
+    }
+
+    public void SaveImageView(ImageViewState viewState)
+    {
+        if (!_attaching && !_stopping && _displayedTab is { } tab && tab.Image is not null)
+            _tabManager.SaveImageView(tab, viewState);
+    }
 
     public void CycleTab(int direction)
     {

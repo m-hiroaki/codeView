@@ -58,7 +58,7 @@ internal sealed partial class App : Application
             }
 #endif
             var operations = new AppOperations(new FileReader(source), documents, new DirectoryReader(source), semanticCacheDirectory,
-                cppCacheDirectory: cppCacheDirectory);
+                cppCacheDirectory: cppCacheDirectory, decodeImage: AvaloniaImageDecoder.Decode);
             var settings = new SettingsStore(locations);
             var preloadLifetime = new CancellationTokenSource();
             var preloadedSettings = Task.Run(() => settings.LoadAsync(preloadLifetime.Token), preloadLifetime.Token);

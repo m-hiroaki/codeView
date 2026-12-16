@@ -171,6 +171,16 @@ PlantUMLを表示するには、起動前に環境変数 `CODEVIEW_PLANTUML_JAR`
 
 描画済みの Mermaid 図（`Border.markdown-mermaid`）・PlantUML 図（`Border.markdown-plantuml`）・ローカル画像（`Image.markdown-image`、YouTube サムネイルとリンク内クリック・ドラッグ選択は除く）を左クリックすると、ウィンドウ全面のオーバーレイ `MarkdownLightboxOverlay` で拡大・パン表示できる。PlantUML には白台紙、Mermaid・ローカル画像にはダーク台紙を用い、`SvgImage` は倍率（`Min(0.25, フィット倍率)` 〜 `8.0` 倍）に応じた表示サイズへ直接展開してベクター鮮明さを保つ。`Ctrl+ホイール`（macOS は `Cmd+ホイール` または `Ctrl+ホイール`）・トラックパッドのピンチ・上部/下部フローティングバー・`+`/`-`/`0`/`1`・ダブルクリック（画面フィット ↔ 100%/200%）で拡大縮小し、ドラッグ・ホイール（`Shift` で横移動）・矢印キーでパン移動できる（有効領域内に収まるときは中央寄せ、はみ出すときは 4 辺境界へクランプ）。`Esc`・暗幕クリック・閉じるボタン、およびタブ切替・閉鎖・原文切替時に閉じて画像参照を解放し、手動閉鎖時は元の `MarkdownViewer` へフォーカスを戻す。
 
+### 5.3 画像ファイル閲覧タブ
+
+対象拡張子は `.png`・`.jpg`・`.jpeg`・`.webp`（VP8 / VP8L / VP8X）・`.bmp`（Info / Core・負の高さを含む）・`.gif`（先頭フレーム）・`.ico`（最大フレームの PNG または単独 ICO へスライス）とする。ファイルツリー、ファイルを開くダイアログ、ドラッグ＆ドロップ、Markdown のローカルファイルリンクなど通常の開く経路で `ImageFileReader.IsSupportedExtension` が真の場合、`TabManager` はテキスト読込の代わりに `ImageFileReader` と注入されたデコードデリゲート（`AvaloniaImageDecoder.Decode`）で画像タブとして読み込む。これにより `CodeView.Files` / `CodeView.Operations` に Avalonia や SkiaSharp への依存を持ち込まない構成を維持する。テキストの `FileReader` 側（フォルダ横断検索等）では WebP / ICO / BMP を含むバイナリシグネチャ判定により引き続きテキスト読込から除外する。
+
+画像読込の上限と安全検証は `ImageFileReader` が担う。読込開始前に `SourceStamp` とストリーム長を確認し、最大ファイルサイズ `50 MiB`（`MaxFileBytes`）・最大単辺 `16,384 px`（`MaxPixelDimension`）・総画素数 `64 MP`（`MaxTotalPixels`）を超える場合は `ErrorCode.UnsupportedSize` として専用エラーメッセージ（`UiStrings.FileImageUnsupportedSize`）を通知する。ファイル読込後にスタンプの変化を検出した場合は `ErrorCode.ChangedDuringRead`、ヘッダー不正や破損時は `ErrorCode.DecodeFailed`（`UiStrings.FileImageDecodeFailed`）を返す。
+
+デコード済みビットマップは非 UI 依存の `ImageHandle` で所有し、`LoadedImage` が形式・ピクセル寸法・バイト数・推定デコード容量（`width × height × 4`）を保持する。タブごとの表示状態（倍率・ウィンドウフィット有無・パン位置・通常背景／透過市松模様背景）は `ImageViewState` として `TabState` に保存する。`TabManager` はビットマップ常駐タブ数を最大 `3` タブ（`MaxResidentImageTabs`）・総推定デコードサイズ `128 MiB`（`MaxResidentImageBytes`）で LRU 管理し、アクティブタブを保護しつつ上限を超えた古い非アクティブタブの `ImageHandle` のみを即時 `Dispose` する。メタデータと `ImageViewState` は残し、再選択時に `MainWindowViewModel` が未デコード状態を検知してバックグラウンドで自動再デコードする。タブ閉鎖・再読込・ブランチ切替無効化・アプリ終了時にも `ImageHandle` を確実に破棄する。
+
+表示面の `MainWindow.ImageViewer`（`ImageSurface`）は `ImageViewportMath`（`MarkdownLightboxMath` と共通の純粋座標・ズーム計算基盤）を用い、既定でウィンドウフィット（下端フローティングバーを考慮した余白で中央寄せ）で開く。下部バー・右クリックメニュー・ホイール／`Ctrl(Cmd)+ホイール`・トラックパッドピンチ／拡大ジェスチャ・左ドラッグ移動・ダブルクリック（フィット ↔ 100%/200%）・フォーカス時キー操作（`+`/`-`/`0`/`1`/矢印キー）を備え、画像タブ選択中はステータスバー右端の文字コードボタンの代わりに「形式・ピクセル解像度・ファイルサイズ」を表示し、文字コード再読込・定義ジャンプ・参照検索・HEAD 差分表示・行番号ジャンプは無効化する。
+
 ## 6. 移動と外部更新
 
 `MoveTo(documentVersion, position, expectedRange)`は版を確認し、行・列を有効範囲へ変換する。既に開いている結果対象はそのタブを利用し、未読込なら読込完了に対して「保留移動1件」を持つ。同タブへの新しい移動要求は古い保留移動を置換する。

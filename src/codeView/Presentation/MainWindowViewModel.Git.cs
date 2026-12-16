@@ -88,7 +88,7 @@ internal sealed partial class MainWindowViewModel
     public bool CanShowHeadDiffForActiveFile => !_stopping
         && !IsBranchSwitchInProgress
         && IsGitRepositoryActive
-        && _displayedTab is { Status: TabStatus.Ready, IsVirtual: false, IsMissingOnBranch: false } tab
+        && _displayedTab is { Status: TabStatus.Ready, IsVirtual: false, IsMissingOnBranch: false, IsImage: false } tab
         && operations.Workspace is { GitSnapshot: { } snapshot }
         && operations.TryResolveTrackedRepoRelativePath(snapshot, tab.Path, out _);
 

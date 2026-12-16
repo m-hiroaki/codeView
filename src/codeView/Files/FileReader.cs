@@ -30,6 +30,8 @@ internal readonly record struct SearchPrepareResult(PreparedText? Prepared, Sour
 
 internal sealed class FileReader(ISourceAccess access)
 {
+    internal ISourceAccess Access => access;
+
     public Task<OperationResult<SourceStamp>> CheckStampAsync(SourcePath path, CancellationToken ct) =>
         Task.Run(() => CheckStamp(path, ct));
 
@@ -391,6 +393,10 @@ internal sealed class FileReader(ISourceAccess access)
         => sample.StartsWith(new byte[] { 0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10 })
         || sample.StartsWith(new byte[] { 0xff, 0xd8, 0xff })
         || sample.StartsWith("GIF87a"u8) || sample.StartsWith("GIF89a"u8)
+        || (sample.Length >= 12 && sample.StartsWith("RIFF"u8) && sample.Slice(8, 4).SequenceEqual("WEBP"u8))
+        || (sample.Length >= 18 && sample.StartsWith("BM"u8) && BinaryPrimitives.ReadUInt32LittleEndian(sample.Slice(6, 4)) == 0)
+        || (sample.Length >= 6 && sample.StartsWith(new byte[] { 0x00, 0x00, 0x01, 0x00 })
+            && BinaryPrimitives.ReadUInt16LittleEndian(sample.Slice(4, 2)) > 0)
         || sample.StartsWith("%PDF-"u8) || sample.StartsWith(new byte[] { 0x50, 0x4b, 3, 4 })
         || sample.StartsWith(new byte[] { 0x7f, 0x45, 0x4c, 0x46 })
         || sample.StartsWith(new byte[] { 0xcf, 0xfa, 0xed, 0xfe })

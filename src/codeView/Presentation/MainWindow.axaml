@@ -433,6 +433,57 @@
         <Border x:Name="DiffSurfaceHost" Grid.Row="4" IsVisible="{Binding IsVirtualDiffActive}">
             <vm:DiffViewerControl x:Name="DiffSurface" DataContext="{Binding DiffViewer}" />
         </Border>
+        <Grid x:Name="ImageSurface" Grid.Row="4" IsVisible="{Binding IsImageActive}"
+              Background="{DynamicResource ReadingBackground}" Focusable="True" ClipToBounds="True"
+              AutomationProperties.Name="{resources:UiText ImageViewerName}">
+            <Canvas x:Name="ImageStage" Background="Transparent" ClipToBounds="True">
+                <Canvas.ContextMenu>
+                    <ContextMenu x:Name="ImageContextMenu">
+                        <MenuItem x:Name="ImageContextZoomIn" Header="{resources:UiText ImageZoomIn}" />
+                        <MenuItem x:Name="ImageContextZoomOut" Header="{resources:UiText ImageZoomOut}" />
+                        <MenuItem x:Name="ImageContextZoomFit" Header="{resources:UiText ImageZoomFit}" />
+                        <MenuItem x:Name="ImageContextZoomActual" Header="{resources:UiText ImageZoomActual}" />
+                        <MenuItem x:Name="ImageContextToggleBackground" Header="{resources:UiText ImageBackgroundToggle}" />
+                        <Separator />
+                        <MenuItem x:Name="ImageContextReload" Header="{resources:UiText ReloadFile}" Click="ReloadClicked" />
+                        <MenuItem x:Name="ImageContextRevealInFileManager" Header="{Binding RevealInFileManagerMenuLabel}" Click="RevealInFileManagerClicked" />
+                    </ContextMenu>
+                </Canvas.ContextMenu>
+                <Border x:Name="ImageFrame">
+                    <Image x:Name="ImageDisplay" Stretch="Fill" />
+                </Border>
+            </Canvas>
+            <Border x:Name="ImageToolbar" HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                    Margin="0,0,0,16" Padding="8,5" CornerRadius="999"
+                    Background="{DynamicResource LightboxToolbarBackground}" BorderBrush="{DynamicResource LightboxToolbarBorder}" BorderThickness="1"
+                    BoxShadow="{DynamicResource PopupShadow}">
+                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <Button x:Name="ImageZoomOutButton" Classes="ink quiet" Content="−"
+                            MinWidth="28" Padding="8,3"
+                            ToolTip.Tip="{resources:UiText ImageZoomOut}"
+                            AutomationProperties.Name="{resources:UiText ImageZoomOut}" />
+                    <TextBlock x:Name="ImageZoomLabel" Text="100%" MinWidth="46"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center"
+                               FontSize="12" Foreground="{DynamicResource ReadingForeground}" />
+                    <Button x:Name="ImageZoomInButton" Classes="ink quiet" Content="+"
+                            MinWidth="28" Padding="8,3"
+                            ToolTip.Tip="{resources:UiText ImageZoomIn}"
+                            AutomationProperties.Name="{resources:UiText ImageZoomIn}" />
+                    <Button x:Name="ImageZoomActualButton" Classes="ink quiet" Content="1:1"
+                            MinHeight="24" Padding="8,3"
+                            ToolTip.Tip="{resources:UiText ImageZoomActual}"
+                            AutomationProperties.Name="{resources:UiText ImageZoomActual}" />
+                    <Button x:Name="ImageZoomFitButton" Classes="ink quiet" Content="{resources:UiText ImageZoomFitShort}"
+                            MinHeight="24" Padding="10,3"
+                            ToolTip.Tip="{resources:UiText ImageZoomFit}"
+                            AutomationProperties.Name="{resources:UiText ImageZoomFit}" />
+                    <Button x:Name="ImageBackgroundButton" Classes="ink quiet" Content="{resources:UiText ImageBackgroundToggleShort}"
+                            MinHeight="24" Padding="10,3"
+                            ToolTip.Tip="{resources:UiText ImageBackgroundToggle}"
+                            AutomationProperties.Name="{resources:UiText ImageBackgroundToggle}" />
+                </StackPanel>
+            </Border>
+        </Grid>
         <Border x:Name="MissingOnBranchOverlay" Grid.Row="4"
                 IsVisible="{Binding IsActiveTabMissingOnBranch}"
                 Background="{DynamicResource ReadingBackground}">
@@ -1149,7 +1200,12 @@
                 </Button>
                 <TextBlock Grid.Column="9" Text="{Binding TrailStatusBar}" IsVisible="{Binding IsTrailRecording}"
                            Foreground="{DynamicResource ReadingAccent}" FontSize="11" Margin="8,0,0,0" VerticalAlignment="Center" />
+                <TextBlock x:Name="ImageStatusText" Grid.Column="8" Text="{Binding ImageStatusSummary}"
+                           IsVisible="{Binding IsImageActive}" FontSize="11" VerticalAlignment="Center"
+                           Margin="6,0" Foreground="{DynamicResource MutedForeground}"
+                           ToolTip.Tip="{resources:UiText ImageStatusTooltip}" />
                 <Button Classes="ink quiet" x:Name="ActiveEncoding" MinHeight="20" Grid.Column="8" Content="{Binding EncodingLabel}" FontSize="11" Padding="6,1"
+                        IsVisible="{Binding ShowEncodingButton}"
                         IsEnabled="{Binding CanReopenEncoding}" ToolTip.Tip="{resources:UiText ReopenEncoding}">
                     <Button.Flyout>
                         <MenuFlyout Placement="TopEdgeAlignedRight">

@@ -54,7 +54,7 @@ internal sealed class FileTreeRow(TreeNodeState node, FileTreeRow? parent) : INo
     public string RowTooltip => string.IsNullOrEmpty(_gitStatusDescription)
         ? Path
         : $"{Path}\n{_gitStatusDescription}";
-    public string FileIcon => !IsFile ? "" : BundledGrammars.ScopeForPath(Name) switch
+    public string FileIcon => !IsFile ? "" : ImageFileReader.IsSupportedExtension(Name) ? "IMG" : BundledGrammars.ScopeForPath(Name) switch
     {
         "source.cs" => "C#",
         "source.c" => "C",
