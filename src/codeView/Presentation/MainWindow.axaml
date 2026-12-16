@@ -5,7 +5,6 @@
         xmlns:settings="using:CodeView.Settings"
         xmlns:editor="clr-namespace:AvaloniaEdit;assembly=AvaloniaEdit"
         xmlns:rendering="clr-namespace:AvaloniaEdit.Rendering;assembly=AvaloniaEdit"
-        xmlns:markdown="using:MarkView.Avalonia"
         x:Class="CodeView.Presentation.MainWindow"
         x:DataType="vm:MainWindowViewModel"
         Title="{Binding WindowTitle}" Width="1180" Height="800" MinWidth="680" MinHeight="460"
@@ -807,12 +806,22 @@
                                     <Setter Property="Padding" Value="5,3" />
                                     <Setter Property="MinHeight" Value="24" />
                                 </Style>
+                                <Style Selector="TextBlock.active-heading">
+                                    <Setter Property="FontWeight" Value="SemiBold" />
+                                    <Setter Property="Foreground" Value="{DynamicResource ReadingAccent}" />
+                                </Style>
                             </ListBox.Styles>
                             <ListBox.ItemTemplate>
-                                <DataTemplate x:DataType="markdown:TocEntry">
-                                    <TextBlock Text="{Binding Text}" ToolTip.Tip="{Binding Text}"
-                                               Margin="{Binding Level, Converter={x:Static vm:MainWindow.MarkdownContentsIndent}}"
-                                               TextTrimming="CharacterEllipsis" />
+                                <DataTemplate x:DataType="vm:MarkdownContentsItem">
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="5"
+                                          Margin="{Binding Level, Converter={x:Static vm:MainWindow.MarkdownContentsIndent}}">
+                                        <Border Width="3" CornerRadius="1.5" Margin="0,2"
+                                                Background="{DynamicResource ReadingAccent}"
+                                                IsVisible="{Binding IsActive}" />
+                                        <TextBlock Grid.Column="1" Text="{Binding Text}" ToolTip.Tip="{Binding Text}"
+                                                   Classes.active-heading="{Binding IsActive}"
+                                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                    </Grid>
                                 </DataTemplate>
                             </ListBox.ItemTemplate>
                         </ListBox>

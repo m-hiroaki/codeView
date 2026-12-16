@@ -155,6 +155,7 @@ internal sealed partial class MainWindow
             viewer.Classes.Set("reading-font-adjusted", false);
             viewer.Resources.Remove("MarkdownCodeFontSize");
             viewer.Resources.Remove("MarkdownAlertHeaderFontSize");
+            NotifyMarkdownContentsLayoutChanged();
             return;
         }
 
@@ -168,5 +169,6 @@ internal sealed partial class MainWindow
         viewer.Resources["ReadingHeading5FontSize"] = 16 * scale;
         viewer.Resources["ReadingHeading6FontSize"] = 14 * scale;
         viewer.Classes.Set("reading-font-adjusted", true);
+        NotifyMarkdownContentsLayoutChanged();
     }
 }

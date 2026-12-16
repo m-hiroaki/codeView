@@ -160,7 +160,9 @@ internal sealed partial class MainWindow
     {
         if (VisibleMarkdownViewer is null) return;
         var hadFocus = _markdownSurface.IsKeyboardFocusWithin;
+        var savedOffset = _markdownContentsScrollViewer?.Offset;
         ResetMarkdownPreview(revealSource: false);
+        _markdownPendingScrollOffset = savedOffset;
         ShowMarkdownPreview(true);
         if (hadFocus) VisibleMarkdownViewer?.Focus();
     }
@@ -228,6 +230,8 @@ internal sealed partial class MainWindow
                 await RunAsync(() => _viewModel.OpenFilesAsync([target], OpenOrigin.MarkdownLink));
             };
             viewer.Extensions.Add(new LocalMarkdownImages(path));
+            var anchorTracker = new MarkdownHeadingAnchorTracker();
+            viewer.Extensions.Add(anchorTracker);
             viewer.UseTextMateHighlighting();
             viewer.UseMermaid();
             if (PlantUmlPreview.FromEnvironment() is { } plantUml)
@@ -242,13 +246,16 @@ internal sealed partial class MainWindow
             };
             var preview = new MarkdownPreview { Child = viewer };
             viewer.TemplateApplied += (_, args) =>
+            {
                 preview.AttachContentPresenter(args.NameScope.Find<ContentPresenter>("PART_ContentPresenter"));
+                AttachMarkdownContentsScrollViewer(viewer, args.NameScope.Find<ScrollViewer>("PART_ScrollViewer"));
+            };
             _markdownSurface.Child = preview;
             _sourceSurface.IsVisible = false;
             _markdownSurface.IsVisible = true;
             _viewModel.SymbolsPanel.SetMarkdownPreview(true);
             InitializeMarkdownFont(viewer);
-            StartMarkdownContents(viewer);
+            StartMarkdownContents(viewer, anchorTracker);
             AttachMarkdownLightboxTriggers(viewer);
             AttachMarkdownContextMenu(viewer);
             _viewModel.InFileSearch.SetRenderedMarkdown(true);
