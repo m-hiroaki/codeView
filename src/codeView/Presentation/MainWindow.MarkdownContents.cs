@@ -333,7 +333,9 @@ internal sealed partial class MainWindow
         _markdownContentsButton.Classes.Set("primary", _markdownContentsPane.IsVisible);
         if (_markdownContentsPane.IsVisible)
         {
-            if (!_markdownContentsSpyState.IsJumpSuppressed(Environment.TickCount64))
+            var viewer = VisibleMarkdownViewer;
+            var shouldSyncActiveOnOpen = !_markdownContentsSpyState.IsJumpSuppressed(Environment.TickCount64);
+            if (shouldSyncActiveOnOpen)
                 UpdateMarkdownContentsScrollSpy(force: true);
             if (_markdownContentsList.SelectedIndex < 0 && _markdownContentsList.ItemCount > 0)
             {
@@ -342,9 +344,23 @@ internal sealed partial class MainWindow
                     : 0;
                 _markdownContentsList.SelectedIndex = initialIndex;
             }
+            if (shouldSyncActiveOnOpen && (uint)_markdownContentsSpyState.ActiveIndex < (uint)_markdownContentsItems.Length)
+            {
+                var activeIndex = _markdownContentsSpyState.ActiveIndex;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (!_closing && _markdownContentsPane.IsVisible
+                        && ReferenceEquals(VisibleMarkdownViewer, viewer)
+                        && !_markdownContentsSpyState.IsTocAutoScrollSuppressed(Environment.TickCount64)
+                        && _markdownContentsList.SelectedIndex == activeIndex
+                        && (uint)activeIndex < (uint)_markdownContentsList.ItemCount)
+                    {
+                        _markdownContentsList.ScrollIntoView(activeIndex);
+                    }
+                }, DispatcherPriority.Loaded);
+            }
             if (moveFocus && !_markdownContentsList.Focus())
             {
-                var viewer = VisibleMarkdownViewer;
                 Dispatcher.UIThread.Post(() =>
                 {
                     if (!_closing && _markdownContentsPane.IsVisible && ReferenceEquals(VisibleMarkdownViewer, viewer))
