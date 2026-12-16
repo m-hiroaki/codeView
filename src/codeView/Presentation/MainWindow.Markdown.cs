@@ -150,6 +150,8 @@ internal sealed partial class MainWindow
             _markdownPreviewFocusRequested = true;
         else if (_viewModel.IsVirtualDiffActive)
             _diffSurface.FocusActiveEditor();
+        else if (_viewModel.IsImageActive)
+            _imageSurface.Focus();
         else if (_viewModel.HasDocument)
             this.FindControl<TextEditor>("Editor")!.TextArea.Focus();
     }

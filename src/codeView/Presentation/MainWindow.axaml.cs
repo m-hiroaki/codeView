@@ -111,7 +111,7 @@ internal sealed partial class MainWindow : Window
             Run(() =>
             {
                 viewModel.CycleTab(key.KeyModifiers.HasFlag(KeyModifiers.Shift) ? -1 : 1);
-                if (viewModel.HasDocument || viewModel.IsVirtualDiffActive) FocusActiveDocument();
+                if (viewModel.HasDocument || viewModel.IsVirtualDiffActive || viewModel.IsImageActive) FocusActiveDocument();
             });
         }, RoutingStrategies.Tunnel);
         AddHandler(PointerPressedEvent, (_, _) => viewModel.RecordUserInteraction(), RoutingStrategies.Tunnel, handledEventsToo: true);
@@ -139,6 +139,7 @@ internal sealed partial class MainWindow : Window
         var editor = this.FindControl<TextEditor>("Editor")!;
         ConfigureStickyScroll(editor);
         ConfigureMarkdownView(modifier);
+        ConfigureImageViewer(modifier);
         ConfigureSymbols(editor, modifier);
         ConfigureGitHistory(modifier);
         ConfigureDocumentFontSize(editor, modifier);
@@ -252,6 +253,7 @@ internal sealed partial class MainWindow : Window
             identifierMarkers.InvalidateVisual();
             RefreshMarkdownTheme();
             ApplyLightboxCardTheme();
+            RefreshImageViewerTheme();
             _diffSurface.RefreshTheme();
         };
         viewModel.InFileSearch.FatalFailure += FailAndClose;
@@ -371,6 +373,7 @@ internal sealed partial class MainWindow : Window
             CancelFontViewportRestore(editor);
             HideFileDropOverlay();
             SetBracketFoldings(editor, null);
+            DetachImageViewer();
             _diffSurface.Detach();
             _stickyCancellation?.Cancel();
             _symbolsCancellation?.Cancel();
@@ -796,6 +799,7 @@ internal sealed partial class MainWindow : Window
     {
         _viewModel.InFileSearch.IsVisible = false;
         if (VisibleMarkdownViewer is { } preview) preview.Focus();
+        else if (_viewModel.IsImageActive) _imageSurface.Focus();
         else this.FindControl<TextEditor>("Editor")!.TextArea.Focus();
     }
 
@@ -1191,7 +1195,7 @@ internal sealed partial class MainWindow : Window
         var interaction = _viewModel.InteractionEpoch;
         await _viewModel.ActivateTreeRowAsync(row);
         if (!_closing && _viewModel.InteractionEpoch == interaction && row.IsFile
-            && _viewModel.FileTree.IsCurrentRow(row) && _viewModel.HasDocument && _viewModel.FilePath == row.Node.Entry.Path.FullPath)
+            && _viewModel.FileTree.IsCurrentRow(row) && (_viewModel.HasDocument || _viewModel.IsImageActive) && _viewModel.FilePath == row.Node.Entry.Path.FullPath)
             FocusActiveDocument();
     }
 
@@ -1267,7 +1271,7 @@ internal sealed partial class MainWindow : Window
     {
         Run(() =>
         {
-            if (ReferenceEquals(args.Source, sender) && (_viewModel.HasDocument || _viewModel.IsVirtualDiffActive))
+            if (ReferenceEquals(args.Source, sender) && (_viewModel.HasDocument || _viewModel.IsVirtualDiffActive || _viewModel.IsImageActive))
             {
                 FocusActiveDocument();
             }

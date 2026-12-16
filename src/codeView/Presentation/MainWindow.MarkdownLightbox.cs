@@ -21,72 +21,32 @@ internal enum MarkdownLightboxKind
 /// <summary>Pure geometry and input calculations for the Markdown diagram/image lightbox.</summary>
 internal static class MarkdownLightboxMath
 {
-    internal const double MinZoom = 0.25;
-    internal const double MaxZoom = 8.0;
-    internal const double MaxInitialFitZoom = 2.0;
-    internal const double ZoomStep = 1.25;
-    internal const double WheelZoomStep = 1.15;
-    internal const double WheelPanPixels = 48.0;
-    internal const double KeyPanStep = 80.0;
-    internal const double ClickDragThreshold = 4.0;
-    internal const double FitMarginHorizontal = 48.0;
-    internal const double FitMarginTop = 32.0;
-    internal const double FitMarginBottom = 96.0;
+    internal const double MinZoom = ImageViewportMath.MinZoom;
+    internal const double MaxZoom = ImageViewportMath.MaxZoom;
+    internal const double MaxInitialFitZoom = ImageViewportMath.MaxInitialFitZoom;
+    internal const double ZoomStep = ImageViewportMath.ZoomStep;
+    internal const double WheelZoomStep = ImageViewportMath.WheelZoomStep;
+    internal const double WheelPanPixels = ImageViewportMath.WheelPanPixels;
+    internal const double KeyPanStep = ImageViewportMath.KeyPanStep;
+    internal const double ClickDragThreshold = ImageViewportMath.ClickDragThreshold;
+    internal static readonly double FitMarginHorizontal = ImageViewportMargins.Lightbox.Horizontal;
+    internal static readonly double FitMarginTop = ImageViewportMargins.Lightbox.Top;
+    internal static readonly double FitMarginBottom = ImageViewportMargins.Lightbox.Bottom;
 
-    internal static double ComputeFitZoom(Size imageSize, Size viewportSize, double cardPadding)
-    {
-        if (!IsPositiveFinite(imageSize.Width) || !IsPositiveFinite(imageSize.Height)
-            || !IsPositiveFinite(viewportSize.Width) || !IsPositiveFinite(viewportSize.Height)
-            || !double.IsFinite(cardPadding) || cardPadding < 0)
-            return 1.0;
-
-        var availableWidth = Math.Max(64.0, viewportSize.Width - FitMarginHorizontal * 2 - cardPadding * 2);
-        var availableHeight = Math.Max(64.0, viewportSize.Height - FitMarginTop - FitMarginBottom - cardPadding * 2);
-        var raw = Math.Min(availableWidth / imageSize.Width, availableHeight / imageSize.Height);
-        return Math.Clamp(raw, 0.05, MaxInitialFitZoom);
-    }
+    internal static double ComputeFitZoom(Size imageSize, Size viewportSize, double cardPadding) =>
+        ImageViewportMath.ComputeFitZoom(imageSize, viewportSize, cardPadding, ImageViewportMargins.Lightbox);
 
     internal static double ComputeEffectiveMinZoom(double fitZoom) =>
-        IsPositiveFinite(fitZoom) ? Math.Min(MinZoom, fitZoom) : MinZoom;
+        ImageViewportMath.ComputeEffectiveMinZoom(fitZoom);
 
-    internal static Size ComputeCardSize(Size imageSize, double zoom, double cardPadding)
-    {
-        if (!IsPositiveFinite(imageSize.Width) || !IsPositiveFinite(imageSize.Height)
-            || !IsPositiveFinite(zoom) || !double.IsFinite(cardPadding) || cardPadding < 0)
-            return default;
+    internal static Size ComputeCardSize(Size imageSize, double zoom, double cardPadding) =>
+        ImageViewportMath.ComputeCardSize(imageSize, zoom, cardPadding);
 
-        return new Size(imageSize.Width * zoom + cardPadding * 2, imageSize.Height * zoom + cardPadding * 2);
-    }
+    internal static Point ComputeCenteredOffset(Size cardSize, Size viewportSize) =>
+        ImageViewportMath.ComputeCenteredOffset(cardSize, viewportSize, ImageViewportMargins.Lightbox);
 
-    internal static Point ComputeCenteredOffset(Size cardSize, Size viewportSize)
-    {
-        if (!IsPositiveFinite(viewportSize.Width) || !IsPositiveFinite(viewportSize.Height))
-            return default;
-
-        var left = (viewportSize.Width - cardSize.Width) / 2.0;
-        var verticalSpace = Math.Max(0.0, viewportSize.Height - FitMarginTop - FitMarginBottom);
-        var top = FitMarginTop + (verticalSpace - cardSize.Height) / 2.0;
-        return new Point(left, top);
-    }
-
-    internal static Point ClampOffset(Point offset, Size cardSize, Size viewportSize)
-    {
-        if (!IsPositiveFinite(viewportSize.Width) || !IsPositiveFinite(viewportSize.Height)
-            || !double.IsFinite(offset.X) || !double.IsFinite(offset.Y))
-            return ComputeCenteredOffset(cardSize, viewportSize);
-
-        var centered = ComputeCenteredOffset(cardSize, viewportSize);
-        var availableWidth = Math.Max(1.0, viewportSize.Width - FitMarginHorizontal * 2);
-        var availableHeight = Math.Max(1.0, viewportSize.Height - FitMarginTop - FitMarginBottom);
-
-        var x = cardSize.Width <= availableWidth
-            ? centered.X
-            : Math.Clamp(offset.X, viewportSize.Width - FitMarginHorizontal - cardSize.Width, FitMarginHorizontal);
-        var y = cardSize.Height <= availableHeight
-            ? centered.Y
-            : Math.Clamp(offset.Y, viewportSize.Height - FitMarginBottom - cardSize.Height, FitMarginTop);
-        return new Point(x, y);
-    }
+    internal static Point ClampOffset(Point offset, Size cardSize, Size viewportSize) =>
+        ImageViewportMath.ClampOffset(offset, cardSize, viewportSize, ImageViewportMargins.Lightbox);
 
     internal static (double Zoom, Point Offset) ComputeAnchoredZoom(
         double currentZoom,
@@ -96,48 +56,22 @@ internal static class MarkdownLightboxMath
         Size imageSize,
         Size viewportSize,
         double cardPadding,
-        double fitZoom)
-    {
-        var minZoom = ComputeEffectiveMinZoom(fitZoom);
-        var safeCurrentZoom = IsPositiveFinite(currentZoom) ? currentZoom : fitZoom;
-        var clampedZoom = IsPositiveFinite(targetZoom) ? Math.Clamp(targetZoom, minZoom, MaxZoom) : safeCurrentZoom;
-        var oldCard = ComputeCardSize(imageSize, safeCurrentZoom, cardPadding);
-        var safeOffset = ClampOffset(currentOffset, oldCard, viewportSize);
+        double fitZoom) =>
+        ImageViewportMath.ComputeAnchoredZoom(
+            currentZoom, currentOffset, targetZoom, anchorInViewport,
+            imageSize, viewportSize, cardPadding, fitZoom, ImageViewportMargins.Lightbox);
 
-        var imagePointX = (anchorInViewport.X - safeOffset.X - cardPadding) / safeCurrentZoom;
-        var imagePointY = (anchorInViewport.Y - safeOffset.Y - cardPadding) / safeCurrentZoom;
-
-        var newCard = ComputeCardSize(imageSize, clampedZoom, cardPadding);
-        var rawOffset = new Point(
-            anchorInViewport.X - cardPadding - imagePointX * clampedZoom,
-            anchorInViewport.Y - cardPadding - imagePointY * clampedZoom);
-        return (clampedZoom, ClampOffset(rawOffset, newCard, viewportSize));
-    }
-
-    internal static double ComputeDoubleClickTargetZoom(double currentZoom, double fitZoom, bool isFitted)
-    {
-        if (!isFitted) return fitZoom;
-        return fitZoom >= 0.95 ? 2.0 : 1.0;
-    }
+    internal static double ComputeDoubleClickTargetZoom(double currentZoom, double fitZoom, bool isFitted) =>
+        ImageViewportMath.ComputeDoubleClickTargetZoom(fitZoom, isFitted);
 
     internal static bool IsZoomWheelModifier(KeyModifiers modifiers, bool isMacOs) =>
-        modifiers.HasFlag(KeyModifiers.Control) || (isMacOs && modifiers.HasFlag(KeyModifiers.Meta));
+        ImageViewportMath.IsZoomWheelModifier(modifiers, isMacOs);
 
-    internal static Vector ComputeWheelPanDelta(Vector delta, KeyModifiers modifiers)
-    {
-        var dx = double.IsFinite(delta.X) ? delta.X : 0;
-        var dy = double.IsFinite(delta.Y) ? delta.Y : 0;
-        if (modifiers.HasFlag(KeyModifiers.Shift) && dx == 0)
-            return new Vector(dy * WheelPanPixels, 0);
-        return new Vector(dx * WheelPanPixels, dy * WheelPanPixels);
-    }
+    internal static Vector ComputeWheelPanDelta(Vector delta, KeyModifiers modifiers) =>
+        ImageViewportMath.ComputeWheelPanDelta(delta, modifiers);
 
     internal static string FormatZoomLabel(double zoom) =>
-        IsPositiveFinite(zoom)
-            ? string.Create(CultureInfo.InvariantCulture, $"{(int)Math.Round(zoom * 100)}%")
-            : "100%";
-
-    private static bool IsPositiveFinite(double value) => double.IsFinite(value) && value > 0;
+        ImageViewportMath.FormatZoomLabel(zoom);
 }
 
 internal sealed partial class MainWindow

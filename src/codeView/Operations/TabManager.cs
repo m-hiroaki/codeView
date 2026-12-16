@@ -85,6 +85,9 @@ internal sealed class TabState(long id, TabDocumentKey key, EncodingChoice choic
     public long DocumentVersion { get; internal set; }
     public TabStatus Status { get; internal set; } = TabStatus.Loading;
     public LoadedFile? File { get; internal set; }
+    public LoadedImage? Image { get; internal set; }
+    public ImageViewState ImageView { get; internal set; } = ImageViewState.Default;
+    public bool IsImage => !IsVirtual && (Image is not null || ImageFileReader.IsSupportedExtension(Path.FullPath));
     public GitUnifiedDiffDocument? DiffDocument { get; internal set; }
     public GitDiffViewMode DiffViewMode { get; internal set; } = GitDiffViewMode.SideBySide;
     public GitDiffContextMode DiffContextMode { get; internal set; } = GitDiffContextMode.Compact;
@@ -112,14 +115,19 @@ internal sealed class TabState(long id, TabDocumentKey key, EncodingChoice choic
 /// <summary>Serialized tab ownership and FIFO loads. Only the load delegate runs on a worker.</summary>
 internal sealed class TabManager : IDisposable
 {
+    internal const int MaxResidentImageTabs = 3;
+    internal const long MaxResidentImageBytes = 128L * 1024 * 1024;
+
     private readonly Func<SourcePath, EncodingChoice, CancellationToken, OperationResult<LoadedFile>> _load;
     private readonly Func<TabDocumentKey, EncodingChoice, CancellationToken, Task<OperationResult<LoadedFile>>>? _loadRevision;
+    private readonly Func<SourcePath, CancellationToken, OperationResult<LoadedImage>>? _loadImage;
     private readonly SemaphoreSlim _slot;
     private readonly int _maxWaiting;
     private readonly List<TabState> _tabs = [];
     private readonly Dictionary<TabDocumentKey, TabState> _paths = new(TabDocumentKeyComparer.Instance);
     private readonly Dictionary<TabState, Request> _requests = [];
     private readonly LinkedList<Request> _queue = [];
+    private readonly LinkedList<TabState> _residentImages = [];
     private Task _pump = Task.CompletedTask;
     private Task _failure = Task.CompletedTask;
     private bool _pumping;
@@ -138,6 +146,12 @@ internal sealed class TabManager : IDisposable
     internal void SetIntakePaused(bool paused) => _isIntakePaused = paused;
 
     internal void SetContentEpoch(long contentEpoch) => _contentEpoch = contentEpoch;
+
+    internal bool IsReloading(TabState tab)
+    {
+        ArgumentNullException.ThrowIfNull(tab);
+        return _requests.ContainsKey(tab);
+    }
 
     internal void CancelAllPendingRequests()
     {
@@ -171,6 +185,10 @@ internal sealed class TabManager : IDisposable
             tab.DocumentVersion = checked(tab.DocumentVersion + 1);
             tab.File?.Document.Dispose();
             tab.File = null;
+            tab.Image?.DisposeHandle();
+            tab.Image = null;
+            RemoveResidentImage(tab);
+            tab.ImageView = ImageViewState.Default;
             tab.ClearGitState();
             ClearMissingOnBranch(tab);
             tab.Error = null;
@@ -190,6 +208,9 @@ internal sealed class TabManager : IDisposable
         tab.DocumentVersion = checked(tab.DocumentVersion + 1);
         tab.File?.Document.Dispose();
         tab.File = null;
+        tab.Image?.DisposeHandle();
+        tab.Image = null;
+        RemoveResidentImage(tab);
         tab.ClearGitState();
         tab.IsMissingOnBranch = true;
         tab.MissingOnBranchName = targetBranch;
@@ -209,12 +230,13 @@ internal sealed class TabManager : IDisposable
 
     public TabManager(Func<SourcePath, EncodingChoice, CancellationToken, OperationResult<LoadedFile>> load,
         SemaphoreSlim slot, int maxWaiting = StartupOpenQueue.MaxPaths,
-        Func<TabDocumentKey, EncodingChoice, CancellationToken, Task<OperationResult<LoadedFile>>>? loadRevision = null)
+        Func<TabDocumentKey, EncodingChoice, CancellationToken, Task<OperationResult<LoadedFile>>>? loadRevision = null,
+        Func<SourcePath, CancellationToken, OperationResult<LoadedImage>>? loadImage = null)
     {
         ArgumentNullException.ThrowIfNull(load);
         ArgumentNullException.ThrowIfNull(slot);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxWaiting, 1);
-        (_load, _loadRevision, _slot, _maxWaiting) = (load, loadRevision, slot, maxWaiting);
+        (_load, _loadRevision, _loadImage, _slot, _maxWaiting) = (load, loadRevision, loadImage, slot, maxWaiting);
         Tabs = _tabs.AsReadOnly();
     }
 
@@ -322,7 +344,7 @@ internal sealed class TabManager : IDisposable
         {
             Activate(existing);
             if (_requests.TryGetValue(existing, out var request)) return request.Completion.Task;
-            return Task.FromResult(existing.File is not null ? OperationResult<TabState>.Success(existing)
+            return Task.FromResult((existing.File is not null || existing.Image is not null) ? OperationResult<TabState>.Success(existing)
                 : existing.WasCancelled ? OperationResult<TabState>.Cancelled()
                 : OperationResult<TabState>.Failure(existing.Error!));
         }
@@ -362,6 +384,17 @@ internal sealed class TabManager : IDisposable
         return true;
     }
 
+    public bool SaveImageView(TabState tab, ImageViewState viewState)
+    {
+        if (_disposed || !Contains(tab)) return false;
+        if (!double.IsFinite(viewState.Zoom) || viewState.Zoom <= 0)
+            throw new ArgumentOutOfRangeException(nameof(viewState));
+        if (!double.IsFinite(viewState.OffsetX) || !double.IsFinite(viewState.OffsetY))
+            throw new ArgumentOutOfRangeException(nameof(viewState));
+        tab.ImageView = viewState;
+        return true;
+    }
+
     public bool Close(TabState tab)
     {
         if (!Contains(tab)) return false;
@@ -374,6 +407,9 @@ internal sealed class TabManager : IDisposable
             _paths.Remove(tab.Key);
             tab.File?.Document.Dispose();
             tab.File = null;
+            tab.Image?.DisposeHandle();
+            tab.Image = null;
+            RemoveResidentImage(tab);
             tab.ClearGitState();
             tab.DiffDocument = null;
             tab.DiffIsStale = false;
@@ -389,6 +425,49 @@ internal sealed class TabManager : IDisposable
     {
         SelectionEpoch = checked(SelectionEpoch + 1);
         ActiveTab = tab;
+        if (tab is { Image.HasHandle: true })
+            TouchResidentImage(tab);
+    }
+
+    private void RegisterResidentImage(TabState tab)
+    {
+        _residentImages.Remove(tab);
+        _residentImages.AddLast(tab);
+        EvictExcessResidentImages(protect: tab);
+    }
+
+    private void TouchResidentImage(TabState tab)
+    {
+        _residentImages.Remove(tab);
+        _residentImages.AddLast(tab);
+        EvictExcessResidentImages(protect: tab);
+    }
+
+    private void RemoveResidentImage(TabState tab) => _residentImages.Remove(tab);
+
+    private void EvictExcessResidentImages(TabState? protect)
+    {
+        long totalBytes = 0;
+        foreach (var resident in _residentImages)
+            totalBytes += resident.Image?.DecodedByteEstimate ?? 0;
+
+        while (_residentImages.Count > MaxResidentImageTabs || (_residentImages.Count > 1 && totalBytes > MaxResidentImageBytes))
+        {
+            TabState? victim = null;
+            foreach (var candidate in _residentImages)
+            {
+                if (!ReferenceEquals(candidate, protect) && !ReferenceEquals(candidate, ActiveTab))
+                {
+                    victim = candidate;
+                    break;
+                }
+            }
+            if (victim is null) break;
+
+            _residentImages.Remove(victim);
+            totalBytes -= victim.Image?.DecodedByteEstimate ?? 0;
+            victim.Image?.DisposeHandle();
+        }
     }
 
     private bool Contains(TabState tab)
@@ -406,7 +485,7 @@ internal sealed class TabManager : IDisposable
     private Task<OperationResult<TabState>> Enqueue(TabState tab, EncodingChoice choice)
     {
         tab.LoadEpoch = checked(tab.LoadEpoch + 1);
-        tab.Status = tab.File is null ? TabStatus.Loading : TabStatus.Reloading;
+        tab.Status = tab.File is null && tab.Image is null ? TabStatus.Loading : TabStatus.Reloading;
         tab.Error = null;
         tab.WasCancelled = false;
         var request = new Request(tab, tab.LoadEpoch, _contentEpoch, choice);
@@ -428,10 +507,53 @@ internal sealed class TabManager : IDisposable
                 request.Node = null;
                 var entered = false;
                 LoadedFile? unadopted = null;
+                LoadedImage? unadoptedImage = null;
                 try
                 {
                     await _slot.WaitAsync(request.Cancellation.Token);
                     entered = true;
+                    if (!request.Tab.IsVirtual && _loadImage is not null && ImageFileReader.IsSupportedExtension(request.Tab.Path.FullPath))
+                    {
+                        var loadedImage = await Task.Run(() => _loadImage(request.Tab.Path, request.Cancellation.Token), request.Cancellation.Token);
+                        if (loadedImage.Status == OperationStatus.Success) unadoptedImage = loadedImage.Value;
+                        if (!CanAdopt(request))
+                        {
+                            request.Completion.TrySetResult(OperationResult<TabState>.Cancelled());
+                            continue;
+                        }
+                        var imageTab = request.Tab;
+                        if (loadedImage.Status == OperationStatus.Success)
+                        {
+                            var nextVersion = checked(imageTab.DocumentVersion + 1);
+                            var oldFile = imageTab.File;
+                            var oldImage = imageTab.Image;
+                            imageTab.File = null;
+                            imageTab.Image = loadedImage.Value;
+                            imageTab.DocumentVersion = nextVersion;
+                            imageTab.ClearGitState();
+                            ClearMissingOnBranch(imageTab);
+                            imageTab.Status = TabStatus.Ready;
+                            unadoptedImage = null;
+                            oldFile?.Document.Dispose();
+                            if (!ReferenceEquals(oldImage, imageTab.Image))
+                                oldImage?.DisposeHandle();
+                            RegisterResidentImage(imageTab);
+                            request.Completion.TrySetResult(OperationResult<TabState>.Success(imageTab));
+                        }
+                        else
+                        {
+                            if (imageTab.Image is { HasHandle: false })
+                            {
+                                imageTab.Image = null;
+                                RemoveResidentImage(imageTab);
+                            }
+                            Fail(imageTab, loadedImage.Error, loadedImage.Status == OperationStatus.Cancelled);
+                            request.Completion.TrySetResult(loadedImage.Status == OperationStatus.Cancelled
+                                ? OperationResult<TabState>.Cancelled() : OperationResult<TabState>.Failure(loadedImage.Error!));
+                        }
+                        continue;
+                    }
+
                     OperationResult<LoadedFile> loaded;
                     if (request.Tab.IsVirtualRevision)
                     {
@@ -454,7 +576,10 @@ internal sealed class TabManager : IDisposable
                     {
                         var nextVersion = checked(tab.DocumentVersion + 1);
                         var old = tab.File;
+                        var oldImage = tab.Image;
                         tab.File = loaded.Value;
+                        tab.Image = null;
+                        RemoveResidentImage(tab);
                         tab.EncodingChoice = request.Choice;
                         tab.DocumentVersion = nextVersion;
                         tab.ClearGitState();
@@ -462,6 +587,7 @@ internal sealed class TabManager : IDisposable
                         tab.Status = TabStatus.Ready;
                         unadopted = null;
                         old?.Document.Dispose();
+                        oldImage?.DisposeHandle();
                         request.Completion.TrySetResult(OperationResult<TabState>.Success(tab));
                     }
                     else
@@ -484,6 +610,7 @@ internal sealed class TabManager : IDisposable
                 finally
                 {
                     unadopted?.Document.Dispose();
+                    unadoptedImage?.DisposeHandle();
                     if (_requests.TryGetValue(request.Tab, out var current) && ReferenceEquals(current, request)) _requests.Remove(request.Tab);
                     request.Cancellation.Dispose();
                     if (entered) _slot.Release();
@@ -500,7 +627,7 @@ internal sealed class TabManager : IDisposable
 
     private static void Fail(TabState tab, OperationError? error, bool cancelled)
     {
-        tab.Status = tab.File is null ? TabStatus.Failed : TabStatus.Ready;
+        tab.Status = tab.File is null && tab.Image is null ? TabStatus.Failed : TabStatus.Ready;
         tab.Error = error;
         tab.WasCancelled = cancelled;
     }

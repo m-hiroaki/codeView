@@ -65,6 +65,8 @@
                     <SolidColorBrush x:Key="GitNoticeBarWarningBorder" Color="#664D24" />
                     <SolidColorBrush x:Key="GitNoticeBarErrorBackground" Color="#311B1D" />
                     <SolidColorBrush x:Key="GitNoticeBarErrorBorder" Color="#6E3236" />
+                    <SolidColorBrush x:Key="ImageCheckerboardLightBackground" Color="#262B36" />
+                    <SolidColorBrush x:Key="ImageCheckerboardDarkBackground" Color="#1B1F27" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="ReadingBackground" Color="#FFFFFF" />
@@ -125,6 +127,8 @@
                     <SolidColorBrush x:Key="DiffHunkHeaderBackground" Color="#EDF3FB" />
                     <BoxShadows x:Key="CardShadow">0 2 6 0 #1A000000</BoxShadows>
                     <BoxShadows x:Key="PopupShadow">0 4 12 0 #26000000</BoxShadows>
+                    <SolidColorBrush x:Key="ImageCheckerboardLightBackground" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="ImageCheckerboardDarkBackground" Color="#E6EAF0" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>
