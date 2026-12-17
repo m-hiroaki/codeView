@@ -145,6 +145,32 @@ internal static partial class MarkdownPdfExporter
     [GeneratedRegex(@"(?<![A-Za-z0-9_.-])(\d+(?:\.\d+)?)rem\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex CssRemUnitRegex();
 
+    [GeneratedRegex(@"<svg\b[^>]*\bstyle\s*=\s*(?:""([^""]*)""|'([^']*)')", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SvgRootStyleAttributeRegex();
+
+    [GeneratedRegex(@"--([A-Za-z0-9_-]+)\s*:\s*([^;{}]+)", RegexOptions.CultureInvariant)]
+    private static partial Regex CssCustomPropertyRegex();
+
+    internal static string NormalizeSvgCssForSkia(string svgXml)
+    {
+        if (string.IsNullOrEmpty(svgXml))
+            return svgXml;
+
+        if (!svgXml.Contains("var(", StringComparison.OrdinalIgnoreCase)
+            && !svgXml.Contains("color-mix(", StringComparison.OrdinalIgnoreCase))
+        {
+            return NormalizeSvgRemUnits(svgXml);
+        }
+
+        var vars = CollectCssCustomProperties(svgXml);
+
+        var resolved = SvgStyleBlockRegex().Replace(svgXml, m => ResolveCssExpressions(m.Value, vars, depth: 0));
+        resolved = SvgStartTagRegex().Replace(resolved, tagMatch =>
+            SvgAttributeValueRegex().Replace(tagMatch.Value, attrMatch => ResolveCssExpressions(attrMatch.Value, vars, depth: 0)));
+
+        return NormalizeSvgRemUnits(resolved);
+    }
+
     internal static string NormalizeSvgRemUnits(string svgXml)
     {
         if (string.IsNullOrEmpty(svgXml) || !svgXml.Contains("rem", StringComparison.OrdinalIgnoreCase))
@@ -162,6 +188,441 @@ internal static partial class MarkdownPdfExporter
         var result = SvgStyleBlockRegex().Replace(svgXml, static m => ReplaceRemValues(m.Value));
         return SvgStartTagRegex().Replace(result, static tagMatch =>
             SvgAttributeValueRegex().Replace(tagMatch.Value, static attrMatch => ReplaceRemValues(attrMatch.Value)));
+    }
+
+    private static Dictionary<string, string> CollectCssCustomProperties(string svgXml)
+    {
+        var vars = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        foreach (Match styleBlock in SvgStyleBlockRegex().Matches(svgXml))
+        {
+            foreach (Match decl in CssCustomPropertyRegex().Matches(styleBlock.Value))
+                vars["--" + decl.Groups[1].Value] = decl.Groups[2].Value.Trim();
+        }
+
+        var rootStyle = SvgRootStyleAttributeRegex().Match(svgXml);
+        if (rootStyle.Success)
+        {
+            var styleValue = rootStyle.Groups[1].Success ? rootStyle.Groups[1].Value : rootStyle.Groups[2].Value;
+            foreach (Match decl in CssCustomPropertyRegex().Matches(styleValue))
+                vars["--" + decl.Groups[1].Value] = decl.Groups[2].Value.Trim();
+        }
+
+        return vars;
+    }
+
+    private static string ResolveCssExpressions(string input, Dictionary<string, string> vars, int depth)
+    {
+        if (depth >= 16 || string.IsNullOrEmpty(input))
+            return input;
+        if (!input.Contains("var(", StringComparison.OrdinalIgnoreCase)
+            && !input.Contains("color-mix(", StringComparison.OrdinalIgnoreCase))
+            return input;
+
+        var sb = new StringBuilder(input.Length);
+        var pos = 0;
+
+        while (pos < input.Length)
+        {
+            var (idx, kind) = FindNextCssFunction(input, pos);
+            if (idx < 0)
+            {
+                sb.Append(input, pos, input.Length - pos);
+                break;
+            }
+
+            sb.Append(input, pos, idx - pos);
+            var openParen = idx + (kind == CssFuncKind.Var ? 3 : 9);
+            var closeParen = FindMatchingParenthesis(input, openParen);
+            if (closeParen < 0)
+            {
+                sb.Append(input, idx, input.Length - idx);
+                break;
+            }
+
+            var fullExpr = input.Substring(idx, closeParen - idx + 1);
+            var inner = input.Substring(openParen + 1, closeParen - openParen - 1);
+
+            if (kind == CssFuncKind.Var)
+            {
+                sb.Append(ResolveVarFunction(inner, fullExpr, vars, depth));
+            }
+            else
+            {
+                sb.Append(ResolveColorMixFunction(inner, fullExpr, vars, depth));
+            }
+
+            pos = closeParen + 1;
+        }
+
+        return sb.ToString();
+    }
+
+    private enum CssFuncKind
+    {
+        Var,
+        ColorMix
+    }
+
+    private static (int Index, CssFuncKind Kind) FindNextCssFunction(string input, int start)
+    {
+        var i = start;
+        while (i < input.Length)
+        {
+            var varIdx = input.IndexOf("var(", i, StringComparison.OrdinalIgnoreCase);
+            var mixIdx = input.IndexOf("color-mix(", i, StringComparison.OrdinalIgnoreCase);
+
+            int candidate;
+            CssFuncKind kind;
+            if (varIdx >= 0 && (mixIdx < 0 || varIdx < mixIdx))
+            {
+                candidate = varIdx;
+                kind = CssFuncKind.Var;
+            }
+            else if (mixIdx >= 0)
+            {
+                candidate = mixIdx;
+                kind = CssFuncKind.ColorMix;
+            }
+            else
+            {
+                return (-1, default);
+            }
+
+            if (candidate == 0 || !IsCssIdentChar(input[candidate - 1]))
+                return (candidate, kind);
+
+            i = candidate + 1;
+        }
+
+        return (-1, default);
+    }
+
+    private static bool IsCssIdentChar(char c) =>
+        char.IsAsciiLetterOrDigit(c) || c == '_' || c == '-';
+
+    private static int FindMatchingParenthesis(string s, int openIdx)
+    {
+        var depth = 0;
+        for (var i = openIdx; i < s.Length; i++)
+        {
+            if (s[i] == '(') depth++;
+            else if (s[i] == ')')
+            {
+                depth--;
+                if (depth == 0) return i;
+            }
+        }
+        return -1;
+    }
+
+    private static string ResolveVarFunction(string inner, string originalExpr, Dictionary<string, string> vars, int depth)
+    {
+        var commaIdx = FindTopLevelComma(inner, 0);
+        var varName = (commaIdx >= 0 ? inner[..commaIdx] : inner).Trim();
+        var fallback = commaIdx >= 0 ? inner[(commaIdx + 1)..].Trim() : null;
+
+        if (varName.StartsWith("--", StringComparison.Ordinal) && vars.TryGetValue(varName, out var rawVal))
+            return ResolveCssExpressions(rawVal, vars, depth + 1);
+
+        if (!string.IsNullOrEmpty(fallback))
+            return ResolveCssExpressions(fallback, vars, depth + 1);
+
+        return originalExpr;
+    }
+
+    private static string ResolveColorMixFunction(string inner, string originalExpr, Dictionary<string, string> vars, int depth)
+    {
+        var parts = SplitTopLevelCommas(inner);
+        if (parts.Count != 3)
+            return originalExpr;
+
+        var spaceTokens = parts[0].Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (spaceTokens.Length != 2
+            || !spaceTokens[0].Equals("in", StringComparison.OrdinalIgnoreCase)
+            || !spaceTokens[1].Equals("srgb", StringComparison.OrdinalIgnoreCase))
+        {
+            return originalExpr;
+        }
+
+        var stop1Text = ResolveCssExpressions(parts[1].Trim(), vars, depth + 1);
+        var stop2Text = ResolveCssExpressions(parts[2].Trim(), vars, depth + 1);
+
+        if (!TryParseColorMixStop(stop1Text, out var color1, out var pct1)
+            || !TryParseColorMixStop(stop2Text, out var color2, out var pct2))
+        {
+            return originalExpr;
+        }
+
+        double p1, p2;
+        if (pct1 is null && pct2 is null)
+        {
+            p1 = 0.5;
+            p2 = 0.5;
+        }
+        else if (pct1 is not null && pct2 is null)
+        {
+            p1 = pct1.Value;
+            p2 = Math.Max(0.0, 1.0 - p1);
+        }
+        else if (pct1 is null && pct2 is not null)
+        {
+            p2 = pct2.Value;
+            p1 = Math.Max(0.0, 1.0 - p2);
+        }
+        else
+        {
+            p1 = pct1!.Value;
+            p2 = pct2!.Value;
+        }
+
+        var sum = p1 + p2;
+        if (sum <= 0.0)
+            return originalExpr;
+
+        var alphaMultiplier = sum < 1.0 ? sum : 1.0;
+        var w1 = p1 / sum;
+        var w2 = p2 / sum;
+
+        var aInterp = color1.A * w1 + color2.A * w2;
+        double r, g, b;
+        if (aInterp > 0.0)
+        {
+            r = (color1.R * color1.A * w1 + color2.R * color2.A * w2) / aInterp;
+            g = (color1.G * color1.A * w1 + color2.G * color2.A * w2) / aInterp;
+            b = (color1.B * color1.A * w1 + color2.B * color2.A * w2) / aInterp;
+        }
+        else
+        {
+            r = 0;
+            g = 0;
+            b = 0;
+        }
+
+        var finalAlpha = Math.Clamp(aInterp * alphaMultiplier, 0.0, 1.0);
+        var ri = Math.Clamp((int)Math.Round(r), 0, 255);
+        var gi = Math.Clamp((int)Math.Round(g), 0, 255);
+        var bi = Math.Clamp((int)Math.Round(b), 0, 255);
+
+        if (finalAlpha >= 0.999)
+            return string.Create(CultureInfo.InvariantCulture, $"#{ri:X2}{gi:X2}{bi:X2}");
+
+        return string.Create(CultureInfo.InvariantCulture, $"rgba({ri}, {gi}, {bi}, {finalAlpha:0.###})");
+    }
+
+    private readonly record struct CssRgbaColor(double R, double G, double B, double A);
+
+    private static int FindTopLevelComma(string s, int start)
+    {
+        var depth = 0;
+        for (var i = start; i < s.Length; i++)
+        {
+            if (s[i] == '(') depth++;
+            else if (s[i] == ')' && depth > 0) depth--;
+            else if (s[i] == ',' && depth == 0) return i;
+        }
+        return -1;
+    }
+
+    private static List<string> SplitTopLevelCommas(string s)
+    {
+        var result = new List<string>();
+        var start = 0;
+        while (start <= s.Length)
+        {
+            var comma = FindTopLevelComma(s, start);
+            if (comma < 0)
+            {
+                result.Add(s[start..]);
+                break;
+            }
+            result.Add(s[start..comma]);
+            start = comma + 1;
+        }
+        return result;
+    }
+
+    private static bool TryParseColorMixStop(string stop, out CssRgbaColor color, out double? pct)
+    {
+        color = default;
+        pct = null;
+        var tokens = SplitTopLevelWhitespace(stop);
+        if (tokens.Count == 1)
+            return TryParseCssColor(tokens[0], out color);
+
+        if (tokens.Count == 2)
+        {
+            if (TryParsePercentage(tokens[1], out var pAfter) && TryParseCssColor(tokens[0], out color))
+            {
+                pct = pAfter;
+                return true;
+            }
+            if (TryParsePercentage(tokens[0], out var pBefore) && TryParseCssColor(tokens[1], out color))
+            {
+                pct = pBefore;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static List<string> SplitTopLevelWhitespace(string s)
+    {
+        var result = new List<string>();
+        var depth = 0;
+        var tokenStart = -1;
+        for (var i = 0; i < s.Length; i++)
+        {
+            var c = s[i];
+            if (c == '(') depth++;
+            else if (c == ')' && depth > 0) depth--;
+
+            if (depth == 0 && char.IsWhiteSpace(c))
+            {
+                if (tokenStart >= 0)
+                {
+                    result.Add(s[tokenStart..i]);
+                    tokenStart = -1;
+                }
+            }
+            else if (tokenStart < 0)
+            {
+                tokenStart = i;
+            }
+        }
+        if (tokenStart >= 0)
+            result.Add(s[tokenStart..]);
+        return result;
+    }
+
+    private static bool TryParsePercentage(string token, out double fraction)
+    {
+        fraction = 0;
+        if (!token.EndsWith('%')) return false;
+        if (!double.TryParse(token[..^1], NumberStyles.Float, CultureInfo.InvariantCulture, out var pct))
+            return false;
+        if (!double.IsFinite(pct) || pct < 0.0 || pct > 100.0)
+            return false;
+        fraction = pct / 100.0;
+        return true;
+    }
+
+    private static bool TryParseCssColor(string token, out CssRgbaColor color)
+    {
+        color = default;
+        var t = token.Trim();
+        if (t.Equals("transparent", StringComparison.OrdinalIgnoreCase))
+        {
+            color = new(0, 0, 0, 0);
+            return true;
+        }
+        if (t.Equals("white", StringComparison.OrdinalIgnoreCase))
+        {
+            color = new(255, 255, 255, 1);
+            return true;
+        }
+        if (t.Equals("black", StringComparison.OrdinalIgnoreCase))
+        {
+            color = new(0, 0, 0, 1);
+            return true;
+        }
+
+        if (t.StartsWith('#'))
+        {
+            var hex = t.AsSpan(1);
+            if (hex.Length is 3 or 4)
+            {
+                if (!TryParseHexNibble(hex[0], out var r)
+                    || !TryParseHexNibble(hex[1], out var g)
+                    || !TryParseHexNibble(hex[2], out var b))
+                    return false;
+                var a = 1.0;
+                if (hex.Length == 4)
+                {
+                    if (!TryParseHexNibble(hex[3], out var av)) return false;
+                    a = av / 255.0;
+                }
+                color = new(r, g, b, a);
+                return true;
+            }
+            if (hex.Length is 6 or 8)
+            {
+                if (!int.TryParse(hex[..2], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var r)
+                    || !int.TryParse(hex.Slice(2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var g)
+                    || !int.TryParse(hex.Slice(4, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var b))
+                    return false;
+                var a = 1.0;
+                if (hex.Length == 8)
+                {
+                    if (!int.TryParse(hex.Slice(6, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var av))
+                        return false;
+                    a = av / 255.0;
+                }
+                color = new(r, g, b, a);
+                return true;
+            }
+            return false;
+        }
+
+        if ((t.StartsWith("rgb(", StringComparison.OrdinalIgnoreCase) || t.StartsWith("rgba(", StringComparison.OrdinalIgnoreCase))
+            && t.EndsWith(')'))
+        {
+            var parenIdx = t.IndexOf('(');
+            var inner = t[(parenIdx + 1)..^1];
+            var args = inner.Contains(',')
+                ? inner.Split(',', StringSplitOptions.TrimEntries)
+                : inner.Replace('/', ' ').Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (args.Length is not (3 or 4))
+                return false;
+
+            if (!TryParseRgbChannel(args[0], out var r)
+                || !TryParseRgbChannel(args[1], out var g)
+                || !TryParseRgbChannel(args[2], out var b))
+                return false;
+
+            var a = 1.0;
+            if (args.Length == 4)
+            {
+                if (args[3].EndsWith('%'))
+                {
+                    if (!TryParsePercentage(args[3], out a)) return false;
+                }
+                else if (!double.TryParse(args[3], NumberStyles.Float, CultureInfo.InvariantCulture, out a) || !double.IsFinite(a))
+                {
+                    return false;
+                }
+                a = Math.Clamp(a, 0.0, 1.0);
+            }
+            color = new(r, g, b, a);
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool TryParseHexNibble(char ch, out int byteVal)
+    {
+        byteVal = 0;
+        if (!Uri.IsHexDigit(ch)) return false;
+        var n = Uri.FromHex(ch);
+        byteVal = n * 17;
+        return true;
+    }
+
+    private static bool TryParseRgbChannel(string s, out double value)
+    {
+        value = 0;
+        if (s.EndsWith('%'))
+        {
+            if (!TryParsePercentage(s, out var frac)) return false;
+            value = frac * 255.0;
+            return true;
+        }
+        if (!double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var num) || !double.IsFinite(num))
+            return false;
+        value = Math.Clamp(num, 0.0, 255.0);
+        return true;
     }
 
     internal static MarkdownPdfDocument Build(
@@ -587,7 +1048,7 @@ internal static partial class MarkdownPdfExporter
                     Font = PdfFontSet.PreferredSansFamily,
                     MonoFont = PdfFontSet.PreferredMonoFamily
                 };
-                var svgXml = NormalizeSvgRemUnits(MermaidRenderer.RenderSvg(mermaidCode, opts));
+                var svgXml = NormalizeSvgCssForSkia(MermaidRenderer.RenderSvg(mermaidCode, opts));
                 var loaded = LoadSvgPictureIsolated(svgXml, ct);
                 if (loaded is null) return false;
 
@@ -895,7 +1356,7 @@ internal static partial class MarkdownPdfExporter
                         RenderImageFallback(alt, url, quoteDepth);
                         return;
                     }
-                    var normalizedSvg = NormalizeSvgRemUnits(sanitized);
+                    var normalizedSvg = NormalizeSvgCssForSkia(sanitized);
                     var loaded = LoadSvgPictureIsolated(normalizedSvg, ct);
                     if (loaded is null)
                     {
