@@ -1,0 +1,313 @@
+using System.Text;
+using System.Xml.Linq;
+using CodeView.Presentation;
+using SkiaSharp;
+
+namespace CodeView.Tests.Presentation;
+
+internal sealed class MarkdownPdfExporterTests
+{
+    private static readonly XNamespace XamlNs = "http://schemas.microsoft.com/winfx/2006/xaml";
+
+    private sealed class TrackingDisposable : IDisposable
+    {
+        private int _disposed;
+        public bool IsDisposed => Volatile.Read(ref _disposed) != 0;
+        public void Dispose() => Interlocked.Exchange(ref _disposed, 1);
+    }
+
+    [Test]
+    public void BuildExportsRichMarkdownIncludingJapaneseCodeTableImageSvgAndMermaidToValidPdf()
+    {
+        var temp = Directory.CreateTempSubdirectory("codeview-pdf-rich-");
+        try
+        {
+            var repoRoot = FindRepoRoot();
+            var pngSource = Path.Combine(repoRoot, "src", "codeView", "Assets", "welcome-icon.png");
+            var pngCopy = Path.Combine(temp.FullName, "icon.png");
+            File.Copy(pngSource, pngCopy);
+
+            var svgPath = Path.Combine(temp.FullName, "diagram.svg");
+            File.WriteAllText(svgPath, """
+                <svg xmlns="http://www.w3.org/2000/svg" width="120" height="40" viewBox="0 0 120 40">
+                  <rect width="120" height="40" fill="#eef4ff" stroke="#0969da" />
+                  <text x="12" y="25" font-size="14" fill="#1f2328">SVG図</text>
+                </svg>
+                """);
+
+            var mdPath = Path.Combine(temp.FullName, "design.md");
+            var markdown = """
+                # 設計概要と日本語見出し
+
+                本文テキスト。**太字**・*斜体*・~~打ち消し線~~・`InlineCode()`・[リンク](https://example.com)。
+
+                ---
+
+                > 引用ブロック: 詳細仕様をここに記載します。
+                >
+                > 複数段落の引用テキスト。
+
+                - [x] タスク完了
+                - [ ] 未完了タスク
+                  1. 番号付き子項目 A
+                  2. 番号付き子項目 B
+
+                | 項目 | 内容 | 状態 |
+                | :--- | :---: | ---: |
+                | PDF 出力 | `SKDocument.CreatePdf` | OK |
+                | 文字コード | 日本語 UTF-8 混在 | 完了 |
+
+                ```csharp
+                public sealed class SampleService
+                {
+                    public string Format(string name) => $"こんにちは, {name}!";
+                }
+                ```
+
+                ```mermaid
+                flowchart LR
+                  A[設計書] --> B[PDF出力]
+                ```
+
+                ![アイコン](icon.png)
+
+                ![ベクター図](diagram.svg)
+                """;
+
+            using var doc = MarkdownPdfExporter.Build(new MarkdownPdfInput(markdown, mdPath, Title: "design"));
+            Assert.That(doc.PageCount, Is.GreaterThanOrEqualTo(1));
+            Assert.That(doc.WasPageLimitReached, Is.False);
+
+            using var ms = new MemoryStream();
+            doc.WritePdf(ms);
+            var pdfBytes = ms.ToArray();
+            var asciiHeader = Encoding.ASCII.GetString(pdfBytes, 0, Math.Min(8, pdfBytes.Length));
+            var asciiTail = Encoding.ASCII.GetString(pdfBytes, Math.Max(0, pdfBytes.Length - 16), Math.Min(16, pdfBytes.Length));
+
+            using var rendered = doc.RenderPageToBitmap(0, 1.0f);
+            var hasNonWhitePixel = false;
+            for (var y = 0; y < rendered.Height && !hasNonWhitePixel; y += 4)
+            {
+                for (var x = 0; x < rendered.Width; x += 4)
+                {
+                    var px = rendered.GetPixel(x, y);
+                    if (px.Red < 250 || px.Green < 250 || px.Blue < 250)
+                    {
+                        hasNonWhitePixel = true;
+                        break;
+                    }
+                }
+            }
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(asciiHeader, Does.StartWith("%PDF-"));
+                Assert.That(asciiTail, Does.Contain("%%EOF"));
+                Assert.That(pdfBytes.Length, Is.GreaterThan(4096));
+                Assert.That(rendered.Width, Is.EqualTo(595));
+                Assert.That(rendered.Height, Is.EqualTo(842));
+                Assert.That(hasNonWhitePixel, Is.True);
+            });
+        }
+        finally
+        {
+            temp.Delete(true);
+        }
+    }
+
+    [Test]
+    public void BuildHandlesBoundaryCasesPaginationTableHeaderRedrawAndMaxPageLimit()
+    {
+        // Empty and whitespace Markdown emit 1 valid A4 page
+        using var emptyDoc = MarkdownPdfExporter.Build(new MarkdownPdfInput("   \n\t ", null));
+        Assert.That(emptyDoc.PageCount, Is.EqualTo(1));
+
+        // Long table (>50 rows), long code block (>120 lines), long unbroken token, emoji + CJK
+        var sb = new StringBuilder();
+        sb.AppendLine("# 大容量レイアウト境界テスト");
+        sb.AppendLine();
+        sb.AppendLine("Mixed: 日本語テスト English ASCII Emoji 🎉🚀💡 " + new string('X', 220));
+        sb.AppendLine();
+        sb.AppendLine("| ID | 名称 | 説明 |");
+        sb.AppendLine("| --- | --- | --- |");
+        for (var i = 1; i <= 55; i++)
+            sb.AppendLine($"| {i} | 項目{i} | 複数ページ分割時にテーブルヘッダーが再描画される確認用テキストです |");
+        sb.AppendLine();
+        sb.AppendLine("```csharp");
+        for (var i = 1; i <= 125; i++)
+            sb.AppendLine($"var line{i} = \"Long code line content number {i} for pagination verification\";");
+        sb.AppendLine("```");
+
+        using var multiPage = MarkdownPdfExporter.Build(new MarkdownPdfInput(sb.ToString(), null));
+        Assert.Multiple(() =>
+        {
+            Assert.That(multiPage.PageCount, Is.GreaterThanOrEqualTo(3));
+            Assert.That(multiPage.WasPageLimitReached, Is.False);
+        });
+
+        // Truncated cleanly at caller-specified maxPages limit
+        using var limited = MarkdownPdfExporter.Build(new MarkdownPdfInput(sb.ToString(), null), maxPages: 2);
+        Assert.Multiple(() =>
+        {
+            Assert.That(limited.PageCount, Is.EqualTo(2));
+            Assert.That(limited.WasPageLimitReached, Is.True);
+        });
+    }
+
+    [Test]
+    public void BuildHandlesOfflineRestrictionsFallbacksCancellationAndDisposalSafely()
+    {
+        var temp = Directory.CreateTempSubdirectory("codeview-pdf-safe-");
+        try
+        {
+            var corruptPng = Path.Combine(temp.FullName, "corrupt.png");
+            File.WriteAllText(corruptPng, "not a png image");
+
+            var oversizedPng = Path.Combine(temp.FullName, "oversize.png");
+            using (var fs = new FileStream(oversizedPng, FileMode.Create, FileAccess.Write))
+            {
+                fs.SetLength(MarkdownPdfLayout.MaxLocalImageBytes + 1);
+            }
+
+            var maliciousSvg = Path.Combine(temp.FullName, "unsafe.svg");
+            File.WriteAllText(maliciousSvg, """
+                <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="80" height="30">
+                  <script>alert('xss')</script>
+                  <image href="https://evil.example/track.png" xlink:href="https://evil.example/x.png" width="10" height="10" />
+                  <rect width="80" height="30" fill="#123456" onload="hack()" />
+                </svg>
+                """);
+
+            var sanitized = MarkdownPdfExporter.SanitizeSvgXml(File.ReadAllText(maliciousSvg));
+            Assert.Multiple(() =>
+            {
+                Assert.That(sanitized, Is.Not.Null);
+                Assert.That(sanitized, Does.Not.Contain("script"));
+                Assert.That(sanitized, Does.Not.Contain("https://evil.example"));
+                Assert.That(sanitized, Does.Not.Contain("onload"));
+            });
+            Assert.That(MarkdownPdfExporter.SanitizeSvgXml("<!DOCTYPE svg><svg />"), Is.Null);
+
+            var mdPath = Path.Combine(temp.FullName, "safety.md");
+            var markdown = """
+                # 安全性とフォールバック
+
+                <div>生 HTML コンテンツ</div>
+                <!-- 非表示コメント -->
+
+                ![リモート](https://example.com/remote.png)
+                ![UNC](//fileserver/share/unc.png)
+                ![欠損](missing.png)
+                ![破損](corrupt.png)
+                ![過大](oversize.png)
+                ![安全SVG](unsafe.svg)
+
+                ```mermaid
+                not-valid-mermaid %%% {{{
+                ```
+
+                ```plantuml
+                @startuml
+                A -> B
+                @enduml
+                ```
+                """;
+
+            using var doc = MarkdownPdfExporter.Build(new MarkdownPdfInput(markdown, mdPath));
+            using var ms = new MemoryStream();
+            doc.WritePdf(ms);
+            Assert.That(Encoding.ASCII.GetString(ms.ToArray(), 0, 5), Is.EqualTo("%PDF-"));
+
+            // Cancellation stops cleanly
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+            Assert.Throws<OperationCanceledException>(() =>
+                MarkdownPdfExporter.Build(new MarkdownPdfInput(markdown, mdPath), cts.Token));
+
+            // Write error on closed stream does not leak
+            var closed = new MemoryStream();
+            closed.Dispose();
+            Assert.Throws<ObjectDisposedException>(() => doc.WritePdf(closed));
+        }
+        finally
+        {
+            temp.Delete(true);
+        }
+    }
+
+    [Test]
+    public void DocumentThrowsObjectDisposedAfterDispose()
+    {
+        var doc = MarkdownPdfExporter.Build(new MarkdownPdfInput("# Hello", null));
+        doc.Dispose();
+        doc.Dispose(); // idempotent
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(doc.Pages, Is.Empty);
+            Assert.Throws<ObjectDisposedException>(() => doc.WritePdf(new MemoryStream()));
+            Assert.Throws<ObjectDisposedException>(() => doc.RenderPageToBitmap(0, 1.0f));
+        });
+    }
+
+    [TestCase("README.md", null, "README.pdf")]
+    [TestCase("/Users/dev/docs/仕様書:v1?.md", null, "仕様書_v1_.pdf")]
+    [TestCase("/repo/docs/guide.markdown", "abc1234", "guide@abc1234.pdf")]
+    [TestCase("/repo/guide.md", "ab/cd:12", "guide@ab_cd_12.pdf")]
+    [TestCase(null, null, "document.pdf")]
+    [TestCase("   ", null, "document.pdf")]
+    public void SuggestFileNameHandlesNormalRevisionAndInvalidCharacters(
+        string? documentPath, string? revision, string expected)
+    {
+        Assert.That(MarkdownPdfExportNaming.SuggestFileName(documentPath, revision), Is.EqualTo(expected));
+    }
+
+    [Test]
+    public void BoundedLruCacheEvictsOldestAndDisposesDeterministically()
+    {
+        var evicted = new List<int>();
+        var items = Enumerable.Range(0, 4).Select(_ => new TrackingDisposable()).ToArray();
+        using var cache = new BoundedLruCache<PdfPreviewPageKey, TrackingDisposable>(2);
+
+        cache.Put(new(0, 100), items[0], (k, _) => evicted.Add(k.PageIndex));
+        cache.Put(new(1, 100), items[1], (k, _) => evicted.Add(k.PageIndex));
+        // Touch page 0 so page 1 becomes LRU
+        Assert.That(cache.TryGet(new(0, 100), out _), Is.True);
+        cache.Put(new(2, 100), items[2], (k, _) => evicted.Add(k.PageIndex));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(cache.Count, Is.EqualTo(2));
+            Assert.That(evicted, Is.EqualTo(new[] { 1 }));
+            Assert.That(items[1].IsDisposed, Is.True);
+            Assert.That(items[0].IsDisposed, Is.False);
+            Assert.That(items[2].IsDisposed, Is.False);
+        });
+
+        cache.Dispose();
+        Assert.Multiple(() =>
+        {
+            Assert.That(items[0].IsDisposed, Is.True);
+            Assert.That(items[2].IsDisposed, Is.True);
+            Assert.Throws<ArgumentOutOfRangeException>(() => new BoundedLruCache<PdfPreviewPageKey, TrackingDisposable>(0));
+        });
+    }
+
+    [Test]
+    public void MainWindowXamlDefinesExportMarkdownPdfMenu()
+    {
+        var repoRoot = FindRepoRoot();
+        var windowDoc = XDocument.Load(Path.Combine(repoRoot, "src", "codeView", "Presentation", "MainWindow.axaml"));
+        var names = windowDoc.Descendants().Select(e => e.Attribute(XamlNs + "Name")?.Value).ToHashSet();
+
+        Assert.That(names, Does.Contain("ExportMarkdownPdfMenu"));
+    }
+
+    private static string FindRepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "codeView.slnx")))
+            dir = dir.Parent;
+        return dir?.FullName ?? throw new DirectoryNotFoundException("Repository root not found.");
+    }
+}

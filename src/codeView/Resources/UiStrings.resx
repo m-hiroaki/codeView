@@ -1539,4 +1539,49 @@
   <data name="ImageStatusTooltip" xml:space="preserve">
     <value>画像形式 / 解像度 / ファイルサイズ</value>
   </data>
+  <data name="ExportMarkdownPdfMenu" xml:space="preserve">
+    <value>PDF として保存...</value>
+  </data>
+  <data name="MarkdownPdfPreviewTitle" xml:space="preserve">
+    <value>PDF 印刷プレビュー</value>
+  </data>
+  <data name="MarkdownPdfLoading" xml:space="preserve">
+    <value>PDF プレビューを生成しています...</value>
+  </data>
+  <data name="MarkdownPdfSummary" xml:space="preserve">
+    <value>A4 縦・余白 48 pt・ライト配色</value>
+  </data>
+  <data name="MarkdownPdfPageCount" xml:space="preserve">
+    <value>{0} / {1} ページ</value>
+  </data>
+  <data name="MarkdownPdfPageLimitWarning" xml:space="preserve">
+    <value>ページ上限（{0} ページ）に達したため、以降のページを省略しています</value>
+  </data>
+  <data name="MarkdownPdfPreviousPage" xml:space="preserve">
+    <value>前へ</value>
+  </data>
+  <data name="MarkdownPdfNextPage" xml:space="preserve">
+    <value>次へ</value>
+  </data>
+  <data name="MarkdownPdfZoomFitWidth" xml:space="preserve">
+    <value>幅に合わせる</value>
+  </data>
+  <data name="MarkdownPdfSaveButton" xml:space="preserve">
+    <value>PDF として保存...</value>
+  </data>
+  <data name="MarkdownPdfSavedStatus" xml:space="preserve">
+    <value>PDF を保存しました: {0}</value>
+  </data>
+  <data name="MarkdownPdfSaveFailed" xml:space="preserve">
+    <value>PDF を保存できませんでした: {0}</value>
+  </data>
+  <data name="MarkdownPdfBuildFailed" xml:space="preserve">
+    <value>PDF プレビューを生成できませんでした</value>
+  </data>
+  <data name="MarkdownPdfSavePickerTitle" xml:space="preserve">
+    <value>PDF として保存</value>
+  </data>
+  <data name="MarkdownPdfFileTypeName" xml:space="preserve">
+    <value>PDF ドキュメント</value>
+  </data>
 </root>
