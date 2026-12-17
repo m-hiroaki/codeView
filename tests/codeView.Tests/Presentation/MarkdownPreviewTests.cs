@@ -31,9 +31,29 @@ internal sealed class MarkdownPreviewTests
 
     [TestCase(KeyModifiers.Control)]
     [TestCase(KeyModifiers.Meta)]
-    public void ViewShortcutRequiresPAndOnlyThePlatformModifier(KeyModifiers modifier)
+    public void ViewShortcutRequiresVWithShiftAndOnlyThePlatformModifier(KeyModifiers modifier)
     {
         var gesture = MainWindow.CreateMarkdownViewGesture(modifier);
+        var otherModifier = modifier == KeyModifiers.Control ? KeyModifiers.Meta : KeyModifiers.Control;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Matches(Key.V, modifier | KeyModifiers.Shift), Is.True);
+            Assert.That(Matches(Key.V, modifier), Is.False);
+            Assert.That(Matches(Key.V, KeyModifiers.None), Is.False);
+            Assert.That(Matches(Key.V, otherModifier | KeyModifiers.Shift), Is.False);
+            Assert.That(Matches(Key.P, modifier), Is.False);
+        });
+
+        bool Matches(Key key, KeyModifiers modifiers) =>
+            gesture.Matches(new KeyEventArgs { Key = key, KeyModifiers = modifiers });
+    }
+
+    [TestCase(KeyModifiers.Control)]
+    [TestCase(KeyModifiers.Meta)]
+    public void PdfExportShortcutRequiresPAndOnlyThePlatformModifier(KeyModifiers modifier)
+    {
+        var gesture = MainWindow.CreateMarkdownPdfExportGesture(modifier);
         var otherModifier = modifier == KeyModifiers.Control ? KeyModifiers.Meta : KeyModifiers.Control;
 
         Assert.Multiple(() =>
@@ -42,8 +62,7 @@ internal sealed class MarkdownPreviewTests
             Assert.That(Matches(Key.P, KeyModifiers.None), Is.False);
             Assert.That(Matches(Key.P, otherModifier), Is.False);
             Assert.That(Matches(Key.P, modifier | KeyModifiers.Shift), Is.False);
-            Assert.That(Matches(Key.P, modifier | KeyModifiers.Alt), Is.False);
-            Assert.That(Matches(Key.M, modifier | KeyModifiers.Shift), Is.False);
+            Assert.That(Matches(Key.V, modifier | KeyModifiers.Shift), Is.False);
         });
 
         bool Matches(Key key, KeyModifiers modifiers) =>

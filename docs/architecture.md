@@ -504,7 +504,7 @@ AvaloniaEdit / TextMateの採否は基本設計書8.3のPhase 2評価で判断�
 | Git連携 Phase 2（#92） | コミット履歴パネル・過去リビジョン仮想タブ・`TabDocumentKey`・`RunBytesAsync`・`FileReader` 共通化（[詳細設計10](detailed-design/10-git-history.md)） | 決定・実装済 |
 | Git連携 Phase 3（#93） | Side-by-Side / Unified Diff ビューア・プレビュータブ 1 枠再利用・文字コード自動判定・縦同期スクロール・`GIT_NO_LAZY_FETCH=1`（[詳細設計11](detailed-design/11-git-diff.md)） | 決定・実装済 |
 | Git連携 Phase 4（#94） | 安全ガード付きローカルブランチ切替（Q-05 例外規定、`WorkspaceState.ContentEpoch`、8段階排他・完全待機、Ignored 衝突防止、hooks 無効化・外部 filter 安全ブロック、非 Kill 書き込み経路、[詳細設計12](detailed-design/12-git-branch-switch.md)） | 実装済（単体・結合検証済） |
-| Markdown PDF 出力・簡易印刷プレビュー（#110） | `Presentation/` 内完結・既存依存再利用（新規 NuGet なし）・完全オフライン（リモート画像／UNC 非取得）・`SourceAccess` 非拡張（OS 保存ピッカー経由のみ書込）・`SKPicture` 共通経路＋有界 LRU プレビュー・ダイアログ閉鎖時即時 `Dispose` | 設計確定（基本設計済・未実装） |
+| Markdown PDF 出力・簡易印刷プレビュー（#110） | `Presentation/` 内完結・既存依存再利用（新規 NuGet なし）・完全オフライン（リモート画像／UNC 非取得）・`SourceAccess` 非拡張（OS 保存ピッカー経由のみ書込）・`SKPicture` 共通経路＋有界 LRU プレビュー・ダイアログ閉鎖時即時 `Dispose`（[詳細設計13](detailed-design/13-markdown-pdf-export.md)） | 決定・実装済 |
 
 本書の範囲はアーキテクチャの設計と評価方針である。以後、レイヤ・モジュール・依存方向・公開API・データ構造を変更する場合は、AGENTS.mdに従って理由・メリット・デメリット・影響範囲・移行計画を提示し、承認後に実施する。
 

@@ -25,6 +25,8 @@ internal sealed partial class MainWindow
     private Control _sourceSurface = null!;
     private Border _markdownSurface = null!;
     private MenuItem _markdownViewMenu = null!;
+    private MenuItem _exportMarkdownPdfMenu = null!;
+    private bool _isPdfPreviewOpen;
     private (string Query, MarkdownFindOptions Options) _markdownFind;
     private bool _markdownFindQueued;
     private MarkdownViewer? VisibleMarkdownViewer => _markdownSurface.IsVisible
@@ -35,16 +37,28 @@ internal sealed partial class MainWindow
         _sourceSurface = this.FindControl<Control>("SourceSurface")!;
         _markdownSurface = this.FindControl<Border>("MarkdownSurface")!;
         _markdownViewMenu = this.FindControl<MenuItem>("MarkdownViewMenu")!;
+        _exportMarkdownPdfMenu = this.FindControl<MenuItem>("ExportMarkdownPdfMenu")!;
         ConfigureMarkdownLightbox(modifier);
         ConfigureMarkdownContents(modifier);
         var gesture = CreateMarkdownViewGesture(modifier);
+        var pdfGesture = CreateMarkdownPdfExportGesture(modifier);
         _markdownViewMenu.InputGesture = gesture;
+        _exportMarkdownPdfMenu.InputGesture = pdfGesture;
         // Route at the window so the shortcut works with the menu closed and from either view.
-        AddHandler(KeyDownEvent, (_, key) =>
+        AddHandler(KeyDownEvent, async (_, key) =>
         {
-            if (_closing || !_markdownViewMenu.IsEnabled || !gesture.Matches(key)) return;
-            key.Handled = true;
-            Run(ToggleMarkdownView);
+            if (_closing) return;
+            if (_markdownViewMenu.IsEnabled && gesture.Matches(key))
+            {
+                key.Handled = true;
+                Run(ToggleMarkdownView);
+                return;
+            }
+            if (CanExportMarkdownPdf && pdfGesture.Matches(key))
+            {
+                key.Handled = true;
+                await RunAsync(OpenMarkdownPdfPreviewAsync);
+            }
         }, RoutingStrategies.Tunnel, handledEventsToo: true);
         Closed += (_, _) => ShowMarkdownPreview(false);
         _viewModel.RevealSource += () => ShowMarkdownPreview(false);
@@ -119,7 +133,50 @@ internal sealed partial class MainWindow
         focusRequested || sourceHasFocus || !hasFocusedElement;
 
     internal static KeyGesture CreateMarkdownViewGesture(KeyModifiers modifier) =>
+        new(Key.V, modifier | KeyModifiers.Shift);
+
+    internal static KeyGesture CreateMarkdownPdfExportGesture(KeyModifiers modifier) =>
         new(Key.P, modifier);
+
+    private bool CanExportMarkdownPdf =>
+        !_closing
+        && !_isPdfPreviewOpen
+        && VisibleMarkdownViewer is not null
+        && _viewModel.Document is not null
+        && !_viewModel.IsActiveTabMissingOnBranch
+        && !_viewModel.IsVirtualDiffActive;
+
+    private async void ExportMarkdownPdfClicked(object? sender, RoutedEventArgs args) =>
+        await RunAsync(OpenMarkdownPdfPreviewAsync);
+
+    private async Task OpenMarkdownPdfPreviewAsync()
+    {
+        if (!CanExportMarkdownPdf || _viewModel.Document is not { } document)
+            return;
+
+        var path = _viewModel.FilePath;
+        var input = new MarkdownPdfInput(
+            document.Text,
+            path,
+            _viewModel.ActiveRevisionShortHash,
+            string.IsNullOrWhiteSpace(path) ? null : Path.GetFileNameWithoutExtension(path));
+
+        _isPdfPreviewOpen = true;
+        _exportMarkdownPdfMenu.IsEnabled = false;
+        try
+        {
+            var dialog = new MarkdownPdfPreviewDialog(input);
+            await dialog.ShowDialog(this);
+            if (!_closing && !string.IsNullOrWhiteSpace(dialog.SavedFileName))
+                _viewModel.SetStatus(string.Format(UiStrings.MarkdownPdfSavedStatus, dialog.SavedFileName));
+        }
+        finally
+        {
+            _isPdfPreviewOpen = false;
+            if (!_closing)
+                _exportMarkdownPdfMenu.IsEnabled = VisibleMarkdownViewer is not null;
+        }
+    }
 
     internal static string? ResolveMarkdownFileLink(string documentPath, string? url) =>
         string.IsNullOrWhiteSpace(url) || url.StartsWith('#') || url.Contains('\0')
@@ -185,6 +242,8 @@ internal sealed partial class MainWindow
         _markdownLifetime?.Dispose();
         _markdownLifetime = null;
         _markdownViewMenu.Header = UiStrings.ShowMarkdown;
+        if (_exportMarkdownPdfMenu is not null)
+            _exportMarkdownPdfMenu.IsEnabled = false;
     }
 
     private void ShowMarkdownPreview(bool show)
@@ -261,6 +320,7 @@ internal sealed partial class MainWindow
             _viewModel.InFileSearch.SetRenderedMarkdown(true);
             RefreshMarkdownFind();
             _markdownViewMenu.Header = UiStrings.ShowSource;
+            _exportMarkdownPdfMenu.IsEnabled = !_isPdfPreviewOpen;
             if (focusPreview) viewer.Focus();
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or NotSupportedException

@@ -102,6 +102,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     public bool CanReopenEncoding => _tabManager.ActiveTab is { IsVirtualDiff: false, IsMissingOnBranch: false, IsImage: false };
     public bool CanReload => _tabManager.ActiveTab is { IsVirtual: false };
     public bool CanRevealInFileManager => _tabManager.ActiveTab is { IsVirtual: false, IsMissingOnBranch: false };
+    internal string? ActiveRevisionShortHash => _displayedTab?.Revision?.ShortHash;
     public string RevealInFileManagerMenuLabel => OperatingSystem.IsMacOS()
         ? UiStrings.RevealInFinder
         : UiStrings.RevealInExplorer;
