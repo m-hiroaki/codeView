@@ -1766,7 +1766,7 @@ internal sealed partial class GuiPerformanceProbe
         require(!_viewModel.InFileSearch.IsVisible && viewer.FindMatchCount == 0 && surface.IsVisible && viewer.IsFocused,
             "markdown-find-escape-preserves-preview");
 
-        Press(viewer, Key.P, modifier);
+        Press(viewer, Key.V, modifier | KeyModifiers.Shift);
         _window.FindControl<MenuItem>("InFileSearchMenu")!.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         input.Text = "hidden-target";
         await _viewModel.PendingWork.WaitAsync(ct);
