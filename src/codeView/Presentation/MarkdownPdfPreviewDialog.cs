@@ -377,9 +377,10 @@ internal sealed class MarkdownPdfPreviewDialog : Window
             if (!_bitmapCache.TryGet(key, out var bitmap) || bitmap is null)
             {
                 bitmap = CreateAvaloniaPageBitmap(_document, idx, renderScale);
-                _bitmapCache.Put(key, bitmap, (evictedKey, _) =>
+                _bitmapCache.Put(key, bitmap, (evictedKey, evictedBitmap) =>
                 {
-                    if ((uint)evictedKey.PageIndex < (uint)_pageSlots.Count)
+                    if ((uint)evictedKey.PageIndex < (uint)_pageSlots.Count
+                        && ReferenceEquals(_pageSlots[evictedKey.PageIndex].Image.Source, evictedBitmap))
                         _pageSlots[evictedKey.PageIndex].Image.Source = null;
                 });
             }
