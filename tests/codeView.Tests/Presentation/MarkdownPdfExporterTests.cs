@@ -431,6 +431,106 @@ internal sealed class MarkdownPdfExporterTests
         }
     }
 
+    [Test]
+    public void NormalizeSvgCssForSkiaResolvesVariablesColorMixAndRemWithoutTouchingElementText()
+    {
+        const string svg = """
+            <svg xmlns="http://www.w3.org/2000/svg" width="400" height="200" style="--bg:#FFFFFF;--fg:#1F2328;--accent:#0969DA">
+              <style>
+                svg {
+                  --_text: var(--fg);
+                  --_line: var(--line, color-mix(in srgb, var(--fg) 50%, var(--bg)));
+                  --_loop-fill: color-mix(in srgb, #f28e2b 6%, var(--bg));
+                  --_shadow: color-mix(in srgb, var(--fg) 12%, transparent);
+                  --fs-xs: 0.75rem;
+                  --fs-s: 0.875rem;
+                }
+                .node { filter: drop-shadow(0 1px 2px var(--_shadow)); }
+              </style>
+              <rect x="10" y="10" width="200" height="80" fill="var(--_loop-fill)" stroke="var(--_line)" />
+              <text x="20" y="30" font-size="var(--fs-s)" fill="var(--_text)">var(--fg) color-mix(in srgb, #fff 50%, #000) 0.875rem</text>
+            </svg>
+            """;
+
+        var normalized = MarkdownPdfExporter.NormalizeSvgCssForSkia(svg);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(normalized, Does.Contain("fill=\"#FEF8F2\""));
+            Assert.That(normalized, Does.Contain("stroke=\"#8F9194\""));
+            Assert.That(normalized, Does.Contain("font-size=\"14px\""));
+            Assert.That(normalized, Does.Contain("fill=\"#1F2328\""));
+            Assert.That(normalized, Does.Contain("rgba(31, 35, 40, 0.12)"));
+            Assert.That(normalized, Does.Contain(">var(--fg) color-mix(in srgb, #fff 50%, #000) 0.875rem</text>"));
+        });
+    }
+
+    [Test]
+    public void SequenceDiagramWithLoopAltAndNoteRendersWithoutBlackoutBlocks()
+    {
+        const string md = """
+            ```mermaid
+            sequenceDiagram
+                participant U as 利用者
+                participant P as Presentation
+                participant O as Operations
+                U->>P: 検索を実行
+                loop ファイルを逐次走査
+                    P->>O: バッチ取得
+                    note over P,O: 満杯なら待機
+                end
+                alt 成功
+                    O-->>P: 完了
+                else 取消
+                    O-->>P: 中断
+                end
+            ```
+            """;
+
+        using var doc = MarkdownPdfExporter.Build(new MarkdownPdfInput(md, null));
+        Assert.That(doc.PageCount, Is.EqualTo(1));
+
+        using var bitmap = doc.RenderPageToBitmap(0, 1.0f);
+        var veryDarkPixels = 0;
+        var totalPixels = bitmap.Width * bitmap.Height;
+        for (var y = 0; y < bitmap.Height; y++)
+        {
+            for (var x = 0; x < bitmap.Width; x++)
+            {
+                var c = bitmap.GetPixel(x, y);
+                if (c.Red < 20 && c.Green < 20 && c.Blue < 20)
+                    veryDarkPixels++;
+            }
+        }
+
+        // Before CSS var/color-mix resolution, loop/note filled with solid black (~10%+ of page area).
+        Assert.That((double)veryDarkPixels / totalPixels, Is.LessThan(0.02));
+        Assert.That(FindMinNonWhiteX(bitmap), Is.GreaterThanOrEqualTo(46));
+    }
+
+    [Test]
+    public void NormalizeSvgCssForSkiaHandlesCircularVariablesUnsupportedSpacesAndEmptyInput()
+    {
+        const string edgeSvg = """
+            <svg xmlns="http://www.w3.org/2000/svg" width="100" height="50">
+              <style>
+                svg { --a: var(--b); --b: var(--a); }
+              </style>
+              <rect x="0" y="0" width="10" height="10" fill="var(--a)" stroke="color-mix(in oklch, #fff 50%, #000)" />
+              <rect x="20" y="0" width="10" height="10" fill="color-mix(in srgb, invalidcolor 50%, #000)" />
+            </svg>
+            """;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(MarkdownPdfExporter.NormalizeSvgCssForSkia(""), Is.EqualTo(""));
+            Assert.That(() => MarkdownPdfExporter.NormalizeSvgCssForSkia(edgeSvg), Throws.Nothing);
+            var result = MarkdownPdfExporter.NormalizeSvgCssForSkia(edgeSvg);
+            Assert.That(result, Does.Contain("stroke=\"color-mix(in oklch, #fff 50%, #000)\""));
+            Assert.That(result, Does.Contain("fill=\"color-mix(in srgb, invalidcolor 50%, #000)\""));
+        });
+    }
+
     private static int FindMinNonWhiteX(SKBitmap bitmap)
     {
         var minX = bitmap.Width;
