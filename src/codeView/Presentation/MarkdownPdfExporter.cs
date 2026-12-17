@@ -133,6 +133,37 @@ internal static partial class MarkdownPdfExporter
     [GeneratedRegex(@"<!--[\s\S]*?-->|<[^>]+>", RegexOptions.CultureInvariant)]
     private static partial Regex HtmlTagRegex();
 
+    [GeneratedRegex(@"<style\b[^>]*>[\s\S]*?</style>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SvgStyleBlockRegex();
+
+    [GeneratedRegex(@"<(?!\s*[!/?])(?:[^<>""']|""[^""]*""|'[^']*')*>", RegexOptions.CultureInvariant)]
+    private static partial Regex SvgStartTagRegex();
+
+    [GeneratedRegex(@"=\s*(?:""[^""]*""|'[^']*')", RegexOptions.CultureInvariant)]
+    private static partial Regex SvgAttributeValueRegex();
+
+    [GeneratedRegex(@"(?<![A-Za-z0-9_.-])(\d+(?:\.\d+)?)rem\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex CssRemUnitRegex();
+
+    internal static string NormalizeSvgRemUnits(string svgXml)
+    {
+        if (string.IsNullOrEmpty(svgXml) || !svgXml.Contains("rem", StringComparison.OrdinalIgnoreCase))
+            return svgXml;
+
+        static string ReplaceRemValues(string segment) =>
+            CssRemUnitRegex().Replace(segment, static m =>
+            {
+                if (!double.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var remValue))
+                    return m.Value;
+                var px = remValue * 16.0;
+                return px.ToString("0.####", CultureInfo.InvariantCulture) + "px";
+            });
+
+        var result = SvgStyleBlockRegex().Replace(svgXml, static m => ReplaceRemValues(m.Value));
+        return SvgStartTagRegex().Replace(result, static tagMatch =>
+            SvgAttributeValueRegex().Replace(tagMatch.Value, static attrMatch => ReplaceRemValues(attrMatch.Value)));
+    }
+
     internal static MarkdownPdfDocument Build(
         MarkdownPdfInput input,
         CancellationToken ct = default,
@@ -156,7 +187,7 @@ internal static partial class MarkdownPdfExporter
         try
         {
             context.EnsurePage();
-            context.RenderContainerBlocks(parsed, MarkdownPdfLayout.MarginPt, MarkdownPdfLayout.ContentWidthPt, quoteDepth: 0, listDepth: 0);
+            context.RenderContainerBlocks(parsed, quoteDepth: 0, listDepth: 0);
             context.Finish();
             return new MarkdownPdfDocument(context.Pages, context.WasPageLimitReached, docTitle);
         }
@@ -173,9 +204,26 @@ internal static partial class MarkdownPdfExporter
         private readonly TextMateHighlighter _highlighter = new(ThemeName.LightPlus);
         private SKPictureRecorder? _recorder;
         private SKCanvas? _canvas;
+        private float _leftX = MarkdownPdfLayout.MarginPt;
+        private float _width = MarkdownPdfLayout.ContentWidthPt;
+        private readonly List<(float LeftX, float Width)> _layoutStack = [];
         private float _cursorY = MarkdownPdfLayout.MarginPt;
         private bool _pageEmpty = true;
         private bool _limitReached;
+
+        private void PushLayout(float leftX, float width)
+        {
+            _layoutStack.Add((_leftX, _width));
+            _leftX = leftX;
+            _width = width;
+        }
+
+        private void PopLayout()
+        {
+            var last = _layoutStack.Count - 1;
+            (_leftX, _width) = _layoutStack[last];
+            _layoutStack.RemoveAt(last);
+        }
 
         public IReadOnlyList<SKPicture> Pages => _pages;
         public bool WasPageLimitReached => _limitReached;
@@ -249,17 +297,17 @@ internal static partial class MarkdownPdfExporter
             _pageEmpty = true;
         }
 
-        public void RenderContainerBlocks(ContainerBlock container, float leftX, float width, int quoteDepth, int listDepth)
+        public void RenderContainerBlocks(ContainerBlock container, int quoteDepth, int listDepth)
         {
             foreach (var block in container)
             {
                 ct.ThrowIfCancellationRequested();
                 if (_limitReached) return;
-                RenderBlock(block, leftX, width, quoteDepth, listDepth);
+                RenderBlock(block, quoteDepth, listDepth);
             }
         }
 
-        private void RenderBlock(Block block, float leftX, float width, int quoteDepth, int listDepth)
+        private void RenderBlock(Block block, int quoteDepth, int listDepth)
         {
             ct.ThrowIfCancellationRequested();
             if (_limitReached) return;
@@ -267,41 +315,41 @@ internal static partial class MarkdownPdfExporter
             switch (block)
             {
                 case HeadingBlock heading:
-                    RenderHeading(heading, leftX, width, quoteDepth);
+                    RenderHeading(heading, quoteDepth);
                     break;
                 case ParagraphBlock paragraph:
-                    RenderParagraph(paragraph, leftX, width, quoteDepth, listDepth);
+                    RenderParagraph(paragraph, quoteDepth, listDepth);
                     break;
                 case ThematicBreakBlock:
-                    RenderThematicBreak(leftX, width, quoteDepth);
+                    RenderThematicBreak(quoteDepth);
                     break;
                 case FencedCodeBlock fenced:
-                    RenderFencedCodeBlock(fenced, leftX, width, quoteDepth);
+                    RenderFencedCodeBlock(fenced, quoteDepth);
                     break;
                 case CodeBlock code:
-                    RenderCodeBlockLines(ExtractCodeLines(code), language: null, leftX, width, quoteDepth);
+                    RenderCodeBlockLines(ExtractCodeLines(code), language: null, quoteDepth);
                     break;
                 case QuoteBlock quote:
-                    RenderQuoteBlock(quote, leftX, width, quoteDepth + 1, listDepth);
+                    RenderQuoteBlock(quote, quoteDepth + 1, listDepth);
                     break;
                 case ListBlock list:
-                    RenderListBlock(list, leftX, width, quoteDepth, listDepth);
+                    RenderListBlock(list, quoteDepth, listDepth);
                     break;
                 case Table table:
-                    RenderTable(table, leftX, width, quoteDepth);
+                    RenderTable(table, quoteDepth);
                     break;
                 case HtmlBlock html:
-                    RenderHtmlBlock(html, leftX, width, quoteDepth);
+                    RenderHtmlBlock(html, quoteDepth);
                     break;
                 case LinkReferenceDefinitionGroup:
                     break;
                 case ContainerBlock nested:
-                    RenderContainerBlocks(nested, leftX, width, quoteDepth, listDepth);
+                    RenderContainerBlocks(nested, quoteDepth, listDepth);
                     break;
             }
         }
 
-        private void RenderHeading(HeadingBlock heading, float leftX, float width, int quoteDepth)
+        private void RenderHeading(HeadingBlock heading, int quoteDepth)
         {
             var sizePt = heading.Level switch
             {
@@ -316,7 +364,7 @@ internal static partial class MarkdownPdfExporter
             var runs = CollectInlineRuns(heading.Inline, style, BodyTextColor);
             if (runs.Count == 0) return;
 
-            var lines = PdfTextWrapper.Wrap(runs, width, fonts);
+            var lines = PdfTextWrapper.Wrap(runs, _width, fonts);
             var textHeight = lines.Sum(static l => l.Height);
             var topPad = _pageEmpty ? 0f : (heading.Level <= 2 ? 12f : 8f);
             var ruleExtra = heading.Level <= 2 ? 6f : 0f;
@@ -330,23 +378,23 @@ internal static partial class MarkdownPdfExporter
 
             _cursorY += topPad;
             var startY = _cursorY;
-            DrawWrappedLines(lines, leftX, width, quoteDepth);
+            DrawWrappedLines(lines, quoteDepth);
             if (_limitReached) return;
 
             if (heading.Level <= 2 && _canvas is not null)
             {
                 _cursorY += 2f;
                 using var paint = new SKPaint { Color = RuleColor, StrokeWidth = 0.8f, IsAntialias = true };
-                _canvas.DrawLine(leftX, _cursorY, leftX + width, _cursorY, paint);
+                _canvas.DrawLine(_leftX, _cursorY, _leftX + _width, _cursorY, paint);
                 _cursorY += 4f;
             }
             if (quoteDepth > 0 && _canvas is not null && _cursorY > startY)
-                DrawQuoteBar(_canvas, leftX, startY, _cursorY, quoteDepth);
+                DrawQuoteBar(_canvas, _leftX, startY, _cursorY, quoteDepth);
 
             _cursorY += 6f;
         }
 
-        private void RenderParagraph(ParagraphBlock paragraph, float leftX, float width, int quoteDepth, int listDepth)
+        private void RenderParagraph(ParagraphBlock paragraph, int quoteDepth, int listDepth)
         {
             if (paragraph.Inline is null) return;
 
@@ -358,8 +406,8 @@ internal static partial class MarkdownPdfExporter
             void FlushTextSegment(bool trailingSpace)
             {
                 if (segmentRuns.Count == 0) return;
-                var lines = PdfTextWrapper.Wrap(segmentRuns, width, fonts);
-                DrawWrappedLines(lines, leftX, width, quoteDepth);
+                var lines = PdfTextWrapper.Wrap(segmentRuns, _width, fonts);
+                DrawWrappedLines(lines, quoteDepth);
                 segmentRuns.Clear();
                 if (trailingSpace && !_limitReached)
                     _cursorY += 6f;
@@ -372,7 +420,7 @@ internal static partial class MarkdownPdfExporter
                 {
                     FlushTextSegment(trailingSpace: true);
                     if (_limitReached) return;
-                    RenderLocalImage(imageInline, leftX, width, quoteDepth);
+                    RenderLocalImage(imageInline, quoteDepth);
                 }
                 else
                 {
@@ -384,7 +432,7 @@ internal static partial class MarkdownPdfExporter
             _ = listDepth;
         }
 
-        private void RenderThematicBreak(float leftX, float width, int quoteDepth)
+        private void RenderThematicBreak(int quoteDepth)
         {
             const float needed = 16f;
             if (!_pageEmpty && _cursorY + needed > PageBottomY && !TryNewPage())
@@ -394,22 +442,29 @@ internal static partial class MarkdownPdfExporter
             if (_canvas is not null)
             {
                 using var paint = new SKPaint { Color = RuleColor, StrokeWidth = 1f, IsAntialias = true };
-                _canvas.DrawLine(leftX, midY, leftX + width, midY, paint);
+                _canvas.DrawLine(_leftX, midY, _leftX + _width, midY, paint);
                 if (quoteDepth > 0)
-                    DrawQuoteBar(_canvas, leftX, _cursorY, midY + 4f, quoteDepth);
+                    DrawQuoteBar(_canvas, _leftX, _cursorY, midY + 4f, quoteDepth);
             }
             _cursorY = midY + 8f;
             _pageEmpty = false;
         }
 
-        private void RenderQuoteBlock(QuoteBlock quote, float leftX, float width, int quoteDepth, int listDepth)
+        private void RenderQuoteBlock(QuoteBlock quote, int quoteDepth, int listDepth)
         {
             const float indent = 14f;
-            var innerWidth = Math.Max(60f, width - indent);
-            RenderContainerBlocks(quote, leftX + indent, innerWidth, quoteDepth, listDepth);
+            PushLayout(_leftX + indent, Math.Max(60f, _width - indent));
+            try
+            {
+                RenderContainerBlocks(quote, quoteDepth, listDepth);
+            }
+            finally
+            {
+                PopLayout();
+            }
         }
 
-        private void RenderListBlock(ListBlock list, float leftX, float width, int quoteDepth, int listDepth)
+        private void RenderListBlock(ListBlock list, int quoteDepth, int listDepth)
         {
             const float markerIndent = 18f;
             var index = 1;
@@ -423,7 +478,7 @@ internal static partial class MarkdownPdfExporter
                 if (child is not ListItemBlock item) continue;
 
                 var marker = ResolveListItemMarker(list, item, listDepth, index++);
-                RenderListItem(item, marker, leftX, width, markerIndent, quoteDepth, listDepth);
+                RenderListItem(item, marker, markerIndent, quoteDepth, listDepth);
             }
 
             if (listDepth == 0 && !_limitReached)
@@ -449,14 +504,10 @@ internal static partial class MarkdownPdfExporter
         private void RenderListItem(
             ListItemBlock item,
             string marker,
-            float leftX,
-            float width,
             float markerIndent,
             int quoteDepth,
             int listDepth)
         {
-            var bodyX = leftX + markerIndent;
-            var bodyWidth = Math.Max(60f, width - markerIndent);
             var markerStyle = new PdfTextStyle(MarkdownPdfLayout.BodyFontSizePt);
             var (lineHeight, ascent) = fonts.GetLineMetrics(markerStyle);
 
@@ -466,36 +517,45 @@ internal static partial class MarkdownPdfExporter
             var markerDrawn = false;
             var markerPageStartY = _cursorY;
 
-            void EnsureMarkerOnCurrentPage()
+            PushLayout(_leftX + markerIndent, Math.Max(60f, _width - markerIndent));
+            try
             {
-                if (markerDrawn || _canvas is null) return;
-                var markerColor = quoteDepth > 0 ? MutedTextColor : BodyTextColor;
-                fonts.DrawTextRuns(_canvas, marker, leftX + 2f, markerPageStartY + ascent, markerStyle, markerColor);
-                markerDrawn = true;
-            }
-
-            for (var i = 0; i < item.Count; i++)
-            {
-                if (_limitReached) return;
-                if (i == 0 && item[i] is ParagraphBlock firstPara)
+                void EnsureMarkerOnCurrentPage()
                 {
-                    markerPageStartY = _cursorY;
-                    EnsureMarkerOnCurrentPage();
-                    RenderParagraph(firstPara, bodyX, bodyWidth, quoteDepth, listDepth + 1);
+                    if (markerDrawn || _canvas is null) return;
+                    var markerColor = quoteDepth > 0 ? MutedTextColor : BodyTextColor;
+                    var outerLeftX = _layoutStack[^1].LeftX;
+                    fonts.DrawTextRuns(_canvas, marker, outerLeftX + 2f, markerPageStartY + ascent, markerStyle, markerColor);
+                    markerDrawn = true;
                 }
-                else
+
+                for (var i = 0; i < item.Count; i++)
                 {
-                    if (!markerDrawn)
+                    if (_limitReached) return;
+                    if (i == 0 && item[i] is ParagraphBlock firstPara)
                     {
                         markerPageStartY = _cursorY;
                         EnsureMarkerOnCurrentPage();
+                        RenderParagraph(firstPara, quoteDepth, listDepth + 1);
                     }
-                    RenderBlock(item[i], bodyX, bodyWidth, quoteDepth, listDepth + 1);
+                    else
+                    {
+                        if (!markerDrawn)
+                        {
+                            markerPageStartY = _cursorY;
+                            EnsureMarkerOnCurrentPage();
+                        }
+                        RenderBlock(item[i], quoteDepth, listDepth + 1);
+                    }
                 }
+            }
+            finally
+            {
+                PopLayout();
             }
         }
 
-        private void RenderFencedCodeBlock(FencedCodeBlock fenced, float leftX, float width, int quoteDepth)
+        private void RenderFencedCodeBlock(FencedCodeBlock fenced, int quoteDepth)
         {
             var lines = ExtractCodeLines(fenced);
             var language = ExtractInfoLanguage(fenced.Info);
@@ -503,14 +563,14 @@ internal static partial class MarkdownPdfExporter
             if (string.Equals(language, "mermaid", StringComparison.OrdinalIgnoreCase))
             {
                 var mermaidText = string.Join("\n", lines);
-                if (TryRenderMermaidPicture(mermaidText, leftX, width, quoteDepth))
+                if (TryRenderMermaidPicture(mermaidText, quoteDepth))
                     return;
             }
 
-            RenderCodeBlockLines(lines, language, leftX, width, quoteDepth);
+            RenderCodeBlockLines(lines, language, quoteDepth);
         }
 
-        private bool TryRenderMermaidPicture(string mermaidCode, float leftX, float width, int quoteDepth)
+        private bool TryRenderMermaidPicture(string mermaidCode, int quoteDepth)
         {
             if (string.IsNullOrWhiteSpace(mermaidCode)) return false;
             try
@@ -527,30 +587,31 @@ internal static partial class MarkdownPdfExporter
                     Font = PdfFontSet.PreferredSansFamily,
                     MonoFont = PdfFontSet.PreferredMonoFamily
                 };
-                var svgXml = MermaidRenderer.RenderSvg(mermaidCode, opts);
-                if (string.IsNullOrWhiteSpace(svgXml)) return false;
+                var svgXml = NormalizeSvgRemUnits(MermaidRenderer.RenderSvg(mermaidCode, opts));
+                var loaded = LoadSvgPictureIsolated(svgXml, ct);
+                if (loaded is null) return false;
 
-                using var svg = new SKSvg();
-                var picture = svg.FromSvg(svgXml);
-                if (picture is null || picture.CullRect.Width <= 0 || picture.CullRect.Height <= 0)
-                    return false;
-
-                DrawPictureBlock(picture, leftX, width, quoteDepth, padding: 8f);
+                using (loaded.Value.Svg)
+                    DrawPictureBlock(loaded.Value.Picture, quoteDepth, padding: 8f);
                 return true;
             }
-            catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 return false;
             }
         }
 
-        private void RenderCodeBlockLines(List<string> rawLines, string? language, float leftX, float width, int quoteDepth)
+        private void RenderCodeBlockLines(List<string> rawLines, string? language, int quoteDepth)
         {
             const float padH = 10f;
             const float padV = 8f;
             var codeStyle = new PdfTextStyle(MarkdownPdfLayout.CodeFontSizePt, Monospace: true);
             var (lineHeight, _) = fonts.GetLineMetrics(codeStyle);
-            var innerWidth = Math.Max(60f, width - padH * 2);
+            var innerWidth = Math.Max(60f, _width - padH * 2);
 
             var wrappedLines = new List<PdfWrappedLine>();
             object? highlighterState = null;
@@ -593,7 +654,7 @@ internal static partial class MarkdownPdfExporter
                 var boxHeight = sliceTextHeight + padV * 2;
                 if (_canvas is not null)
                 {
-                    var rect = SKRect.Create(leftX, boxTop, width, boxHeight);
+                    var rect = SKRect.Create(_leftX, boxTop, _width, boxHeight);
                     using var fillPaint = new SKPaint { Color = CodeBackground, Style = SKPaintStyle.Fill };
                     using var borderPaint = new SKPaint { Color = BorderColor, Style = SKPaintStyle.Stroke, StrokeWidth = 0.75f, IsAntialias = true };
                     _canvas.DrawRoundRect(rect, 4f, 4f, fillPaint);
@@ -602,11 +663,11 @@ internal static partial class MarkdownPdfExporter
                     var y = boxTop + padV;
                     for (var i = startSlice; i < index; i++)
                     {
-                        DrawSingleLine(_canvas, wrappedLines[i], leftX + padH, y);
+                        DrawSingleLine(_canvas, wrappedLines[i], _leftX + padH, y);
                         y += wrappedLines[i].Height;
                     }
                     if (quoteDepth > 0)
-                        DrawQuoteBar(_canvas, leftX, boxTop, boxTop + boxHeight, quoteDepth);
+                        DrawQuoteBar(_canvas, _leftX, boxTop, boxTop + boxHeight, quoteDepth);
                 }
 
                 _cursorY = boxTop + boxHeight;
@@ -661,7 +722,7 @@ internal static partial class MarkdownPdfExporter
             return runs;
         }
 
-        private void RenderTable(Table table, float leftX, float width, int quoteDepth)
+        private void RenderTable(Table table, int quoteDepth)
         {
             const float cellPadH = 6f;
             const float cellPadV = 5f;
@@ -669,7 +730,7 @@ internal static partial class MarkdownPdfExporter
             if (rows.Count == 0) return;
 
             var colCount = Math.Max(1, Math.Max(table.ColumnDefinitions.Count, rows.Max(static r => r.Count)));
-            var colWidths = ComputeTableColumnWidths(table, colCount, width);
+            var colWidths = ComputeTableColumnWidths(table, colCount, _width);
 
             var preparedRows = new List<PreparedTableRow>(rows.Count);
             foreach (var row in rows)
@@ -703,7 +764,7 @@ internal static partial class MarkdownPdfExporter
                 if (!TryNewPage()) return;
             }
 
-            DrawTableRowsSlice(headerRows, colWidths, leftX, width, quoteDepth);
+            DrawTableRowsSlice(headerRows, colWidths, quoteDepth);
 
             foreach (var bodyRow in bodyRows)
             {
@@ -713,10 +774,10 @@ internal static partial class MarkdownPdfExporter
                 {
                     if (!TryNewPage()) return;
                     if (headerRows.Count > 0 && _cursorY + headerHeight + bodyRow.Height <= PageBottomY)
-                        DrawTableRowsSlice(headerRows, colWidths, leftX, width, quoteDepth);
+                        DrawTableRowsSlice(headerRows, colWidths, quoteDepth);
                 }
 
-                DrawSingleTableRow(bodyRow, colWidths, leftX, width, quoteDepth);
+                DrawSingleTableRow(bodyRow, colWidths, quoteDepth);
             }
 
             if (!_limitReached)
@@ -724,17 +785,17 @@ internal static partial class MarkdownPdfExporter
         }
 
         private void DrawTableRowsSlice(
-            IReadOnlyList<PreparedTableRow> rows, float[] colWidths, float leftX, float width, int quoteDepth)
+            IReadOnlyList<PreparedTableRow> rows, float[] colWidths, int quoteDepth)
         {
             foreach (var row in rows)
             {
                 if (_limitReached) return;
-                DrawSingleTableRow(row, colWidths, leftX, width, quoteDepth);
+                DrawSingleTableRow(row, colWidths, quoteDepth);
             }
         }
 
         private void DrawSingleTableRow(
-            PreparedTableRow row, float[] colWidths, float leftX, float totalWidth, int quoteDepth)
+            PreparedTableRow row, float[] colWidths, int quoteDepth)
         {
             if (!_pageEmpty && _cursorY + row.Height > PageBottomY && !TryNewPage())
                 return;
@@ -742,7 +803,7 @@ internal static partial class MarkdownPdfExporter
             if (_canvas is not null)
             {
                 var rowTop = _cursorY;
-                var rowRect = SKRect.Create(leftX, rowTop, totalWidth, row.Height);
+                var rowRect = SKRect.Create(_leftX, rowTop, _width, row.Height);
                 if (row.IsHeader)
                 {
                     using var headerBg = new SKPaint { Color = TableHeaderBackground, Style = SKPaintStyle.Fill };
@@ -752,7 +813,7 @@ internal static partial class MarkdownPdfExporter
                 using var gridPaint = new SKPaint { Color = BorderColor, Style = SKPaintStyle.Stroke, StrokeWidth = 0.6f, IsAntialias = true };
                 _canvas.DrawRect(rowRect, gridPaint);
 
-                var x = leftX;
+                var x = _leftX;
                 for (var c = 0; c < colWidths.Length; c++)
                 {
                     if (c > 0)
@@ -776,7 +837,7 @@ internal static partial class MarkdownPdfExporter
                 }
 
                 if (quoteDepth > 0)
-                    DrawQuoteBar(_canvas, leftX, rowTop, rowTop + row.Height, quoteDepth);
+                    DrawQuoteBar(_canvas, _leftX, rowTop, rowTop + row.Height, quoteDepth);
             }
 
             _cursorY += row.Height;
@@ -799,21 +860,21 @@ internal static partial class MarkdownPdfExporter
             return result;
         }
 
-        private void RenderLocalImage(LinkInline imageInline, float leftX, float width, int quoteDepth)
+        private void RenderLocalImage(LinkInline imageInline, int quoteDepth)
         {
             var alt = ExtractAltText(imageInline);
             var url = imageInline.Url;
 
             if (string.IsNullOrWhiteSpace(input.DocumentPath) || string.IsNullOrWhiteSpace(url))
             {
-                RenderImageFallback(alt, url, leftX, width, quoteDepth);
+                RenderImageFallback(alt, url, quoteDepth);
                 return;
             }
 
             var resolved = LocalMarkdownImages.Resolve(input.DocumentPath, url);
             if (string.IsNullOrWhiteSpace(resolved) || !File.Exists(resolved))
             {
-                RenderImageFallback(alt, url, leftX, width, quoteDepth);
+                RenderImageFallback(alt, url, quoteDepth);
                 return;
             }
 
@@ -822,7 +883,7 @@ internal static partial class MarkdownPdfExporter
                 var fileInfo = new FileInfo(resolved);
                 if (!fileInfo.Exists || fileInfo.Length <= 0 || fileInfo.Length > MarkdownPdfLayout.MaxLocalImageBytes)
                 {
-                    RenderImageFallback(alt, url, leftX, width, quoteDepth);
+                    RenderImageFallback(alt, url, quoteDepth);
                     return;
                 }
 
@@ -831,17 +892,18 @@ internal static partial class MarkdownPdfExporter
                     var sanitized = SanitizeSvgXml(File.ReadAllText(resolved));
                     if (sanitized is null)
                     {
-                        RenderImageFallback(alt, url, leftX, width, quoteDepth);
+                        RenderImageFallback(alt, url, quoteDepth);
                         return;
                     }
-                    using var svg = new SKSvg();
-                    var pic = svg.FromSvg(sanitized);
-                    if (pic is null || pic.CullRect.Width <= 0 || pic.CullRect.Height <= 0)
+                    var normalizedSvg = NormalizeSvgRemUnits(sanitized);
+                    var loaded = LoadSvgPictureIsolated(normalizedSvg, ct);
+                    if (loaded is null)
                     {
-                        RenderImageFallback(alt, url, leftX, width, quoteDepth);
+                        RenderImageFallback(alt, url, quoteDepth);
                         return;
                     }
-                    DrawPictureBlock(pic, leftX, width, quoteDepth, padding: 4f);
+                    using (loaded.Value.Svg)
+                        DrawPictureBlock(loaded.Value.Picture, quoteDepth, padding: 4f);
                     return;
                 }
 
@@ -853,7 +915,7 @@ internal static partial class MarkdownPdfExporter
                     var prepared = new ImageFileReader(access).Prepare(sourcePath, ct);
                     if (prepared.Status != OperationStatus.Success)
                     {
-                        RenderImageFallback(alt, url, leftX, width, quoteDepth);
+                        RenderImageFallback(alt, url, quoteDepth);
                         return;
                     }
                     imageBytes = prepared.Value.EncodedBytes;
@@ -866,7 +928,7 @@ internal static partial class MarkdownPdfExporter
                 using var decoded = SKBitmap.Decode(imageBytes);
                 if (decoded is null || decoded.Width <= 0 || decoded.Height <= 0)
                 {
-                    RenderImageFallback(alt, url, leftX, width, quoteDepth);
+                    RenderImageFallback(alt, url, quoteDepth);
                     return;
                 }
 
@@ -885,7 +947,7 @@ internal static partial class MarkdownPdfExporter
                             sourceBitmap = resized;
                     }
 
-                    DrawBitmapBlock(sourceBitmap, leftX, width, quoteDepth);
+                    DrawBitmapBlock(sourceBitmap, quoteDepth);
                 }
                 finally
                 {
@@ -898,15 +960,49 @@ internal static partial class MarkdownPdfExporter
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                RenderImageFallback(alt, url, leftX, width, quoteDepth);
+                RenderImageFallback(alt, url, quoteDepth);
             }
         }
 
-        private void DrawPictureBlock(SKPicture picture, float leftX, float width, int quoteDepth, float padding)
+        private static (SKSvg Svg, SKPicture Picture)? LoadSvgPictureIsolated(string svgXml, CancellationToken ct)
+        {
+            if (string.IsNullOrWhiteSpace(svgXml)) return null;
+            ct.ThrowIfCancellationRequested();
+
+            // Run SKSvg parsing on a dedicated threadpool work item so any internal
+            // Svg.Custom exception unwind cannot affect caller ARM64 FP registers under Native AOT.
+            return Task.Factory.StartNew<(SKSvg Svg, SKPicture Picture)?>(
+                static state =>
+                {
+                    var xml = (string)state!;
+                    var svg = new SKSvg();
+                    try
+                    {
+                        var picture = svg.FromSvg(xml);
+                        if (picture is null || picture.CullRect.Width <= 0 || picture.CullRect.Height <= 0)
+                        {
+                            svg.Dispose();
+                            return null;
+                        }
+                        return (svg, picture);
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        svg.Dispose();
+                        return null;
+                    }
+                },
+                svgXml,
+                ct,
+                TaskCreationOptions.DenyChildAttach,
+                TaskScheduler.Default).GetAwaiter().GetResult();
+        }
+
+        private void DrawPictureBlock(SKPicture picture, int quoteDepth, float padding)
         {
             var naturalW = picture.CullRect.Width;
             var naturalH = picture.CullRect.Height;
-            var maxW = Math.Max(40f, width - padding * 2);
+            var maxW = Math.Max(40f, _width - padding * 2);
             var maxH = Math.Max(40f, MarkdownPdfLayout.ContentHeightPt - padding * 2 - 12f);
 
             var scale = Math.Min(1f, Math.Min(maxW / naturalW, maxH / naturalH));
@@ -920,28 +1016,28 @@ internal static partial class MarkdownPdfExporter
 
             if (_canvas is not null)
             {
-                var boxRect = SKRect.Create(leftX, _cursorY, boxW, boxH);
+                var boxRect = SKRect.Create(_leftX, _cursorY, boxW, boxH);
                 using var borderPaint = new SKPaint { Color = BorderColor, Style = SKPaintStyle.Stroke, StrokeWidth = 0.6f, IsAntialias = true };
                 _canvas.DrawRoundRect(boxRect, 4f, 4f, borderPaint);
 
                 _canvas.Save();
-                _canvas.Translate(leftX + padding, _cursorY + padding);
+                _canvas.Translate(_leftX + padding, _cursorY + padding);
                 _canvas.Scale(scale, scale);
                 _canvas.Translate(-picture.CullRect.Left, -picture.CullRect.Top);
                 _canvas.DrawPicture(picture);
                 _canvas.Restore();
 
                 if (quoteDepth > 0)
-                    DrawQuoteBar(_canvas, leftX, _cursorY, _cursorY + boxH, quoteDepth);
+                    DrawQuoteBar(_canvas, _leftX, _cursorY, _cursorY + boxH, quoteDepth);
             }
 
             _cursorY += boxH + 8f;
             _pageEmpty = false;
         }
 
-        private void DrawBitmapBlock(SKBitmap bitmap, float leftX, float width, int quoteDepth)
+        private void DrawBitmapBlock(SKBitmap bitmap, int quoteDepth)
         {
-            var maxW = Math.Max(40f, width);
+            var maxW = Math.Max(40f, _width);
             var maxH = MarkdownPdfLayout.ContentHeightPt - 12f;
             var scale = Math.Min(1f, Math.Min(maxW / bitmap.Width, maxH / bitmap.Height));
             var drawnW = bitmap.Width * scale;
@@ -952,45 +1048,44 @@ internal static partial class MarkdownPdfExporter
 
             if (_canvas is not null)
             {
-                var dest = SKRect.Create(leftX, _cursorY, drawnW, drawnH);
+                var dest = SKRect.Create(_leftX, _cursorY, drawnW, drawnH);
                 using var image = SKImage.FromBitmap(bitmap);
                 using var paint = new SKPaint { IsAntialias = true };
                 _canvas.DrawImage(image, dest, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear), paint);
 
                 if (quoteDepth > 0)
-                    DrawQuoteBar(_canvas, leftX, _cursorY, _cursorY + drawnH, quoteDepth);
+                    DrawQuoteBar(_canvas, _leftX, _cursorY, _cursorY + drawnH, quoteDepth);
             }
 
             _cursorY += drawnH + 8f;
             _pageEmpty = false;
         }
 
-        private void RenderImageFallback(string alt, string? url, float leftX, float width, int quoteDepth)
+        private void RenderImageFallback(string alt, string? url, int quoteDepth)
         {
             var label = !string.IsNullOrWhiteSpace(alt)
                 ? $"[Image: {alt}]"
                 : !string.IsNullOrWhiteSpace(url) ? $"[Image: {url}]" : "[Image]";
             var style = new PdfTextStyle(MarkdownPdfLayout.BodyFontSizePt, Italic: true);
-            var lines = PdfTextWrapper.Wrap([new PdfInlineRun(label, style, MutedTextColor)], width, fonts);
-            DrawWrappedLines(lines, leftX, width, quoteDepth);
+            var lines = PdfTextWrapper.Wrap([new PdfInlineRun(label, style, MutedTextColor)], _width, fonts);
+            DrawWrappedLines(lines, quoteDepth);
             if (!_limitReached) _cursorY += 4f;
         }
 
-        private void RenderHtmlBlock(HtmlBlock html, float leftX, float width, int quoteDepth)
+        private void RenderHtmlBlock(HtmlBlock html, int quoteDepth)
         {
             var raw = string.Join(" ", ExtractCodeLines(html));
             var text = HtmlTagRegex().Replace(raw, "").Trim();
             if (string.IsNullOrWhiteSpace(text)) return;
 
             var style = new PdfTextStyle(MarkdownPdfLayout.BodyFontSizePt);
-            var lines = PdfTextWrapper.Wrap([new PdfInlineRun(text, style, MutedTextColor)], width, fonts);
-            DrawWrappedLines(lines, leftX, width, quoteDepth);
+            var lines = PdfTextWrapper.Wrap([new PdfInlineRun(text, style, MutedTextColor)], _width, fonts);
+            DrawWrappedLines(lines, quoteDepth);
             if (!_limitReached) _cursorY += 6f;
         }
 
-        private void DrawWrappedLines(IReadOnlyList<PdfWrappedLine> lines, float leftX, float width, int quoteDepth)
+        private void DrawWrappedLines(IReadOnlyList<PdfWrappedLine> lines, int quoteDepth)
         {
-            _ = width;
             foreach (var line in lines)
             {
                 ct.ThrowIfCancellationRequested();
@@ -1000,9 +1095,9 @@ internal static partial class MarkdownPdfExporter
 
                 if (_canvas is not null)
                 {
-                    DrawSingleLine(_canvas, line, leftX, _cursorY);
+                    DrawSingleLine(_canvas, line, _leftX, _cursorY);
                     if (quoteDepth > 0)
-                        DrawQuoteBar(_canvas, leftX, _cursorY, _cursorY + line.Height, quoteDepth);
+                        DrawQuoteBar(_canvas, _leftX, _cursorY, _cursorY + line.Height, quoteDepth);
                 }
 
                 _cursorY += line.Height;

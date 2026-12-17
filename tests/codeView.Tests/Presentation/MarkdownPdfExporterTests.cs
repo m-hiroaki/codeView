@@ -303,6 +303,152 @@ internal sealed class MarkdownPdfExporterTests
         Assert.That(names, Does.Contain("ExportMarkdownPdfMenu"));
     }
 
+    [Test]
+    public void NormalizeSvgRemUnitsConvertsCssAndAttributesWithoutTouchingElementText()
+    {
+        const string inputSvg = """
+            <svg xmlns="http://www.w3.org/2000/svg" width="100" height="40" data-pad="0.5rem">
+              <style>
+                svg { --fs-xs: 0.75rem; --fs-s: 0.875rem; --fs-m: 1rem; --fs-l: 1.125rem; }
+                .rem-note { font-size: 0.875rem; }
+              </style>
+              <text x="10" y="20" font-size="0.875rem">0.875rem diagram</text>
+            </svg>
+            """;
+
+        var normalized = MarkdownPdfExporter.NormalizeSvgRemUnits(inputSvg);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(normalized, Does.Contain("--fs-xs: 12px;"));
+            Assert.That(normalized, Does.Contain("--fs-s: 14px;"));
+            Assert.That(normalized, Does.Contain("--fs-m: 16px;"));
+            Assert.That(normalized, Does.Contain("--fs-l: 18px;"));
+            Assert.That(normalized, Does.Contain("font-size: 14px;"));
+            Assert.That(normalized, Does.Contain("data-pad=\"8px\""));
+            Assert.That(normalized, Does.Contain("font-size=\"14px\""));
+            Assert.That(normalized, Does.Contain(">0.875rem diagram</text>"));
+        });
+    }
+
+    [Test]
+    public void MermaidAndPostMermaidPagesPreserveLeftMarginAcrossPageBreaks()
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("# Margin Regression Verification");
+        sb.AppendLine();
+        sb.AppendLine("```mermaid");
+        sb.AppendLine("flowchart TD");
+        sb.AppendLine("    A[Start Node] --> B[Second Node]");
+        sb.AppendLine("    B --> C[Third Node]");
+        sb.AppendLine("```");
+        sb.AppendLine();
+        for (var i = 0; i < 45; i++)
+            sb.AppendLine($"Post-mermaid paragraph line {i} with `inlineCode` ensuring pagination wraps cleanly across multiple pages.");
+
+        using var doc = MarkdownPdfExporter.Build(new MarkdownPdfInput(sb.ToString(), null));
+        Assert.That(doc.PageCount, Is.GreaterThanOrEqualTo(2));
+
+        Assert.Multiple(() =>
+        {
+            for (var p = 0; p < doc.PageCount; p++)
+            {
+                using var bitmap = doc.RenderPageToBitmap(p, 1.0f);
+                var minX = FindMinNonWhiteX(bitmap);
+                Assert.That(minX, Is.GreaterThanOrEqualTo(46), $"Page {p + 1} lost left margin (minX={minX})");
+            }
+        });
+    }
+
+    [Test]
+    public void LocalSvgWithRemAndInvalidUnitPreservesSubsequentLeftMargin()
+    {
+        var temp = Directory.CreateTempSubdirectory("codeview-pdf-svg-rem-");
+        try
+        {
+            var svgPath = Path.Combine(temp.FullName, "rem-and-invalid.svg");
+            File.WriteAllText(svgPath, """
+                <svg xmlns="http://www.w3.org/2000/svg" width="120" height="40">
+                  <style>.lbl { font-size: 0.875rem; }</style>
+                  <rect x="0" y="0" width="120" height="40" fill="#eef" />
+                  <rect x="10" y="10" width="invalidunit" height="10" fill="#99f" />
+                  <text class="lbl" x="12" y="24" font-size="0.875rem">Local SVG</text>
+                </svg>
+                """);
+
+            var sb = new StringBuilder();
+            sb.AppendLine("![rem-svg](rem-and-invalid.svg)");
+            sb.AppendLine();
+            for (var i = 0; i < 65; i++)
+                sb.AppendLine($"Paragraph {i} following local SVG with rem and invalid unit attributes.");
+
+            var mdPath = Path.Combine(temp.FullName, "doc.md");
+            using var doc = MarkdownPdfExporter.Build(new MarkdownPdfInput(sb.ToString(), mdPath));
+            Assert.That(doc.PageCount, Is.GreaterThanOrEqualTo(2));
+
+            Assert.Multiple(() =>
+            {
+                for (var p = 0; p < doc.PageCount; p++)
+                {
+                    using var bitmap = doc.RenderPageToBitmap(p, 1.0f);
+                    var minX = FindMinNonWhiteX(bitmap);
+                    Assert.That(minX, Is.GreaterThanOrEqualTo(46), $"Page {p + 1} lost left margin (minX={minX})");
+                }
+            });
+        }
+        finally
+        {
+            temp.Delete(true);
+        }
+    }
+
+    [Test]
+    public void NestedQuoteAndListWithMermaidRestoresOuterLayoutCoordinates()
+    {
+        const string md = """
+            > Outer quote start
+            >
+            > - Item 1
+            >   ```mermaid
+            >   flowchart LR
+            >       X[Alpha] --> Y[Beta]
+            >   ```
+            > - Item 2 after mermaid inside nested list
+            >
+            > Outer quote end
+
+            Top-level paragraph after nested quote and list.
+            """;
+
+        using var doc = MarkdownPdfExporter.Build(new MarkdownPdfInput(md, null));
+        Assert.That(doc.PageCount, Is.GreaterThanOrEqualTo(1));
+
+        for (var p = 0; p < doc.PageCount; p++)
+        {
+            using var bitmap = doc.RenderPageToBitmap(p, 1.0f);
+            var minX = FindMinNonWhiteX(bitmap);
+            Assert.That(minX, Is.GreaterThanOrEqualTo(46), $"Page {p + 1} shifted past margin (minX={minX})");
+        }
+    }
+
+    private static int FindMinNonWhiteX(SKBitmap bitmap)
+    {
+        var minX = bitmap.Width;
+        for (var y = 0; y < bitmap.Height; y++)
+        {
+            for (var x = 0; x < bitmap.Width; x++)
+            {
+                var c = bitmap.GetPixel(x, y);
+                if (c.Red < 248 || c.Green < 248 || c.Blue < 248)
+                {
+                    if (x < minX) minX = x;
+                    break;
+                }
+            }
+        }
+        return minX;
+    }
+
     private static string FindRepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
