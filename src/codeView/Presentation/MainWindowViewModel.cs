@@ -791,10 +791,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         if (savedQuickOpenQuery is null)
             QuickFileOpen.Clear(clearGitSnapshot: true);
         else
-        {
             QuickFileOpen.CancelPendingAndStop();
-            QuickFileOpen.ApplyGitSnapshot(null, null);
-        }
         ClearGitWorkspaceState();
         WorkspaceChanged();
         var result = await work;
@@ -1133,11 +1130,11 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
 
     public async Task OpenQuickFileOpenRowAsync(QuickFileOpenRow? row)
     {
-        if (_stopping || row is null || !QuickFileOpen.CanOpenSelectedRow || !QuickFileOpen.Rows.Contains(row))
+        if (_stopping || !QuickFileOpen.CanOpenRow(row))
             return;
 
         _treeRevealGeneration = checked(_treeRevealGeneration + 1);
-        await OpenFilesAsync([row.Path.FullPath], OpenOrigin.Tree);
+        await OpenFilesAsync([row!.Path.FullPath], OpenOrigin.Tree);
     }
 
     public void CollapseTreeRow(FileTreeRow row)

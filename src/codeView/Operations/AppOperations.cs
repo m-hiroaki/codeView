@@ -830,7 +830,6 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         if (_stopping || _isBranchSwitching) return OperationResult<WorkspaceState>.Cancelled();
         var epoch = _workspaceEpoch.Advance();
         _workspaceSearchEpoch.Advance();
-        _quickFileOpenEpoch.Advance();
         _resultNavigator?.Clear();
         _searches?.InvalidateWorkspace();
         _quickFileOpen?.InvalidateWorkspace();
@@ -885,7 +884,6 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
             return;
         _workspaceEpoch.Advance();
         _workspaceSearchEpoch.Advance();
-        _quickFileOpenEpoch.Advance();
         List<Exception>? failures = null;
         try { ClearSyntaxGrammarCache(); }
         catch (Exception error) { (failures ??= []).Add(error); }
@@ -1526,7 +1524,6 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         owner.QuickFileOpenCache.Invalidate(nextContentEpoch);
         InvalidateCppIndex();
         _workspaceSearchEpoch.Advance();
-        _quickFileOpenEpoch.Advance();
         _searches?.Clear();
         _quickFileOpen?.Clear();
         _tabs?.InvalidateNormalTabsForBranchSwitch(nextContentEpoch);

@@ -25,7 +25,7 @@ internal sealed class QuickFileOpenMatcherTests
         var raw = new string('a', QuickFileOpenLimits.MaxQueryLength - 1) + "\U0001F600" + "tail";
         var query = QuickFileOpenMatcher.ParseQuery(raw);
 
-        Assert.That(query.Tokens, Has.Count.EqualTo(1));
+        Assert.That(query.Tokens, Has.Length.EqualTo(1));
         Assert.That(query.Tokens[0].NormalizedValue.Length, Is.EqualTo(QuickFileOpenLimits.MaxQueryLength - 1));
         Assert.That(char.IsHighSurrogate(query.Tokens[0].NormalizedValue[^1]), Is.False);
     }
@@ -38,7 +38,7 @@ internal sealed class QuickFileOpenMatcherTests
 
         var many = string.Join(' ', Enumerable.Range(0, 25).Select(i => $"tok{i}"));
         var capped = QuickFileOpenMatcher.ParseQuery(many);
-        Assert.That(capped.Tokens, Has.Count.EqualTo(QuickFileOpenLimits.MaxTokens));
+        Assert.That(capped.Tokens, Has.Length.EqualTo(QuickFileOpenLimits.MaxTokens));
         Assert.That(capped.Tokens[0].NormalizedValue, Is.EqualTo("tok0"));
         Assert.That(capped.Tokens[^1].NormalizedValue, Is.EqualTo("tok15"));
     }
@@ -47,7 +47,7 @@ internal sealed class QuickFileOpenMatcherTests
     public void ParseQueryNormalizesBackslashesAndMarksHasSlash()
     {
         var query = QuickFileOpenMatcher.ParseQuery(@"docs\basic design");
-        Assert.That(query.Tokens, Has.Count.EqualTo(2));
+        Assert.That(query.Tokens, Has.Length.EqualTo(2));
         Assert.That(query.Tokens[0], Is.EqualTo(new QuickFileOpenToken("docs/basic", HasSlash: true)));
         Assert.That(query.Tokens[1], Is.EqualTo(new QuickFileOpenToken("design", HasSlash: false)));
     }
@@ -197,6 +197,8 @@ internal sealed class QuickFileOpenMatcherTests
             Assert.That(windowsRoot.RawRelativePath, Is.Null);
             Assert.That(windowsRoot.FileNameStart, Is.EqualTo(4));
             Assert.That(windowsRoot.DirectoryDepth, Is.EqualTo((ushort)1));
+            Assert.That(QuickFileOpenMatcher.ResolveFullPath(@"C:\", windowsRoot, isWindows: true), Is.EqualTo(@"C:\src\alpha.cs"));
+            Assert.That(QuickFileOpenMatcher.NormalizeRootPath("/repo///"), Is.EqualTo("/repo"));
         });
     }
 

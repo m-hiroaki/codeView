@@ -24,9 +24,9 @@ internal readonly record struct QuickFileOpenHighlightSpan(int Start, int Length
 
 internal readonly record struct QuickFileOpenQuery(
     string RawText,
-    IReadOnlyList<QuickFileOpenToken> Tokens)
+    QuickFileOpenToken[] Tokens)
 {
-    public bool IsEmpty => Tokens.Count == 0;
+    public bool IsEmpty => Tokens.Length == 0;
 }
 
 internal readonly record struct QuickFileOpenToken(
@@ -78,7 +78,14 @@ internal static class QuickFileOpenMatcher
     public static string NormalizeRootPath(string rootFullPath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(rootFullPath);
-        return Path.TrimEndingDirectorySeparator(rootFullPath);
+        var current = rootFullPath;
+        while (true)
+        {
+            var next = Path.TrimEndingDirectorySeparator(current);
+            if (string.Equals(next, current, StringComparison.Ordinal))
+                return current;
+            current = next;
+        }
     }
 
     public static QuickFileOpenPathEntry CreatePathEntry(
@@ -160,7 +167,10 @@ internal static class QuickFileOpenMatcher
         var relative = isWindows
             ? entry.NormalizedRelativePath.Replace('/', '\\')
             : entry.RelativePathForOpen;
-        return Path.Combine(normalizedRootPath, relative);
+        var sep = isWindows ? '\\' : '/';
+        return normalizedRootPath.EndsWith(sep)
+            ? normalizedRootPath + relative
+            : normalizedRootPath + sep + relative;
     }
 
     public static SourcePath CreateSourcePath(string normalizedRootPath, in QuickFileOpenPathEntry entry)
@@ -204,7 +214,7 @@ internal static class QuickFileOpenMatcher
                 tokens.Add(new QuickFileOpenToken(normalized, normalized.Contains('/')));
         }
 
-        return new QuickFileOpenQuery(rawQuery, tokens);
+        return new QuickFileOpenQuery(rawQuery, tokens.Count == 0 ? [] : tokens.ToArray());
     }
 
     public static bool TryEvaluate(
@@ -226,9 +236,10 @@ internal static class QuickFileOpenMatcher
 
         var fullPathSpan = entry.NormalizedRelativePath.AsSpan();
         var fileNameSpan = entry.FileNameSpan;
+        var parentSpan = entry.FileNameStart > 0 ? fullPathSpan[..(entry.FileNameStart - 1)] : ReadOnlySpan<char>.Empty;
         var tokens = query.Tokens;
 
-        for (var i = 0; i < tokens.Count; i++)
+        for (var i = 0; i < tokens.Length; i++)
         {
             var token = tokens[i];
             var tokenSpan = token.NormalizedValue.AsSpan();
@@ -266,7 +277,13 @@ internal static class QuickFileOpenMatcher
                 }
                 else
                 {
-                    var pathIdx = fullPathSpan.IndexOf(tokenSpan, StringComparison.OrdinalIgnoreCase);
+                    if (parentSpan.IsEmpty)
+                    {
+                        key = default;
+                        return false;
+                    }
+
+                    var pathIdx = parentSpan.IndexOf(tokenSpan, StringComparison.OrdinalIgnoreCase);
                     if (pathIdx < 0)
                     {
                         key = default;
@@ -334,7 +351,7 @@ internal static class QuickFileOpenMatcher
         var totalLen = fullPathSpan.Length;
 
         var tokens = query.Tokens;
-        for (var i = 0; i < tokens.Count; i++)
+        for (var i = 0; i < tokens.Length; i++)
         {
             var token = tokens[i];
             var tokenSpan = token.NormalizedValue.AsSpan();

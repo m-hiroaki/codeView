@@ -397,13 +397,14 @@ internal sealed class QuickFileOpenViewModelTests
                 Assert.That(vm.QuickFileOpen.IsScanning, Is.False);
                 Assert.That(vm.QuickFileOpen.IsDebouncePending, Is.False);
                 Assert.That(vm.QuickFileOpen.CanInteract, Is.True);
+                // Interrupted filter automatically restarted and restored matching row without false empty state.
+                Assert.That(vm.QuickFileOpen.ShowEmptyState, Is.False);
+                Assert.That(vm.QuickFileOpen.HasCompletedCurrentQuery, Is.True);
+                Assert.That(vm.QuickFileOpen.Rows.Select(r => r.FileName), Is.EqualTo(new[] { "Program.cs" }));
             });
 
             // Now clean status and switch succeeds => Stage 8 clears quick-open & invalidates cache.
             dirtyStatus = "";
-            vm.QuickFileOpen.UpdateQueryFromInput("Program", isComposing: false);
-            time.Advance(QuickFileOpenLimits.DebounceDelay);
-            await vm.QuickFileOpen.PendingWork.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.That(vm.QuickFileOpen.Rows, Has.Count.EqualTo(1));
 
             var succeeded = await vm.SwitchLocalBranchAsync("feat");
@@ -431,6 +432,234 @@ internal sealed class QuickFileOpenViewModelTests
             ops.Dispose();
         }
     });
+
+    [Test]
+    public void GitBranchSwitchStage4DrainsActiveWalkFilesBeforeStartingWriteAndBlocksStaleRowOpen() => SingleThreadTestContext.Run(async () =>
+    {
+        var wsPath = Path.Combine(_root, "ws");
+        var currentBranch = "main";
+        var walkReleasedBeforeWrite = false;
+        using var blockingSource = new BlockingWalkSource();
+        var readRunner = CreateRepoReadRunner(wsPath, () => currentBranch, () => "");
+        var writeRunner = new FakeWriteRunner(_ =>
+        {
+            walkReleasedBeforeWrite = blockingSource.Released;
+            currentBranch = "feat";
+            return Task.FromResult(new GitWriteProcessResult(GitWriteProcessExitKind.Exited, 0, "", "", false));
+        });
+        var client = new GitClient(CreateStubResolver(), readRunner, isPathInsideRepo: (_, _) => true, writeRunner: writeRunner);
+        var time = new FakeTimeProvider();
+        var (ops, vm) = CreateViewModel(source: blockingSource, gitClient: client, timeProvider: time);
+        try
+        {
+            await vm.InitializeAsync([wsPath]);
+            await vm.PendingWork.WaitAsync(TimeSpan.FromSeconds(5));
+
+            // Start a real cold WalkFiles scan and block mid-walk.
+            vm.QuickFileOpen.UpdateQueryFromInput("Program", isComposing: false);
+            time.Advance(QuickFileOpenLimits.DebounceDelay);
+            await blockingSource.WalkEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(vm.QuickFileOpen.IsScanning, Is.True);
+                Assert.That(vm.QuickFileOpen.CanOpenSelectedRow, Is.False);
+            });
+
+            // Trigger branch switch while WalkFiles is still active.
+            var switchTask = vm.SwitchLocalBranchAsync("feat");
+
+            // Give Stage 3/4 a moment to enter drain; git switch must still be waiting for walk exit.
+            await Task.Delay(50);
+            Assert.Multiple(() =>
+            {
+                Assert.That(switchTask.IsCompleted, Is.False);
+                Assert.That(vm.QuickFileOpen.CanInteract, Is.False);
+                Assert.That(vm.QuickFileOpen.CanOpenSelectedRow, Is.False);
+            });
+
+            blockingSource.Release();
+            var result = await switchTask.WaitAsync(TimeSpan.FromSeconds(5));
+            await vm.PendingWork.WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(result.Status, Is.EqualTo(GitBranchSwitchStatus.Succeeded));
+                Assert.That(walkReleasedBeforeWrite, Is.True);
+                Assert.That(vm.QuickFileOpen.IsFilterActive, Is.False);
+                Assert.That(vm.QuickFileOpen.CanInteract, Is.True);
+            });
+        }
+        finally
+        {
+            blockingSource.Release();
+            vm.Stop();
+            ops.Dispose();
+        }
+    });
+
+    [Test]
+    public void RootReadFailureApplyGitSnapshotOnExistingRowsRedundantInputStopAndUiExceptionBoundary() => SingleThreadTestContext.Run(async () =>
+    {
+        // 1. Root read failure shows status notice and does not show empty state.
+        var failSource = new RootFailOnWalkSource();
+        var time1 = new FakeTimeProvider();
+        var (ops1, vm1) = CreateViewModel(source: failSource, timeProvider: time1);
+        try
+        {
+            await vm1.InitializeAsync([Path.Combine(_root, "ws")]);
+            await vm1.PendingWork.WaitAsync(TimeSpan.FromSeconds(5));
+
+            vm1.QuickFileOpen.UpdateQueryFromInput("Program", isComposing: false);
+            time1.Advance(QuickFileOpenLimits.DebounceDelay);
+            await vm1.QuickFileOpen.PendingWork.WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(vm1.QuickFileOpen.HasRootReadFailure, Is.True);
+                Assert.That(vm1.QuickFileOpen.ShowEmptyState, Is.False);
+                Assert.That(vm1.QuickFileOpen.ShowStatusMessage, Is.True);
+                Assert.That(vm1.QuickFileOpen.StatusMessage, Is.EqualTo(UiStrings.QuickFileOpenRootReadFailed));
+            });
+        }
+        finally
+        {
+            vm1.Stop();
+            ops1.Dispose();
+        }
+
+        // 2. ApplyGitSnapshot updates already-displayed rows, redundant same-text input keeps debounce, Stop cancels debounce,
+        //    and unexpected presentation exception propagates via FatalFailure and PendingWork.
+        var time2 = new FakeTimeProvider();
+        var (ops2, vm2) = CreateViewModel(timeProvider: time2);
+        try
+        {
+            var wsPath = Path.Combine(_root, "ws");
+            // Before workspace open (!CanInteract), input must not promote query or show empty state.
+            vm2.QuickFileOpen.UpdateQueryFromInput("Program", isComposing: false);
+            Assert.Multiple(() =>
+            {
+                Assert.That(vm2.QuickFileOpen.CanInteract, Is.False);
+                Assert.That(vm2.QuickFileOpen.IsFilterActive, Is.False);
+                Assert.That(vm2.QuickFileOpen.ShowEmptyState, Is.False);
+            });
+
+            await vm2.InitializeAsync([wsPath]);
+            await vm2.PendingWork.WaitAsync(TimeSpan.FromSeconds(5));
+
+            vm2.QuickFileOpen.UpdateQueryFromInput("Program", isComposing: false);
+            // Redundant identical input while debounce pending should keep debounce without error.
+            vm2.QuickFileOpen.UpdateQueryFromInput("Program", isComposing: false);
+            time2.Advance(QuickFileOpenLimits.DebounceDelay);
+            await vm2.QuickFileOpen.PendingWork.WaitAsync(TimeSpan.FromSeconds(5));
+
+            var row = vm2.QuickFileOpen.Rows.Single();
+            Assert.That(row.HasGitBadge, Is.False);
+
+            // Apply Git snapshot after rows are already displayed (including subdirectory workspace case).
+            var files = new Dictionary<string, GitFileStatus>(StringComparer.Ordinal)
+            {
+                ["src/Program.cs"] = new GitFileStatus("ws/src/Program.cs", GitChangeKind.None, GitChangeKind.Modified)
+            };
+            var snapshot = new GitWorkspaceSnapshot(
+                ops2.Workspace!.Epoch,
+                GitFetchState.Complete,
+                new GitRepositoryInfo(_root, "main", "1234567", false, true, false),
+                DateTimeOffset.UtcNow,
+                files,
+                null,
+                new HashSet<string>(StringComparer.Ordinal),
+                null,
+                1,
+                WorkspaceSubfolderPrefix: "ws/",
+                ContentEpoch: ops2.Workspace.ContentEpoch);
+            vm2.QuickFileOpen.ApplyGitSnapshot(snapshot, ops2.Workspace.ResolvedPath!.FullPath);
+            Assert.Multiple(() =>
+            {
+                Assert.That(row.GitBadge, Is.EqualTo(GitStatusBadgeKind.Modified));
+                Assert.That(row.GitBadgeText, Is.EqualTo("M"));
+            });
+
+            // Unexpected presentation exception in ResultsUpdated propagates via FatalFailure and PendingWork.
+            Exception? observedFatal = null;
+            vm2.QuickFileOpen.FatalFailure += ex => observedFatal = ex;
+            vm2.QuickFileOpen.ResultsUpdated += _ => throw new InvalidOperationException("ui-sync-boom");
+
+            vm2.QuickFileOpen.UpdateQueryFromInput("README", isComposing: false);
+            time2.Advance(QuickFileOpenLimits.DebounceDelay);
+
+            InvalidOperationException? pendingEx = null;
+            try { await vm2.QuickFileOpen.PendingWork.WaitAsync(TimeSpan.FromSeconds(5)); }
+            catch (InvalidOperationException ex) { pendingEx = ex; }
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(observedFatal, Is.TypeOf<InvalidOperationException>());
+                Assert.That(pendingEx, Is.SameAs(observedFatal));
+            });
+
+            // Stop cancels pending debounce cleanly.
+            vm2.Stop();
+            Assert.Multiple(() =>
+            {
+                Assert.That(vm2.QuickFileOpen.IsDebouncePending, Is.False);
+                Assert.That(vm2.QuickFileOpen.CanInteract, Is.False);
+            });
+        }
+        finally
+        {
+            vm2.Stop();
+            ops2.Dispose();
+        }
+    });
+
+    private sealed class BlockingWalkSource : ISourceAccess, IDisposable
+    {
+        private readonly SourceAccess _inner = new();
+        private readonly ManualResetEventSlim _release = new();
+        private int _calls;
+        public bool Released => _release.IsSet;
+        public TaskCompletionSource WalkEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public void Release() => _release.Set();
+
+        public OperationResult<FileStream> OpenRead(SourcePath path, CancellationToken ct) => _inner.OpenRead(path, ct);
+        public SourceStamp GetStamp(SourcePath path) => _inner.GetStamp(path);
+        public OperationResult<SourcePath> ResolveDirectory(SourcePath path, CancellationToken ct) => _inner.ResolveDirectory(path, ct);
+        public OperationResult<SourceEntry> InspectPath(SourcePath path, CancellationToken ct) => _inner.InspectPath(path, ct);
+        public IEnumerable<SourceEntry> EnumerateChildren(SourcePath path, CancellationToken ct)
+        {
+            var call = Interlocked.Increment(ref _calls);
+            if (call == 2)
+            {
+                WalkEntered.TrySetResult();
+                if (!_release.Wait(TimeSpan.FromSeconds(5)))
+                    throw new TimeoutException("BlockingWalkSource timed out.");
+            }
+            return _inner.EnumerateChildren(path, ct);
+        }
+
+        public void Dispose()
+        {
+            _release.Set();
+            _release.Dispose();
+        }
+    }
+
+    private sealed class RootFailOnWalkSource : ISourceAccess
+    {
+        private readonly SourceAccess _inner = new();
+        private int _calls;
+        public OperationResult<FileStream> OpenRead(SourcePath path, CancellationToken ct) => _inner.OpenRead(path, ct);
+        public SourceStamp GetStamp(SourcePath path) => _inner.GetStamp(path);
+        public OperationResult<SourcePath> ResolveDirectory(SourcePath path, CancellationToken ct) => _inner.ResolveDirectory(path, ct);
+        public OperationResult<SourceEntry> InspectPath(SourcePath path, CancellationToken ct) => _inner.InspectPath(path, ct);
+        public IEnumerable<SourceEntry> EnumerateChildren(SourcePath path, CancellationToken ct)
+        {
+            if (Interlocked.Increment(ref _calls) > 1)
+                throw new UnauthorizedAccessException("root-denied");
+            return _inner.EnumerateChildren(path, ct);
+        }
+    }
 
     private static DelegateGitRunner CreateRepoReadRunner(
         string repoRoot,

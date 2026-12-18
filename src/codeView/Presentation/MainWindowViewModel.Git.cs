@@ -1813,6 +1813,8 @@ internal sealed partial class MainWindowViewModel
             preStartCts.Dispose();
             NotifyGitBranchAndBlameProperties();
             QuickFileOpen.RefreshInteractState();
+            if (!_stopping && QuickFileOpen.IsFilterActive && !QuickFileOpen.HasCompletedCurrentQuery && QuickFileOpen.CanInteract)
+                QuickFileOpen.RestartQueryImmediate(QuickFileOpen.Query);
         }
     }
 

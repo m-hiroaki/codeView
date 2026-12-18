@@ -96,6 +96,21 @@ internal sealed class QuickOpenHighlightBehavior : AvaloniaObject
 
 internal sealed class QuickFileOpenRow : INotifyPropertyChanged
 {
+    private static readonly PropertyChangedEventArgs[] GitStatusChangedArgs =
+    [
+        new(nameof(GitBadge)),
+        new(nameof(HasGitBadge)),
+        new(nameof(GitBadgeText)),
+        new(nameof(IsGitAdded)),
+        new(nameof(IsGitModified)),
+        new(nameof(IsGitDeleted)),
+        new(nameof(IsGitUntracked)),
+        new(nameof(IsGitRenamed)),
+        new(nameof(GitStatusDescription)),
+        new(nameof(RowTooltip)),
+        new(nameof(AccessibleName))
+    ];
+
     private GitStatusBadgeKind _gitBadge;
     private string _gitStatusDescription = "";
 
@@ -153,22 +168,11 @@ internal sealed class QuickFileOpenRow : INotifyPropertyChanged
         _gitBadge = badge;
         _gitStatusDescription = statusDescription;
 
-        foreach (var name in new[]
+        var handler = PropertyChanged;
+        if (handler is not null)
         {
-            nameof(GitBadge),
-            nameof(HasGitBadge),
-            nameof(GitBadgeText),
-            nameof(IsGitAdded),
-            nameof(IsGitModified),
-            nameof(IsGitDeleted),
-            nameof(IsGitUntracked),
-            nameof(IsGitRenamed),
-            nameof(GitStatusDescription),
-            nameof(RowTooltip),
-            nameof(AccessibleName)
-        })
-        {
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+            for (var i = 0; i < GitStatusChangedArgs.Length; i++)
+                handler(this, GitStatusChangedArgs[i]);
         }
 
         return true;
@@ -191,9 +195,11 @@ internal sealed class QuickFileOpenViewModel(
     private GitWorkspaceSnapshot? _gitSnapshot;
     private string? _gitWorkspaceRoot;
     private readonly HashSet<Task> _activeTasks = [];
+    private System.Runtime.ExceptionServices.ExceptionDispatchInfo? _fatalFailure;
     private long _generation;
     private string _inputText = "";
     private string _query = "";
+    private bool _hasCompletedCurrentQuery;
     private bool _isDebouncePending;
     private bool _isScanning;
     private bool _hasRootReadFailure;
@@ -206,12 +212,14 @@ internal sealed class QuickFileOpenViewModel(
     public string InputText => _inputText;
     public bool IsFilterActive => !string.IsNullOrWhiteSpace(_query);
     public bool HasQueryText => _inputText.Length > 0;
+    public bool HasCompletedCurrentQuery => _hasCompletedCurrentQuery;
     public bool IsDebouncePending => _isDebouncePending;
     public bool IsScanning => _isScanning;
     public bool HasRootReadFailure => _hasRootReadFailure;
     public bool HasResults => Rows.Count > 0;
-    public bool ShowEmptyState => IsFilterActive && !_isScanning && !_isDebouncePending && !_hasRootReadFailure && Rows.Count == 0;
-    public bool CanOpenSelectedRow => IsFilterActive && !_isScanning && !_isDebouncePending && _selectedRow is not null;
+    public bool ShowEmptyState => IsFilterActive && _hasCompletedCurrentQuery && !_isScanning && !_isDebouncePending && !_hasRootReadFailure && Rows.Count == 0;
+    public bool CanOpenSelectedRow => CanInteract && IsFilterActive && _hasCompletedCurrentQuery && !_isScanning && !_isDebouncePending && _selectedRow is not null;
+    public bool CanOpenRow(QuickFileOpenRow? row) => CanInteract && IsFilterActive && _hasCompletedCurrentQuery && !_isScanning && !_isDebouncePending && row is not null && Rows.Contains(row);
     public bool IsTruncated => _isTruncated;
     public string StatusMessage => _isScanning
         ? UiStrings.QuickFileOpenScanning
@@ -236,9 +244,7 @@ internal sealed class QuickFileOpenViewModel(
         }
     }
 
-    public Task PendingWork => _activeTasks.Count == 0
-        ? (_coordinator?.PendingWork ?? Task.CompletedTask)
-        : Task.WhenAll(_activeTasks.Append(_coordinator?.PendingWork ?? Task.CompletedTask));
+    public Task PendingWork => ObservePendingWorkAsync();
 
     public event PropertyChangedEventHandler? PropertyChanged;
     public event Action<Exception>? FatalFailure;
@@ -261,12 +267,13 @@ internal sealed class QuickFileOpenViewModel(
 
         if (string.IsNullOrWhiteSpace(nextInput))
         {
-            var wasActive = IsFilterActive || _isDebouncePending || _isScanning || _hasRootReadFailure || _isTruncated || Rows.Count > 0;
+            var wasActive = IsFilterActive || _hasCompletedCurrentQuery || _isDebouncePending || _isScanning || _hasRootReadFailure || _isTruncated || Rows.Count > 0;
             _generation = checked(_generation + 1);
             CancelDebounce();
             _coordinator?.Clear();
             _activeOperation = null;
             _query = "";
+            _hasCompletedCurrentQuery = false;
             _isDebouncePending = false;
             _isScanning = false;
             _hasRootReadFailure = false;
@@ -278,16 +285,6 @@ internal sealed class QuickFileOpenViewModel(
             return;
         }
 
-        if (string.Equals(_query, nextInput, StringComparison.Ordinal)
-            && !_isDebouncePending
-            && !_isScanning
-            && !_hasRootReadFailure
-            && _activeOperation is not null)
-        {
-            return;
-        }
-
-        _query = nextInput;
         if (!CanInteract)
         {
             _isDebouncePending = false;
@@ -296,6 +293,15 @@ internal sealed class QuickFileOpenViewModel(
             return;
         }
 
+        if (string.Equals(_query, nextInput, StringComparison.Ordinal)
+            && !_hasRootReadFailure
+            && (_isDebouncePending || (_activeOperation is not null && _coordinator?.CanAdopt(_activeOperation) == true)))
+        {
+            return;
+        }
+
+        _query = nextInput;
+        _hasCompletedCurrentQuery = false;
         ScheduleDebouncedSearch(nextInput);
     }
 
@@ -312,6 +318,7 @@ internal sealed class QuickFileOpenViewModel(
         CancelDebounce();
         _inputText = query;
         _query = query;
+        _hasCompletedCurrentQuery = false;
         _isDebouncePending = false;
         _hasRootReadFailure = false;
         NotifyAllState();
@@ -347,6 +354,7 @@ internal sealed class QuickFileOpenViewModel(
         _activeOperation = null;
         _inputText = "";
         _query = "";
+        _hasCompletedCurrentQuery = false;
         _isDebouncePending = false;
         _isScanning = false;
         _hasRootReadFailure = false;
@@ -371,6 +379,7 @@ internal sealed class QuickFileOpenViewModel(
         CancelDebounce();
         _coordinator?.Cancel();
         _activeOperation = null;
+        _hasCompletedCurrentQuery = false;
         _isDebouncePending = false;
         _isScanning = false;
         NotifyAllState();
@@ -406,26 +415,42 @@ internal sealed class QuickFileOpenViewModel(
     {
         try
         {
-            if (_debounceDelay > TimeSpan.Zero)
-                await Task.Delay(_debounceDelay, _timeProvider, cts.Token);
-        }
-        catch (OperationCanceledException) when (cts.IsCancellationRequested)
-        {
-            if (_generation == generation)
+            try
             {
-                _isDebouncePending = false;
-                NotifyAllState();
+                if (_debounceDelay > TimeSpan.Zero)
+                    await Task.Delay(_debounceDelay, _timeProvider, cts.Token);
             }
-            return;
-        }
-        finally
-        {
-            if (ReferenceEquals(_debounceCts, cts))
-                _debounceCts = null;
-            cts.Dispose();
-        }
+            catch (OperationCanceledException) when (cts.IsCancellationRequested)
+            {
+                if (_generation == generation)
+                {
+                    _isDebouncePending = false;
+                    NotifyAllState();
+                }
+                return;
+            }
+            finally
+            {
+                if (ReferenceEquals(_debounceCts, cts))
+                    _debounceCts = null;
+                cts.Dispose();
+            }
 
-        if (_stopping || _generation != generation || !CanInteract)
+            if (_stopping || _generation != generation || !CanInteract)
+            {
+                if (_generation == generation)
+                {
+                    _isDebouncePending = false;
+                    _isScanning = false;
+                    NotifyAllState();
+                }
+                return;
+            }
+
+            _isDebouncePending = false;
+            await ExecuteSearchAsync(query, generation);
+        }
+        catch (Exception ex)
         {
             if (_generation == generation)
             {
@@ -433,82 +458,86 @@ internal sealed class QuickFileOpenViewModel(
                 _isScanning = false;
                 NotifyAllState();
             }
-            return;
+            RecordAndNotifyFatalFailure(ex);
         }
-
-        _isDebouncePending = false;
-        await ExecuteSearchAsync(query, generation);
     }
 
     private async Task ExecuteSearchAsync(string query, long generation)
     {
-        var coordinator = EnsureCoordinator();
-        var started = coordinator.Start(query);
-        if (started.Status != OperationStatus.Success)
-        {
-            if (_generation == generation)
-            {
-                _isScanning = false;
-                NotifyAllState();
-            }
-            return;
-        }
-
-        var operation = started.Value;
-        _activeOperation = operation;
-        if (!operation.IsCacheWarmStart)
-            _isScanning = true;
-        NotifyAllState();
-
-        OperationResult<QuickFileOpenResult> result;
+        QuickFileOpenOperation? operation = null;
         try
         {
-            result = await operation.Completion;
+            var coordinator = EnsureCoordinator();
+            var started = coordinator.Start(query);
+            if (started.Status != OperationStatus.Success)
+            {
+                if (_generation == generation)
+                {
+                    _isScanning = false;
+                    NotifyAllState();
+                }
+                return;
+            }
+
+            operation = started.Value;
+            _activeOperation = operation;
+            if (!operation.IsCacheWarmStart)
+                _isScanning = true;
+            NotifyAllState();
+
+            var result = await operation.Completion;
+
+            if (_stopping || _generation != generation || !coordinator.CanAdopt(operation) || result.Status != OperationStatus.Success)
+            {
+                if (ReferenceEquals(_activeOperation, operation))
+                {
+                    _activeOperation = null;
+                    _isScanning = false;
+                    NotifyAllState();
+                }
+                return;
+            }
+
+            var value = result.Value;
+            _isScanning = false;
+            _hasCompletedCurrentQuery = true;
+            _hasRootReadFailure = value.RootReadFailed;
+            _isTruncated = value.HasMore;
+
+            var newRows = new List<QuickFileOpenRow>(value.Matches.Count);
+            for (var i = 0; i < value.Matches.Count; i++)
+            {
+                var row = new QuickFileOpenRow(value.Matches[i]);
+                UpdateRowGitStatus(row);
+                newRows.Add(row);
+            }
+
+            Rows.Clear();
+            if (newRows.Count > 0)
+                Rows.AddRange(newRows);
+
+            _selectedRow = Rows.Count > 0 ? Rows[0] : null;
+            NotifyAllState();
+
+            if (_selectedRow is { } firstRow)
+                ResultsUpdated?.Invoke(firstRow);
         }
         catch (Exception ex)
         {
-            if (_generation == generation && ReferenceEquals(_activeOperation, operation))
+            if (operation is not null && ReferenceEquals(_activeOperation, operation))
             {
                 _activeOperation = null;
                 _isScanning = false;
                 NotifyAllState();
             }
-            NotifyFatalFailureOnce(ex);
-            return;
-        }
-
-        if (_stopping || _generation != generation || !coordinator.CanAdopt(operation) || result.Status != OperationStatus.Success)
-        {
-            if (_generation == generation && ReferenceEquals(_activeOperation, operation))
+            else if (_generation == generation)
             {
+                _isDebouncePending = false;
                 _isScanning = false;
                 NotifyAllState();
             }
-            return;
+            RecordAndNotifyFatalFailure(ex);
         }
-
-        var value = result.Value;
-        _isScanning = false;
-        _hasRootReadFailure = value.RootReadFailed;
-        _isTruncated = value.HasMore;
-
-        var newRows = new List<QuickFileOpenRow>(value.Matches.Count);
-        for (var i = 0; i < value.Matches.Count; i++)
-        {
-            var row = new QuickFileOpenRow(value.Matches[i]);
-            UpdateRowGitStatus(row);
-            newRows.Add(row);
-        }
-
-        Rows.Clear();
-        if (newRows.Count > 0)
-            Rows.AddRange(newRows);
-
-        _selectedRow = Rows.Count > 0 ? Rows[0] : null;
-        NotifyAllState();
-
-        if (_selectedRow is { } firstRow)
-            ResultsUpdated?.Invoke(firstRow);
     }
 
     private QuickFileOpenCoordinator EnsureCoordinator()
@@ -522,14 +551,25 @@ internal sealed class QuickFileOpenViewModel(
         return _coordinator;
     }
 
-    private void OnCoordinatorFatalFailure(Exception ex) => NotifyFatalFailureOnce(ex);
+    private void OnCoordinatorFatalFailure(Exception ex) => RecordAndNotifyFatalFailure(ex);
 
-    private void NotifyFatalFailureOnce(Exception ex)
+    private void RecordAndNotifyFatalFailure(Exception ex)
     {
+        _fatalFailure ??= System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex);
         if (_fatalNotified)
             return;
         _fatalNotified = true;
         FatalFailure?.Invoke(ex);
+    }
+
+    private async Task ObservePendingWorkAsync()
+    {
+        var tasks = _activeTasks.ToArray();
+        if (tasks.Length > 0)
+            await Task.WhenAll(tasks);
+        if (_coordinator is { } coordinator)
+            await coordinator.PendingWork;
+        _fatalFailure?.Throw();
     }
 
     private void UpdateRowGitStatus(QuickFileOpenRow row)
@@ -591,6 +631,7 @@ internal sealed class QuickFileOpenViewModel(
             nameof(InputText),
             nameof(IsFilterActive),
             nameof(HasQueryText),
+            nameof(HasCompletedCurrentQuery),
             nameof(IsDebouncePending),
             nameof(IsScanning),
             nameof(HasRootReadFailure),

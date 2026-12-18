@@ -304,6 +304,7 @@
                         </ListBox>
                         <ListBox x:Name="QuickOpenResultsList"
                                  IsVisible="{Binding QuickFileOpen.IsFilterActive}"
+                                 IsEnabled="{Binding QuickFileOpen.CanInteract}"
                                  ItemsSource="{Binding QuickFileOpen.Rows}"
                                  SelectedItem="{Binding QuickFileOpen.SelectedRow, Mode=TwoWay}"
                                  SelectionMode="Single"

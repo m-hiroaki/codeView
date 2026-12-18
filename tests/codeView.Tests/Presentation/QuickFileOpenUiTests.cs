@@ -80,6 +80,7 @@ internal sealed class QuickFileOpenUiTests
 
             Assert.That(resultsList, Is.Not.Null);
             Assert.That(resultsList!.Attribute("IsVisible")?.Value, Is.EqualTo("{Binding QuickFileOpen.IsFilterActive}"));
+            Assert.That(resultsList.Attribute("IsEnabled")?.Value, Is.EqualTo("{Binding QuickFileOpen.CanInteract}"));
             Assert.That(resultsList.Descendants().Any(e => e.Name.LocalName == "VirtualizingStackPanel"), Is.True);
             Assert.That(resultsList.Descendants().Any(e => e.Name.LocalName == "Grid" && e.Attribute("ColumnDefinitions")?.Value == "24,*,Auto"), Is.True);
 

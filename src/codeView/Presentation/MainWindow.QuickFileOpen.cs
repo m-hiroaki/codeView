@@ -26,7 +26,9 @@ internal sealed partial class MainWindow
         TextPresenter? presenter = null;
         var suppressTextChanged = false;
 
-        bool IsFilterComposing() => presenter?.PreeditText is { Length: > 0 } || IsComposing(filterBox);
+        bool IsFilterComposing() => presenter is not null
+            ? presenter.PreeditText is { Length: > 0 }
+            : IsComposing(filterBox);
 
         void OnPresenterPropertyChanged(object? _, AvaloniaPropertyChangedEventArgs change)
         {
@@ -68,8 +70,12 @@ internal sealed partial class MainWindow
 
         _viewModel.QuickFileOpen.ResultsUpdated += row =>
         {
-            if (!_closing && _viewModel.QuickFileOpen.IsFilterActive && _viewModel.QuickFileOpen.Rows.Contains(row))
+            if (!_closing && _viewModel.QuickFileOpen.IsFilterActive
+                && _viewModel.QuickFileOpen.Rows.Count > 0
+                && ReferenceEquals(_viewModel.QuickFileOpen.Rows[0], row))
+            {
                 resultsList.ScrollIntoView(row);
+            }
         };
 
         _viewModel.QuickFileOpen.FatalFailure += _ => FailAndClose();
@@ -178,7 +184,7 @@ internal sealed partial class MainWindow
 
         resultsList.DoubleTapped += async (_, args) =>
         {
-            if (_closing || _viewModel.QuickFileOpen.IsScanning || _viewModel.QuickFileOpen.IsDebouncePending)
+            if (_closing)
                 return;
 
             for (var current = args.Source as Visual; current is not null && !ReferenceEquals(current, resultsList);
@@ -186,7 +192,7 @@ internal sealed partial class MainWindow
             {
                 if (current is not ListBoxItem { Content: QuickFileOpenRow row })
                     continue;
-                if (!_viewModel.QuickFileOpen.Rows.Contains(row))
+                if (!_viewModel.QuickFileOpen.CanOpenRow(row))
                     return;
 
                 args.Handled = true;
@@ -256,9 +262,10 @@ internal sealed partial class MainWindow
     {
         var interaction = _viewModel.InteractionEpoch;
         await _viewModel.OpenQuickFileOpenRowAsync(row);
+        var pathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         if (!_closing && _viewModel.InteractionEpoch == interaction
-            && (_viewModel.HasDocument || _viewModel.IsVirtualDiffActive || _viewModel.IsImageActive)
-            && string.Equals(_viewModel.FilePath, row.Path.FullPath, StringComparison.Ordinal))
+            && (_viewModel.HasDocument || _viewModel.IsImageActive)
+            && string.Equals(_viewModel.FilePath, row.Path.FullPath, pathComparison))
         {
             FocusActiveDocument();
         }

@@ -363,6 +363,39 @@ internal sealed class QuickFileOpenCoordinatorTests
         Assert.That((await active.Completion).Status, Is.EqualTo(OperationStatus.Cancelled));
     });
 
+    [Test]
+    public void SymlinkFilesAndDirectoriesAreExcludedFromWalkAndCache() => SingleThreadTestContext.Run(async () =>
+    {
+        var source = new SymlinkInjectingSource();
+        using var operations = Create(source);
+        await operations.OpenFolderAsync(PathOf("ws"), SettingsSnapshot.Default);
+
+        var op = operations.QuickFileOpen.Start("link").Value;
+        var res = await op.Completion;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(res.Status, Is.EqualTo(OperationStatus.Success));
+            Assert.That(res.Value.Matches, Is.Empty);
+        });
+    });
+
+    private sealed class SymlinkInjectingSource : ISourceAccess
+    {
+        private readonly SourceAccess _inner = new();
+        public OperationResult<FileStream> OpenRead(SourcePath path, CancellationToken ct) => _inner.OpenRead(path, ct);
+        public SourceStamp GetStamp(SourcePath path) => _inner.GetStamp(path);
+        public OperationResult<SourcePath> ResolveDirectory(SourcePath path, CancellationToken ct) => _inner.ResolveDirectory(path, ct);
+        public OperationResult<SourceEntry> InspectPath(SourcePath path, CancellationToken ct) => _inner.InspectPath(path, ct);
+        public IEnumerable<SourceEntry> EnumerateChildren(SourcePath path, CancellationToken ct)
+        {
+            foreach (var entry in _inner.EnumerateChildren(path, ct))
+                yield return entry;
+            yield return new SourceEntry(SourcePath.Create(Path.Combine(path.FullPath, "linked_file.cs"), path.FullPath), "linked_file.cs", SourceEntryKind.FileCandidate, IsLink: true);
+            yield return new SourceEntry(SourcePath.Create(Path.Combine(path.FullPath, "linked_dir"), path.FullPath), "linked_dir", SourceEntryKind.Directory, IsLink: true);
+        }
+    }
+
     private sealed class CountingSource : ISourceAccess
     {
         private readonly SourceAccess _inner = new();
