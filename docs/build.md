@@ -22,7 +22,7 @@ build-windows.bat
 
 バッチは`dotnet publish -c Release -r win-x64 --self-contained true -p:PublishAot=true -p:PublishTrimmed=true`を実行する。通常のJIT発行へ切り替えるフォールバックはない。AOT/トリミングの警告を隠さず、コンパイラー/リンカーの警告もエラーとして扱う。[AvaloniaのAOT資料](https://docs.avaloniaui.net/docs/deployment/native-aot)も参照する。
 
-Windows 2025 CIで実バッチのAOTリンク・通常ウィンドウ起動・終了0を確認した。[実行と結果](validation-results/2026-11-06-windows-aot/README.md)。AOT時の全機能・文法・ネイティブ依存の互換性を確認済みとはしない。
+Windows 2025 CIで実バッチのAOTリンク・通常ウィンドウ起動・終了0を確認した。実行と結果。AOT時の全機能・文法・ネイティブ依存の互換性を確認済みとはしない。
 
 ## macOS：Native AOTの自己完結型.app
 
@@ -47,7 +47,7 @@ macOS上で同じ.NET SDK、Python 3、Xcode Command Line ToolsまたはXcodeの
 
 .NET SDKを10.0.403以降の許容パッチ版へ更新する。旧SDK 10.0.401が選択するILCompiler 10.0.12は[GHSA-p3jp-9v83-76w9](https://github.com/advisories/GHSA-p3jp-9v83-76w9)の対象で、修正版は10.0.14。SDK 10.0.403は[公式リリース情報](https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json)で対応する修正ランタイムを含む。ランタイムだけでなくSDKを更新する。NuGet監査や警告のエラー扱いを無効にしない。
 
-macOS arm64で修正版SDKによるAOT発行を確認済み。[検証記録](validation-results/2026-11-06-aot-sdk-fix/README.md)。
+macOS arm64で修正版SDKによるAOT発行を確認済み。検証記録。
 
 SDKの更新後、リポジトリのルートで確認して再発行する。
 
@@ -85,7 +85,7 @@ Windowsの `codeView.exe` には `build/codeView.ico` を埋め込む。macOSの
 - Mac arm64：実スクリプトでNative AOT（コンパイラー10.0.12）の.app生成に成功。Info.plist、arm64ネイティブ実行ファイル、CoreCLR/アプリDLLが残らないこと、描画ライブラリ、元ロックからの管理対象依存の版/ハッシュ維持を確認。生成済み14,000 bytes/1,001行のテキストをCLIで開き、タブ/本文/UTF-8表示と通常終了0を確認した。全機能/性能・配布署名・別PC起動は未検証。
 - Intel Mac向け：Apple Silicon上で `./build-mac.sh osx-x64` の実発行に成功。実行ファイルと同梱ライブラリにx86_64が含まれることを確認した。Intel実機での起動確認は残る。
 - スクリプト単体：正常、CPU選択、空白/`!`を含むパス、別ディレクトリからの実行、不正RID/余分な引数/未知CPU/非Mac、復元/発行失敗、実行ファイル欠落、前回成果物維持、一時物の解放を7件で確認。
-- Windows x64：Windows 2025 CIで実バッチのNative AOT発行、全EXE/DLLのAMD64/CLRヘッダー不在、元ロック不変、通常製品の可視ウィンドウ/正常終了0と生成入力SHA不変を確認。本文の表示内容/全機能・別PC・オフライン・性能は未検証。[証跡](validation-results/2026-11-06-windows-aot/README.md)。
+- Windows x64：Windows 2025 CIで実バッチのNative AOT発行、全EXE/DLLのAMD64/CLRヘッダー不在、元ロック不変、通常製品の可視ウィンドウ/正常終了0と生成入力SHA不変を確認。本文の表示内容/全機能・別PC・オフライン・性能は未検証。証跡。
 
 ### Windowsの実発行CI
 
@@ -143,7 +143,7 @@ Actionは確認したリリースのコミットSHAへ固定し、リポジト�
 
 対象は言語サーバーを含むNative AOT配布物の準備、通常のReleaseビルド、.NET単体・I/O結合・意味解析結合、Python補助ツール試験。カバレッジ、性能データ生成、GUI操作、別PC、配布用署名、完全オフライン、長時間受入は各専用手順で確認する。
 
-[初回結果と証跡](validation-results/2026-11-06-ci-build/README.md)：Windowsは.NET627合格/3スキップ・Python5合格/20スキップ、macOSは.NET630/Python25合格。SDKは許容パッチの10.0.403を選択した。Windowsのpy -3はPATHのPython 3.12とは別に3.15.2を選ぶため、Pythonマイナー版を共通固定した試験とはしない。
+初回結果と証跡：Windowsは.NET627合格/3スキップ・Python5合格/20スキップ、macOSは.NET630/Python25合格。SDKは許容パッチの10.0.403を選択した。Windowsのpy -3はPATHのPython 3.12とは別に3.15.2を選ぶため、Pythonマイナー版を共通固定した試験とはしない。
 
 ## コードカバレッジ
 

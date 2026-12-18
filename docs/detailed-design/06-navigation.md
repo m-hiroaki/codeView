@@ -60,7 +60,7 @@ Navigationの`CSharpLexer`は任意分割のUTF-16を受け、識別子/キー�
 
 `CSharpFileLexer`は既存FileReaderから厳格復号済みチャンクを借り、`.cs`に限定する。Stamp確認後にEOFを確定し、読取/解析の失敗・停止時は`CanCommit=false`を返して当該ファイルの候補を無効化できる。借用したPreparedTextの所有は呼出元のまま。宣言側の予算と確定判定は4.1節、候補配信と画面接続は5.1節に記載する。定義探索を要求したときだけC#走査を行う。
 
-[76件の単体・実ファイル検証と補助スモーク](../validation-results/2026-11-07-csharp-lexer/README.md)。境界の仕様参照：[C#字句構造](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/language-specification/lexical-structure)、[raw文字列](https://github.com/dotnet/csharplang/blob/main/proposals/csharp-11.0/raw-string-literal.md)、[補間文字列](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/tokens/interpolated)。
+76件の単体・実ファイル検証と補助スモーク。境界の仕様参照：[C#字句構造](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/language-specification/lexical-structure)、[raw文字列](https://github.com/dotnet/csharplang/blob/main/proposals/csharp-11.0/raw-string-literal.md)、[補間文字列](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/tokens/interpolated)。
 
 ## 4. 宣言候補の検出
 
@@ -145,7 +145,7 @@ SimpleSymbolNavigatorはIdentifierQueryの名前を、`MatchCase=true`、`WholeW
 
 UTF-8/CP932・日本語/補助平面/結合文字、条件の上書き、予約語の`@`表記、長い本文中の上限境界、原文位置への結果移動と本文不変を単体/結合で確認する。専用GUI試験は実コントロールのrouted F1、メニューClick、結果Enter、バインドされた説明・選択・フォーカスを確認する。物理キー/IME・包括的な性能受入とは区別する。
 
-[両OSの実GUI検証](../validation-results/2026-11-07-reference-search/README.md)は各3プロセス・39検証すべて成功。対象単体/結合49件と両OS通常試験も成功した。
+両OSの実GUI検証は各3プロセス・39検証すべて成功。対象単体/結合49件と両OS通常試験も成功した。
 
 これは設計済みの参照機能の接続で、新しい層/プロジェクト・外部公開API・本文/タブ/ファイル形式を導入しない。定義と参照は内部のISymbolNavigatorに接続済み。索引/AST/ファイル一覧の常駐を追加せず、参照検索要求時以外は抽出を行わない。ワーカー性能は既存通常検索と同じ評価対象で、正式な大規模性能測定はP4/P5-07へ残す。有界表示の専用試作では表示位置を原文と誤認しないよう入口を拒否し、通常UIだけに接続している。
 
