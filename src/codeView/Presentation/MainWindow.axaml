@@ -189,6 +189,7 @@
                 <MenuItem x:Name="HideSearchMenu" Header="{resources:UiText CloseSearchResultsPanel}" IsEnabled="{Binding SearchPanel.IsVisible}" Click="HideSearchClicked" />
             </MenuItem>
             <MenuItem Header="{resources:UiText Search}">
+                <MenuItem x:Name="QuickFileOpenMenu" Header="{resources:UiText QuickFileOpenMenu}" IsEnabled="{Binding QuickFileOpen.CanInteract}" Click="ShowQuickFileOpenClicked" />
                 <MenuItem x:Name="InFileSearchMenu" Header="{resources:UiText SearchInFile}" IsEnabled="{Binding InFileSearch.CanOpen}" Click="ShowInFileSearchClicked" />
                 <MenuItem x:Name="WorkspaceSearchMenu" Header="{resources:UiText SearchWorkspaceMenu}" IsEnabled="{Binding CanSearchWorkspace}" Click="ShowSearchClicked" />
                 <MenuItem x:Name="FindDefinitionsMenu" Header="{Binding DefinitionMenuLabel}" IsEnabled="{Binding HasDocument}" Click="FindDefinitionsClicked" />
@@ -211,7 +212,7 @@
         </StackPanel>
         <Grid x:Name="DocumentLayout" Grid.Row="1" ColumnDefinitions="0,*,0">
             <Border x:Name="FileTreePane" Margin="0,0,6,0" Background="{DynamicResource PanelBackground}" IsVisible="{Binding IsTreeVisible}">
-                <Grid RowDefinitions="Auto,Auto,*">
+                <Grid RowDefinitions="Auto,Auto,Auto,*">
                     <Grid Margin="10,8" ColumnDefinitions="*,Auto,Auto">
                         <TextBlock Text="{resources:UiText File}" FontSize="12" Foreground="{DynamicResource MutedForeground}" VerticalAlignment="Center"
                                    TextTrimming="CharacterEllipsis" Margin="0,0,4,0" />
@@ -221,12 +222,38 @@
                         <Button x:Name="ReloadTreeButton" Classes="ink" Grid.Column="2" Content="{resources:UiText ReloadTree}" FontSize="11" Padding="7,3"
                                 Click="RefreshTreeClicked" ToolTip.Tip="{resources:UiText ReloadTreeTooltip}" />
                     </Grid>
-                    <TextBlock Grid.Row="1" Text="{Binding FileTree.Notice}" TextWrapping="Wrap" Margin="10,0,10,3" FontSize="11" Foreground="{DynamicResource WarningForeground}" />
-                    <ListBox Grid.Row="2" x:Name="FileTreeList" ItemsSource="{Binding FileTree.Rows}"
-                             SelectedItem="{Binding FileTree.SelectedRow, Mode=TwoWay}" SelectionMode="Single"
-                             Background="Transparent" BorderThickness="0" Padding="0"
-                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
-                             DoubleTapped="TreeDoubleTapped" AutomationProperties.Name="{resources:UiText FileTree}">
+                    <Border x:Name="QuickOpenFilterContainer" Grid.Row="1" Margin="8,0,8,6">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                            <TextBox x:Name="QuickOpenFilterBox"
+                                     IsEnabled="{Binding QuickFileOpen.CanInteract}"
+                                     MaxLength="512"
+                                     FontSize="12" MinHeight="26" Padding="6,3"
+                                     VerticalContentAlignment="Center"
+                                     PlaceholderText="{resources:UiText QuickFileOpenPlaceholder}"
+                                     AutomationProperties.Name="{resources:UiText QuickFileOpenInputName}" />
+                            <Button x:Name="QuickOpenClearButton" Grid.Column="1" Classes="ink quiet icon"
+                                    Content="×" Width="24" Height="24" Focusable="False"
+                                    IsVisible="{Binding QuickFileOpen.HasQueryText}"
+                                    ToolTip.Tip="{resources:UiText QuickFileOpenClear}"
+                                    AutomationProperties.Name="{resources:UiText QuickFileOpenClear}" />
+                        </Grid>
+                    </Border>
+                    <Border Grid.Row="2" IsVisible="{Binding !QuickFileOpen.IsFilterActive}">
+                        <TextBlock x:Name="FileTreeNotice" Text="{Binding FileTree.Notice}" IsVisible="{Binding FileTree.HasNotice}"
+                                   TextWrapping="Wrap" Margin="10,0,10,3" FontSize="11" Foreground="{DynamicResource WarningForeground}" />
+                    </Border>
+                    <TextBlock Grid.Row="2" x:Name="QuickOpenStatusText"
+                               Text="{Binding QuickFileOpen.StatusMessage}"
+                               IsVisible="{Binding QuickFileOpen.ShowStatusMessage}"
+                               TextWrapping="Wrap" Margin="10,0,10,4" FontSize="11"
+                               Foreground="{DynamicResource MutedForeground}" />
+                    <Panel Grid.Row="3">
+                        <ListBox x:Name="FileTreeList" IsVisible="{Binding !QuickFileOpen.IsFilterActive}"
+                                 ItemsSource="{Binding FileTree.Rows}"
+                                 SelectedItem="{Binding FileTree.SelectedRow, Mode=TwoWay}" SelectionMode="Single"
+                                 Background="Transparent" BorderThickness="0" Padding="0"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                 DoubleTapped="TreeDoubleTapped" AutomationProperties.Name="{resources:UiText FileTree}">
                         <ListBox.ContextMenu>
                             <ContextMenu x:Name="FileTreeContextMenu">
                                 <MenuItem x:Name="FileTreeContextShowHeadDiff" Header="{resources:UiText GitDiffShowHeadMenu}" Click="FileTreeShowHeadDiffClicked" />
@@ -274,7 +301,68 @@
                                 </Grid>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
-                    </ListBox>
+                        </ListBox>
+                        <ListBox x:Name="QuickOpenResultsList"
+                                 IsVisible="{Binding QuickFileOpen.IsFilterActive}"
+                                 ItemsSource="{Binding QuickFileOpen.Rows}"
+                                 SelectedItem="{Binding QuickFileOpen.SelectedRow, Mode=TwoWay}"
+                                 SelectionMode="Single"
+                                 Background="Transparent" BorderThickness="0" Padding="0"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                 AutomationProperties.Name="{resources:UiText QuickFileOpenResultsName}">
+                            <ListBox.ContextMenu>
+                                <ContextMenu x:Name="QuickOpenContextMenu">
+                                    <MenuItem x:Name="QuickOpenContextShowHeadDiff" Header="{resources:UiText GitDiffShowHeadMenu}" Click="QuickOpenShowHeadDiffClicked" />
+                                </ContextMenu>
+                            </ListBox.ContextMenu>
+                            <ListBox.ItemsPanel>
+                                <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
+                            </ListBox.ItemsPanel>
+                            <ListBox.Styles>
+                                <Style Selector="ListBoxItem">
+                                    <Setter Property="Padding" Value="6,0" />
+                                    <Setter Property="MinHeight" Value="22" />
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                </Style>
+                            </ListBox.Styles>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate x:DataType="vm:QuickFileOpenRow">
+                                    <Grid ColumnDefinitions="24,*,Auto" ToolTip.Tip="{Binding RowTooltip}" AutomationProperties.Name="{Binding AccessibleName}">
+                                        <TextBlock Text="{Binding FileIcon}"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"
+                                                   FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource MutedForeground}" />
+                                        <Grid Grid.Column="1" ColumnDefinitions="Auto,*">
+                                            <TextBlock vm:QuickOpenHighlightBehavior.HighlightedText="{Binding FileNameDisplay}"
+                                                       vm:QuickOpenHighlightBehavior.HighlightBrush="{DynamicResource ReadingAccent}"
+                                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                                       FontSize="12" Foreground="{DynamicResource ReadingForeground}" />
+                                            <TextBlock Grid.Column="1"
+                                                       vm:QuickOpenHighlightBehavior.HighlightedText="{Binding ParentPathDisplay}"
+                                                       vm:QuickOpenHighlightBehavior.HighlightBrush="{DynamicResource ReadingAccent}"
+                                                       IsVisible="{Binding HasParentRelativePath}"
+                                                       Margin="6,0,4,0" FontSize="11"
+                                                       TextTrimming="LeadingCharacterEllipsis" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource MutedForeground}" />
+                                        </Grid>
+                                        <TextBlock Grid.Column="2" Margin="2,0,4,0" Classes="git-badge"
+                                                   Classes.git-added="{Binding IsGitAdded}"
+                                                   Classes.git-modified="{Binding IsGitModified}"
+                                                   Classes.git-deleted="{Binding IsGitDeleted}"
+                                                   Classes.git-untracked="{Binding IsGitUntracked}"
+                                                   Classes.git-renamed="{Binding IsGitRenamed}"
+                                                   Text="{Binding GitBadgeText}"
+                                                   IsVisible="{Binding HasGitBadge}"
+                                                   FontSize="10" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        <TextBlock x:Name="QuickOpenEmptyText"
+                                   Text="{resources:UiText QuickFileOpenEmpty}"
+                                   IsVisible="{Binding QuickFileOpen.ShowEmptyState}"
+                                   Margin="10,12" FontSize="11" TextWrapping="Wrap" IsHitTestVisible="False"
+                                   Foreground="{DynamicResource MutedForeground}" />
+                    </Panel>
                 </Grid>
             </Border>
             <GridSplitter x:Name="FileTreeSplitter" Classes="reading-splitter" Width="6" HorizontalAlignment="Right" VerticalAlignment="Stretch"

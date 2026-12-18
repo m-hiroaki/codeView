@@ -73,10 +73,12 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
     private readonly OperationIdentity _workspaceEpoch = new();
     private readonly OperationIdentity _requestIds = new();
     private readonly OperationIdentity _workspaceSearchEpoch = new();
+    private readonly OperationIdentity _quickFileOpenEpoch = new();
     private CancellationTokenSource? _workspaceLifetime;
     private readonly List<Task> _retiredTreeWork = [];
     private TabManager? _tabs;
     private SearchCoordinator? _searches;
+    private QuickFileOpenCoordinator? _quickFileOpen;
     private SearchResultNavigator? _resultNavigator;
     private Dictionary<SemanticLanguage, LanguageServerSession>? _languageServers;
     private Task _retiredLanguageServers = Task.CompletedTask;
@@ -99,6 +101,16 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
     public Task PendingTabWork => _tabs?.PendingWork ?? Task.CompletedTask;
     public SearchCoordinator Searches => !_stopping ? _searches ??= new(StartSearch,
         () => Workspace, _workspaceSearchEpoch, _requestIds, StartReferences, StartCppDefinitions, () => _isBranchSwitching) : throw new ObjectDisposedException(nameof(AppOperations));
+    public QuickFileOpenCoordinator QuickFileOpen => !_stopping ? _quickFileOpen ??= new(directories,
+        () => Workspace, _quickFileOpenEpoch, () => _isBranchSwitching) : throw new ObjectDisposedException(nameof(AppOperations));
+    public Task PendingQuickFileOpenWork => _quickFileOpen?.PendingWork ?? Task.CompletedTask;
+
+    internal void InvalidateQuickFileOpenCache()
+    {
+        if (Workspace is { } owner)
+            owner.QuickFileOpenCache.Invalidate(owner.ContentEpoch);
+        _quickFileOpen?.InvalidateCacheOnly();
+    }
     private WorkspaceSearchSession StartSearch(WorkspaceSearchRequest request, CancellationToken ct)
     {
         var search = new TextSearch(directories, reader);
@@ -818,8 +830,10 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         if (_stopping || _isBranchSwitching) return OperationResult<WorkspaceState>.Cancelled();
         var epoch = _workspaceEpoch.Advance();
         _workspaceSearchEpoch.Advance();
+        _quickFileOpenEpoch.Advance();
         _resultNavigator?.Clear();
         _searches?.InvalidateWorkspace();
+        _quickFileOpen?.InvalidateWorkspace();
         CancelWorkspace();
         _workspaceLifetime = new CancellationTokenSource();
         var workspace = new WorkspaceState(path, settings, epoch, _workspaceLifetime.Token);
@@ -871,12 +885,15 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
             return;
         _workspaceEpoch.Advance();
         _workspaceSearchEpoch.Advance();
+        _quickFileOpenEpoch.Advance();
         List<Exception>? failures = null;
         try { ClearSyntaxGrammarCache(); }
         catch (Exception error) { (failures ??= []).Add(error); }
         try { _resultNavigator?.Clear(); }
         catch (Exception error) { (failures ??= []).Add(error); }
         try { _searches?.InvalidateWorkspace(); }
+        catch (Exception error) { (failures ??= []).Add(error); }
+        try { _quickFileOpen?.InvalidateWorkspace(); }
         catch (Exception error) { (failures ??= []).Add(error); }
         try { CancelWorkspace(); }
         catch (Exception error) { (failures ??= []).Add(error); }
@@ -890,6 +907,8 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         ConfigureSemanticNavigation(null);
         _cppIndex?.Dispose();
         _cppIndex = null;
+        if (Workspace is { } currentWorkspace)
+            currentWorkspace.QuickFileOpenCache.Invalidate(currentWorkspace.ContentEpoch);
         if (Workspace?.Tree is { } tree)
         {
             try { tree.Dispose(); }
@@ -1287,6 +1306,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
             if (cancelPresentationWork is not null)
                 await cancelPresentationWork();
             _searches?.InvalidateWorkspace();
+            _quickFileOpen?.InvalidateWorkspace();
             _tabs?.CancelAllPendingRequests();
             pausedTree?.CancelAllPendingRequests();
             RetireLanguageServers();
@@ -1503,9 +1523,12 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         }
 
         owner.GitHistoryCache.Clear();
+        owner.QuickFileOpenCache.Invalidate(nextContentEpoch);
         InvalidateCppIndex();
         _workspaceSearchEpoch.Advance();
+        _quickFileOpenEpoch.Advance();
         _searches?.Clear();
+        _quickFileOpen?.Clear();
         _tabs?.InvalidateNormalTabsForBranchSwitch(nextContentEpoch);
 
         try
@@ -1584,6 +1607,8 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
             AddIfIncomplete(pending, retiredTree);
         if (_searches?.HasSearchWork == true)
             AddIfIncomplete(pending, _searches.PendingWork);
+        if (_quickFileOpen?.HasActiveWork == true)
+            AddIfIncomplete(pending, _quickFileOpen.PendingWork);
         AddIfIncomplete(pending, _retiredLanguageServers);
         AddIfIncomplete(pending, _roslynPreparation);
         AddIfIncomplete(pending, _cppRestore);
@@ -1745,6 +1770,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         Attempt(Startup.Stop);
         Attempt(() => _resultNavigator?.Dispose());
         Attempt(() => _searches?.Dispose());
+        Attempt(() => _quickFileOpen?.Dispose());
         Attempt(() => _tabs?.Dispose());
         Attempt(CloseWorkspace);
         Attempt(CloseFile);

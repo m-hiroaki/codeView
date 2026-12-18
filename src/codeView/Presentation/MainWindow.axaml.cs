@@ -142,6 +142,7 @@ internal sealed partial class MainWindow : Window
         ConfigureImageViewer(modifier);
         ConfigureSymbols(editor, modifier);
         ConfigureGitHistory(modifier);
+        ConfigureQuickFileOpen(modifier);
         ConfigureDocumentFontSize(editor, modifier);
         ConfigureIdentifierClicks(editor);
         ConfigureEditorContextMenu(editor);
@@ -1233,6 +1234,11 @@ internal sealed partial class MainWindow : Window
 
     private async Task RefreshTreeAsync()
     {
+        if (_viewModel.QuickFileOpen.IsFilterActive)
+        {
+            await _viewModel.RefreshWorkspaceAsync();
+            return;
+        }
         if (_viewModel.FileTree.SelectedRow is { CanExpand: true } row)
             await _viewModel.ExpandTreeRowAsync(row, reload: true);
         else await _viewModel.RefreshWorkspaceAsync();

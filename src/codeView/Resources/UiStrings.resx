@@ -642,6 +642,33 @@
   <data name="Previous" xml:space="preserve">
     <value>前へ</value>
   </data>
+  <data name="QuickFileOpenClear" xml:space="preserve">
+    <value>絞り込みをクリア</value>
+  </data>
+  <data name="QuickFileOpenEmpty" xml:space="preserve">
+    <value>一致するファイルがありません</value>
+  </data>
+  <data name="QuickFileOpenInputName" xml:space="preserve">
+    <value>ファイル名で絞り込み</value>
+  </data>
+  <data name="QuickFileOpenMenu" xml:space="preserve">
+    <value>ファイル名で絞り込み…</value>
+  </data>
+  <data name="QuickFileOpenPlaceholder" xml:space="preserve">
+    <value>ファイル名で絞り込み…</value>
+  </data>
+  <data name="QuickFileOpenResultsName" xml:space="preserve">
+    <value>ファイル絞り込み候補</value>
+  </data>
+  <data name="QuickFileOpenRootReadFailed" xml:space="preserve">
+    <value>フォルダを読み込めませんでした</value>
+  </data>
+  <data name="QuickFileOpenScanning" xml:space="preserve">
+    <value>走査中…</value>
+  </data>
+  <data name="QuickFileOpenTruncated" xml:space="preserve">
+    <value>上位 200 件を表示中（さらに絞り込んでください）</value>
+  </data>
   <data name="ReadOnly" xml:space="preserve">
     <value>読み取り専用</value>
   </data>

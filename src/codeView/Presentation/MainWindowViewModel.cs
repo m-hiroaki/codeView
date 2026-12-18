@@ -71,6 +71,11 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     private readonly HashSet<Task> _manualWork = [];
     private bool _isTreeVisible = true;
     public FileTreeViewModel FileTree { get; } = new(treeYield);
+    public QuickFileOpenViewModel QuickFileOpen { get; } = new(
+        () => operations.QuickFileOpen,
+        () => operations.Workspace?.CanSearch == true,
+        () => operations.IsBranchSwitchInProgress,
+        timeProvider);
     public SearchPanelViewModel SearchPanel { get; } = new(() => operations.Searches, () => operations.Workspace, treeYield);
     public SymbolsPanelViewModel SymbolsPanel { get; } = new();
     public bool IsTreeVisible { get => _isTreeVisible && HasWorkspace; set { _isTreeVisible = value; Changed(nameof(IsTreeVisible)); } }
@@ -200,7 +205,8 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     public event Action<SyntaxHighlighting?>? SyntaxChanged;
     public Task PendingWork => Task.WhenAll(new[] { _pump, _lateSettings, _syntaxFailure, _recentWork, _settingsWrite,
         _stickySettingsWrite, _themeSettingsWrite, operations.PendingTreeWork, operations.PendingTabWork, operations.PendingSearchWork,
-        operations.PendingResultMoveWork, operations.PendingGitWork, PendingPresentationGitWork, SearchPanel.PendingWork, InFileSearch.PendingWork }.Concat(_manualWork));
+        operations.PendingQuickFileOpenWork, operations.PendingResultMoveWork, operations.PendingGitWork, PendingPresentationGitWork,
+        SearchPanel.PendingWork, QuickFileOpen.PendingWork, InFileSearch.PendingWork }.Concat(_manualWork));
     public event PropertyChangedEventHandler? PropertyChanged;
     public event Action? FatalFailure;
     public event Action<int, int>? RestoreCaret;
@@ -752,7 +758,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         return (false, await LoadAsync(path, opened, discardFailedTab: fromMarkdown));
     }
 
-    private async Task<string?> OpenFolderAsync(SourcePath path, List<RecentItem>? opened = null, string? selectChildPath = null)
+    private async Task<string?> OpenFolderAsync(SourcePath path, List<RecentItem>? opened = null, string? selectChildPath = null, bool isSameWorkspaceRefresh = false)
     {
         var settings = operations.Startup.Settings?.Snapshot;
         if (settings is null || _stopping) return null;
@@ -770,6 +776,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             SetStatus(UiStrings.GitBranchSwitchBlocksWorkspaceChange);
             return UiStrings.GitBranchSwitchBlocksWorkspaceChange;
         }
+        var savedQuickOpenQuery = isSameWorkspaceRefresh && QuickFileOpen.IsFilterActive ? QuickFileOpen.Query : null;
         _treeRevealGeneration = checked(_treeRevealGeneration + 1);
         if (WorkspacePath != path.FullPath && _jumps is not null)
         {
@@ -781,6 +788,13 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         var work = operations.OpenFolderAsync(path, settings);
         var workspace = operations.Workspace;
         FileTree.Clear();
+        if (savedQuickOpenQuery is null)
+            QuickFileOpen.Clear(clearGitSnapshot: true);
+        else
+        {
+            QuickFileOpen.CancelPendingAndStop();
+            QuickFileOpen.ApplyGitSnapshot(null, null);
+        }
         ClearGitWorkspaceState();
         WorkspaceChanged();
         var result = await work;
@@ -790,6 +804,13 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         if (selectChildPath is not null && result.Status == OperationStatus.Success)
             SelectChildFolderRow(selectChildPath);
         WorkspaceChanged();
+        if (savedQuickOpenQuery is not null)
+        {
+            if (result.Status == OperationStatus.Success)
+                QuickFileOpen.RestartQueryImmediate(savedQuickOpenQuery);
+            else
+                QuickFileOpen.Clear(clearGitSnapshot: true);
+        }
         if (result.Status == OperationStatus.Cancelled) return null;
         var failure = result.Status == OperationStatus.Failure
             ? string.Format(UiStrings.WorkspaceLoadFailed, ErrorText(result.Error!.Code)) : null;
@@ -861,7 +882,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             return;
         }
         if (operations.Workspace is { } workspace)
-            await TrackManualAsync(OpenFolderAsync(workspace.RequestedPath));
+            await TrackManualAsync(OpenFolderAsync(workspace.RequestedPath, isSameWorkspaceRefresh: true));
     }
 
     public Task UpdateCppIndexAsync(bool rebuild) => TrackManualAsync(UpdateCppIndexCoreAsync(rebuild));
@@ -1080,6 +1101,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         _treeRevealGeneration = checked(_treeRevealGeneration + 1);
         operations.CloseWorkspace();
         FileTree.Clear();
+        QuickFileOpen.Clear(clearGitSnapshot: true);
         ClearGitWorkspaceState();
         WorkspaceChanged();
         SetStatus(UiStrings.WorkspaceClosed);
@@ -1102,9 +1124,20 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     {
         if (_stopping) return;
         _treeRevealGeneration = checked(_treeRevealGeneration + 1);
+        if (reload)
+            operations.InvalidateQuickFileOpenCache();
         await TrackManualAsync(FileTree.ExpandAsync(row, reload));
         if (reload && !_stopping && operations.Workspace is { Status: WorkspaceStatus.Ready })
             _ = StartGitWorkspaceRefreshAsync();
+    }
+
+    public async Task OpenQuickFileOpenRowAsync(QuickFileOpenRow? row)
+    {
+        if (_stopping || row is null || !QuickFileOpen.CanOpenSelectedRow || !QuickFileOpen.Rows.Contains(row))
+            return;
+
+        _treeRevealGeneration = checked(_treeRevealGeneration + 1);
+        await OpenFilesAsync([row.Path.FullPath], OpenOrigin.Tree);
     }
 
     public void CollapseTreeRow(FileTreeRow row)
@@ -1118,6 +1151,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     {
         TrailWorkspaceChanged();
         SearchPanel.RefreshWorkspace();
+        QuickFileOpen.RefreshInteractState();
         Changed(nameof(HasWorkspace), nameof(IsWelcomeVisible), nameof(IsEmptyWorkspaceVisible), nameof(CanSearchWorkspace), nameof(WorkspacePath),
             nameof(ParentWorkspacePath), nameof(CanOpenParentWorkspace), nameof(OpenParentWorkspaceTooltip), nameof(IsTreeVisible),
             nameof(DefinitionMenuLabel), nameof(ReferencesMenuLabel), nameof(Breadcrumb), nameof(BreadcrumbPath), nameof(CanUpdateCppIndex));
@@ -1557,6 +1591,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         Attempt(CancelGitPresentationWork);
         Attempt(InFileSearch.Stop);
         Attempt(SearchPanel.Stop);
+        Attempt(() => QuickFileOpen.CancelPendingAndStop(stopping: true));
         Attempt(_lifetime.Cancel);
         Attempt(() =>
         {
@@ -1567,6 +1602,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         Attempt(SyncTabs);
         Attempt(() => DisplayActiveTab());
         Attempt(FileTree.Clear);
+        Attempt(() => QuickFileOpen.Clear(clearGitSnapshot: true));
         Attempt(SymbolsPanel.Clear);
         Attempt(ClearGitWorkspaceState);
         Attempt(WorkspaceChanged);
