@@ -72,7 +72,7 @@ UTF-8 BOMは除いて検証する。同名JSONプロパティの重複は値の�
 | UI | Avalonia / Avalonia.Desktop / Fluent 12.1.3 | 固定版nuspecのMIT表記と[公式ソースのMIT表記](https://github.com/AvaloniaUI/Avalonia/blob/master/licence.md)。Windows/macOSで本体ビルドと通常モデルの試験を確認 |
 | 試験 | Microsoft.NET.Test.Sdk 17.14.1、NUnit 4.1.0、NUnit3TestAdapter 4.5.0 | 固定版nuspecのMIT表記。Windows627合格/3スキップ、macOS630合格。スキップはDarwin専用条件で個別確認 |
 
-[環境・全試験結果・ログ・パッケージ確認値](../validation-results/2026-11-06-ci-build/README.md)を保存した。P0-03はSDK/UI候補と試験基盤の確認として完了。D-01全体のうち、本文AvaloniaEdit/TextMate文法版の性能・採否はP2-09、配布物の全ライセンス/第三者通知同梱とOS別の実機受入はP6へ残す。UIをWindows実画面で受け入れ済みという判断ではない。
+環境・全試験結果・ログ・パッケージ確認値を保存した。P0-03はSDK/UI候補と試験基盤の確認として完了。D-01全体のうち、本文AvaloniaEdit/TextMate文法版の性能・採否はP2-09、配布物の全ライセンス/第三者通知同梱とOS別の実機受入はP6へ残す。UIをWindows実画面で受け入れ済みという判断ではない。
 
 ## 6. 発行候補と確認
 

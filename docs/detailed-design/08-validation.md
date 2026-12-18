@@ -15,9 +15,9 @@
 
 各結果に、試験ID、ビルド識別、データ識別、OS・CPU・RAM・ディスク、依存版、設定・予算、手順、期待値、実測値、合否、未実施理由を残す。初期の試験ランナーはNUnitで、`dotnet test codeView.slnx -c Release`を実行する。実装済みの単体・結合試験と部分的なGUI確認は[実装記録](../development-log.md)へ対応付け、未実装の試験・性能・別OSの確認を合格としない。
 
-[記録テンプレート](../measurement-record.template.json)と[計測手順](../diagnostic-measurements.md)を使い、未取得値はnull/理由として残す。EventPipeとCounterの試験用ホストの結果を、製品のGUI性能やカーネルI/Oの結果と混同しない。[I/O計測](../io-measurements.md)ではAPI読取量とプロセス全体のOSカウンターを別項目にし、Warmの0・取得失敗・ファイル別物理I/Oの未取得を区別する。
+[記録テンプレート](../validation/measurement-record.template.json)と[計測手順](../validation/diagnostic-measurements.md)を使い、未取得値はnull/理由として残す。EventPipeとCounterの試験用ホストの結果を、製品のGUI性能やカーネルI/Oの結果と混同しない。[I/O計測](../validation/io-measurements.md)ではAPI読取量とプロセス全体のOSカウンターを別項目にし、Warmの0・取得失敗・ファイル別物理I/Oの未取得を区別する。
 
-割当の生成元は[ETLXによるサンプルスタックの確認](../validation-results/2026-11-06-allocation-origins/README.md)のように、原トレースの件数/重みとの一致、欠落/未解決、操作前後を残す。AllocationTickのサンプル数を全割当数へ読み替えず、計測ホストのWarm読取から生じたLOHを本文構築へ誤帰属しない。
+割当の生成元はETLXによるサンプルスタックの確認のように、原トレースの件数/重みとの一致、欠落/未解決、操作前後を残す。AllocationTickのサンプル数を全割当数へ読み替えず、計測ホストのWarm読取から生じたLOHを本文構築へ誤帰属しない。
 
 通常試験は[GitHub Actionsの両OS実行](../build.md#github-actionsでの通常試験)も用意する。ホステッドランナーでのビルド・単体/I/O結合の証拠と、固定基準機/実機GUI/配布物の受入を区別する。SDK・OS/アーキテクチャ・実行コミット・TRXを保存し、失敗/スキップ/取消を成功扱いにしない。
 
@@ -55,7 +55,7 @@
 
 上記を1文字・1バイトずつの分割を含む複数のチャンクサイズで実行し、結果が変わらないことを確認する。表示側も同じ期待行列へ移動する。
 
-P0-05の固定データは[生成手順・期待値](../functional-fixtures.md)に従って作る。generate_functional_fixture.pyが30ファイルとSHA-256/期待位置付きmanifestを生成する。FunctionalFixtureTestsはその実出力を製品の読取・文書・検索コアへ渡す。リンク/実読取拒否はPython側で別途検証し、portable生成とは区別する。宣言候補の正解データを備えることと、未実装のPhase 5や両OS実機UIの受入完了は区別する。
+P0-05の固定データは[生成手順・期待値](../validation/functional-fixtures.md)に従って作る。generate_functional_fixture.pyが30ファイルとSHA-256/期待位置付きmanifestを生成する。FunctionalFixtureTestsはその実出力を製品の読取・文書・検索コアへ渡す。リンク/実読取拒否はPython側で別途検証し、portable生成とは区別する。宣言候補の正解データを備えることと、未実装のPhase 5や両OS実機UIの受入完了は区別する。
 
 ## 3. 競合の制御試験
 
