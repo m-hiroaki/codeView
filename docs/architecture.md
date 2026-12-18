@@ -506,7 +506,7 @@ AvaloniaEdit / TextMateの採否は基本設計書8.3のPhase 2評価で判断�
 | Git連携 Phase 3（#93） | Side-by-Side / Unified Diff ビューア・プレビュータブ 1 枠再利用・文字コード自動判定・縦同期スクロール・`GIT_NO_LAZY_FETCH=1`（[詳細設計11](detailed-design/11-git-diff.md)） | 決定・実装済 |
 | Git連携 Phase 4（#94） | 安全ガード付きローカルブランチ切替（Q-05 例外規定、`WorkspaceState.ContentEpoch`、8段階排他・完全待機、Ignored 衝突防止、hooks 無効化・外部 filter 安全ブロック、非 Kill 書き込み経路、[詳細設計12](detailed-design/12-git-branch-switch.md)） | 実装済（単体・結合検証済） |
 | Markdown PDF 出力・簡易印刷プレビュー（#110） | `Presentation/` 内完結・既存依存再利用（新規 NuGet なし）・完全オフライン（リモート画像／UNC 非取得）・`SourceAccess` 非拡張（OS 保存ピッカー経由のみ書込）・`SKPicture` 共通経路＋有界 LRU プレビュー・ダイアログ閉鎖時即時 `Dispose`（[詳細設計13](detailed-design/13-markdown-pdf-export.md)） | 決定・実装済 |
-| クイックファイルオープン（#112） | 既存レイヤ（`Search/`・`Operations/`・`Presentation/`）維持、`DirectoryReader.WalkFiles`＋`ExclusionPolicy` 再利用、専用 1 枠・初回入力時オンデマンド走査・有界キャッシュ上限 50,000 件（超過時は有界 Top-K ストリーミング走査へフォールバック）・`Epoch`/`ContentEpoch` 整合・Git ブランチ切替排他統合 | 設計案（基本設計レビュー反映済・未実装） |
+| クイックファイルオープン（#112） | 既存レイヤ（`Search/`・`Operations/`・`Presentation/`）維持、`DirectoryReader.WalkFiles`＋`ExclusionPolicy` 再利用、専用 1 枠・初回入力時オンデマンド走査・有界キャッシュ上限 50,000 件（超過時は有界 Top-K ストリーミング走査へフォールバック）・`Epoch`/`ContentEpoch` 整合・Git ブランチ切替排他統合（[詳細設計14](detailed-design/14-quick-file-open.md)） | 詳細設計済・未実装 |
 
 本書の範囲はアーキテクチャの設計と評価方針である。以後、レイヤ・モジュール・依存方向・公開API・データ構造を変更する場合は、AGENTS.mdに従って理由・メリット・デメリット・影響範囲・移行計画を提示し、承認後に実施する。
 
