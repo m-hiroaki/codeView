@@ -256,8 +256,9 @@ internal sealed partial class MainWindowViewModel
         _gitSnapshot = snapshot;
         foreach (var tab in _tabManager.Tabs)
             tab.ClearGitState();
-        FileTree.ApplyGitSnapshot(IsGitRepositoryActive ? _gitSnapshot : null,
-            workspace.ResolvedPath?.FullPath ?? workspace.RequestedPath.FullPath);
+        var workspaceRootPath = workspace.ResolvedPath?.FullPath ?? workspace.RequestedPath.FullPath;
+        FileTree.ApplyGitSnapshot(IsGitRepositoryActive ? _gitSnapshot : null, workspaceRootPath);
+        QuickFileOpen.ApplyGitSnapshot(IsGitRepositoryActive ? _gitSnapshot : null, workspaceRootPath);
         NotifyGitBranchAndBlameProperties();
 
         if (!ShowGitHistoryButton)
@@ -573,6 +574,7 @@ internal sealed partial class MainWindowViewModel
         _diffFullContextDisallowedTabIds.Clear();
         GitHistoryPanel.IsVisible = false;
         GitHistoryPanel.Clear();
+        QuickFileOpen.ApplyGitSnapshot(null, null);
         ClearGitBlameSummary();
         GitDiffChanged?.Invoke(false, []);
         NotifyGitBranchAndBlameProperties();
@@ -1039,6 +1041,24 @@ internal sealed partial class MainWindowViewModel
             return Task.CompletedTask;
 
         return OpenWorkingTreeHeadDiffAsync(row!.Node.Entry.Path);
+    }
+
+    public bool CanShowHeadDiffForQuickOpenRow(QuickFileOpenRow? row)
+    {
+        if (_stopping || IsBranchSwitchInProgress || QuickFileOpen.IsScanning || QuickFileOpen.IsDebouncePending
+            || !IsGitRepositoryActive || row is null || !row.HasGitBadge)
+            return false;
+
+        return row.GitBadge is GitStatusBadgeKind.Modified or GitStatusBadgeKind.Added
+            or GitStatusBadgeKind.Deleted or GitStatusBadgeKind.Renamed or GitStatusBadgeKind.Conflicted;
+    }
+
+    public Task OpenWorkingTreeHeadDiffForQuickOpenRowAsync(QuickFileOpenRow? row)
+    {
+        if (!CanShowHeadDiffForQuickOpenRow(row))
+            return Task.CompletedTask;
+
+        return OpenWorkingTreeHeadDiffAsync(row!.Path);
     }
 
     public Task OpenWorkingTreeHeadDiffAsync(SourcePath workingTreePath, GitFileStatus? knownStatus = null, SourceStamp? expectedWorkingTreeStamp = null) =>
@@ -1721,12 +1741,15 @@ internal sealed partial class MainWindowViewModel
             {
                 CancelGitPresentationWork();
                 SearchPanel.Clear();
+                QuickFileOpen.CancelPendingAndStop();
+                QuickFileOpen.RefreshInteractState();
                 InFileSearch.CancelActiveWork();
                 return Task.CompletedTask;
             },
             getPresentationPendingWork: () => Task.WhenAll(
                 PendingPresentationGitWork,
                 SearchPanel.PendingWork,
+                QuickFileOpen.PendingWork,
                 InFileSearch.PendingWork),
             preStartCt: preStartCts.Token);
 
@@ -1761,8 +1784,9 @@ internal sealed partial class MainWindowViewModel
                 if (!ReferenceEquals(operations.Workspace, workspace))
                     return result;
 
-                FileTree.ApplyGitSnapshot(IsGitRepositoryActive ? _gitSnapshot : null,
-                    workspace.ResolvedPath?.FullPath ?? workspace.RequestedPath.FullPath);
+                var workspaceRootPath = workspace.ResolvedPath?.FullPath ?? workspace.RequestedPath.FullPath;
+                FileTree.ApplyGitSnapshot(IsGitRepositoryActive ? _gitSnapshot : null, workspaceRootPath);
+                QuickFileOpen.ApplyGitSnapshot(IsGitRepositoryActive ? _gitSnapshot : null, workspaceRootPath);
 
                 await ReloadTabsAfterBranchSwitchAsync(result, workspace);
             }
@@ -1788,6 +1812,9 @@ internal sealed partial class MainWindowViewModel
                 _branchSwitchPreStartCts = null;
             preStartCts.Dispose();
             NotifyGitBranchAndBlameProperties();
+            QuickFileOpen.RefreshInteractState();
+            if (!_stopping && QuickFileOpen.IsFilterActive && !QuickFileOpen.HasCompletedCurrentQuery && QuickFileOpen.CanInteract)
+                QuickFileOpen.RestartQueryImmediate(QuickFileOpen.Query);
         }
     }
 
@@ -1817,6 +1844,7 @@ internal sealed partial class MainWindowViewModel
         }
 
         FileTree.Clear();
+        QuickFileOpen.Clear(clearGitSnapshot: true);
         SyncTabs();
         DisplayActiveTab(updateStatus: false);
         NotifyGitBranchAndBlameProperties();

@@ -26,6 +26,7 @@ internal sealed class WorkspaceState(SourcePath requestedPath, SettingsSnapshot 
     public TreeSession? Tree { get; internal set; }
     public GitWorkspaceSnapshot? GitSnapshot { get; internal set; }
     public GitHistoryPageCache GitHistoryCache { get; } = new();
+    public QuickFileOpenPathCache QuickFileOpenCache { get; } = new();
     public OperationError? Error { get; private set; }
     public bool CanSearch => Status == WorkspaceStatus.Ready && !Token.IsCancellationRequested;
 

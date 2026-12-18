@@ -54,16 +54,19 @@ internal sealed class FileTreeRow(TreeNodeState node, FileTreeRow? parent) : INo
     public string RowTooltip => string.IsNullOrEmpty(_gitStatusDescription)
         ? Path
         : $"{Path}\n{_gitStatusDescription}";
-    public string FileIcon => !IsFile ? "" : ImageFileReader.IsSupportedExtension(Name) ? "IMG" : BundledGrammars.ScopeForPath(Name) switch
-    {
-        "source.cs" => "C#",
-        "source.c" => "C",
-        "source.cpp" => "C++",
-        "source.json" => "{}",
-        "text.xml" => "<>",
-        "text.html.markdown" => "M↓",
-        _ => "▤"
-    };
+    public string FileIcon => !IsFile ? "" : ResolveFileIcon(Name);
+
+    internal static string ResolveFileIcon(string fileName) =>
+        ImageFileReader.IsSupportedExtension(fileName) ? "IMG" : BundledGrammars.ScopeForPath(fileName) switch
+        {
+            "source.cs" => "C#",
+            "source.c" => "C",
+            "source.cpp" => "C++",
+            "source.json" => "{}",
+            "text.xml" => "<>",
+            "text.html.markdown" => "M↓",
+            _ => "▤"
+        };
     public string Disclosure => CanExpand ? Node.IsExpanded ? "⌄" : "›" : Node.Entry.IsLink ? "↗" : "·";
     public string Detail => Node.Entry.IsLink ? LinkDetail : !CanExpand ? "" : Node.Status switch
     {
@@ -141,7 +144,8 @@ internal sealed class FileTreeViewModel(Func<Task>? yieldToUi = null) : INotifyP
     private string _notice = "";
     public AvaloniaList<FileTreeRow> Rows { get; } = [];
     public bool HasRows => Rows.Count > 0;
-    public string Notice { get => _notice; private set { _notice = value; Changed(nameof(Notice)); } }
+    public bool HasNotice => !string.IsNullOrEmpty(_notice);
+    public string Notice { get => _notice; private set { _notice = value; Changed(nameof(Notice)); Changed(nameof(HasNotice)); } }
     public FileTreeRow? SelectedRow { get => _selected; set { _selected = value; Changed(nameof(SelectedRow)); } }
     public event PropertyChangedEventHandler? PropertyChanged;
 

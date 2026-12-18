@@ -26,6 +26,7 @@
 | [Git 連携 Phase 3（Diff ビューア実装済 #93）](11-git-diff.md) | Side-by-Side / Unified Diff、`GitUnifiedDiffParser`・プレビュータブ 1 枠再利用・同期スクロール・`GIT_NO_LAZY_FETCH=1`（#93） |
 | [Git 連携 Phase 4（ローカルブランチ切替実装済 #94）](12-git-branch-switch.md) | Q-05 例外規定、Git 2.23+、`for-each-ref` 解析、多層安全ガード、非 Kill 書込ランナー、8 段階排他と `ContentEpoch`、消失タブ専用表示（#94） |
 | [Markdown PDF 出力・簡易印刷プレビュー（実装済 #110）](13-markdown-pdf-export.md) | A4 縦ライト固定 PDF（`SKDocument.CreatePdf` / `SKPicture` 共通経路）、簡易印刷プレビューダイアログ・有界 LRU キャッシュ、Mermaid/構文色/ローカル画像オフライン処理（#110） |
+| [クイックファイルオープン（実装済 #112）](14-quick-file-open.md) | `FileTreePane` 上部インクリメンタル絞り込み、部分一致＋空白区切り AND・5 段階ランキング・有界 Top-K、`DirectoryReader.WalkFiles`＋有界パスキャッシュ（50,000 件）、`Ctrl+K`/`Cmd+K`・IME・Git Phase 4 排他統合（#112） |
 
 ## 2. 上位設計との関係
 
@@ -86,5 +87,6 @@ Operationsの将来のCoordinator分割やDocumentNavigatorの分離は実施し
 | Git 連携（Phase 3 実装済 #93） | 11・02〜04 | Side-by-Side / Unified Diff ビューア、履歴連動プレビュータブ 1 枠再利用、文字コード自動判定・縦同期スクロール |
 | Git 連携（Phase 4 実装済 #94） | 12・01〜04・08 | 安全ガード付きローカルブランチ切替、`WorkspaceState.ContentEpoch`、hooks/filter 安全遮断、非 Kill 書込経路、不在タブ維持・再同期 |
 | Markdown PDF 出力（実装済 #110） | 13・04 | A4 縦ライト固定 PDF 出力、`Ctrl+P`/`Cmd+P`、簡易印刷プレビュー・有界 LRU キャッシュ、完全オフライン画像・SVG 無害化・Mermaid ベクター |
+| クイックファイルオープン（実装済 #112） | 14・02・03・05 | `FileTreePane` 上部絞り込み、`Ctrl+K`/`Cmd+K`、専用 1 枠・120ms デバウンス、50,000 件有界パスキャッシュ＆有界 Top-K フォールバック、Git Phase 4 排他統合 |
 
 詳細設計だけで性能・精度の達成を宣言しない。各文書のテストIDは[試験設計](08-validation.md)で実装・実行状態を追跡する。
