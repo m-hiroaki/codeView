@@ -76,7 +76,8 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         () => operations.Workspace?.CanSearch == true,
         () => operations.IsBranchSwitchInProgress,
         timeProvider);
-    public SearchPanelViewModel SearchPanel { get; } = new(() => operations.Searches, () => operations.Workspace, treeYield);
+    private SearchPanelViewModel? _searchPanel;
+    public SearchPanelViewModel SearchPanel => _searchPanel ??= new(() => operations.Searches, () => operations.Workspace, treeYield, OnOfficialClangdDatabasePromoted);
     public SymbolsPanelViewModel SymbolsPanel { get; } = new();
     public bool IsTreeVisible { get => _isTreeVisible && HasWorkspace; set { _isTreeVisible = value; Changed(nameof(IsTreeVisible)); } }
 
@@ -205,8 +206,8 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     public event Action<SyntaxHighlighting?>? SyntaxChanged;
     public Task PendingWork => Task.WhenAll(new[] { _pump, _lateSettings, _syntaxFailure, _recentWork, _settingsWrite,
         _stickySettingsWrite, _themeSettingsWrite, operations.PendingTreeWork, operations.PendingTabWork, operations.PendingSearchWork,
-        operations.PendingQuickFileOpenWork, operations.PendingResultMoveWork, operations.PendingGitWork, PendingPresentationGitWork,
-        SearchPanel.PendingWork, QuickFileOpen.PendingWork, InFileSearch.PendingWork }.Concat(_manualWork));
+        operations.PendingQuickFileOpenWork, operations.PendingResultMoveWork, operations.PendingGitWork, operations.PendingSyntheticDbWork,
+        PendingPresentationGitWork, SearchPanel.PendingWork, QuickFileOpen.PendingWork, InFileSearch.PendingWork }.Concat(_manualWork));
     public event PropertyChangedEventHandler? PropertyChanged;
     public event Action? FatalFailure;
     public event Action<int, int>? RestoreCaret;
@@ -260,6 +261,14 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         RecordUserInteraction();
         SearchPanel.Clear();
         operations.ConfigureSemanticNavigation(options);
+        if (operations.Workspace is { } owner)
+        {
+            if (options is null)
+                operations.DisableSyntheticClangd(owner);
+            else if (operations.HasOfficialClangdDatabase(owner))
+                operations.ClearSyntheticDbForOfficial(owner);
+        }
+        RefreshSyntheticClangdUiState();
         Changed(nameof(DefinitionMenuLabel), nameof(ReferencesMenuLabel));
         SetStatus(options is null ? UiStrings.SimpleSearchEnabled : UiStrings.SemanticEnabled);
         return true;
@@ -309,7 +318,9 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         { SetStatus(UiStrings.NavigationIdentifierRequired); return; }
         if (!definitions)
         {
-            SetStatus(UiStrings.LiteralReferencesSearching);
+            SetStatus(ShowSyntheticClangdPrompt && CppDeclarationScanner.IncludesPath(FilePath)
+                ? $"{UiStrings.LiteralReferencesSearching} {UiStrings.SyntheticClangdPromptHint}"
+                : UiStrings.LiteralReferencesSearching);
             await SearchPanel.StartReferencesAsync(name);
             return;
         }
@@ -1149,6 +1160,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         TrailWorkspaceChanged();
         SearchPanel.RefreshWorkspace();
         QuickFileOpen.RefreshInteractState();
+        RefreshSyntheticClangdUiState();
         Changed(nameof(HasWorkspace), nameof(IsWelcomeVisible), nameof(IsEmptyWorkspaceVisible), nameof(CanSearchWorkspace), nameof(WorkspacePath),
             nameof(ParentWorkspacePath), nameof(CanOpenParentWorkspace), nameof(OpenParentWorkspaceTooltip), nameof(IsTreeVisible),
             nameof(DefinitionMenuLabel), nameof(ReferencesMenuLabel), nameof(Breadcrumb), nameof(BreadcrumbPath), nameof(CanUpdateCppIndex));
@@ -1368,6 +1380,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             Changed(nameof(FilePath), nameof(WindowTitle), nameof(Breadcrumb), nameof(BreadcrumbPath), nameof(EncodingName), nameof(EncodingLabel), nameof(CanReopenEncoding),
                 nameof(CanRevealInFileManager), nameof(DefinitionMenuLabel), nameof(ReferencesMenuLabel));
             NotifyGitBranchAndBlameProperties();
+            RefreshSyntheticClangdUiState();
         }
         finally { _attaching = false; }
         if (changedImage || changedDocument)

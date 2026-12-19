@@ -1057,6 +1057,18 @@ internal sealed partial class MainWindow : Window
 
     private void CancelCppTagsClicked(object? sender, RoutedEventArgs args) => _viewModel.CancelCppIndex();
 
+    private async void EnableSyntheticClangdClicked(object? sender, RoutedEventArgs args) =>
+        await RunAsync(() => _viewModel.EnableSyntheticClangdAsync(regenerate: false));
+
+    private async void RegenerateSyntheticClangdClicked(object? sender, RoutedEventArgs args) =>
+        await RunAsync(() => _viewModel.EnableSyntheticClangdAsync(regenerate: true));
+
+    private void CancelSyntheticClangdClicked(object? sender, RoutedEventArgs args) =>
+        Run(_viewModel.CancelSyntheticClangdGeneration);
+
+    private void DisableSyntheticClangdClicked(object? sender, RoutedEventArgs args) =>
+        Run(_viewModel.DisableSyntheticClangd);
+
     private async void EditSemanticNavigationClicked(object? sender, RoutedEventArgs args) =>
         await RunAsync(async () =>
         {
@@ -1065,6 +1077,21 @@ internal sealed partial class MainWindow : Window
             var current = _viewModel.SemanticOptions;
             var project = new TextBox { Name = "RoslynProject", Text = current?.CSharpProject, PlaceholderText = UiStrings.RoslynProjectPlaceholder };
             var database = new TextBox { Name = "ClangdDatabase", Text = current?.CompilationDatabase, PlaceholderText = UiStrings.CompilationDatabasePlaceholder };
+            var syntheticStatus = new TextBlock { Name = "SyntheticClangdDialogStatus", Text = _viewModel.SyntheticClangdStatusSummary, TextWrapping = Avalonia.Media.TextWrapping.Wrap, FontSize = 11 };
+            var syntheticGenerate = new Button
+            {
+                Name = "SyntheticClangdDialogGenerate",
+                Content = _viewModel.IsSyntheticClangdActive ? UiStrings.SyntheticClangdRegenerate : UiStrings.SyntheticClangdEnableAction,
+                Classes = { "ink" },
+                IsEnabled = _viewModel.CanManageSyntheticClangd && !_viewModel.IsSyntheticClangdGenerating
+            };
+            var syntheticDisable = new Button
+            {
+                Name = "SyntheticClangdDialogDisable",
+                Content = UiStrings.SyntheticClangdDisable,
+                Classes = { "ink" },
+                IsEnabled = _viewModel.CanManageSyntheticClangd && _viewModel.IsSyntheticClangdActive
+            };
             var apply = new Button { Name = "EnableSemanticNavigation", Content = UiStrings.EnableSemantic, Classes = { "ink", "primary" } };
             var disable = new Button { Name = "DisableSemanticNavigation", Content = UiStrings.UseSimpleSearch, Classes = { "ink" } };
             var cancel = new Button { Content = UiStrings.Cancel, IsCancel = true, Classes = { "ink" } };
@@ -1090,6 +1117,21 @@ internal sealed partial class MainWindow : Window
                         },
                         PathField(UiStrings.RoslynProjectLabel, project),
                         PathField(UiStrings.CompilationDatabaseLabel, database),
+                        new StackPanel
+                        {
+                            Spacing = 6,
+                            Children =
+                            {
+                                new TextBlock { Text = UiStrings.SyntheticClangdSettingsSectionTitle, FontWeight = Avalonia.Media.FontWeight.SemiBold },
+                                syntheticStatus,
+                                new StackPanel
+                                {
+                                    Orientation = Avalonia.Layout.Orientation.Horizontal,
+                                    Spacing = 8,
+                                    Children = { syntheticGenerate, syntheticDisable }
+                                }
+                            }
+                        },
                         error,
                         new StackPanel
                         {
@@ -1100,6 +1142,32 @@ internal sealed partial class MainWindow : Window
                     }
                 }
             };
+            var dialogClosed = false;
+            dialog.Closed += (_, _) => dialogClosed = true;
+            void RefreshSyntheticDialogControls()
+            {
+                if (dialogClosed) return;
+                syntheticStatus.Text = _viewModel.SyntheticClangdStatusSummary;
+                syntheticGenerate.Content = _viewModel.IsSyntheticClangdActive
+                    ? UiStrings.SyntheticClangdRegenerate
+                    : UiStrings.SyntheticClangdEnableAction;
+                syntheticGenerate.IsEnabled = _viewModel.CanManageSyntheticClangd && !_viewModel.IsSyntheticClangdGenerating;
+                syntheticDisable.IsEnabled = _viewModel.CanManageSyntheticClangd && _viewModel.IsSyntheticClangdActive;
+            }
+            syntheticGenerate.Click += async (_, _) => await RunAsync(async () =>
+            {
+                var regenerate = _viewModel.IsSyntheticClangdActive;
+                syntheticGenerate.IsEnabled = false;
+                syntheticDisable.IsEnabled = false;
+                syntheticStatus.Text = UiStrings.SyntheticClangdGenerating;
+                await _viewModel.EnableSyntheticClangdAsync(regenerate);
+                if (!dialogClosed) RefreshSyntheticDialogControls();
+            });
+            syntheticDisable.Click += (_, _) => Run(() =>
+            {
+                _viewModel.DisableSyntheticClangd();
+                RefreshSyntheticDialogControls();
+            });
             cancel.Click += (_, _) => dialog.Close();
             disable.Click += (_, _) =>
             {

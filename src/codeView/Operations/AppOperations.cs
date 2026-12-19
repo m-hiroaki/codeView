@@ -87,7 +87,19 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
     private ClangdNavigation? _clangd;
     private CppDefinitionIndex? _cppIndex;
     private Task _cppRestore = Task.CompletedTask;
+    private readonly SemaphoreSlim _syntheticDbSlot = new(1, 1);
+    private readonly OperationIdentity _syntheticDbRequestIds = new();
+    private CancellationTokenSource? _syntheticDbCancellation;
+    private Task _activeSyntheticDbWork = Task.CompletedTask;
+    private readonly List<Task> _retiredSyntheticDbWork = [];
+    private SyntheticDatabaseStore? _syntheticDbStore;
     internal SemanticWorkspaceOptions? SemanticOptions { get; private set; }
+    internal Task PendingSyntheticDbWork => _retiredSyntheticDbWork.Count == 0
+        ? _activeSyntheticDbWork
+        : Task.WhenAll(_retiredSyntheticDbWork.Append(_activeSyntheticDbWork).ToArray());
+    private string SemanticCacheRoot => semanticCacheDirectory ?? Path.Combine(UserCacheDirectory(), "codeView", "clangd");
+    private SyntheticDatabaseStore SyntheticStore => _syntheticDbStore ??= new(SemanticCacheRoot);
+    internal string? BundledClangdPath => BundledLanguageServers.Resolve(semanticAppDirectory ?? AppContext.BaseDirectory).Clangd;
 #if CODEVIEW_PERFORMANCE_PROBE || CODEVIEW_SEMANTIC_PROBE
     internal int[] SemanticServerProcessIds => _languageServers?.Values.Select(server => server.ProcessId)
         .OfType<int>().ToArray() ?? [];
@@ -132,9 +144,10 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         var semantic = file is null ? null : PrepareSemanticSearch(file, offset, revision, definitions: true,
             requireCppCompilationDatabase: true);
         var database = SemanticOptions?.CompilationDatabase;
+        var syntheticPath = Workspace?.SyntheticDb is { Enabled: true } ? Workspace.SyntheticDatabasePath : null;
         return (request, ct) => CppDefinitionSearch.Start(request, reader, index, origin, qualifier,
             () => StartCppDefinitions(request, ct), semantic is null ? null : () => semantic(request, ct),
-            semantic is null ? null : () => ClangdCompilationDatabase.FindDatabase(request.Root.FullPath, database) is not null, ct);
+            semantic is null ? null : () => ClangdCompilationDatabase.FindEffectiveDatabase(request.Root.FullPath, database, syntheticPath) is not null, ct);
     }
 
     internal Task<CppIndexUpdate> UpdateCppIndexAsync(bool rebuild, Action<CppIndexUpdate> progress, CancellationToken ct) =>
@@ -265,12 +278,39 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         _roslynPreparation = Task.CompletedTask;
     }
 
+    internal void RetireLanguageServer(SemanticLanguage language)
+    {
+        if (_languageServers is null || !_languageServers.Remove(language, out var server)) return;
+        var retired = server.DisposeAsync().AsTask();
+        _retiredLanguageServers = _retiredLanguageServers.IsCompletedSuccessfully
+            ? retired : Task.WhenAll(_retiredLanguageServers, retired);
+        if (language == SemanticLanguage.CSharp)
+            _roslynPreparation = Task.CompletedTask;
+    }
+
     internal void ConfigureSemanticNavigation(SemanticWorkspaceOptions? options)
     {
         RetireLanguageServers();
         _roslyn = null;
         _clangd = null;
         SemanticOptions = options;
+    }
+
+    private void ApplyCppSemanticOptions(string? clangdExecutable, string? officialDatabase)
+    {
+        RetireLanguageServer(SemanticLanguage.Cpp);
+        _clangd = null;
+        var current = SemanticOptions;
+        if (current is null && clangdExecutable is null && officialDatabase is null)
+            return;
+        var next = new SemanticWorkspaceOptions(
+            current?.RoslynExecutable,
+            current?.CSharpProject,
+            clangdExecutable,
+            officialDatabase);
+        SemanticOptions = next.RoslynExecutable is null && next.CSharpProject is null
+            && next.ClangdExecutable is null && next.CompilationDatabase is null
+            ? null : next;
     }
 
     internal bool UsesSemanticNavigation(string path) =>
@@ -303,8 +343,10 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         }
         else
         {
+            var syntheticMeta = owner.SyntheticDb is { Enabled: true } meta ? meta : null;
+            var syntheticPath = syntheticMeta is not null ? owner.SyntheticDatabasePath : null;
             var clangd = _clangd ??= new(root.FullPath, options.CompilationDatabase,
-                semanticCacheDirectory ?? Path.Combine(UserCacheDirectory(), "codeView", "clangd"));
+                SemanticCacheRoot, syntheticPath, syntheticMeta);
             var session = GetLanguageServer(owner, language, () => clangd.CreateSession(executable));
             var languageId = Path.GetExtension(file.Path.FullPath) is ".c" or ".i" ? "c" : "cpp";
             query = (text, position, ct) => clangd.SearchAsync(session, operation, uri, languageId, revision, text, position, ct,
@@ -372,6 +414,233 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
             }
         });
     }
+
+    private void RestoreSyntheticClangdState(WorkspaceState workspace, DirectoryListing listing)
+    {
+        workspace.HasTopLevelCppIndicator = listing.Entries.Any(entry =>
+            workspace.Policy.IsSearchTarget(entry) && IsTopLevelCppIndicator(entry.Name));
+        var canonicalRoot = LspFilePath.Resolve(listing.Path.FullPath);
+        if (ClangdCompilationDatabase.FindOfficialDatabase(canonicalRoot, SemanticOptions?.CompilationDatabase) is not null)
+        {
+            SyntheticStore.ClearEnabled(canonicalRoot);
+            workspace.SyntheticDb = null;
+            workspace.SyntheticDatabasePath = null;
+            return;
+        }
+
+        var stored = SyntheticStore.Load(canonicalRoot);
+        var dbPath = SyntheticStore.GetDatabasePath(canonicalRoot);
+        if (stored is { Enabled: true } && File.Exists(dbPath))
+        {
+            var clangdExe = SemanticOptions?.ClangdExecutable ?? BundledClangdPath;
+            if (clangdExe is not null)
+            {
+                workspace.SyntheticDb = stored;
+                workspace.SyntheticDatabasePath = dbPath;
+                ApplyCppSemanticOptions(clangdExe, SemanticOptions?.CompilationDatabase);
+            }
+        }
+    }
+
+    private static bool IsTopLevelCppIndicator(string name) =>
+        name.EndsWith(".sln", StringComparison.OrdinalIgnoreCase)
+        || name.EndsWith(".vcxproj", StringComparison.OrdinalIgnoreCase)
+        || name.Equals("compile_flags.txt", StringComparison.OrdinalIgnoreCase);
+
+    internal bool HasOfficialClangdDatabase(WorkspaceState owner) =>
+        owner.ResolvedPath is { } root
+        && ClangdCompilationDatabase.FindOfficialDatabase(root.FullPath, SemanticOptions?.CompilationDatabase) is not null;
+
+    internal Task<SyntheticDbGenerationResult> EnableSyntheticClangdAsync(
+        WorkspaceState owner,
+        bool regenerate,
+        CancellationToken ct = default,
+        string? clangdExecutableOverride = null,
+        SystemToolchainProbe? toolchainProbe = null)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        if (_stopping || _isBranchSwitching || !ReferenceEquals(Workspace, owner)
+            || owner.Status != WorkspaceStatus.Ready || owner.ResolvedPath is not { } root)
+        {
+            return Task.FromResult(new SyntheticDbGenerationResult(OperationStatus.Cancelled, null, null, null));
+        }
+
+        var clangdExe = clangdExecutableOverride ?? SemanticOptions?.ClangdExecutable ?? BundledClangdPath;
+        if (string.IsNullOrWhiteSpace(clangdExe))
+        {
+            return Task.FromResult(new SyntheticDbGenerationResult(
+                OperationStatus.Failure, null, null, UiStrings.BundledClangdMissing,
+                new OperationError(ErrorCode.NotFound, root.DisplayPath)));
+        }
+
+        CancelSyntheticClangdGeneration();
+        var linked = CancellationTokenSource.CreateLinkedTokenSource(owner.Token, ct);
+        _syntheticDbCancellation = linked;
+        var requestId = _syntheticDbRequestIds.Advance();
+        var epoch = owner.Epoch;
+        var contentEpoch = owner.ContentEpoch;
+        var officialDatabase = SemanticOptions?.CompilationDatabase;
+
+        var task = RunSyntheticClangdAsync(owner, root, clangdExe, officialDatabase, regenerate, epoch, contentEpoch, requestId, linked, toolchainProbe);
+        _retiredSyntheticDbWork.RemoveAll(static t => t.IsCompleted);
+        if (!_activeSyntheticDbWork.IsCompleted)
+            _retiredSyntheticDbWork.Add(_activeSyntheticDbWork);
+        _activeSyntheticDbWork = task;
+        return task;
+    }
+
+    private async Task<SyntheticDbGenerationResult> RunSyntheticClangdAsync(
+        WorkspaceState owner,
+        SourcePath root,
+        string clangdExe,
+        string? officialDatabase,
+        bool regenerate,
+        long epoch,
+        long contentEpoch,
+        long requestId,
+        CancellationTokenSource linked,
+        SystemToolchainProbe? toolchainProbe)
+    {
+        var entered = false;
+        try
+        {
+            await _syntheticDbSlot.WaitAsync(linked.Token);
+            entered = true;
+            if (!CanAdopt())
+                return new SyntheticDbGenerationResult(OperationStatus.Cancelled, null, null, null);
+
+            var canonicalRoot = LspFilePath.Resolve(root.FullPath);
+            if (ClangdCompilationDatabase.FindOfficialDatabase(canonicalRoot, officialDatabase) is not null)
+            {
+                SyntheticStore.ClearEnabled(canonicalRoot);
+                if (CanAdopt())
+                {
+                    owner.SyntheticDb = null;
+                    owner.SyntheticDatabasePath = null;
+                    ApplyCppSemanticOptions(clangdExe, officialDatabase);
+                }
+                return new SyntheticDbGenerationResult(OperationStatus.Success, null, null, null, PromotedToOfficial: true);
+            }
+
+            if (!regenerate)
+            {
+                var cachedMeta = SyntheticStore.Load(canonicalRoot);
+                var cachedDbPath = SyntheticStore.GetDatabasePath(canonicalRoot);
+                if (cachedMeta is { IsStale: false } && cachedMeta.GeneratedContentEpoch == contentEpoch && File.Exists(cachedDbPath))
+                {
+                    var enabledMeta = cachedMeta.Enabled ? cachedMeta : cachedMeta with { Enabled = true };
+                    if (!cachedMeta.Enabled) SyntheticStore.Save(enabledMeta);
+                    if (!CanAdopt())
+                        return new SyntheticDbGenerationResult(OperationStatus.Cancelled, null, null, null);
+                    owner.SyntheticDb = enabledMeta;
+                    owner.SyntheticDatabasePath = cachedDbPath;
+                    ApplyCppSemanticOptions(clangdExe, officialDatabase);
+                    return new SyntheticDbGenerationResult(OperationStatus.Success, cachedDbPath, enabledMeta, null);
+                }
+            }
+
+            var generator = new SyntheticCompilationDatabaseGenerator(directories, SyntheticStore, toolchainProbe, _timeProvider);
+            var result = await generator.GenerateAsync(root, owner.Policy, contentEpoch, officialDatabase,
+                forceToolchainRefresh: regenerate, ct: linked.Token);
+            if (!CanAdopt())
+                return new SyntheticDbGenerationResult(OperationStatus.Cancelled, null, null, null);
+
+            if (result.PromotedToOfficial)
+            {
+                owner.SyntheticDb = null;
+                owner.SyntheticDatabasePath = null;
+                ApplyCppSemanticOptions(clangdExe, officialDatabase);
+                return result;
+            }
+
+            if (result.Status == OperationStatus.Success && result.Metadata is not null && result.DatabasePath is not null)
+            {
+                owner.SyntheticDb = result.Metadata;
+                owner.SyntheticDatabasePath = result.DatabasePath;
+                ApplyCppSemanticOptions(clangdExe, officialDatabase);
+            }
+            return result;
+        }
+        catch (OperationCanceledException) when (linked.IsCancellationRequested || _stopping || owner.Token.IsCancellationRequested)
+        {
+            return new SyntheticDbGenerationResult(OperationStatus.Cancelled, null, null, null);
+        }
+        finally
+        {
+            if (entered) _syntheticDbSlot.Release();
+            Interlocked.CompareExchange(ref _syntheticDbCancellation, null, linked);
+            linked.Dispose();
+        }
+
+        bool CanAdopt() => !_stopping
+            && !_isBranchSwitching
+            && ReferenceEquals(Workspace, owner)
+            && owner.Epoch == epoch
+            && owner.ContentEpoch == contentEpoch
+            && _syntheticDbRequestIds.Current == requestId
+            && !linked.IsCancellationRequested
+            && !owner.Token.IsCancellationRequested;
+    }
+
+    internal void CancelSyntheticClangdGeneration()
+    {
+        var cts = Interlocked.Exchange(ref _syntheticDbCancellation, null);
+        if (cts is null) return;
+        try { cts.Cancel(); }
+        catch (ObjectDisposedException) { }
+    }
+
+    internal void DisableSyntheticClangd(WorkspaceState owner)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        CancelSyntheticClangdGeneration();
+        if (owner.ResolvedPath is { } root)
+            SyntheticStore.ClearEnabled(LspFilePath.Resolve(root.FullPath));
+        owner.SyntheticDb = null;
+        owner.SyntheticDatabasePath = null;
+        var officialDb = SemanticOptions?.CompilationDatabase;
+        if (officialDb is null && (owner.ResolvedPath is null || ClangdCompilationDatabase.FindOfficialDatabase(owner.ResolvedPath.FullPath, null) is null))
+            ApplyCppSemanticOptions(clangdExecutable: null, officialDatabase: null);
+        else
+            ApplyCppSemanticOptions(SemanticOptions?.ClangdExecutable, officialDb);
+    }
+
+    internal void ClearSyntheticDbForOfficial(WorkspaceState owner)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        CancelSyntheticClangdGeneration();
+        if (owner.ResolvedPath is { } root)
+            SyntheticStore.ClearEnabled(LspFilePath.Resolve(root.FullPath));
+        owner.SyntheticDb = null;
+        owner.SyntheticDatabasePath = null;
+    }
+
+    internal void HandleOfficialDbPromotion(WorkspaceState owner)
+    {
+        ClearSyntheticDbForOfficial(owner);
+        ApplyCppSemanticOptions(SemanticOptions?.ClangdExecutable ?? BundledClangdPath, SemanticOptions?.CompilationDatabase);
+    }
+
+    private void ReconcileSyntheticClangdAfterBranchSwitch(WorkspaceState owner)
+    {
+        if (owner.ResolvedPath is not { } root) return;
+        var canonicalRoot = LspFilePath.Resolve(root.FullPath);
+        if (ClangdCompilationDatabase.FindOfficialDatabase(canonicalRoot, SemanticOptions?.CompilationDatabase) is not null)
+        {
+            SyntheticStore.ClearEnabled(canonicalRoot);
+            owner.SyntheticDb = null;
+            owner.SyntheticDatabasePath = null;
+            _clangd = null;
+            return;
+        }
+        if (owner.SyntheticDb is { Enabled: true } meta)
+        {
+            var stale = SyntheticStore.MarkStale(canonicalRoot) ?? meta with { IsStale = true };
+            owner.SyntheticDb = stale;
+            _clangd = null;
+        }
+    }
+
     public SearchResultNavigator ResultNavigator => !_stopping ? _resultNavigator ??= new(Tabs, Searches, reader)
         : throw new ObjectDisposedException(nameof(AppOperations));
     public Task PendingResultMoveWork => _resultNavigator?.PendingWork ?? Task.CompletedTask;
@@ -859,6 +1128,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
             if (listing.IsComplete)
             {
                 PrepareAutomaticCSharp(workspace, listing);
+                RestoreSyntheticClangdState(workspace, listing);
                 PrepareCppIndex(workspace, resolved.Value);
             }
             return listing.IsComplete ? OperationResult<WorkspaceState>.Success(workspace)
@@ -902,6 +1172,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
     private void CancelWorkspace()
     {
         List<Exception>? failures = null;
+        CancelSyntheticClangdGeneration();
         ConfigureSemanticNavigation(null);
         _cppIndex?.Dispose();
         _cppIndex = null;
@@ -1301,6 +1572,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
 
             // Stage 3: cancel/retire in-flight work across subsystems
             CancelGitOperations(failures: null);
+            CancelSyntheticClangdGeneration();
             if (cancelPresentationWork is not null)
                 await cancelPresentationWork();
             _searches?.InvalidateWorkspace();
@@ -1523,6 +1795,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         owner.GitHistoryCache.Clear();
         owner.QuickFileOpenCache.Invalidate(nextContentEpoch);
         InvalidateCppIndex();
+        ReconcileSyntheticClangdAfterBranchSwitch(owner);
         _workspaceSearchEpoch.Advance();
         _searches?.Clear();
         _quickFileOpen?.Clear();
@@ -1609,6 +1882,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         AddIfIncomplete(pending, _retiredLanguageServers);
         AddIfIncomplete(pending, _roslynPreparation);
         AddIfIncomplete(pending, _cppRestore);
+        AddIfIncomplete(pending, _activeSyntheticDbWork);
         foreach (var activeGit in _activeGitWork)
             AddIfIncomplete(pending, activeGit);
         AddIfIncomplete(pending, getPresentationPendingWork?.Invoke());

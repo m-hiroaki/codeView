@@ -154,3 +154,5 @@ UIフレーム・入力遅延・GC停止を同じ時刻軸で突き合わせる�
 | 6 | 発行形式・CPU・署名、両OS別PC・IME・Gatekeeper・オフライン、8時間と各1,000回、性能の最終回帰 |
 
 各段階で起動・本文・ツリーの回帰を確認し、未対応は未測定として残す。性能未達のために本文モデル・依存方向等を変える場合は、理由・利点・不利点・影響範囲・移行計画を提示して承認後に実施する。
+
+※ C/C++ 仮想 `compile_commands.json` 自動生成（Issue #127）のテスト ID `SCC-01`〜`SCC-08` は [15 C/C++ 向け仮想 compile_commands.json 自動生成](15-synthetic-compile-commands.md#7-テスト設計testscodeviewtests) を参照（`VisualStudioProjectParserTests`・`SyntheticCompilationDatabaseTests`・`SyntheticClangdOperationsTests` にて単体・統合検証済み）。

@@ -378,3 +378,7 @@ Roslynの初回解析と並行して約600行を含む本文をスクロール�
   - 対象ファイルの上限は `StickyScopeRanges` と共通の **2,097,152 UTF-16単位（2 MiB）**、保持シンボル上限は **8,192件** とする。上限超過や構文不完時はパネル内に理由を表示し、解析済みのシンボルまで表示する。
   - 既存簡易探索と同様、`#if` 条件評価・マクロ展開・意味解析は行わない。
 - **テスト範囲**: `DocumentSymbolScannerTests`（C#/C++ の正常系・入れ子・修飾名・ヘッダープロトタイプ・除外対象・未対応拡張子・不完構文・サイズ/件数上限・Unicode オフセット・キャンセル）、`SymbolsPanelTests`（デフォルト表示・非対応/Markdown非表示・階層/フィルタ投影・状態文言・ショートカット・非同期キャンセル・ポインター境界）、および実 GUI プローブ（`GuiReferenceChecks`）。
+
+## 12. C/C++ 向け仮想 `compile_commands.json` 自動生成（Issue #127）
+
+公式の `compile_commands.json` が存在しない C/C++ プロジェクトに対する 1-Click 仮想 DB 生成（`.sln`/`.vcxproj`・`.vscode/c_cpp_properties.json`・`compile_flags.txt`・`#include` 逆算・ハイブリッド補完・公式 DB 出現時の自動昇格）および `ClangdCompilationDatabase` / `ClangdNavigation` 連携の詳細は [15 C/C++ 向け仮想 compile_commands.json 自動生成](15-synthetic-compile-commands.md) を参照。

@@ -5,7 +5,8 @@ namespace CodeView.Navigation;
 internal enum SemanticOperation { Definition, References }
 internal readonly record struct LspPosition(int Line, int Character);
 internal sealed record SemanticReply(JsonElement Locations, string PositionEncoding, string Configuration,
-    bool IsPartial, string? Status = null);
+    bool IsPartial, string? Status = null, ClangdDatabaseOrigin Origin = ClangdDatabaseOrigin.None,
+    bool PromotedToOfficial = false);
 
 internal static class SemanticServerQuery
 {

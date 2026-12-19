@@ -10,13 +10,16 @@ internal sealed class CppDefinitionIndex(SourcePath root, ExclusionPolicy policy
     Func<bool>? searchBusy = null) : IDisposable
 {
     internal readonly record struct Match(CppIndexedFile File, CppDefinition Definition);
-    private sealed record Published(long Generation, bool Complete, Dictionary<string, List<Match>> ByName);
+    private sealed record Published(long Generation, bool Complete, Dictionary<string, List<Match>> ByName,
+        IReadOnlyDictionary<string, CppIndexedFile> Files);
 
     private readonly SemaphoreSlim _worker = new(1, 1);
     private readonly object _stateGate = new();
     private FileSystemWatcher? _watcher;
     private string? _canonicalRoot;
     private Published? _published;
+    private HashSet<string>? _pendingChangedPaths;
+    private long _pendingGeneration;
     private long _generation;
     private bool _watcherFailed;
     private bool _disposed;
@@ -27,9 +30,10 @@ internal sealed class CppDefinitionIndex(SourcePath root, ExclusionPolicy policy
         try
         {
             await _worker.WaitAsync(lifetime).ConfigureAwait(false);
+            long generation = 0;
             try
             {
-                var generation = StartObservation();
+                generation = StartObservation(deferChangesOnMacOs: true);
                 var persisted = cache.Read(lifetime);
                 if (persisted is null) return;
                 var (current, complete) = Enumerate(lifetime);
@@ -39,7 +43,11 @@ internal sealed class CppDefinitionIndex(SourcePath root, ExclusionPolicy policy
                     return;
                 Publish(persisted, generation, lifetime);
             }
-            finally { _worker.Release(); }
+            finally
+            {
+                ClearPendingChanges(generation);
+                _worker.Release();
+            }
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException) { }
@@ -51,18 +59,23 @@ internal sealed class CppDefinitionIndex(SourcePath root, ExclusionPolicy policy
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(lifetime, cancellation);
             var ct = linked.Token;
             await _worker.WaitAsync(ct).ConfigureAwait(false);
+            long generation = 0;
             try
             {
-                var generation = StartObservation();
+                generation = StartObservation(deferChangesOnMacOs: true);
                 using var writeLock = cache.BeginUpdate();
                 var previous = rebuild ? null : cache.Read(ct);
                 var (current, complete) = Enumerate(ct);
                 var snapshot = Build(current, complete, previous, progress, ct, out var stats);
-                cache.Save(snapshot, () => CanPublish(generation), ct);
+                cache.Save(snapshot, () => ReconcilePendingChanges(snapshot, generation) && CanPublish(generation), ct);
                 Publish(snapshot, generation, ct);
                 return stats;
             }
-            finally { _worker.Release(); }
+            finally
+            {
+                ClearPendingChanges(generation);
+                _worker.Release();
+            }
         });
 
     internal bool TryGet(string name, out IReadOnlyList<Match> matches, out bool complete, out long generation)
@@ -95,6 +108,7 @@ internal sealed class CppDefinitionIndex(SourcePath root, ExclusionPolicy policy
         {
             _generation++;
             _published = null;
+            _pendingChangedPaths = null;
         }
     }
 
@@ -221,7 +235,7 @@ internal sealed class CppDefinitionIndex(SourcePath root, ExclusionPolicy policy
         };
     }
 
-    private long StartObservation()
+    private long StartObservation(bool deferChangesOnMacOs = false)
     {
         lock (_stateGate)
         {
@@ -253,24 +267,148 @@ internal sealed class CppDefinitionIndex(SourcePath root, ExclusionPolicy policy
                 }
             }
             _published = null;
-            return ++_generation;
+            var generation = ++_generation;
+            if (deferChangesOnMacOs && OperatingSystem.IsMacOS())
+            {
+                _pendingGeneration = generation;
+                _pendingChangedPaths = new HashSet<string>(CppDefinitionCache.PathComparer);
+            }
+            else
+            {
+                _pendingChangedPaths = null;
+            }
+            return generation;
         }
     }
 
     private void Changed(object sender, FileSystemEventArgs change)
     {
-        if (IsIncludedChange(change.FullPath)) InvalidateObserved(sender);
+        if (IsIncludedChange(change.FullPath)) HandleObservedPaths(sender, change.FullPath, null);
     }
 
     private void Renamed(object sender, RenamedEventArgs change)
     {
-        if (IsIncludedChange(change.FullPath) || IsIncludedChange(change.OldFullPath)) InvalidateObserved(sender);
+        var includeNew = IsIncludedChange(change.FullPath);
+        var includeOld = IsIncludedChange(change.OldFullPath);
+        if (includeNew || includeOld)
+            HandleObservedPaths(sender, includeNew ? change.FullPath : null, includeOld ? change.OldFullPath : null);
     }
 
-    private void InvalidateObserved(object sender)
+    private void HandleObservedPaths(object sender, string? firstPath, string? secondPath)
+    {
+        Published? published = null;
+        lock (_stateGate)
+        {
+            if (!ReferenceEquals(sender, _watcher)) return;
+            if (!OperatingSystem.IsMacOS())
+            {
+                Invalidate();
+                return;
+            }
+            if (_pendingChangedPaths is not null && _pendingGeneration == _generation)
+            {
+                if (firstPath is not null) _pendingChangedPaths.Add(firstPath);
+                if (secondPath is not null) _pendingChangedPaths.Add(secondPath);
+                return;
+            }
+            published = _published;
+            if (published is null)
+            {
+                Invalidate();
+                return;
+            }
+        }
+        if ((firstPath is not null && !MatchesSnapshot(published.Files, firstPath))
+            || (secondPath is not null && !MatchesSnapshot(published.Files, secondPath)))
+        {
+            lock (_stateGate)
+                if (ReferenceEquals(sender, _watcher) && ReferenceEquals(_published, published)) Invalidate();
+        }
+    }
+
+    private bool ReconcilePendingChanges(CppDefinitionSnapshot snapshot, long generation)
+    {
+        if (!OperatingSystem.IsMacOS()) return true;
+        List<string>? paths = null;
+        lock (_stateGate)
+        {
+            if (_pendingChangedPaths is null || _pendingGeneration != generation || generation != _generation)
+                return generation == _generation;
+            if (_pendingChangedPaths.Count == 0) return true;
+            paths = [.. _pendingChangedPaths];
+            _pendingChangedPaths.Clear();
+        }
+        foreach (var path in paths)
+        {
+            if (!MatchesSnapshot(snapshot.Files, path))
+            {
+                lock (_stateGate)
+                    if (generation == _generation) Invalidate();
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private void ClearPendingChanges(long generation)
     {
         lock (_stateGate)
-            if (ReferenceEquals(sender, _watcher)) Invalidate();
+            if (_pendingGeneration == generation) _pendingChangedPaths = null;
+    }
+
+    private bool MatchesSnapshot(IReadOnlyDictionary<string, CppIndexedFile> indexedFiles, string fullPath)
+    {
+        if (!TryGetRelativePath(fullPath, out var relative) || relative is "" or ".")
+            return true;
+        if (Directory.Exists(fullPath))
+        {
+            var entries = 0;
+            foreach (var item in directories.WalkFiles(SourcePath.Create(relative, root.FullPath), policy,
+                CancellationToken.None, () => ++entries <= 256))
+            {
+                if (item.Kind == DirectoryWalkKind.Failed || entries > 256) return false;
+                if (item.Kind != DirectoryWalkKind.File || !CppDeclarationScanner.IncludesPath(item.Path.FullPath))
+                    continue;
+                var childRelative = Path.GetRelativePath(root.FullPath, item.Path.FullPath);
+                if (!MatchesSourceFile(indexedFiles, childRelative, item.Path)) return false;
+            }
+            return entries <= 256;
+        }
+        if (CppDeclarationScanner.IncludesPath(fullPath))
+            return MatchesSourceFile(indexedFiles, relative, SourcePath.Create(relative, root.FullPath));
+        if (File.Exists(fullPath)) return true;
+        var prefix = relative + Path.DirectorySeparatorChar;
+        var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        return !indexedFiles.Keys.Any(k => k.StartsWith(prefix, comparison));
+    }
+
+    private bool TryGetRelativePath(string fullPath, out string relative)
+    {
+        relative = Path.GetRelativePath(root.FullPath, fullPath);
+        if (!Path.IsPathRooted(relative) && !relative.StartsWith("..", StringComparison.Ordinal))
+            return true;
+        if (_canonicalRoot is not null)
+        {
+            var canonicalRelative = Path.GetRelativePath(_canonicalRoot, fullPath);
+            if (!Path.IsPathRooted(canonicalRelative) && !canonicalRelative.StartsWith("..", StringComparison.Ordinal))
+            {
+                relative = canonicalRelative;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private bool MatchesSourceFile(IReadOnlyDictionary<string, CppIndexedFile> indexedFiles, string relative, SourcePath sourcePath)
+    {
+        var exists = File.Exists(sourcePath.FullPath);
+        if (!indexedFiles.TryGetValue(relative, out var indexed)) return !exists;
+        if (!exists) return false;
+        var stamp = files.CheckStamp(sourcePath, CancellationToken.None);
+        if (indexed.Stamp == default) return stamp.Status != OperationStatus.Success;
+        return stamp.Status == OperationStatus.Success && stamp.Value == indexed.Stamp;
     }
 
     private bool IsIncludedChange(string path)
@@ -308,10 +446,19 @@ internal sealed class CppDefinitionIndex(SourcePath root, ExclusionPolicy policy
                 values.Add(new(file, definition));
             }
         }
-        lock (_stateGate)
+        while (true)
         {
             ct.ThrowIfCancellationRequested();
-            if (CanPublish(generation)) _published = new(generation, snapshot.IsComplete, byName);
+            if (!ReconcilePendingChanges(snapshot, generation)) return;
+            lock (_stateGate)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (OperatingSystem.IsMacOS() && _pendingChangedPaths is { Count: > 0 } && _pendingGeneration == generation)
+                    continue;
+                if (CanPublish(generation)) _published = new(generation, snapshot.IsComplete, byName, snapshot.Files);
+                if (_pendingGeneration == generation) _pendingChangedPaths = null;
+                return;
+            }
         }
     }
 
@@ -324,6 +471,7 @@ internal sealed class CppDefinitionIndex(SourcePath root, ExclusionPolicy policy
             watcher = _watcher;
             _watcher = null;
             _published = null;
+            _pendingChangedPaths = null;
         }
         watcher?.Dispose();
     }

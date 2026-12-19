@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -5,16 +6,24 @@ using CodeView.Resources;
 
 namespace CodeView.Navigation;
 
-internal sealed class ClangdCompilationDatabase(string root, string? selected, string cacheRoot)
+internal sealed class ClangdCompilationDatabase(string root, string? selected, string cacheRoot,
+    string? syntheticDatabase = null, SyntheticDbMetadata? syntheticMetadata = null)
 {
     private static readonly StringComparer PathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
     private HashSet<string> _sources = new(PathComparer);
-    private (string? Path, long Length, DateTime Changed)? _snapshot;
+    private (string? Path, long Length, DateTime Changed, ClangdDatabaseOrigin Origin)? _snapshot;
     private readonly string _canonicalRoot = LspFilePath.Resolve(root);
     private readonly string _cacheNamespace = Path.Combine(cacheRoot,
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(root + "\n" + selected))));
     public string CacheDirectory { get; private set; } = "";
-    public string Description => _snapshot?.Path is { } path ? Path.GetRelativePath(root, path) : UiStrings.CompilationDatabaseUnset;
+    public ClangdDatabaseOrigin Origin { get; private set; } = ClangdDatabaseOrigin.None;
+    public bool PromotedToOfficial { get; private set; }
+    public string Description => Origin switch
+    {
+        ClangdDatabaseOrigin.Synthetic => FormatSyntheticDescription(syntheticMetadata),
+        ClangdDatabaseOrigin.Official when _snapshot?.Path is { } path => Path.GetRelativePath(root, path),
+        _ => UiStrings.CompilationDatabaseUnset
+    };
     public bool IsComplete { get; private set; }
     internal bool HasCommands => _sources.Count != 0;
     public bool HasCommand(string path) => _sources.Contains(path);
@@ -23,9 +32,34 @@ internal sealed class ClangdCompilationDatabase(string root, string? selected, s
     // original compile directories and source paths, so the cache can be reused across app launches.
     public async Task<bool> RefreshAsync(CancellationToken ct)
     {
-        var source = FindDatabase(root, selected);
-        var snapshot = (source?.FullName, source?.Length ?? -1, source?.LastWriteTimeUtc ?? default);
-        if (_snapshot == snapshot) return false;
+        var official = FindOfficialDatabase(root, selected);
+        FileInfo? source;
+        ClangdDatabaseOrigin origin;
+        var promoted = false;
+        if (official is not null)
+        {
+            source = official;
+            origin = ClangdDatabaseOrigin.Official;
+            promoted = !string.IsNullOrWhiteSpace(syntheticDatabase);
+        }
+        else if (!string.IsNullOrWhiteSpace(syntheticDatabase) && File.Exists(syntheticDatabase))
+        {
+            source = new FileInfo(syntheticDatabase);
+            origin = ClangdDatabaseOrigin.Synthetic;
+        }
+        else
+        {
+            source = null;
+            origin = ClangdDatabaseOrigin.None;
+        }
+
+        var snapshot = (source?.FullName, source?.Length ?? -1, source?.LastWriteTimeUtc ?? default, origin);
+        if (_snapshot == snapshot)
+        {
+            Origin = origin;
+            PromotedToOfficial = promoted;
+            return false;
+        }
         var sources = new HashSet<string>(PathComparer);
         var complete = source is not null;
         Directory.CreateDirectory(_cacheNamespace);
@@ -89,11 +123,16 @@ internal sealed class ClangdCompilationDatabase(string root, string? selected, s
         var changed = _snapshot.HasValue && CacheDirectory != generation;
         CacheDirectory = generation;
         _snapshot = snapshot;
+        Origin = origin;
+        PromotedToOfficial = promoted;
         IsComplete = complete && sources.Count > 0;
         return changed;
     }
 
-    internal static FileInfo? FindDatabase(string root, string? selected)
+    internal static FileInfo? FindDatabase(string root, string? selected) =>
+        FindOfficialDatabase(root, selected);
+
+    internal static FileInfo? FindOfficialDatabase(string root, string? selected)
     {
         if (selected is not null)
             return File.Exists(selected) ? new FileInfo(selected) : null;
@@ -104,6 +143,21 @@ internal sealed class ClangdCompilationDatabase(string root, string? selected, s
         }
         return null;
     }
+
+    internal static FileInfo? FindEffectiveDatabase(string root, string? selected, string? syntheticDatabase)
+    {
+        if (FindOfficialDatabase(root, selected) is { } official)
+            return official;
+        return !string.IsNullOrWhiteSpace(syntheticDatabase) && File.Exists(syntheticDatabase)
+            ? new FileInfo(syntheticDatabase)
+            : null;
+    }
+
+    private static string FormatSyntheticDescription(SyntheticDbMetadata? metadata) =>
+        metadata is null
+            ? UiStrings.SyntheticClangdBadge
+            : string.Format(CultureInfo.CurrentCulture, UiStrings.SyntheticClangdDescriptionFormat,
+                SyntheticSourceKindFormatting.FormatDisplayName(metadata.SourceKind, metadata.PrimarySourceKind));
 
     private static bool TryReadPaths(JsonElement entry, string databaseDirectory, out string directory, out string file)
     {

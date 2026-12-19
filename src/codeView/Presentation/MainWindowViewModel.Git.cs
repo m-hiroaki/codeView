@@ -1575,7 +1575,14 @@ internal sealed partial class MainWindowViewModel
         nameof(MissingOnBranchTitle),
         nameof(MissingOnBranchFilePath),
         nameof(CanSwitchBackToPreviousBranch),
-        nameof(MissingOnBranchSwitchBackLabel));
+        nameof(MissingOnBranchSwitchBackLabel),
+        nameof(ShowSyntheticClangdPrompt),
+        nameof(IsSyntheticClangdGenerating),
+        nameof(IsSyntheticClangdActive),
+        nameof(SyntheticClangdBadgeText),
+        nameof(SyntheticClangdTooltip),
+        nameof(CanManageSyntheticClangd),
+        nameof(SyntheticClangdStatusSummary));
 
     public void DismissGitBranchNotice()
     {

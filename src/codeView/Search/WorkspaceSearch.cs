@@ -10,7 +10,8 @@ internal sealed record WorkspaceSearchRequest(SourcePath Root, ExclusionPolicy E
     string? Query, SearchOptions Options, long RequestId, long WorkspaceEpoch, long SearchEpoch, bool Definitions = false,
     bool Semantic = false);
 
-internal sealed record SemanticSearchSummary(string Configuration, bool IsPartial, string? Status);
+internal sealed record SemanticSearchSummary(string Configuration, bool IsPartial, string? Status,
+    bool IsSynthetic = false, bool PromotedToOfficial = false);
 
 internal sealed record SemanticOrigin(SourcePath Path, SourceStamp Stamp);
 

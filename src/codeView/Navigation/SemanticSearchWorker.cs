@@ -23,6 +23,8 @@ internal sealed class SemanticSearchWorker(FileReader files, IDocumentAdapter do
         var configuration = "";
         string? notice = null;
         var partial = false;
+        var isSynthetic = false;
+        var promotedToOfficial = false;
         var total = 0;
         var returned = 0;
         var committed = 0;
@@ -41,6 +43,8 @@ internal sealed class SemanticSearchWorker(FileReader files, IDocumentAdapter do
             var started = DateTime.UtcNow;
             var reply = await query(text, encoding => positions.PositionAt(offset, encoding), ct).ConfigureAwait(false);
             configuration = reply.Configuration;
+            isSynthetic = reply.Origin == ClangdDatabaseOrigin.Synthetic;
+            promotedToOfficial = reply.PromotedToOfficial;
             await VerifyOriginalAsync(origin, ct).ConfigureAwait(false);
             var results = new SemanticResultMapper(files).Map(reply, request.Root, request.Exclusions, origin, text, started, ct);
             await VerifyOriginalAsync(origin, ct).ConfigureAwait(false);
@@ -88,7 +92,7 @@ internal sealed class SemanticSearchWorker(FileReader files, IDocumentAdapter do
         return end;
 
         SearchCompletion Completion() => new(reason, null, null, total, returned, committed,
-            new(), new Dictionary<ErrorCode, long>(), [], new(configuration, partial, notice));
+            new(), new Dictionary<ErrorCode, long>(), [], new(configuration, partial, notice, isSynthetic, promotedToOfficial));
     }
 
     private string CaptureText(DocumentHandle handle, CancellationToken ct)

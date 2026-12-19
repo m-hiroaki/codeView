@@ -27,6 +27,9 @@ internal sealed class WorkspaceState(SourcePath requestedPath, SettingsSnapshot 
     public GitWorkspaceSnapshot? GitSnapshot { get; internal set; }
     public GitHistoryPageCache GitHistoryCache { get; } = new();
     public QuickFileOpenPathCache QuickFileOpenCache { get; } = new();
+    public Navigation.SyntheticDbMetadata? SyntheticDb { get; internal set; }
+    public string? SyntheticDatabasePath { get; internal set; }
+    public bool HasTopLevelCppIndicator { get; internal set; }
     public OperationError? Error { get; private set; }
     public bool CanSearch => Status == WorkspaceStatus.Ready && !Token.IsCancellationRequested;
 
