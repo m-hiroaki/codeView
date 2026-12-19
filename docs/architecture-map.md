@@ -498,7 +498,7 @@ sequenceDiagram
 1. Presentation が現在の Markdown 表示状態と画像等のローカルリソースを使って PDF 文書を生成する。
 2. 利用者が OS の保存ファイルピッカーで出力先を選択する。
 3. MarkdownPdfExporter が生成済み PDF を指定ストリームへ書き込む。
-4. 元の Markdown ファイルは編集・上書きしない。リモート画像や UNC パスを取得して出力を補完する構成ではない。
+4. 元の Markdown ファイルは編集・上書きしない。リモート画像や UNC パスは取得しない。
 
 ---
 
