@@ -2,7 +2,7 @@
 
 # 16. コール階層（Call Hierarchy）表示機能（Phase 1 設計案 #126）
 
-本書は、同梱言語サーバー（`clangd` / `Roslyn LSP`）の LSP 3.16+ Call Hierarchy 機能を用いて、起点シンボルに対する ±1 階層の呼び出し元（Incoming Calls）・呼び出し先（Outgoing Calls）を下部ペインのサンキー風コールフローとして表示する機能（Phase 1）の内部詳細設計を定義する。[基本設計 6.9 節](../basic-design.md#69-コール階層call-hierarchy表示機能phase-1126設計案) および PR #129 の基本設計レビュー指摘事項 6 件を反映している。
+本書は、同梱言語サーバー（`clangd` / `Roslyn LSP`）の LSP 3.16+ Call Hierarchy 機能を用いて、起点シンボルに対する ±1 階層の呼び出し元（Incoming Calls）・呼び出し先（Outgoing Calls）を下部ペインのサンキー風コールフローとして表示する機能（Phase 1）の内部詳細設計を定義する。[基本設計 6.9 節](../basic-design.md#69-コール階層call-hierarchy表示機能phase-1126設計案) および PR #129 の基本設計レビュー指摘事項 6 件・詳細設計レビュー指摘事項 8 件を反映している。
 
 ---
 
@@ -18,10 +18,10 @@
 | `Navigation/CallHierarchy/` | `CallHierarchyLspQuery.cs`（新規） | `textDocument/prepareCallHierarchy`・`callHierarchy/incomingCalls`・`callHierarchy/outgoingCalls` の JSON-RPC 送受信と応答件数・サイズ上限付き解析 |
 | `Navigation/CallHierarchy/` | `CallHierarchyNormalizer.cs`（新規） | `SymbolKind` フィルタ、短縮／フルラベル正規化、安定シンボル識別子による重複統合・自己再帰正規化・複数 `fromRanges` 集約、方向別所属 URI 付与 |
 | `Navigation/CallHierarchy/` | `ClangdCallHierarchyProvider.cs`（新規） | `clangd` 向け Call Hierarchy 実行（`ClangdCompilationDatabase.RefreshAsync`・公式昇格伝播・`_indexState` / 診断による部分結果判定） |
-| `Navigation/CallHierarchy/` | `RoslynCallHierarchyProvider.cs`（新規） | `Roslyn` 向け Call Hierarchy 実行（`WaitForProjectAsync`・`textDocument/_vs_getProjectContexts` / `_vs_projectContext` 適用・受け入れゲート） |
-| `Navigation/` | `LanguageServerSession.cs`（拡張） | `WriteInitialization` への `capabilities.textDocument.callHierarchy` 宣言追加、サーバー `callHierarchyProvider` 保持、`UseAsync` での呼び出し単位タイムアウト指定 |
-| `Navigation/` | `LspTransport.cs`（拡張） | 応答メッセージサイズ上限（32 MiB）超過時の構造化例外識別（`LspMessageTooLargeException`）による安全な打ち切り遷移 |
-| `Operations/` | `AppOperations.cs`（拡張） | 専用 1 枠（`_callHierarchySlot`）・デバウンス・世代整合（`Epoch` / `ContentEpoch` / 要求世代）・**F12 / F1 優先の `_gate` 即時キャンセル調停**・Git Phase 4 排他統合 |
+| `Navigation/CallHierarchy/` | `RoslynCallHierarchyProvider.cs`（新規） | `Roslyn` 向け Call Hierarchy 実行（`WaitForProjectAsync` の別枠待機・`textDocument/_vs_getProjectContexts` / `_vs_projectContext` 適用・受け入れゲート） |
+| `Navigation/` | `LanguageServerSession.cs`（拡張） | `WriteInitialization` への `capabilities.textDocument.callHierarchy` 宣言追加、サーバー `callHierarchyProvider` 保持、セッション起動世代（`SessionGeneration`）採番 |
+| `Navigation/` | `LspTransport.cs`（拡張） | 要求単位の事前サイズ上限（8 MiB：`Content-Length` 段階での 64 KiB 固定バッファドレイン）および 32 MiB 超過時の `LspMessageTooLargeException`（`IOException` 派生）保持・伝播、キャンセル時の `$/cancelRequest` 送信完了待機（1 秒上限） |
+| `Operations/` | `AppOperations.cs`（拡張） | 専用 1 枠（`_callHierarchySlot`）・デバウンス・世代整合（`Epoch` / `ContentEpoch` / 要求世代）＋採用直前 `SourceStamp` 鮮度再検証・**F12 / F1 優先の `_gate` 即時キャンセル調停**・Git Phase 4 排他統合 |
 | `Operations/` | `SearchResultNavigator.cs`（軽微拡張） | コール階層のノード／リボンクリックに対する `PositionEncoding` 変換・URI／ファイル鮮度検証・ジャンプ履歴連携の接続入口 |
 | `Presentation/` | `CallFlowLayoutEngine.cs`（新規・GUI 非依存） | 3 列（`-1` / `0` / `+1`）座標、リボン幅、「他 +N 件」／「上限により一部表示」集約ノード、3 次ベジェ制御点およびヒットテスト用折れ線の算出 |
 | `Presentation/` | `CallFlowPanelViewModel.cs`（新規） | パネル開閉・最大化／復元・ホバー／選択・詳細ストリップ・空状態／部分結果／打ち切り表示・リフレッシュ／起点切替コマンド |
@@ -49,9 +49,9 @@ flowchart LR
 アーキテクチャ変更は**なし**。以下の不変条件を厳守する。
 
 1. **起動・フォルダ Open 時コストゼロ（Q-01）**: コール階層パネルは初期状態 `IsVisible = false`（閉鎖）とし、ユーザーが明示的に起動するまで `CallFlowCanvasControl` のレイアウト計算・描画キャッシュ生成・LSP 起動を行わない。
-2. **F12 / F1 優先のセッション調停（Q-02）**: 同一 `LanguageServerSession` 上で F12（定義ジャンプ）または F1（参照検索）が開始された場合、進行中のコール階層要求を即時キャンセル（`$/cancelRequest` 送信）・破棄し、`_gate` を解放して既存操作の応答性を最優先する。
-3. **二重の有界化（Q-03）**: 画面表示（左右各列最大 12 件・最大 25 ノード／24 リボン）だけでなく、LSP 応答データの走査件数（片側上限 300 件）・応答サイズ（専用上限 8 MiB、トランスポート上限 32 MiB）・処理時間（専用タイムアウト 12 秒）のすべてに上限を設け、ペイン閉鎖時にスナップショットと描画キャッシュを即時破棄する。
-4. **`CallHierarchyItem` 不透明データの無損失保持**: LSP サーバーから受け取った `CallHierarchyItem` の JSON payload（`data` および未知フィールドを含む）を破壊せず保持し、`incomingCalls` / `outgoingCalls` およびダブルクリック起点切替時にそのまま返送する。
+2. **F12 / F1 優先のセッション調停（Q-02）**: 同一 `LanguageServerSession` 上で F12（定義ジャンプ）または F1（参照検索）が開始された場合、進行中のコール階層要求を即時キャンセルし、`$/cancelRequest` の送信完了（1 秒上限）を待ってから `_gate` を解放することで、サーバープロセスを強制終了させず既存操作の応答性を最優先する。
+3. **二重の有界化（Q-03）**: 画面表示（左右各列最大 12 件・最大 25 ノード／24 リボン）だけでなく、LSP 応答データの走査件数（片側上限 300 件）・応答サイズ（`Content-Length` 段階での専用上限 8 MiB 事前遮断およびトランスポート上限 32 MiB）・処理時間（LSP 往復のソフト予算 12 秒、プロジェクト初期化待機とは分離）のすべてに上限を設け、ペイン閉鎖時にスナップショットと描画キャッシュを即時破棄する。
+4. **`CallHierarchyItem` 不透明データの無損失保持と有効性管理**: LSP サーバーから受け取った `CallHierarchyItem` の JSON payload（`data` および未知フィールドを含む）を破壊せず保持し、`incomingCalls` / `outgoingCalls` およびダブルクリック起点切替時にそのまま返送する。ただし言語サーバー再起動（`SessionGeneration` 変化）または対象ファイル更新（`SourceStamp` 変化）を検知した場合は `RawItemJson` を再利用せず `prepareCallHierarchy` から再取得する。
 5. **表示名非依存のシンボル同一性と方向別 URI**: ノード同一性判定には短縮ラベルを使わず、正規化 URI + `selectionRange` + `kind` を用いる。`fromRanges` の所属文書 URI は Incoming（呼び出し元 `from` の URI）と Outgoing（起点 `item` の URI）で明確に分離する。
 6. **Roslyn 受け入れゲート**: 固定フィクスチャ（同一クラス・別クラス・別ファイル・ラムダ／ローカル関数・複数プロジェクト）での実アプリ検証を通過するまで Roslyn の返却結果を完全な呼び出し関係として扱わない。
 7. **`CppDefinitionIndex` 非拡張・完全オフライン・読み取り専用（Q-05）**: C/C++ タグ索引には手を加えず、同梱 `clangd`（公式 DB または #127 仮想 DB）および `Roslyn` とのローカル stdio 通信のみを使用する。
@@ -79,8 +79,10 @@ internal static class CallHierarchyLimits
 {
     internal const int MaxDisplayNodesPerSide = 12;          // 左右各列の最大表示ノード数（10〜12 件）
     internal const int MaxRawItemsPerDirection = 300;        // 片側あたり LSP 応答配列の走査上限（200〜500 件）
-    internal const int MaxResponseBytes = 8 * 1024 * 1024;   // コール階層応答の専用サイズ予算（8 MiB）
-    internal static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(12); // 専用短縮タイムアウト（10〜15 秒）
+    internal const int MaxResponseBytes = 8 * 1024 * 1024;   // コール階層応答の事前サイズ上限（8 MiB：Content-Length 段階で判定）
+    internal const int OversizedFrameDrainBufferBytes = 64 * 1024; // 8 MiB 超〜32 MiB 以下フレームのドレイン用固定バッファ（64 KiB）
+    internal static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(12); // LSP 往復専用ソフトタイムアウト（Roslyn 初期化待機とは分離）
+    internal static readonly TimeSpan CancelWriteTimeout = TimeSpan.FromSeconds(1); // $/cancelRequest 書込完了待機上限
     internal const int DebounceMilliseconds = 150;           // 連続起動・起点切替のデバウンス
     internal const int BezierHitSegments = 10;               // リボン中心線ヒットテスト分割数（8〜12）
     internal const double MinRibbonHitWidthDip = 10.0;       // 細いリボンでも確保する最小当たり幅
@@ -127,6 +129,8 @@ internal sealed record CallHierarchyNode(
     LspRange Range,              // item.range
     LspRange SelectionRange,     // item.selectionRange（ノードクリック時のジャンプ先）
     JsonElement RawItemJson,     // 元の CallHierarchyItem JSON（opaque data・未知フィールドを無損失保持・Clone 済み）
+    long SessionGeneration,      // RawItemJson 取得時の LanguageServerSession 起動世代
+    SourceStamp? CapturedStamp,  // 取得時点の対象ファイル鮮度スタンプ（ワークスペース内ファイルのみ記録）
     bool IsWithinWorkspace);     // ワークスペース配下かつ除外対象外か
 
 /// <summary>
@@ -161,6 +165,7 @@ internal sealed record CallGraphSnapshot(
     bool HasSelfRecursion,                 // 自己再帰あり（起点カードに「↻ 再帰」バッジ表示）
     int SelfRecursionCount,                // 自己再帰の呼び出し箇所数
     string PositionEncoding,               // セッション合意済み ("utf-8" / "utf-16" / "utf-32")
+    long SessionGeneration,                // 取得時の LanguageServerSession 起動世代
     string EngineLabel,                    // "clangd" / "clangd（推定設定）" / "Roslyn" 等
     ClangdDatabaseOrigin ClangdOrigin,
     bool PromotedToOfficial,
@@ -193,6 +198,7 @@ internal interface ICallHierarchyProvider
         SourcePath root,
         ExclusionPolicy policy,
         CallHierarchyNode originItem,
+        long expectedSessionGeneration,
         CancellationToken ct);
 }
 ```
@@ -221,23 +227,33 @@ internal interface ICallHierarchyProvider
      }
    }
    ```
-2. **サーバー能力の保持**：
+2. **サーバー能力と起動世代の保持**：
    - `StartAsync` の `initialize` 応答から `capabilities.callHierarchyProvider` を読み取り、`internal bool SupportsCallHierarchy { get; private set; }` として保持する（`ValueKind == JsonValueKind.True || ValueKind == JsonValueKind.Object` のとき `true`）。
    - `SupportsCallHierarchy == false` の場合、コール階層要求を発行せず即座に `CallHierarchyCompletionKind.Unsupported` を返す。
-3. **呼び出し単位のタイムアウト指定（`UseAsync` オーバーロード）**：
-   - 既存の `UseAsync<T>(Func<LspTransport, CancellationToken, Task<T>> action, CancellationToken ct)` に加え、`TimeSpan? timeoutOverride = null` を受け取るオーバーロードを設ける。
-   - コール階層からは `CallHierarchyLimits.RequestTimeout`（12 秒）を指定する。
-   - **重要（プロセス強制終了の回避）**：既存の `LanguageServerSession.UseAsync` は `!ct.IsCancellationRequested && !_closing.IsCancellationRequested` のとき（タイムアウト時）のみ `StopAsync(force: true)` を呼ぶ。F12 / F1 優先割り込みやユーザー操作によるキャンセル時は `ct.IsCancellationRequested == true` となるため、`LspTransport` が `$/cancelRequest` を送信したうえでサーバープロセスを殺さず `_gate` のみを安全解放する。
+   - サーバー起動／再起動のたびに単調増加する `internal long SessionGeneration { get; private set; }` を `StartAsync` 完了時に採番する。これにより、`CallHierarchyItem.data`（`RawItemJson`）がどの言語サーバープロセス世代に属するかを厳密に判定できる。
+3. **ソフトタイムアウトとハードウォッチドッグの分離（プロセス強制終了の回避）**：
+   - 既存の `LanguageServerSession.UseAsync` は既定のハードタイムアウト（45 秒）超過時（`!ct.IsCancellationRequested && !_closing.IsCancellationRequested`）に `StopAsync(force: true)` でサーバープロセスを強制終了する。
+   - コール階層専用の短縮予算（`CallHierarchyLimits.RequestTimeout = 12 秒`）を `UseAsync` のハードタイムアウトとして渡すと、コール階層だけが 12 秒を超過した際に Roslyn / clangd プロセスごと強制終了してしまい、直後の F12 / F1 までコールド再起動を強いられる。
+   - そのため、`UseAsync` 自体はハング検知用の既存 45 秒ハードウォッチドッグを維持し、コール階層側では**呼び出し元 `ct` と連結したソフトタイムアウト用 `CancellationTokenSource`（`softCts.CancelAfter(12s)`）**を作成して `LspTransport` へ渡す。これにより：
+     - **12 秒ソフト予算超過・F12 / F1 優先割り込み・ユーザーキャンセル時**：いずれも `softCts.Token`（または `ct`）がキャンセル扱いとなるため、`LspTransport` が `$/cancelRequest` を送信してサーバープロセスを殺さず `_gate` のみを安全解放し、12 秒超過時は `CallHierarchyCompletionKind.ResponseTruncated`（タイムアウト打ち切り）へ遷移する。
+     - **45 秒ハードウォッチドッグ超過時**：サーバーがキャンセル応答すら返さず完全ハングした異常系に限り、`UseAsync` が `StopAsync(force: true)` でプロセスを再起動復旧させる。
 
-### 3.2 `LspTransport` の応答サイズ上限と安全な境界処理
+### 3.2 `LspTransport` の応答サイズ上限（事前遮断）・構造化例外・キャンセル順序保証
 
-- 現行 `LspTransport` は `MaximumMessageBytes = 32 * 1024 * 1024`（32 MiB）を超過すると `InvalidDataException` を投げてトランスポートを閉じる。
-- 詳細設計では以下を追加する：
-  1. `ParseLength` で `MaximumMessageBytes` 超過を検知した際に専用の `LspMessageTooLargeException`（`InvalidDataException` 派生）を送出する。
-  2. `CallHierarchyLspQuery` は `LspMessageTooLargeException` および、受信済み JSON の生テキスト長が `CallHierarchyLimits.MaxResponseBytes`（8 MiB）を超過した場合を捕捉し、アプリやパネルをクラッシュさせず `CallHierarchyCompletionKind.ResponseTruncated`（`「LSP 応答がサイズ上限を超えたため表示を打ち切りました」`）へ安全遷移する。
-  3. 32 MiB 超過により `LspTransport` が閉鎖された場合、次回の F12 / F1 / コール階層要求時には既存の `LanguageServerSession.UseAsync` の自動再起動経路（`if (_transport.IsClosed) await StartAsync(...)`）で自動復旧する。
+1. **`LspMessageTooLargeException` の継承型と伝播経路**：
+   - .NET の `System.IO.InvalidDataException` は `sealed` クラスであり継承できないため、`LspMessageTooLargeException` は **`IOException` 派生**（`internal sealed class LspMessageTooLargeException : IOException`）として定義する。
+   - 現行 `LspTransport.ReadMessagesAsync()` は例外捕捉時に一律 `new IOException("言語サーバーの応答を読み取れませんでした。", error)` へ包み直して待機中要求へ完了通知しているが、これを改め **`LspMessageTooLargeException` 発生時は包み直さずそのまま保持して待機中要求へ伝播する**（`CallHierarchyLspQuery` が型付きで確実に捕捉し `ResponseTruncated` へ遷移できるようにする）。
+2. **`Content-Length` 段階での 8 MiB 事前遮断と 32 MiB 上限の 2 段階制御**：
+   - 受信済み JSON テキスト長を後追いで検査する方式では、`LspTransport.ReadFrameAsync()` が先に最大 32 MiB のバッファ確保および `JsonDocument` パースを完了してしまい、ピークメモリ削減にならない。
+   - そのため、`LspTransport.RequestAsync` に省略可能な要求単位上限 `int? maxResponseBytes = null`（既定 `MaximumMessageBytes = 32 MiB`、コール階層時は `CallHierarchyLimits.MaxResponseBytes = 8 MiB`）を追加し、**`ReadFrameAsync()` の `Content-Length` ヘッダー解析直後（本体バッファ確保および `JsonDocument` パース前）**で以下の 2 段階判定を行う：
+     - **`contentLength > MaximumMessageBytes`（32 MiB 超）**：本体バッファを確保せず即座に `LspMessageTooLargeException` を送出してトランスポートを閉じ、待機中要求へ `LspMessageTooLargeException` をそのまま伝播する（次回 F12 / F1 / コール階層要求時は `LanguageServerSession.UseAsync` の `if (_transport.IsClosed) await StartAsync(...)` で自動復旧する）。
+     - **`requestMaxBytes < contentLength <= MaximumMessageBytes`（コール階層時の 8 MiB 超〜32 MiB 以下）**：`LanguageServerSession._gate` により当該セッション上で進行中の要求は単一に直列化されているため、本体バッファ確保も `JsonDocument` パースも行わず、**64 KiB の固定スクラッチバッファ（`OversizedFrameDrainBufferBytes`）で標準出力から該当フレームを読み捨て（ドレイン）**したうえで、進行中のコール階層要求のみを `LspMessageTooLargeException` で完了させる。これにより **32 MiB の DOM 確保を防ぎつつトランスポートとサーバープロセスを生存維持**でき、直後の F12 / F1 へ影響しない。
+   - `CallHierarchyLspQuery` は `LspMessageTooLargeException` を捕捉し、アプリやパネルをクラッシュさせず `CallHierarchyCompletionKind.ResponseTruncated`（`「LSP 応答がサイズ上限を超えたため表示を打ち切りました」`）へ安全遷移する。
+3. **キャンセル時の `$/cancelRequest` 書込完了待機（`_gate` 解放との競合防止）**：
+   - 現行 `LspTransport.RequestAsync()` はキャンセル時に `_ = CancelRequestAsync(id);`（fire-and-forget）で即座に `OperationCanceledException` を投げるため、`LanguageServerSession.UseAsync()` の `finally { _gate.Release(); }` が `$/cancelRequest` の `_output` 書込完了より先に走り、後続の F12 / F1 リクエストが `$/cancelRequest` より先にサーバーへ送信される競合が起き得る。
+   - これを防ぐため、`LspTransport.RequestAsync()` のキャンセル経路では **`await CancelRequestAsync(id)`（書込タイムアウト上限 `CallHierarchyLimits.CancelWriteTimeout = 1 秒`、サーバー応答は待たず `_output` への書込・フラッシュ完了のみ待機し、ストリーム破損時の書込 I/O 例外は握り潰す）を完了してから `OperationCanceledException` を再送出する**契約へ変更する。これにより、`_gate` 解放前に必ず `$/cancelRequest` が標準入力へ送出済みであることが保証される。
 
-### 3.3 3 往復シーケンスと `CallHierarchyItem` 不透明 `data` 保持
+### 3.3 3 往復シーケンスと `CallHierarchyItem` 選択規則・不透明 `data` 保持
 
 ```mermaid
 sequenceDiagram
@@ -247,27 +263,35 @@ sequenceDiagram
     participant Lsp as LspTransport / Server
 
     Ops->>Prov: QueryFromPositionAsync(ct)
-    Prov->>Sess: UseAsync(timeoutOverride: 12s, ct)
+    Prov->>Sess: UseAsync(ct) ※ハード45s維持
+    Note over Prov,Sess: Roslyn のみ: WaitForProjectAsync(最大8s) をソフト12s予算開始前に待機
+    Note over Prov: ここからソフトタイムアウト CTS (12s) を開始
     Sess->>Lsp: SynchronizeAsync (didClose / didOpen)
-    Note over Prov,Lsp: Roslyn のみ: WaitForProjectAsync + _vs_getProjectContexts
-    Prov->>Lsp: 1. textDocument/prepareCallHierarchy (+ _vs_projectContext)
-    Lsp-->>Prov: CallHierarchyItem[] (rawItemJson = item.Clone())
-    Note over Prov: rawItemJson（data / 未知フィールド含む）をそのまま保持
-    Prov->>Lsp: 2. callHierarchy/incomingCalls { item: rawItemJson }
+    Note over Prov,Lsp: Roslyn のみ: _vs_getProjectContexts
+    Prov->>Lsp: 1. textDocument/prepareCallHierarchy (+ _vs_projectContext, maxBytes: 8 MiB)
+    Lsp-->>Prov: CallHierarchyItem[] (決定論的選択 → rawItemJson = item.Clone())
+    Note over Prov: rawItemJson（data / 未知フィールド含む）＋SessionGeneration＋CapturedStamp を保持
+    Prov->>Lsp: 2. callHierarchy/incomingCalls { item: rawItemJson } (maxBytes: 8 MiB)
     Lsp-->>Prov: CallHierarchyIncomingCall[] (最大 300 件で走査打ち切り)
-    Prov->>Lsp: 3. callHierarchy/outgoingCalls { item: rawItemJson }
+    Prov->>Lsp: 3. callHierarchy/outgoingCalls { item: rawItemJson } (maxBytes: 8 MiB)
     Lsp-->>Prov: CallHierarchyOutgoingCall[] (最大 300 件で走査打ち切り)
     Prov-->>Ops: CallHierarchyQueryResult (CallGraphSnapshot)
 ```
 
 - **位置指定からの起動（`QueryFromPositionAsync`）**：
-  1. 単一の `session.UseAsync` 内で `SynchronizeAsync` → `prepareCallHierarchy` → `incomingCalls` → `outgoingCalls` を実行する（途中で別文書の `SynchronizeAsync` が割り込んで `CallHierarchyItem` が無効化されるのを防ぐ）。
-  2. 各往復の直前および応答解析中に `token.ThrowIfCancellationRequested()` を確認する。
-  3. `prepareCallHierarchy` が空配列または `null` を返した場合は、後続 2 往復を発行せず `CallHierarchyCompletionKind.Empty` を返す。複数アイテムが返った場合は先頭アイテムを採用する。
-  4. 採用した `CallHierarchyItem` は `item.Clone()` して `RawItemJson` に保持し、`incomingCalls` / `outgoingCalls` の `params.item` へ `rawItemJson.WriteTo(writer)` で**そのまま無加工送信**する。
+  1. 単一の `session.UseAsync` 内で（Roslyn のみ `WaitForProjectAsync` 完了後に 12 秒ソフトタイムアウト CTS を開始し）`SynchronizeAsync` → `prepareCallHierarchy` → `incomingCalls` → `outgoingCalls` を実行する（途中で別文書の `SynchronizeAsync` が割り込んで `CallHierarchyItem` が無効化されるのを防ぐ）。
+  2. 各往復の直前および応答解析中に `softToken.ThrowIfCancellationRequested()` を確認する。
+  3. `prepareCallHierarchy` が空配列または `null` を返した場合は、後続 2 往復を発行せず `CallHierarchyCompletionKind.Empty` を返す。
+  4. **`prepareCallHierarchy` が複数アイテムを返した場合の決定論的選択規則**（LSP 3.17 では配列先頭が最優先とは保証されないため、単純な先頭採用は行わない）：
+     1. `selectionRange` がキャレット位置（`LspPosition`）を包含するアイテムを優先抽出する（該当なしの場合は `range` がキャレット位置を包含するアイテムへフォールバック）。
+     2. 呼び出し可能シンボル種別（`Method = 6` / `Constructor = 9` / `Function = 12`）を優先する。
+     3. `selectionRange` の範囲幅（行数・文字幅）が最も狭い（最も具体的な）アイテムを優先する。
+     4. それでも同順位の候補が複数残る場合は、`CanonicalPath` → `SelectionRange.Start` の決定論的順序で 1 件を採用しつつ、`IsPartial = true` および曖昧注記（`UiStrings.CallHierarchyAmbiguousPrepareNotice`）を付与する。
+  5. 採用した `CallHierarchyItem` は `item.Clone()` して `RawItemJson` に保持し、取得時の `session.SessionGeneration` および対象ファイルの `CapturedStamp` と合わせてノードへ記録する。`incomingCalls` / `outgoingCalls` の `params.item` へは `rawItemJson.WriteTo(writer)` で**そのまま無加工送信**する。
 - **ダブルクリックによる起点切替（`QueryFromItemAsync`）**：
-  - クリックされた隣接ノードの `CallHierarchyNode.RawItemJson`（元の `data` と未知フィールドをそのまま保持）を `params.item` として `incomingCalls` / `outgoingCalls` を直接発行する（`prepareCallHierarchy` を省略できるため 2 往復で完結し、再構成による `data` 欠損が起きない）。
-  - ただしサーバーが `LspRequestException`（アイテム失効等）を返した場合は、対象ノードの `CanonicalPath` + `SelectionRange.Start` で 1 回だけ `prepareCallHierarchy` からフォールバック再取得する。
+  1. **セッション世代検証**：`session.SessionGeneration != expectedSessionGeneration`（または `originItem.SessionGeneration` 不一致）の場合、言語サーバー再起動により `RawItemJson` 内の不透明 `data` が失効している（再起動後サーバーがエラーではなく `null` / `[]` を返して「0 件」と誤認される恐れがある）ため、**`RawItemJson` を再利用せず直ちに `SynchronizeAsync` ＋ `prepareCallHierarchy` 経路で再取得する**。
+  2. **対象ファイル鮮度検証**：対象ノードがワークスペース内ファイルである場合、実行前に `FileReader.CheckStampAsync` で最新スタンプを確認し、`originItem.CapturedStamp` と不一致（外部編集済み）または `CapturedStamp == null` の場合は `RawItemJson` を再利用せず、最新ファイル内容を読み直して `SynchronizeAsync` ＋ `prepareCallHierarchy` から再取得する（削除済み・ルート外時は安全に拒否して通知する）。
+  3. 上記 1・2 をいずれも通過した場合のみ、保持済み `CallHierarchyNode.RawItemJson` を `params.item` として `incomingCalls` / `outgoingCalls` を直接発行する（2 往復で完結し `data` 欠損が起きない）。サーバーが `LspRequestException` を返した場合も 1 回だけ `prepareCallHierarchy` へフォールバックする。
 
 ### 3.4 `clangd` 向け実装（`ClangdCallHierarchyProvider`）
 
@@ -279,9 +303,9 @@ sequenceDiagram
 
 ### 3.5 `Roslyn` 向け実装（`RoslynCallHierarchyProvider`）
 
-- 既存の `RoslynNavigation.SearchAsync` と同一のプロジェクト初期化・コンテキスト解決を適用する：
-  1. `WaitForProjectAsync(token)` で `workspace/projectInitializationComplete` を待機（最大 8 秒）。
-  2. `GetProjectContextAsync(transport, uri, token)`（`textDocument/_vs_getProjectContexts`）を実行し、`(context, label, contextIsPartial)` を取得する。
+- 既存の `RoslynNavigation.SearchAsync` と同一のプロジェクト初期化・コンテキスト解決を適用しつつ、初期化待機を LSP 往復タイムアウト予算から分離する：
+  1. `session.UseAsync` 内でサーバー起動を確認した直後、**コール階層 12 秒ソフトタイムアウト開始前**に `WaitForProjectAsync(ct)` で `workspace/projectInitializationComplete` を待機する（最大 8 秒、ユーザー操作や F12 / F1 割り込みの `ct` で即時中断可能）。これによりコールド起動直後でも後続の LSP 往復へ丸ごと 12 秒の予算を確保する（最悪合計 20 秒以内、ハードウォッチドッグ 45 秒以内）。
+  2. `WaitForProjectAsync` 完了後に 12 秒ソフトタイムアウト CTS（`softCts`）を開始し、`GetProjectContextAsync(transport, uri, softToken)`（`textDocument/_vs_getProjectContexts`）を実行して `(context, label, contextIsPartial)` を取得する。
   3. `textDocument/prepareCallHierarchy` リクエストの `textDocument` オブジェクトに `_vs_projectContext` を付与する（`SemanticServerQuery.RequestAsync` と同一形式）。
   4. `!loaded || _projectScopePartial || Volatile.Read(ref _loadIssue) != 0 || contextIsPartial` のいずれかが真のときは `IsPartial = true` とし、既存と同じ理由文言（`UiStrings.RoslynProjectNotReady` / `RoslynConfigurationAmbiguous` 等）を `StatusNotice` に設定する。
   5. 後続の `incomingCalls` / `outgoingCalls` には `prepareCallHierarchy` が返した `RawItemJson`（Roslyn 側のプロジェクトコンテキスト情報や `data` を含む）をそのまま渡す。
@@ -353,6 +377,7 @@ bool CanAdoptCallHierarchy() => !_stopping
     && !owner.Token.IsCancellationRequested;
 ```
 
+- **採用直前のファイル鮮度再検証（外部編集対策）**：3 往復の LSP 通信中に起点ファイルが外部編集されても `Workspace.Epoch` / `ContentEpoch` は変化しないため、`CanAdoptCallHierarchy()` が真であっても UI 採用直前に **`FileReader.CheckStampAsync` で起点ファイルの最新 `SourceStamp` を `snapshot.OriginStamp` と照合**する。不一致を検知した場合は取得結果を破棄し、古いスナップショットを反映せず「起点ファイルが外部で更新されたため再取得してください」（`UiStrings.CallHierarchyOriginStaleNotice`）を表示する（ダブルクリック起点切替時は対象ノードの最新スタンプを基準に同様に検証する）。
 - 連続実行（ショートカット連打・ノードダブルクリック連打）には **150ms デバウンス**（`CallHierarchyLimits.DebounceMilliseconds`）を適用し、先行の `_callHierarchyCts` をキャンセルして最新 1 件のみを実行する。
 
 ### 4.2 `LanguageServerSession._gate` の F12 / F1 優先プリエンプション
@@ -373,13 +398,14 @@ sequenceDiagram
     User->>Ops: F12 (定義ジャンプ) を実行
     Ops->>Ops: CancelActiveCallHierarchy(PreemptedByNavigation)
     Ops->>CH: _callHierarchyCts.Cancel()
-    CH->>Sess: $/cancelRequest 送信・_gate を即時解放（プロセス非 Kill）
+    CH->>Sess: $/cancelRequest 書込・フラッシュ完了待機 (最大1s) → _gate 解放（プロセス非 Kill）
     CH-->>Ops: Cancelled（結果を破棄・前回表示を維持または中断通知）
     Ops->>Nav: SearchDefinitions 開始
-    Nav->>Sess: _gate を即座に取得して F12 応答
+    Nav->>Sess: _gate 取得後に F12 送信（$/cancelRequest より必ず後着）
 ```
 
 - `AppOperations` の F12（定義ジャンプ）および F1（参照検索）の開始入口（セマンティック探索起動直前）で、同一言語のコール階層要求が実行中であれば **`CancelActiveCallHierarchy(reason: PreemptedByNavigation)`** を同期的に呼び出す。
+- 3.2 節の契約により、`LspTransport.RequestAsync` は `$/cancelRequest` の標準入力書込完了（上限 1 秒）を待ってから `OperationCanceledException` で抜けるため、`UseAsync` の `finally { _gate.Release(); }` が `$/cancelRequest` 書込完了より先に実行される競合は発生せず、サーバー側は常に `$/cancelRequest` を F12 / F1 リクエストより先に受信する。
 - 中断されたコール階層要求の結果は破棄し、中途半端なグラフ（例：Incoming のみ取得済み等）を UI へ反映しない。UI 側は直前に有効なスナップショットがあれば維持しつつ、ヘッダーに「定義ジャンプ／参照検索を優先したため中断しました（更新ボタンで再取得できます）」の控えめな状態を表示する。
 
 ### 4.3 ライフサイクル別挙動一覧
@@ -399,12 +425,22 @@ sequenceDiagram
 
 ## 5. UI・レイアウト計算・Avalonia 12 ネイティブ描画・操作詳細
 
-### 5.1 `MainWindow.axaml` レイアウト統合
+### 5.1 `MainWindow.axaml` レイアウト統合と最大化／復元時の行制約制御
 
-- 中央エディタ領域の `Grid` を 3 行構成へ拡張する：
-  - Row 0（`*`, `MinHeight="140"`）：既存のソース本文／Markdown プレビュー／Diff ビューア
-  - Row 1（`Auto`）：水平 `GridSplitter`（`Height="6"`, `ResizeDirection="Rows"`, `ResizeBehavior="PreviousAndNext"`, `IsVisible="{Binding CallFlow.IsPanelOpen}"`）
-  - Row 2（`Auto` / 開閉時に初期 `260` DIP、`MinHeight="140"`、最大化時は Row 0 を折りたたみ）：コール階層パネル（`IsVisible="{Binding CallFlow.IsPanelOpen}"`）
+- 中央エディタ領域の `Grid`（`x:Name="CenterWorkspaceGrid"`）を 3 行構成へ拡張する：
+  - Row 0（エディタコンテナ `x:Name="EditorHost"`）：既存のソース本文／Markdown プレビュー／Diff ビューア
+  - Row 1（水平 `GridSplitter`, `Height="6"`, `ResizeDirection="Rows"`, `ResizeBehavior="PreviousAndNext"`）：上下分割リサイズ用スプリッター
+  - Row 2（コール階層パネル `x:Name="CallFlowPanelHost"`）：コール階層パネル
+- **最大化／復元と `MinHeight` の整合（Row 0 固定 `MinHeight="140"` による折りたたみ不能の回避）**：
+  - Row 0 / Row 2 の `RowDefinition.MinHeight` および `Height` を XAML に静的に固定せず、`MainWindow.axaml.cs` が `CallFlow.IsPanelOpen` および `CallFlow.IsMaximized` の状態遷移に応じて `CenterWorkspaceGrid.RowDefinitions` と各ホストの `IsVisible` を以下の表どおり動的に切り替える。
+
+| パネル状態 | Row 0（`EditorHost`） | Row 1（`GridSplitter`） | Row 2（`CallFlowPanelHost`） |
+| --- | --- | --- | --- |
+| **閉鎖（初期状態）** | `IsVisible=true`, `Height=*`, `MinHeight=140` | `IsVisible=false`, `Height=Auto` | `IsVisible=false`, `Height=Auto`, `MinHeight=0` |
+| **通常表示（開・非最大化）** | `IsVisible=true`, `Height=*`, `MinHeight=140` | `IsVisible=true`, `Height=Auto` | `IsVisible=true`, `Height=復元高さ(初期 260 DIP)`, `MinHeight=140` |
+| **最大化（`IsMaximized=true`）** | **`IsVisible=false`, `Height=0`, `MinHeight=0`** | `IsVisible=false`, `Height=Auto` | `IsVisible=true`, **`Height=*`**, `MinHeight=140` |
+
+  - 最大化へ遷移する直前に通常表示時の Row 2 実測高さ（`ActualHeight`、範囲外時は `260` DIP へクランプ）を保存し、復元（`IsMaximized = false`）時にその高さへ戻す。パネル閉鎖時は `IsMaximized` を `false` にリセットする。
 - パネル構成（縦 3 段）：
   1. **ヘッダー（高さ 32 DIP）**：起点シンボル名・解析エンジン／状態バッジ（`clangd` / `clangd（推定設定）` / `Roslyn` / `索引作成中（部分結果）` / `上限により一部表示`）・リフレッシュボタン・最大化／元に戻すボタン・閉じるボタン（`×`）
   2. **キャンバス領域（`*`）**：`ScrollViewer`（縦横自動スクロール）内に `CallFlowCanvasControl` を配置。空状態・未設定・取得不能時はオーバーレイ空状態ビューを表示
@@ -474,6 +510,8 @@ UI フレームワーク型（`Avalonia.*`）を一切参照せず、`double` �
 | `CallHierarchyTruncatedNode` | `上限により一部表示` |
 | `CallHierarchySelfRecursionBadge` | `↻ 再帰` |
 | `CallHierarchyPreemptedNotice` | `定義ジャンプ／参照検索を優先したためコール階層取得を中断しました。更新ボタンで再取得できます。` |
+| `CallHierarchyOriginStaleNotice` | `起点ファイルが外部で更新されたため取得結果を破棄しました。再読込後に更新ボタンで再取得してください。` |
+| `CallHierarchyAmbiguousPrepareNotice` | `複数候補からカーソル位置に最も狭く一致するシンボルを選択しました（部分結果）。` |
 | `CallHierarchyRoslynPartialNotice` | `Roslyn の仕様により一部構文（ラムダ等）の呼び出しが表示されない場合があります。` |
 | `CallHierarchyRoslynUnsupported` | `Roslyn の解析制限により、現在 C# のコール階層表示には未対応です（C/C++ のみ対応）。` |
 
@@ -487,12 +525,13 @@ UI フレームワーク型（`Avalonia.*`）を一切参照せず、`double` �
 | --- | --- |
 | Incoming 0 件 / Outgoing 0 件 / 両方 0 件 | 該当側を「呼び出しなし（0 件）」と明示（打ち切り状態とは明確に区別） |
 | 全件取得済みで左右 12 件超過 | 上位 12 件＋末尾に「他 +N 件」集約ノードを表示（`Completion = DisplayCapped`） |
-| LSP 応答が 300 件超・8 MiB 超・32 MiB 超過エラー・12 秒タイムアウト | 走査・通信を安全に打ち切り「上限により一部表示」（`Completion = ResponseTruncated`）を表示。32 MiB 超過でトランスポートが閉じた場合も次回操作で自動再起動 |
+| LSP 応答が 300 件超・8 MiB 超（事前ドレイン）・32 MiB 超過エラー・12 秒ソフトタイムアウト | 走査・通信を安全に打ち切り「上限により一部表示」（`Completion = ResponseTruncated`）を表示。8 MiB 超〜32 MiB 以下および 12 秒ソフトタイムアウトではサーバープロセスを生かしたまま復旧し、32 MiB 超過や 45 秒ハングでトランスポートが閉じた場合も次回操作で自動再起動 |
 | 自己再帰関数 | 自己ループリボンを描画せず、起点カードに `↻ 再帰` バッジ（呼び出し回数付き）を表示 |
 | 同名オーバーロード・別ファイル同名メソッド | `CallHierarchySymbolId`（正規化 URI＋`selectionRange`＋`kind`）で別ノードとして維持し、ツールチップ／詳細ストリップでフルシグネチャと相対パスを区別 |
 | 過去リビジョン仮想タブ・Diff 仮想タブ・非 C#/C/C++ タブ | コマンド無効化・ショートカット無操作 |
+| 取得中の起点ファイル外部編集・ダブルクリック対象ファイルの外部編集・言語サーバー再起動 | 採用直前および起点切替前の `SourceStamp` 検証で古い結果を破棄・再取得案内。サーバー再起動（`SessionGeneration` 変化）またはファイル更新時は `RawItemJson` を再利用せず `prepareCallHierarchy` から再取得 |
 | ジャンプ対象ファイルが外部編集・削除済み・ルート外 | 既存の `FileReader.CheckStampAsync`・`LspFilePath.IsWithin` 検証で安全に拒否または再取得案内 |
-| コール階層取得中に F12 / F1 を実行 | コール階層を即時キャンセル・破棄して `_gate` を解放し、F12 / F1 を即座に実行 |
+| コール階層取得中に F12 / F1 を実行 | `$/cancelRequest` 書込完了後に `_gate` を解放してコール階層結果を破棄し、F12 / F1 を即座に実行 |
 
 ### 6.2 性能見積り（目標・暫定予算）
 
@@ -501,9 +540,10 @@ UI フレームワーク型（`Avalonia.*`）を一切参照せず、`double` �
 | アプリ起動・フォルダ Open 時の追加コスト | **0 ms** | パネル初期閉鎖・未初期化 |
 | `CallFlowLayoutEngine.Compute`（最大 25 ノード／24 リボン） | **< 2 ms** | 定数上限の単純座標・ベジェ計算のみ |
 | ホバー時のヒットテスト＋再描画 | **< 4 ms / frame**（60Hz 維持） | キャッシュ済み `FormattedText` / `StreamGeometry` 再利用、GC 割り当てゼロ |
-| LSP コール階層 3 往復タイムアウト | 最大 **12 秒** | 専用短縮タイムアウト（45 秒占有を防止） |
-| F12 / F1 割り込み時の `_gate` 解放待ち | **< 100 ms**（`$/cancelRequest` 送信後） | 遅延モック LSP の結合試験（`CH-08`）で検証 |
-| 常駐メモリ（パネル開時） | **< 2 MiB**（1 起点スナップショット＋最大 25 カード描画キャッシュ） | パネル閉鎖時に即時解放 |
+| LSP コール階層 3 往復ソフトタイムアウト | 最大 **12 秒**（Roslyn 初期化待機最大 8 秒は別枠） | ソフトキャンセルでサーバー非 Kill 解放（完全ハング時のみ 45 秒ハードウォッチドッグで再起動） |
+| F12 / F1 割り込み時の `_gate` 解放待ち | **< 100 ms**（`$/cancelRequest` 書込完了待機 1 秒上限内） | 遅延モック LSP の結合試験（`CH-08`）で送信順序と応答時間を検証 |
+| 常駐メモリ（パネル開時・定常） | **< 2 MiB**（1 起点スナップショット＋`RawItemJson.Clone()`＋最大 25 カード描画キャッシュ） | パネル閉鎖時に即時解放 |
+| 一時ピークメモリ（LSP 応答受信・解析中） | **<= 8 MiB 相当**（単一フレームの受信・パース上限） | 8 MiB 超フレームは `Content-Length` 段階で 64 KiB 固定バッファによりドレイン破棄するため、32 MiB 級の DOM 確保は発生しない |
 
 ---
 
@@ -513,16 +553,16 @@ UI フレームワーク型（`Avalonia.*`）を一切参照せず、`double` �
 
 | テスト ID | 対象・観点 | 主な検証項目 |
 | --- | --- | --- |
-| `CH-01` | `CallHierarchyItem` 不透明 `data` と未知フィールド保持 | `prepareCallHierarchy` 応答の `data`（オブジェクト・文字列・配列）および未知拡張フィールドが `CallHierarchyNode.RawItemJson` に無損失保持され、`incomingCalls` / `outgoingCalls` およびダブルクリック起点切替（`QueryFromItemAsync`）でそのまま再送されること |
-| `CH-02` | シンボル同一性とラベル正規化・`SymbolKind` フィルタ | 同一クラス内の同名オーバーロードおよび別ファイルの同名メソッドが短縮ラベルで誤統合されず別ノードとして維持されること。`Roslyn` 混在の `SymbolKind.Field = 8` が除外され `Method (6)` / `Constructor (9)` / `Function (12)` のみ残ること。自己再帰が両側から除去され `HasSelfRecursion = true` になること。複数 `fromRanges` が 1 エッジ＋`CallCount` へ集約されること |
+| `CH-01` | `CallHierarchyItem` 不透明 `data`・未知フィールド保持とセッション世代失効 | `prepareCallHierarchy` 応答の `data`（オブジェクト・文字列・配列）および未知拡張フィールドが `CallHierarchyNode.RawItemJson` に無損失保持され、同一 `SessionGeneration` での `incomingCalls` / `outgoingCalls` およびダブルクリック起点切替（`QueryFromItemAsync`）でそのまま再送されること。言語サーバー再起動後（`SessionGeneration` 変化後）のダブルクリックでは `RawItemJson` を再利用せず `prepareCallHierarchy` から再取得すること |
+| `CH-02` | 複数 `prepare` 選択規則・シンボル同一性・ラベル正規化・`SymbolKind` フィルタ | `prepareCallHierarchy` が複数アイテムを返した場合に `selectionRange` 包含・呼び出し可能 `SymbolKind`・最狭スパンで決定論的に選択され、同順位残存時は `IsPartial = true`＋曖昧注記が付くこと。同一クラス内の同名オーバーロードおよび別ファイルの同名メソッドが短縮ラベルで誤統合されず別ノードとして維持されること。`Roslyn` 混在の `SymbolKind.Field = 8` が除外され `Method (6)` / `Constructor (9)` / `Function (12)` のみ残ること。自己再帰が両側から除去され `HasSelfRecursion = true` になること。複数 `fromRanges` が 1 エッジ＋`CallCount` へ集約されること |
 | `CH-03` | `clangd` 連携・部分結果・公式昇格 | `capabilities.textDocument.callHierarchy` 送信確認、`_indexState != 2` 時の部分結果表示、仮想 DB 利用時の `clangd（推定設定）` 表示および公式 DB 事後配置時の `PromotedToOfficial` 伝播 |
-| `CH-04` | `Roslyn` プロジェクトコンテキスト適用 | `prepareCallHierarchy` 前に `WaitForProjectAsync` および `textDocument/_vs_getProjectContexts` が実行され、`textDocument/_vs_projectContext` が付与されること。複数コンテキスト曖昧・miscellaneous・読込未完了・読込エラー時に `IsPartial = true` となること |
+| `CH-04` | `Roslyn` プロジェクトコンテキスト適用 | `prepareCallHierarchy` 前に `WaitForProjectAsync`（12 秒ソフト予算と分離）および `textDocument/_vs_getProjectContexts` が実行され、`textDocument/_vs_projectContext` が付与されること。複数コンテキスト曖昧・miscellaneous・読込未完了・読込エラー時に `IsPartial = true` となること |
 | `CH-05` | 方向別 `fromRanges` 所属 URI・`PositionEncoding`・ファイル検証 | Incoming リボンクリックが呼び出し元 `from` の URI＋`fromRanges[0]` へ、Outgoing リボンクリックが**起点 `item` の URI**＋`fromRanges[0]` へ、ノードクリックが `item.uri`＋`selectionRange` へジャンプすること。UTF-8 / UTF-16 / UTF-32 の非 ASCII・サロゲートペア行での座標変換、およびルート外・削除済み・除外ディレクトリの安全拒否 |
-| `CH-06` | LSP 応答上限と 3 状態の区別 | ① 完全取得 0 件（`Empty`/0 件）、② 全件取得済みで 12 件超過（`DisplayCapped`・正確な「他 +N 件」）、③ 300 件上限・8 MiB 上限・`LspMessageTooLargeException`（32 MiB 超過）・12 秒タイムアウトによる打ち切り（`ResponseTruncated`・「上限により一部表示」）の 3 状態が混同されないこと |
-| `CH-07` | 専用 1 枠・デバウンス・世代整合・Git Phase 4 排他 | 150ms デバウンスと後着優先キャンセル、`Epoch` / `ContentEpoch` / 要求世代 / パネル閉鎖による古い結果破棄、Git Phase 4 Stage 2〜8 での新規受付停止・キャンセル・5 秒ドレイン・スナップショットクリア、過去リビジョン・Diff 仮想タブでの無効化 |
-| `CH-08` | **F12 / F1 優先調停（遅延応答モック LSP 結合試験）** | 遅延応答するモック LSP サーバーに対し、コール階層取得中に F12（定義ジャンプ）または F1（参照検索）を実行した際、コール階層が即時キャンセル（`$/cancelRequest` 送信）・破棄されて `_gate` が解放され、サーバープロセスを強制終了させずに F12 / F1 が高速に応答すること |
-| `CH-09` | `CallFlowLayoutEngine` と描画・ヒットテスト | 3 列（`-1` / `0` / `+1`）座標、リボン幅（呼び出し回数対数スケール）、12 件超過の集約ノード、中心線 10 分割折れ線ヒットテストで細い帯でも最小 10 DIP 幅が確保されること、`MeasureOverride` 最小高さ算出、ペイン閉鎖時のキャッシュ破棄 |
-| `CH-10` | **Roslyn 固定フィクスチャ受け入れ試験** | 同一クラス・別クラス・別ファイル・ラムダ／ローカル関数・同名オーバーロード・複数プロジェクトを含む固定 C# フィクスチャで同梱 Roslyn LSP の `incomingCalls` / `outgoingCalls` を実測し、3.8 節のゲート判定基準（完全対応／部分対応＋注記／Phase 1 C# 非対応）が正しく機能すること |
+| `CH-06` | LSP 応答上限と 3 状態の区別（8 MiB 事前ドレイン・32 MiB 超モック含む） | ① 完全取得 0 件（`Empty`/0 件）、② 全件取得済みで 12 件超過（`DisplayCapped`・正確な「他 +N 件」）、③ 300 件上限・8 MiB 超モック応答（`Content-Length` 段階で 64 KiB 固定バッファドレイン・トランスポート生存維持）・**32 MiB 超モック応答**（`LspMessageTooLargeException` が包み直されず伝播して `ResponseTruncated` へ変換され、次回要求で自動再起動復旧）・12 秒ソフトタイムアウト（サーバー非 Kill）による打ち切り（`ResponseTruncated`・「上限により一部表示」）の 3 状態が混同されないこと |
+| `CH-07` | 専用 1 枠・デバウンス・世代整合・鮮度再検証・再起動後起点切替・Git Phase 4 排他 | 150ms デバウンスと後着優先キャンセル、`Epoch` / `ContentEpoch` / 要求世代 / パネル閉鎖による古い結果破棄、**取得中の起点ファイル外部編集を `SourceStamp` 照合で検知し採用破棄すること**、**ダブルクリック起点切替時の対象ファイル更新および言語サーバー再起動（`SessionGeneration` 変化）時の `prepareCallHierarchy` フォールバック**、Git Phase 4 Stage 2〜8 での新規受付停止・キャンセル・5 秒ドレイン・スナップショットクリア、過去リビジョン・Diff 仮想タブでの無効化 |
+| `CH-08` | **F12 / F1 優先調停・送信順序・初期化遅延耐性（遅延モック LSP 結合試験）** | 遅延応答するモック LSP サーバーに対し、コール階層取得中に F12（定義ジャンプ）または F1（参照検索）を実行した際、**モックサーバーが対象 ID の `$/cancelRequest` を F12 / F1 リクエストより先に受信する順序が保証され**、サーバープロセスを強制終了させずに F12 / F1 が高速応答すること。さらに Roslyn の `WaitForProjectAsync` が数秒遅延するコールド起動ケースでも 12 秒ソフト予算が初期化待機で消費されず完了し、12 秒ソフトタイムアウト到達時もサーバー非 Kill で直後の F12 / F1 が即時動作すること |
+| `CH-09` | `CallFlowLayoutEngine`・描画・ヒットテスト・最大化／復元／リサイズ GUI 検証 | 3 列（`-1` / `0` / `+1`）座標、リボン幅（呼び出し回数対数スケール）、12 件超過の集約ノード、中心線 10 分割折れ線ヒットテストで細い帯でも最小 10 DIP 幅が確保されること、`MeasureOverride` 最小高さ算出、ペイン閉鎖時のキャッシュ破棄。加えて GUI 試験でパネル開閉・**最大化（Row 0 が `MinHeight=0` / `Height=0` へ折りたたまれ Row 2 が `*` 展開されること）**・復元（元の高さと `MinHeight=140` 復帰）・`GridSplitter` リサイズを検証すること |
+| `CH-10` | **Roslyn 固定フィクスチャ受け入れ試験** | 同一クラス・別クラス・別ファイル・ラムダ／ローカル関数・同名オーバーロード・複数プロジェクトを含む固定 C# フィクスチャで同梱 Roslyn LSP の `incomingCalls` / `outgoingCalls`（コールド初期化遅延を含む）を実測し、3.8 節のゲート判定基準（完全対応／部分対応＋注記／Phase 1 C# 非対応）が正しく機能すること |
 
 ---
 
