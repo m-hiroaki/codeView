@@ -40,6 +40,9 @@ dotnet build src/codeView/codeView.csproj -c Release --no-restore \
     -p:PublishAot=false -p:PublishTrimmed=false -p:CodeViewPerformanceProbe=true \
     --output "$codeview_app_dir" -m:1 -nr:false
 
+# Enable disposable GUI probe mode (isolates settings under artifacts/gui-local).
+export GITHUB_ACTIONS=true
+
 echo "[2/4] Running reference-search & UI checks (rounds=$codeview_rounds)..."
 CODEVIEW_CHROME_CAPTURE=1 python3 tools/check_reference_search.py \
     --app "$codeview_app" --output "$codeview_out/reference-search" \

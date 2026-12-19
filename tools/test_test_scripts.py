@@ -241,7 +241,8 @@ name = pathlib.Path(__file__).name
 args = sys.argv[1:]
 with open(os.environ['TEST_LOG'], 'a') as stream:
     stream.write(json.dumps(dict(tool=name, args=args, cwd=os.getcwd(),
-                                 chrome_capture=os.environ.get('CODEVIEW_CHROME_CAPTURE'))) + '\\n')
+                                 chrome_capture=os.environ.get('CODEVIEW_CHROME_CAPTURE'),
+                                 github_actions=os.environ.get('GITHUB_ACTIONS'))) + '\\n')
 if name == 'dotnet':
     key = 'TEST_' + args[0].upper() + '_EXIT'
 else:
@@ -271,6 +272,7 @@ sys.exit(int(os.environ.get(key, '0')))
         self.assertIn('-p:CodeViewPerformanceProbe=true', calls[1]['args'])
         self.assertEqual(calls[2]['args'][0], 'tools/check_reference_search.py')
         self.assertEqual(calls[2]['chrome_capture'], '1')
+        self.assertEqual(calls[2]['github_actions'], 'true')
         self.assertIn('--rounds', calls[2]['args'])
         self.assertEqual(calls[2]['args'][calls[2]['args'].index('--rounds') + 1], '1')
         self.assertIn('--trail', calls[3]['args'])

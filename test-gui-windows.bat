@@ -45,6 +45,9 @@ if errorlevel 1 goto failed
 dotnet.exe build src\codeView\codeView.csproj -c Release --no-restore -p:PublishAot=false -p:PublishTrimmed=false -p:CodeViewPerformanceProbe=true --output "%CODEVIEW_APP_DIR%" -m:1 -nr:false
 if errorlevel 1 goto failed
 
+rem Enable disposable GUI probe mode (isolates settings under artifacts\gui-local).
+set "GITHUB_ACTIONS=true"
+
 echo [2/4] Running reference-search and UI checks (rounds=%CODEVIEW_ROUNDS%)...
 set "CODEVIEW_CHROME_CAPTURE=1"
 py.exe -3 tools\check_reference_search.py --app "%CODEVIEW_APP%" --output "%CODEVIEW_OUT%\reference-search" --commit "%CODEVIEW_COMMIT%" --rounds %CODEVIEW_ROUNDS%
