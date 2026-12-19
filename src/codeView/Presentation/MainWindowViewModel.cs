@@ -79,7 +79,23 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     private SearchPanelViewModel? _searchPanel;
     public SearchPanelViewModel SearchPanel => _searchPanel ??= new(() => operations.Searches, () => operations.Workspace, treeYield, OnOfficialClangdDatabasePromoted);
     public SymbolsPanelViewModel SymbolsPanel { get; } = new();
-    public bool IsTreeVisible { get => _isTreeVisible && HasWorkspace; set { _isTreeVisible = value; Changed(nameof(IsTreeVisible)); } }
+    public bool IsTreeVisible
+    {
+        get => _isTreeVisible && HasWorkspace;
+        set
+        {
+            if (!HasWorkspace || _isTreeVisible == value) return;
+            _isTreeVisible = value;
+            Changed(nameof(IsTreeVisible));
+        }
+    }
+
+    public bool ToggleTree()
+    {
+        if (!HasWorkspace) return false;
+        IsTreeVisible = !_isTreeVisible;
+        return true;
+    }
 
     public TextDocument? Document => _document;
     public bool HasDocument => _document is not null;

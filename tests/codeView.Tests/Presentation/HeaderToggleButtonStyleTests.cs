@@ -141,6 +141,7 @@ internal sealed class HeaderToggleButtonStyleTests
     private static List<string> ValidateHeaderButtons(XDocument document)
     {
         var errors = new List<string>();
+        CheckBinding("FileTreeToggleButton", "{Binding IsTreeVisible}");
         CheckBinding("ChromeSearch", "{Binding SearchPanel.IsVisible}");
         CheckBinding("TrailButton", "{Binding IsTrailVisible}");
         CheckBinding("GitHistoryButton", "{Binding GitHistoryPanel.IsVisible}");
