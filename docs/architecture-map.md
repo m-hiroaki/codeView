@@ -121,6 +121,7 @@ flowchart TB
     Navigation --> Files
     Navigation --> Search
     Settings --> Navigation
+    Settings --> Files
 
     AppOps --> Contracts
     Docs --> Contracts
