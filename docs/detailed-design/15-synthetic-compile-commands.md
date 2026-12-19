@@ -136,28 +136,33 @@ internal sealed record ToolchainProbeResult(
 
 ### 2.2 専用永続化ストア契約（`SyntheticDatabaseStore`）
 
-- 保存先：`Path.Combine(cacheRoot, workspaceHash, "synthetic-meta.json")`（`ClangdCompilationDatabase` のキャッシュルート配下にワークスペース別ディレクトリ単位で分離する）。
+- 保存先：`Path.Combine(cacheRoot, "synthetic", workspaceHash, "synthetic-meta.json")`。
+  - 既存 `ClangdCompilationDatabase._cacheNamespace`（`Path.Combine(cacheRoot, SHA256(root + "\n" + selected))`）とのディレクトリ衝突を防ぐため、`cacheRoot/synthetic/` プレフィックスで名前空間を明確に分離する。
   - ワークスペースハッシュは `Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonicalRoot)))`（ルート正規化パス基準。手動選択 DB パスを含めないことで、仮想 DB の有効／無効状態がワークスペース単位で一貫する）。
-  - 仮想 DB 本体：`Path.Combine(cacheRoot, workspaceHash, "synthetic", "compile_commands.json")`。
+  - 仮想 DB 本体：`Path.Combine(cacheRoot, "synthetic", workspaceHash, "compile_commands.json")`。
 - 原子的書込：`synthetic-meta.json.tmp.<guid>` へ UTF-8（BOM なし）で書き込み後、`File.Move(tmp, target, overwrite: true)` で置換する。
 - 破損・未知スキーマ時の扱い：`JsonException` / `IOException` / `SchemaVersion != 1` は例外で落とさず `null`（未有効扱い）として安全にフォールバックする。
 - `codeview.settings.json` との分離：`SettingsStore` / `SettingsSnapshot` とは一切結合しない。
 
-### 2.3 `ClangdCompilationDatabase` / `ClangdNavigation` 拡張契約
+### 2.3 `ClangdCompilationDatabase` / `ClangdNavigation` / `AppOperations.PrepareCppDefinitions` 拡張契約
 
 既存の `ClangdCompilationDatabase(string root, string? selected, string cacheRoot)` の責務を以下のように拡張する。
 
-- **公式 DB 検出メソッドの明確化**：
+- **公式 DB・有効 DB 検出メソッドの明確化**：
   - `FindOfficialDatabase(string root, string? selected)`（既存 `FindDatabase` と同一探索順：`selected` → `<root>/compile_commands.json` → `<root>/build/compile_commands.json`）。
-- **仮想 DB パスの受け渡し**：
+  - `FindEffectiveDatabase(string root, string? selected, string? syntheticDatabase)`：公式 DB を優先し、不在かつ `syntheticDatabase` が実在する場合に仮想 DB を返す。
+  - **`AppOperations.PrepareCppDefinitions` との接続**：`CppDefinitionSearch.Start` へ渡す `hasCompilationDatabase` デリゲートを `FindDatabase(...) is not null` から `FindEffectiveDatabase(request.Root.FullPath, database, activeSyntheticDatabasePath) is not null` へ拡張し、仮想 DB 有効時に F12 定義ジャンプが C/C++ タグ／簡易検索へ誤フォールバックせず `clangd` を使用するようにする。
+- **仮想 DB パスの受け渡しと `Description` の内部パス非露出**：
   - コンストラクタに `string? syntheticDatabase = null, SyntheticDbMetadata? syntheticMetadata = null` をオプション引数として追加（既存呼び出し元・既存テストとの後方互換を維持）。
-- **`RefreshAsync(CancellationToken ct)` の解決優先順位**：
+  - `Description` プロパティは `Origin == ClangdDatabaseOrigin.Synthetic` のとき `Path.GetRelativePath(root, path)`（キャッシュ領域への `../../../../Library/Caches/...` のような内部パス露出）を**使わず**、人間向け表示名（例：`clangd（推定設定：.vcxproj）` 等）を返す。
+- **`RefreshAsync(CancellationToken ct)` の解決優先順位とスレッド安全な昇格通知**：
   1. 毎回最初に `FindOfficialDatabase(_root, _selected)` を検査する。
-  2. 公式 DB が存在すれば `Origin = ClangdDatabaseOrigin.Official` とし、仮想 DB が設定されていた場合は `PromotedToOfficial = true` を返す（`AppOperations` 側が `SyntheticDatabaseStore` の `Enabled` を `false` に更新し、UI バッジを解除する）。
+  2. 公式 DB が存在すれば `Origin = ClangdDatabaseOrigin.Official` とし、仮想 DB が設定されていた場合は `PromotedToOfficial = true` を設定する。
   3. 公式 DB が存在せず、`_syntheticDatabase` が実在する場合のみ `Origin = ClangdDatabaseOrigin.Synthetic` として既存の検証・SHA-256 世代ディレクトリ書込パイプライン（`File.Exists`、`LspFilePath.IsWithin(_canonicalRoot, file)`、重複排除、`IsComplete` 算出）へ通す。
   4. いずれも存在しない場合は `Origin = ClangdDatabaseOrigin.None` とし、既存通り空扱い。
+  5. `RefreshAsync` は `SemanticSearchWorker` のワーカースレッドから呼ばれるため、ワーカースレッドから直接 UI 状態や `AppOperations` を書き換えない。`ClangdNavigation.SearchAsync` が返す `SemanticReply`（および `SearchCompletion` のセマンティックメタデータ）に `ClangdDatabaseOrigin Origin` と `bool PromotedToOfficial` を含め、検索完了を受け取った UI 側の直列コンテキストで `SyntheticDatabaseStore` の `Enabled = false` 永続化・バッジ解除・昇格通知を安全に適用する。
 - **`ClangdNavigation.SearchAsync`**：
-  - `SemanticReply.Configuration` に公式／推定設定の種別情報を反映しつつ、`partial` 判定条件（`HasCommand(source)`、`IsComplete`、`_indexState == 2`、`HasCurrentDiagnostics`）は**一切変更しない**。
+  - `SemanticReply.Configuration` に上記の人間向け `Description` を反映しつつ、`partial` 判定条件（`HasCommand(source)`、`IsComplete`、`_indexState == 2`、`HasCurrentDiagnostics`）は**一切変更しない**。
 
 ### 2.4 所有権・寿命表
 
@@ -254,8 +259,9 @@ internal sealed record ToolchainProbeResult(
 
 ### 3.5 `#include` 逆算およびハイブリッド補完（`IncludePathInferrer`）
 
-#### (1) 有界ファイル走査
-- `DirectoryReader.WalkFiles` と `WorkspaceState.Policy`（`ExclusionPolicy`）を再利用し、シンボリックリンクおよび除外ディレクトリをスキップする。
+#### (1) 有界ファイル走査と除外ポリシーの合成
+- `DirectoryReader.WalkFiles` を再利用し、シンボリックリンクおよび除外ディレクトリをスキップする。
+- ユーザーが設定で `build` / `obj` / `bin` 等を除外リストから外している場合でも中間生成物を誤収集しないよう、走査時は `WorkspaceState.Policy`（ユーザー設定 `ExcludedDirectoryNames`）にビルド出力用の既定除外（`bin`, `obj`, `x64`, `Debug`, `Release`, `CMakeFiles` 等）を合成した専用 `ExclusionPolicy` を適用する（3.2 節の `.sln` / `.vcxproj` 走査および 3.4 節の `compile_flags.txt` 走査も同一の合成ポリシーを使用する）。
 - **上限値（暫定）**：
   - 走査ファイル上限：**50,000 ファイル**（到達時はそれまでに収集した範囲で継続し、Notice に上限到達を記録）
   - 全体タイムアウト：**10 秒**（`CancellationTokenSource` で制御）
@@ -317,6 +323,7 @@ bool CanAdopt() => !_stopping
 
 - 連続して「再生成」が押された場合は直前の `_syntheticDbCancellation` をキャンセルし、`_syntheticDbRequestIds.Advance()` して最新要求のみを採用する。
 - 生成処理は `Task.Run` 上で実行し、完了結果の適用（`ClangdNavigation` 差し替えおよび UI 通知）は UI 側の直列コンテキストで行う。
+- **混合リポジトリ（C# + C++）での Roslyn 設定保全**：仮想 DB の有効化・再生成・無効化では `SemanticOptions` 全体を `null` や C++ 専用レコードで上書きしない。既存の `SemanticOptions?.RoslynExecutable` / `CSharpProject` を保持したまま C++ 側（`ClangdExecutable` および仮想 DB パス）のみをマージ更新し、言語サーバーの終了も C++ セッション単位の `RetireLanguageServer(SemanticLanguage.Cpp)` で行うことで、自動有効化済みの C#（Roslyn）設定・セッションを破壊しない。
 
 ### 4.2 処理シーケンス（生成・利用・ブランチ切替）
 
@@ -339,7 +346,7 @@ sequenceDiagram
         Gen-->>Ops: SyntheticDbGenerationResult (synthetic/compile_commands.json)
         Ops->>Ops: CanAdopt() 検証
         Ops->>Store: SaveMetadataAsync(metadata)
-        Ops->>Ops: RetireLanguageServers() & ClangdNavigation 更新
+        Ops->>Ops: RetireLanguageServer(Cpp) & SemanticOptions の C++ 側のみマージ更新
         Ops-->>UI: Active（clangd（推定設定）バッジ＆ツールチップ更新）
     end
 
@@ -357,10 +364,10 @@ sequenceDiagram
 | --- | --- | --- |
 | **フォルダ Open** | 追加走査ゼロ・`clangd` 未起動。既存の `DirectoryListing` から C/C++ 指標有無のみ O(トップレベル件数) で判定。公式 DB 出現時は自動昇格し `Enabled = false` 更新。前回 `Enabled = true` の有効キャッシュがあれば「キャッシュ再利用可能（`Active`）」としてメタデータのみ復元し、実 `clangd` 起動は初回 C/C++ ナビゲーション時まで遅延する | Q-01（起動・Open 速度）最優先 |
 | **C/C++ タブを開く** | 公式 DB なし・仮想 DB 未有効・同梱 `clangd` ありの場合、ステータスバーに 1-Click トリガーを表示 | タブ切替の I/O コストなし |
-| **1-Click「仮想 DB を生成して clangd を有効化」** | 専用 1 枠で生成し、`SyntheticDatabaseStore` へ保存、同梱 `clangd` を有効化 | 生成中はステータスバーに進捗表示＋キャンセル可 |
-| **手動「仮想 DB を再生成」** | 進行中生成をキャンセルして強制再生成。完了後 `RetireLanguageServers()` により旧 `clangd` を終了し、新 DB で次回クエリを実行 | ソース追加・`.vcxproj` 変更後の明示更新 |
-| **手動「仮想 DB を無効化」** | 進行中生成をキャンセル、`SyntheticDatabaseStore` を `Enabled = false` に更新。仮想 DB 由来で稼働中の `clangd` を `RetireLanguageServers()` で終了し、簡易検索／C/C++ タグへ復帰 | 公式 DB 手動指定は維持 |
-| **通常検索・ナビゲーション実行時** | キャッシュ済み仮想 DB を再利用（**毎回再走査しない**）。`ClangdCompilationDatabase.RefreshAsync` 内で公式 DB の事後出現を軽量チェックし、出現していれば自動昇格 | 検索レイテンシ劣化防止 |
+| **1-Click「仮想 DB を生成して clangd を有効化」** | 専用 1 枠で生成し、`SyntheticDatabaseStore` へ保存。既存 C#（Roslyn）設定を保持したまま同梱 `clangd` を有効化 | 生成中はステータスバーに進捗表示＋キャンセル可 |
+| **手動「仮想 DB を再生成」** | 進行中生成をキャンセルして強制再生成。完了後 `RetireLanguageServer(Cpp)` により旧 `clangd` のみを終了し、新 DB で次回クエリを実行 | ソース追加・`.vcxproj` 変更後の明示更新 |
+| **手動「仮想 DB を無効化」** | 進行中生成をキャンセル、`SyntheticDatabaseStore` を `Enabled = false` に更新。仮想 DB 由来で稼働中の `clangd` のみを `RetireLanguageServer(Cpp)` で終了し、簡易検索／C/C++ タグへ復帰（Roslyn 設定は維持） | 公式 DB 手動指定・C# 設定は維持 |
+| **通常検索・ナビゲーション実行時** | キャッシュ済み仮想 DB を再利用（**毎回再走査しない**）。`ClangdCompilationDatabase.RefreshAsync` 内で公式 DB の事後出現を検出し、`SemanticReply` 経由で UI 直列側へ昇格を通知・反映 | 検索レイテンシ劣化防止・スレッド境界厳守 |
 | **Git Phase 4 ブランチ切替** | Stage 2 で受付停止、Stage 3 で `_syntheticDbCancellation` キャンセル＋`RetireLanguageServers()`、Stage 4 の `WaitForActiveWorkDrainAsync` に `_activeSyntheticDbWork` を含めて 5 秒上限ドレイン。Stage 8（新 `ContentEpoch`）で公式 DB 出現を再評価し、仮想 DB 有効継続時は `IsStale = true` としたうえで必要に応じバックグラウンド再生成（または再生成ボタン強調） | [12 Git Phase 4](12-git-branch-switch.md) の 8 段階排他に完全統合 |
 | **フォルダ Close / アプリ終了** | `_syntheticDbCancellation` をキャンセルし、`PendingWork` に `_activeSyntheticDbWork` を含めてクリーン終了。生成済みキャッシュファイルは次回再利用のため保持 | リーク・孤立タスク防止 |
 
@@ -465,14 +472,14 @@ sequenceDiagram
 
 | テスト ID | 対象・観点 | 主な検証項目 |
 | --- | --- | --- |
-| `SCC-01` | ソース優先順位と自動昇格 | 1. 公式 DB > 2. `.vcxproj`/`.sln` > 3. `c_cpp_properties.json` > 4. `compile_flags.txt` > 5. `#include` 逆算の優先順。仮想 DB 有効後に公式 DB を配置した場合、次回 `RefreshAsync` で自動昇格し `Origin == Official`・`Enabled == false` になること |
+| `SCC-01` | ソース優先順位・自動昇格・F12 経路接続 | 1. 公式 DB > 2. `.vcxproj`/`.sln` > 3. `c_cpp_properties.json` > 4. `compile_flags.txt` > 5. `#include` 逆算の優先順。仮想 DB 有効時に `PrepareCppDefinitions` の `FindEffectiveDatabase` が真を返し `clangd` 経路へ接続されること。`Description` に内部キャッシュパスが露出しないこと。仮想 DB 有効後に公式 DB を配置した場合、次回 `RefreshAsync` → `SemanticReply` 経由で UI 直列側に自動昇格（`Origin == Official`・`Enabled == false`）されること |
 | `SCC-02` | `.sln` / `.vcxproj` 複数プロジェクト統合 | ルート直下およびサブフォルダ配下の `.sln` 優先列挙（参照元 `.sln` の所在ディレクトリで `$(SolutionDir)` 解決）、`.sln` 不在時の分散 `.vcxproj` 走査、`Debug|x64`→任意 `x64`→先頭構成フォールバック、MSBuild 変数展開と未展開変数無視＋ハイブリッド補完、ルート外・不在ファイル除外（`Skipped*Count` 計上）、共有 `.cpp` の重複排除（非テスト優先→情報量優先→辞書順） |
 | `SCC-03` | `c_cpp_properties.json` / `compile_flags.txt` | JSONC コメント・末尾カンマ許容、`${workspaceFolder}` 展開、`**` 有界展開、OS 別構成選定、ルート直下・コンポーネント別 `compile_flags.txt` の最近接祖先適用および配置ディレクトリ基準の相対 `-I` 絶対化・`#` コメントスキップ |
-| `SCC-04` | `#include` 逆算・ハイブリッド・有界性 | 先頭 200 行のみ読取（201 行目以降を無視）、`ExclusionPolicy`・シンボリックリンク除外、ファイル数上限・タイムアウトでの安全打ち切り、ソース 2〜4 欠落時のハイブリッド `-I` 補完と `UnresolvedIncludeCount` 計上 |
+| `SCC-04` | `#include` 逆算・ハイブリッド・有界性 | 先頭 200 行のみ読取（201 行目以降を無視）、ユーザー除外＋ビルド出力既定除外の合成 `ExclusionPolicy`・シンボリックリンク除外、ファイル数上限・タイムアウトでの安全打ち切り、ソース 2〜4 欠落時のハイブリッド `-I` 補完と `UnresolvedIncludeCount` 計上 |
 | `SCC-05` | C/C++ 分離とヘッダオンリー | `.c`（`-std=c11`）と `.cpp`（`-std=c++17`）の分離、ソース明示 `-std` 優先。ソース 0 件＋ヘッダのみの場合に実在ヘッダ＋`-x c++-header` が出力され、`ClangdCompilationDatabase.RefreshAsync` で `IsComplete == true`・`HasCommand(header) == true` となること |
 | `SCC-06` | OS ツールチェイン検出 | macOS で既知 SDK パスが存在する場合は外部プロセス（`xcrun`）を一切起動しないこと（プローブ用デリゲート注入で起動回数 0 を検証）。Windows で `INCLUDE`・`vswhere`・`--driver-mode=cl`（`.vcxproj` 時）が正しく付与されること |
-| `SCC-07` | 永続化分離・キャッシュ再利用・手動操作 | 仮想 DB 生成・無効化・昇格の前後で `codeview.settings.json` が一切変更されないこと。専用メタデータストアへの保存・再読込・破損時フォールバック。ワークスペースソースツリー内に一切ファイルが作成されないこと |
-| `SCC-08` | 同時実行・世代整合・Git Phase 4 排他・UI 契約 | 専用 1 枠での最新要求採用（`CanAdopt`）、フォルダ Open 時の追加走査ゼロ、1-Click トリガー表示条件、Git Phase 4 Stage 2〜8 でのキャンセル・ドレイン・新 `ContentEpoch` での Stale マーク、`partial` が仮想 DB 単独理由で強制 `true` にならないこと |
+| `SCC-07` | 永続化分離・キャッシュ再利用・手動操作 | 仮想 DB 生成・無効化・昇格の前後で `codeview.settings.json` が一切変更されないこと。`cacheRoot/synthetic/<hash>/` の名前空間分離と専用メタデータストアの保存・再読込・破損時フォールバック。ワークスペースソースツリー内に一切ファイルが作成されないこと |
+| `SCC-08` | 同時実行・世代整合・混合リポジトリ・Git Phase 4 排他・UI 契約 | 専用 1 枠での最新要求採用（`CanAdopt`）、C# + C++ 混合リポジトリで仮想 DB 有効化／無効化しても Roslyn 設定が保全されること、フォルダ Open 時の追加走査ゼロ、1-Click トリガー表示条件、Git Phase 4 Stage 2〜8 でのキャンセル・ドレイン・新 `ContentEpoch` での Stale マーク、`partial` が仮想 DB 単独理由で強制 `true` にならないこと |
 
 ---
 
