@@ -1,4 +1,6 @@
 using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Threading;
 using CodeView.Presentation;
@@ -208,6 +210,42 @@ internal sealed class MarkdownPreviewTests
             Assert.That(padding.Left, Is.EqualTo(padding.Right));
             if (double.IsFinite(viewportWidth) && viewportWidth > MarkdownPreview.MaxReadableWidth + MarkdownPreview.MinHorizontalPadding * 2)
                 Assert.That(viewportWidth - padding.Left - padding.Right, Is.InRange(MarkdownPreview.MaxReadableWidth, MarkdownPreview.MaxReadableWidth + 1));
+        });
+    }
+
+    [TestCase(true, true, 1, KeyModifiers.None, false, true)]
+    [TestCase(true, true, 1, KeyModifiers.Control, false, true)]
+    [TestCase(true, true, 1, KeyModifiers.Meta, false, true)]
+    [TestCase(false, true, 1, KeyModifiers.None, false, false)]
+    [TestCase(true, false, 1, KeyModifiers.None, false, false)]
+    [TestCase(true, true, 0, KeyModifiers.None, false, false)]
+    [TestCase(true, true, 2, KeyModifiers.None, false, false)]
+    [TestCase(true, true, 3, KeyModifiers.None, false, false)]
+    [TestCase(true, true, 1, KeyModifiers.Shift, false, false)]
+    [TestCase(true, true, 1, KeyModifiers.Control | KeyModifiers.Shift, false, false)]
+    [TestCase(true, true, 1, KeyModifiers.None, true, false)]
+    public void ShouldClearMarkdownSelectionOnPointerPressedRespectsSelectionButtonClickCountModifiersAndTarget(
+        bool hasSelection,
+        bool isLeftButtonPressed,
+        int clickCount,
+        KeyModifiers modifiers,
+        bool isExcludedTarget,
+        bool expected) =>
+        Assert.That(
+            MainWindow.ShouldClearMarkdownSelectionOnPointerPressed(
+                hasSelection, isLeftButtonPressed, clickCount, modifiers, isExcludedTarget),
+            Is.EqualTo(expected));
+
+    [Test]
+    public void IsMarkdownSelectionClearExcludedTargetExcludesScrollBarsAndButtons()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(MainWindow.IsMarkdownSelectionClearExcludedTarget(null), Is.False);
+            Assert.That(MainWindow.IsMarkdownSelectionClearExcludedTarget(new Border()), Is.False);
+            Assert.That(MainWindow.IsMarkdownSelectionClearExcludedTarget(new TextBlock()), Is.False);
+            Assert.That(MainWindow.IsMarkdownSelectionClearExcludedTarget(new ScrollBar()), Is.True);
+            Assert.That(MainWindow.IsMarkdownSelectionClearExcludedTarget(new Button()), Is.True);
         });
     }
 }

@@ -1,10 +1,12 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using AvaloniaEdit;
 using CodeView.Operations;
 using MarkView.Avalonia;
@@ -38,6 +40,20 @@ internal sealed partial class MainWindow
         _markdownSurface = this.FindControl<Border>("MarkdownSurface")!;
         _markdownViewMenu = this.FindControl<MenuItem>("MarkdownViewMenu")!;
         _exportMarkdownPdfMenu = this.FindControl<MenuItem>("ExportMarkdownPdfMenu")!;
+        _markdownSurface.AddHandler(PointerPressedEvent, (_, pointer) =>
+        {
+            if (_closing || VisibleMarkdownViewer is not { } viewer)
+                return;
+            if (ShouldClearMarkdownSelectionOnPointerPressed(
+                    viewer.HasSelection,
+                    pointer.GetCurrentPoint(_markdownSurface).Properties.IsLeftButtonPressed,
+                    pointer.ClickCount,
+                    pointer.KeyModifiers,
+                    IsMarkdownSelectionClearExcludedTarget(pointer.Source as Visual)))
+            {
+                viewer.ClearSelection();
+            }
+        }, RoutingStrategies.Tunnel, handledEventsToo: true);
         ConfigureMarkdownLightbox(modifier);
         ConfigureMarkdownContents(modifier);
         var gesture = CreateMarkdownViewGesture(modifier);
@@ -131,6 +147,23 @@ internal sealed partial class MainWindow
 
     internal static bool ShouldFocusMarkdownPreview(bool focusRequested, bool sourceHasFocus, bool hasFocusedElement) =>
         focusRequested || sourceHasFocus || !hasFocusedElement;
+
+    internal static bool ShouldClearMarkdownSelectionOnPointerPressed(
+        bool hasSelection,
+        bool isLeftButtonPressed,
+        int clickCount,
+        KeyModifiers modifiers,
+        bool isExcludedTarget) =>
+        hasSelection
+        && isLeftButtonPressed
+        && clickCount == 1
+        && !modifiers.HasFlag(KeyModifiers.Shift)
+        && !isExcludedTarget;
+
+    internal static bool IsMarkdownSelectionClearExcludedTarget(Visual? source) =>
+        source is ScrollBar or Button
+        || source?.FindAncestorOfType<ScrollBar>() is not null
+        || source?.FindAncestorOfType<Button>() is not null;
 
     internal static KeyGesture CreateMarkdownViewGesture(KeyModifiers modifier) =>
         new(Key.V, modifier | KeyModifiers.Shift);
