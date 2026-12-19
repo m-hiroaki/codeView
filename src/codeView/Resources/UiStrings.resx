@@ -1704,4 +1704,22 @@
   <data name="SyntheticClangdSourceFallback" xml:space="preserve">
     <value>推定設定</value>
   </data>
+  <data name="ShowCallHierarchyMenu" xml:space="preserve">
+    <value>コール階層を表示</value>
+  </data>
+  <data name="CallHierarchyPanelTitle" xml:space="preserve">
+    <value>コール階層</value>
+  </data>
+  <data name="CallHierarchyLoading" xml:space="preserve">
+    <value>コール階層を取得中…</value>
+  </data>
+  <data name="CallHierarchyBack" xml:space="preserve">
+    <value>前の起点へ戻る</value>
+  </data>
+  <data name="CallHierarchyForward" xml:space="preserve">
+    <value>次の起点へ進む</value>
+  </data>
+  <data name="CallHierarchyResize" xml:space="preserve">
+    <value>コール階層パネルの高さを変更</value>
+  </data>
 </root>

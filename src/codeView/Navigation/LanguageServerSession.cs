@@ -22,6 +22,8 @@ internal sealed class LanguageServerSession(
     private long _openRevision;
 
     internal string PositionEncoding { get; private set; } = "utf-16";
+    internal bool SupportsCallHierarchy { get; private set; }
+    internal long SessionGeneration { get; private set; }
     internal int DocumentVersion => _version;
 #if CODEVIEW_PERFORMANCE_PROBE || CODEVIEW_SEMANTIC_PROBE
     internal int? ProcessId => _process is { HasExited: false } process ? process.Id : null;
@@ -121,8 +123,11 @@ internal sealed class LanguageServerSession(
             PositionEncoding = capabilities.TryGetProperty("positionEncoding", out var encoding) ? encoding.GetString() ?? "utf-16" : "utf-16";
             if (PositionEncoding is not ("utf-8" or "utf-16" or "utf-32"))
                 throw new InvalidDataException("言語サーバーの位置エンコーディングに対応していません。");
+            SupportsCallHierarchy = capabilities.TryGetProperty("callHierarchyProvider", out var callHierarchy)
+                && callHierarchy.ValueKind is JsonValueKind.True or JsonValueKind.Object;
             await _transport.SendNotificationAsync("initialized", WriteEmptyObject, ct).ConfigureAwait(false);
             if (afterInitialized is not null) await afterInitialized(_transport, ct).ConfigureAwait(false);
+            SessionGeneration++;
         }
         catch
         {
@@ -153,6 +158,11 @@ internal sealed class LanguageServerSession(
         writer.WriteBoolean("workspaceFolders", true);
         writer.WriteBoolean("configuration", true);
         writer.WriteBoolean("applyEdit", false);
+        writer.WriteEndObject();
+        writer.WriteStartObject("textDocument");
+        writer.WriteStartObject("callHierarchy");
+        writer.WriteBoolean("dynamicRegistration", false);
+        writer.WriteEndObject();
         writer.WriteEndObject();
         writer.WriteEndObject();
         if (initializationOptions is not null)

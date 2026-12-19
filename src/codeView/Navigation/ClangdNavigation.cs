@@ -51,7 +51,27 @@ internal sealed class ClangdNavigation(string root, string? database, string cac
         }, ct).ConfigureAwait(false);
     }
 
-    private bool HasCurrentDiagnostics(string uri, int version) =>
+    internal ClangdCompilationDatabase Compilation => _compilation;
+    internal bool IsIndexReady => Volatile.Read(ref _indexState) == 2;
+
+    internal async Task RefreshCompilationForSessionAsync(LanguageServerSession session, CancellationToken ct)
+    {
+        var configurationChanged = await _compilation.RefreshAsync(ct).ConfigureAwait(false);
+        if (_arguments.Count > 0)
+            _arguments[^1] = "--compile-commands-dir=" + _compilation.CacheDirectory;
+        if (configurationChanged)
+            await session.RestartAsync(ct).ConfigureAwait(false);
+    }
+
+    internal string? GetPartialReason(string canonicalSource, string uri, int documentVersion,
+        bool indexWasReady, bool documentWasReady) =>
+        !_compilation.HasCommand(canonicalSource) ? UiStrings.CompileCommandUnverified
+        : !_compilation.IsComplete ? UiStrings.CompilationDatabaseIncomplete
+        : !indexWasReady || Volatile.Read(ref _indexState) != 2 ? UiStrings.ClangdIndexNotReady
+        : !documentWasReady || !HasCurrentDiagnostics(uri, documentVersion) ? UiStrings.ClangdDocumentNotReady
+        : null;
+
+    internal bool HasCurrentDiagnostics(string uri, int version) =>
         Volatile.Read(ref _lastDiagnostics) is { HasErrors: false } diagnostics
         && diagnostics.Uri == uri && diagnostics.Version == version;
 

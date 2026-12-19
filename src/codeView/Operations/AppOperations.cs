@@ -29,7 +29,7 @@ internal sealed record LoadedFile(SourcePath Path, SourceStamp Stamp, string Enc
     }
 }
 
-internal sealed class AppOperations(FileReader reader, IDocumentAdapter documents, DirectoryReader directories,
+internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter documents, DirectoryReader directories,
     string? semanticCacheDirectory = null, string? semanticAppDirectory = null, string? cppCacheDirectory = null,
     GitClient? gitClient = null, TimeProvider? timeProvider = null,
     Func<PreparedImage, ImageHandle>? decodeImage = null) : IDisposable
@@ -323,6 +323,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         if (Workspace is not { CanSearch: true, ResolvedPath: { } root } owner
             || LanguageOf(file.Path.FullPath) is not { } language || SemanticOptions is not { } options
             || options.Executable(language) is not { } executable) return null;
+        CancelActiveCallHierarchy(language, CallHierarchyCancelReason.PreemptedByNavigation);
         var operation = definitions ? SemanticOperation.Definition : SemanticOperation.References;
         var uri = new Uri(file.Path.FullPath).AbsoluteUri;
         var origin = new SemanticOrigin(file.Path, file.Stamp);
@@ -1172,6 +1173,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
     private void CancelWorkspace()
     {
         List<Exception>? failures = null;
+        CancelActiveCallHierarchy();
         CancelSyntheticClangdGeneration();
         ConfigureSemanticNavigation(null);
         _cppIndex?.Dispose();
@@ -1572,6 +1574,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
 
             // Stage 3: cancel/retire in-flight work across subsystems
             CancelGitOperations(failures: null);
+            CancelActiveCallHierarchy();
             CancelSyntheticClangdGeneration();
             if (cancelPresentationWork is not null)
                 await cancelPresentationWork();
@@ -1883,6 +1886,9 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         AddIfIncomplete(pending, _roslynPreparation);
         AddIfIncomplete(pending, _cppRestore);
         AddIfIncomplete(pending, _activeSyntheticDbWork);
+        AddIfIncomplete(pending, _activeCallHierarchyWork);
+        foreach (var retiredCh in _retiredCallHierarchyWork)
+            AddIfIncomplete(pending, retiredCh);
         foreach (var activeGit in _activeGitWork)
             AddIfIncomplete(pending, activeGit);
         AddIfIncomplete(pending, getPresentationPendingWork?.Invoke());

@@ -194,6 +194,7 @@
                 <MenuItem x:Name="WorkspaceSearchMenu" Header="{resources:UiText SearchWorkspaceMenu}" IsEnabled="{Binding CanSearchWorkspace}" Click="ShowSearchClicked" />
                 <MenuItem x:Name="FindDefinitionsMenu" Header="{Binding DefinitionMenuLabel}" IsEnabled="{Binding HasDocument}" Click="FindDefinitionsClicked" />
                 <MenuItem x:Name="FindReferencesMenu" Header="{Binding ReferencesMenuLabel}" IsEnabled="{Binding HasDocument}" Click="FindReferencesClicked" />
+                <MenuItem x:Name="ShowCallHierarchyMenu" Header="{resources:UiText ShowCallHierarchyMenu}" IsEnabled="{Binding CanShowCallHierarchy}" Click="ShowCallHierarchyClicked" />
                 <MenuItem Header="{resources:UiText CppTags}">
                     <MenuItem x:Name="UpdateCppTagsMenu" Header="{resources:UiText UpdateCppTags}" IsEnabled="{Binding CanUpdateCppIndex}" Click="UpdateCppTagsClicked" />
                     <MenuItem x:Name="RebuildCppTagsMenu" Header="{resources:UiText RebuildCppTags}" IsEnabled="{Binding CanUpdateCppIndex}" Click="RebuildCppTagsClicked" />
@@ -369,7 +370,7 @@
             <GridSplitter x:Name="FileTreeSplitter" Classes="reading-splitter" Width="6" HorizontalAlignment="Right" VerticalAlignment="Stretch"
                           ResizeDirection="Columns" ResizeBehavior="CurrentAndNext" Focusable="True"
                           IsVisible="{Binding IsTreeVisible}" AutomationProperties.Name="{resources:UiText ResizeFileTree}" />
-            <Grid Grid.Column="1" RowDefinitions="Auto,Auto,Auto,Auto,*">
+            <Grid x:Name="CenterWorkspaceGrid" Grid.Column="1" RowDefinitions="Auto,Auto,Auto,Auto,*,0,0">
                 <ListBox x:Name="TabList" Foreground="{DynamicResource MutedForeground}" MinHeight="28" IsVisible="{Binding HasTabs}" ItemsSource="{Binding Tabs}"
                          SelectedItem="{Binding SelectedTab, Mode=TwoWay}" SelectionMode="Single"
                          SelectionChanged="TabSelectionChanged"
@@ -490,6 +491,7 @@
                     <ContextMenu x:Name="EditorContextMenu">
                         <MenuItem x:Name="EditorContextDefinitions" Header="{Binding DefinitionMenuLabel}" Click="FindDefinitionsClicked" />
                         <MenuItem x:Name="EditorContextReferences" Header="{Binding ReferencesMenuLabel}" Click="FindReferencesClicked" />
+                        <MenuItem x:Name="EditorContextCallHierarchy" Header="{resources:UiText ShowCallHierarchyMenu}" Click="ShowCallHierarchyClicked" />
                         <Separator />
                         <MenuItem x:Name="EditorContextWebSearch" Header="{resources:UiText SearchSelectionOnWeb}" Click="SearchSelectionOnWebClicked" />
                         <MenuItem x:Name="EditorContextCopy" Header="{resources:UiText Copy}" Click="CopySourceClicked" />
@@ -769,6 +771,70 @@
                            Foreground="{DynamicResource WelcomeSubtleForeground}" TextWrapping="Wrap" />
             </StackPanel>
         </Grid>
+                <GridSplitter x:Name="CallFlowSplitter" Grid.Row="5" Classes="reading-splitter"
+                              Height="6" HorizontalAlignment="Stretch" VerticalAlignment="Center"
+                              ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" Focusable="True"
+                              IsVisible="{Binding CallFlowPanel.ShowSplitter}"
+                              AutomationProperties.Name="{resources:UiText CallHierarchyResize}" />
+                <Border x:Name="CallFlowPanelHost" Grid.Row="6"
+                        IsVisible="{Binding CallFlowPanel.IsOpen}"
+                        Background="{DynamicResource PanelBackground}"
+                        BorderBrush="{DynamicResource SystemControlHighlightListAccentMediumBrush}"
+                        BorderThickness="0,1,0,0">
+                    <Grid RowDefinitions="Auto,Auto,*">
+                        <Grid Grid.Row="0" ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="6" Margin="10,5,8,4">
+                            <TextBlock Text="{resources:UiText CallHierarchyPanelTitle}" FontSize="12" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource ReadingForeground}" VerticalAlignment="Center" />
+                            <Button Grid.Column="1" Classes="ink quiet" Content="←" MinWidth="24" Height="22" Padding="4,0"
+                                    IsEnabled="{Binding CallFlowPanel.CanGoBack}" Click="CallFlowBackClicked"
+                                    ToolTip.Tip="{resources:UiText CallHierarchyBack}"
+                                    AutomationProperties.Name="{resources:UiText CallHierarchyBack}" />
+                            <Button Grid.Column="2" Classes="ink quiet" Content="→" MinWidth="24" Height="22" Padding="4,0"
+                                    IsEnabled="{Binding CallFlowPanel.CanGoForward}" Click="CallFlowForwardClicked"
+                                    ToolTip.Tip="{resources:UiText CallHierarchyForward}"
+                                    AutomationProperties.Name="{resources:UiText CallHierarchyForward}" />
+                            <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding CallFlowPanel.OriginDisplayLabel}" FontSize="12" FontWeight="Medium"
+                                           Foreground="{DynamicResource ReadingAccent}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                <Border IsVisible="{Binding CallFlowPanel.HasEngineBadge}"
+                                        Background="{DynamicResource BadgeBackground}" CornerRadius="4" Padding="6,1" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding CallFlowPanel.EngineBadgeText}" FontSize="10"
+                                               Foreground="{DynamicResource MutedForeground}" />
+                                </Border>
+                                <TextBlock Text="{Binding CallFlowPanel.IncomingHeaderText}" FontSize="11"
+                                           Foreground="{DynamicResource MutedForeground}" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding CallFlowPanel.OutgoingHeaderText}" FontSize="11"
+                                           Foreground="{DynamicResource MutedForeground}" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <Button Grid.Column="5" Classes="ink quiet" Content="{Binding CallFlowPanel.MaximizeButtonText}"
+                                    FontSize="11" MinHeight="22" Padding="8,2" Click="CallFlowMaximizeClicked" />
+                            <Button Grid.Column="6" Classes="ink quiet icon" Content="×" Width="22" Height="22"
+                                    Click="CallFlowCloseClicked"
+                                    AutomationProperties.Name="{resources:UiText Close}" />
+                        </Grid>
+                        <Border Grid.Row="1" IsVisible="{Binding CallFlowPanel.HasStatusBanner}"
+                                Background="{DynamicResource GitNoticeBarWarningBackground}"
+                                BorderBrush="{DynamicResource GitNoticeBarWarningBorder}" BorderThickness="0,1,0,1"
+                                Padding="10,3">
+                            <TextBlock Text="{Binding CallFlowPanel.StatusBannerText}" FontSize="11"
+                                       Foreground="{DynamicResource WarningForeground}" TextTrimming="CharacterEllipsis" />
+                        </Border>
+                        <Grid Grid.Row="2" Background="{DynamicResource ReadingBackground}">
+                            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
+                                          IsVisible="{Binding CallFlowPanel.HasSnapshot}">
+                                <vm:CallFlowCanvasControl x:Name="CallFlowCanvas" Snapshot="{Binding CallFlowPanel.Snapshot}" />
+                            </ScrollViewer>
+                            <TextBlock Text="{resources:UiText CallHierarchyLoading}" FontSize="12"
+                                       Foreground="{DynamicResource MutedForeground}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       IsVisible="{Binding CallFlowPanel.IsLoading}" />
+                            <TextBlock Text="{Binding CallFlowPanel.EmptyMessage}" FontSize="12"
+                                       Foreground="{DynamicResource MutedForeground}" TextWrapping="Wrap" Margin="20"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       IsVisible="{Binding CallFlowPanel.ShowEmptyState}" />
+                        </Grid>
+                    </Grid>
+                </Border>
             </Grid>
             <Grid x:Name="RightSidebarLayout" Grid.Column="2" Margin="6,0,0,0" RowDefinitions="0,*">
                 <Border x:Name="TrailPane" IsVisible="{Binding IsTrailVisible}" Background="{DynamicResource PanelBackground}"

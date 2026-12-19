@@ -124,6 +124,7 @@ internal sealed partial class MainWindow : Window
                 await RunAsync(() => FindSymbolAsync(definitions: key.Key == Key.F12));
                 return;
             }
+            if (HandleCallHierarchyKey(key)) return;
             if (key.Key is Key.Enter or Key.Escape && (HandleGoToLineKey(key) || await HandleSearchKeyAsync(key))) return;
             if (key.Key == Key.F && key.KeyModifiers == (modifier | KeyModifiers.Shift))
             { key.Handled = true; Run(ShowSearch); return; }
@@ -137,6 +138,7 @@ internal sealed partial class MainWindow : Window
             }
         };
         var editor = this.FindControl<TextEditor>("Editor")!;
+        ConfigureCallHierarchy();
         ConfigureStickyScroll(editor);
         ConfigureMarkdownView(modifier);
         ConfigureImageViewer(modifier);

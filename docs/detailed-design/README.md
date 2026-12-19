@@ -27,7 +27,8 @@
 | [Git 連携 Phase 4（ローカルブランチ切替実装済 #94）](12-git-branch-switch.md) | Q-05 例外規定、Git 2.23+、`for-each-ref` 解析、多層安全ガード、非 Kill 書込ランナー、8 段階排他と `ContentEpoch`、消失タブ専用表示（#94） |
 | [Markdown PDF 出力・簡易印刷プレビュー（実装済 #110）](13-markdown-pdf-export.md) | A4 縦ライト固定 PDF（`SKDocument.CreatePdf` / `SKPicture` 共通経路）、簡易印刷プレビューダイアログ・有界 LRU キャッシュ、Mermaid/構文色/ローカル画像オフライン処理（#110） |
 | [クイックファイルオープン（実装済 #112）](14-quick-file-open.md) | `FileTreePane` 上部インクリメンタル絞り込み、部分一致＋空白区切り AND・5 段階ランキング・有界 Top-K、`DirectoryReader.WalkFiles`＋有界パスキャッシュ（50,000 件）、`Ctrl+K`/`Cmd+K`・IME・Git Phase 4 排他統合（#112） |
-| [仮想 compile_commands.json 自動生成（Tier 1 設計案 #127）](15-synthetic-compile-commands.md) | `.sln`/`.vcxproj`・`c_cpp_properties.json`・`compile_flags.txt`・`#include` 逆算ハイブリッド、ゼロ Open コスト＆1-Click 有効化、専用キャッシュ分離・公式 DB 自動昇格、macOS スタブ回避・ヘッダオンリー対応、Git Phase 4 排他統合（#127） |
+| [仮想 compile_commands.json 自動生成（Tier 1 実装済 #127）](15-synthetic-compile-commands.md) | `.sln`/`.vcxproj`・`c_cpp_properties.json`・`compile_flags.txt`・`#include` 逆算ハイブリッド、ゼロ Open コスト＆1-Click 有効化、専用キャッシュ分離・公式 DB 自動昇格、macOS スタブ回避・ヘッダオンリー対応、Git Phase 4 排他統合（#127） |
+| [コール階層表示機能（Phase 1 設計案 #126）](16-call-hierarchy.md) | 下部ペイン・サンキー風コールフロー（±1 階層・Avalonia 12 ネイティブ描画）、`CallHierarchyItem` 不透明 `data` 保持・安定識別子、Roslyn `_vs_getProjectContexts`・受け入れゲート、方向別 `fromRanges` URI、LSP 応答上限打ち切り、F12/F1 優先 `_gate` 調停、Git Phase 4 排他統合（#126） |
 
 ## 2. 上位設計との関係
 
@@ -89,6 +90,7 @@ Operationsの将来のCoordinator分割やDocumentNavigatorの分離は実施し
 | Git 連携（Phase 4 実装済 #94） | 12・01〜04・08 | 安全ガード付きローカルブランチ切替、`WorkspaceState.ContentEpoch`、hooks/filter 安全遮断、非 Kill 書込経路、不在タブ維持・再同期 |
 | Markdown PDF 出力（実装済 #110） | 13・04 | A4 縦ライト固定 PDF 出力、`Ctrl+P`/`Cmd+P`、簡易印刷プレビュー・有界 LRU キャッシュ、完全オフライン画像・SVG 無害化・Mermaid ベクター |
 | クイックファイルオープン（実装済 #112） | 14・02・03・05 | `FileTreePane` 上部絞り込み、`Ctrl+K`/`Cmd+K`、専用 1 枠・120ms デバウンス、50,000 件有界パスキャッシュ＆有界 Top-K フォールバック、Git Phase 4 排他統合 |
-| 仮想 compile_commands.json 自動生成（Tier 1 設計案 #127） | 15・02・03・06・07・12 | 優先順位パイプライン＋ハイブリッド `#include` 逆算、専用 1 枠・キャッシュ分離・公式 DB 自動昇格、1-Click 有効化＆`clangd（推定設定）` 表示、Git Phase 4 排他統合 |
+| 仮想 compile_commands.json 自動生成（Tier 1 実装済 #127） | 15・02・03・06・07・12 | 優先順位パイプライン＋ハイブリッド `#include` 逆算、専用 1 枠・キャッシュ分離・公式 DB 自動昇格、1-Click 有効化＆`clangd（推定設定）` 表示、Git Phase 4 排他統合 |
+| コール階層表示機能（Phase 1 設計案 #126） | 16・02・06・12・15 | 下部ペイン・サンキー風コールフロー（±1 階層・Avalonia 12 ネイティブ描画）、`CallHierarchyItem` 不透明 `data`・安定識別子・方向別 `fromRanges` URI、LSP 応答上限打ち切り、F12/F1 優先 `_gate` 調停、Roslyn 固定フィクスチャ受け入れゲート、Git Phase 4 排他統合 |
 
 詳細設計だけで性能・精度の達成を宣言しない。各文書のテストIDは[試験設計](08-validation.md)で実装・実行状態を追跡する。

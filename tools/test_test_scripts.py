@@ -220,5 +220,93 @@ sys.exit(int(os.environ.get(key, '0')))
         self.assertEqual(len(self.calls()), 3)
 
 
+@unittest.skipIf(os.name == 'nt', 'POSIX shell runner tests')
+class GuiTestRunnerTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix='codeView gui tests ! ')
+        self.addCleanup(self.temporary.cleanup)
+        self.repo = Path(self.temporary.name)
+        shutil.copy2(ROOT / 'test-gui-mac.sh', self.repo)
+        self.bin = self.repo / 'fake-bin'
+        self.bin.mkdir()
+        self.log = self.repo / 'calls.jsonl'
+        uname = self.bin / 'uname'
+        uname.write_text('#!/bin/sh\necho "${TEST_OS:-Darwin}"\n')
+        uname.chmod(0o755)
+        git = self.bin / 'git'
+        git.write_text('#!/bin/sh\necho "deadbeef"\n')
+        git.chmod(0o755)
+        stub = '#!' + sys.executable + '\n' + '''import json, os, pathlib, sys
+name = pathlib.Path(__file__).name
+args = sys.argv[1:]
+with open(os.environ['TEST_LOG'], 'a') as stream:
+    stream.write(json.dumps(dict(tool=name, args=args, cwd=os.getcwd(),
+                                 chrome_capture=os.environ.get('CODEVIEW_CHROME_CAPTURE'),
+                                 github_actions=os.environ.get('GITHUB_ACTIONS'))) + '\\n')
+if name == 'dotnet':
+    key = 'TEST_' + args[0].upper() + '_EXIT'
+else:
+    key = 'TEST_PYTHON_EXIT'
+    if args and args[0] == '-c':
+        sys.exit(0)
+sys.exit(int(os.environ.get(key, '0')))
+'''
+        for name in ['dotnet', 'python3']:
+            tool = self.bin / name
+            tool.write_text(stub)
+            tool.chmod(0o755)
+        self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ['PATH'], TEST_LOG=str(self.log))
+
+    def run_script(self, *args, **env):
+        return subprocess.run([str(self.repo / 'test-gui-mac.sh'), *args], cwd=self.repo.parent,
+                              env=dict(self.env, **env), capture_output=True, text=True)
+
+    def calls(self):
+        return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+
+    def test_quick_mode_builds_probe_and_runs_all_gui_checks_once(self):
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.calls()
+        self.assertEqual([c['tool'] for c in calls], ['dotnet', 'dotnet', 'python3', 'python3', 'python3', 'python3', 'python3', 'python3'])
+        self.assertIn('-p:CodeViewPerformanceProbe=true', calls[1]['args'])
+        self.assertEqual(calls[2]['args'][0], 'tools/check_reference_search.py')
+        self.assertEqual(calls[2]['chrome_capture'], '1')
+        self.assertEqual(calls[2]['github_actions'], 'true')
+        self.assertIn('--rounds', calls[2]['args'])
+        self.assertEqual(calls[2]['args'][calls[2]['args'].index('--rounds') + 1], '1')
+        self.assertIn('--trail', calls[3]['args'])
+        self.assertEqual(calls[5]['args'][0], 'tools/check_native_readonly.py')
+        self.assertEqual(calls[7]['args'][0], 'tools/check_row_projection.py')
+        self.assertNotIn('--contextual', calls[7]['args'])
+
+    def test_reference_only_mode_skips_readonly_and_row_checks(self):
+        result = self.run_script('--reference-only')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.calls()
+        self.assertEqual([c['tool'] for c in calls], ['dotnet', 'dotnet', 'python3', 'python3'])
+        self.assertEqual(calls[2]['args'][0], 'tools/check_reference_search.py')
+        self.assertIn('--trail', calls[3]['args'])
+
+    def test_full_mode_uses_three_rounds_and_contextual_row_check(self):
+        result = self.run_script('--full')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.calls()
+        self.assertEqual(len(calls), 9)
+        self.assertEqual(calls[2]['args'][calls[2]['args'].index('--rounds') + 1], '3')
+        self.assertEqual(calls[8]['args'][0], 'tools/check_row_projection.py')
+        self.assertIn('--contextual', calls[8]['args'])
+
+    def test_invalid_arguments_and_non_mac_host_fail_fast(self):
+        self.assertEqual(self.run_script('--unknown').returncode, 2)
+        self.assertEqual(self.run_script('--full', 'extra').returncode, 2)
+        self.assertEqual(self.run_script(TEST_OS='Linux').returncode, 1)
+        self.assertEqual(self.calls(), [])
+
+    def test_build_failure_stops_before_gui_checks(self):
+        self.assertEqual(self.run_script(TEST_BUILD_EXIT='33').returncode, 33)
+        self.assertEqual(len(self.calls()), 2)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -2477,6 +2477,7 @@ internal sealed partial class GuiPerformanceProbe
         {
             "EditorContextDefinitions",
             "EditorContextReferences",
+            "EditorContextCallHierarchy",
             "EditorContextWebSearch",
             "EditorContextCopy",
             "EditorContextShowHeadDiff",
@@ -2485,9 +2486,10 @@ internal sealed partial class GuiPerformanceProbe
 
         var definitions = items[0];
         var references = items[1];
-        var webSearch = items[2];
-        var copy = items[3];
-        var reveal = items[5];
+        var callHierarchy = items[2];
+        var webSearch = items[3];
+        var copy = items[4];
+        var reveal = items[6];
         var revealMenu = _window.FindControl<MenuItem>("RevealInFileManagerMenu")!;
         var expectedRevealLabel = OperatingSystem.IsMacOS() ? UiStrings.RevealInFinder : UiStrings.RevealInExplorer;
         require(revealMenu.IsEnabled
@@ -2528,8 +2530,8 @@ internal sealed partial class GuiPerformanceProbe
                 KeyModifiers.None);
             _editor.RaiseEvent(new ContextRequestedEventArgs(pressedBlank));
             await Frame(ct);
-            require(menu.IsOpen && !definitions.IsEnabled && !references.IsEnabled && !webSearch.IsEnabled
-                && !copy.IsEnabled && reveal.IsEnabled, "editor-context-menu-blank-space-reveals-only");
+            require(menu.IsOpen && !definitions.IsEnabled && !references.IsEnabled && !callHierarchy.IsEnabled
+                && !webSearch.IsEnabled && !copy.IsEnabled && reveal.IsEnabled, "editor-context-menu-blank-space-reveals-only");
             menu.Close();
             await Frame(ct);
         }
@@ -2539,8 +2541,8 @@ internal sealed partial class GuiPerformanceProbe
         _editor.CaretOffset = _editor.Document.Text.IndexOf('{');
         _editor.RaiseEvent(new ContextRequestedEventArgs());
         await Frame(ct);
-        require(menu.IsOpen && !definitions.IsEnabled && !references.IsEnabled && !webSearch.IsEnabled
-            && !copy.IsEnabled && reveal.IsEnabled, "editor-context-menu-punctuation-reveals-only");
+        require(menu.IsOpen && !definitions.IsEnabled && !references.IsEnabled && !callHierarchy.IsEnabled
+            && !webSearch.IsEnabled && !copy.IsEnabled && reveal.IsEnabled, "editor-context-menu-punctuation-reveals-only");
         menu.Close();
         await Frame(ct);
 
@@ -2556,7 +2558,7 @@ internal sealed partial class GuiPerformanceProbe
         }
         await Frame(ct);
         require(menu.IsOpen && _editor.CaretOffset >= targetOffset && _editor.CaretOffset <= targetOffset + "Target".Length
-            && definitions.IsEnabled && references.IsEnabled && !webSearch.IsEnabled && !copy.IsEnabled && reveal.IsEnabled,
+            && definitions.IsEnabled && references.IsEnabled && callHierarchy.IsEnabled && !webSearch.IsEnabled && !copy.IsEnabled && reveal.IsEnabled,
             "editor-context-menu-right-click-moves-caret-and-enables-navigation");
         menu.Close();
         await Frame(ct);
@@ -2572,7 +2574,7 @@ internal sealed partial class GuiPerformanceProbe
         }
         await Frame(ct);
         require(menu.IsOpen && _editor.SelectedText == "Target"
-            && definitions.IsEnabled && references.IsEnabled && webSearch.IsEnabled && copy.IsEnabled && reveal.IsEnabled,
+            && definitions.IsEnabled && references.IsEnabled && callHierarchy.IsEnabled && webSearch.IsEnabled && copy.IsEnabled && reveal.IsEnabled,
             "editor-context-menu-preserves-selection-and-enables-all");
 
         // 4. Invoke reference search from context menu without modifying the read-only document.
@@ -2589,7 +2591,7 @@ internal sealed partial class GuiPerformanceProbe
         _editor.Select(0, _editor.Document.TextLength);
         _editor.RaiseEvent(new ContextRequestedEventArgs());
         await Frame(ct);
-        require(menu.IsOpen && !definitions.IsEnabled && !references.IsEnabled && !webSearch.IsEnabled && copy.IsEnabled && reveal.IsEnabled,
+        require(menu.IsOpen && !definitions.IsEnabled && !references.IsEnabled && !callHierarchy.IsEnabled && !webSearch.IsEnabled && copy.IsEnabled && reveal.IsEnabled,
             "editor-context-menu-multiline-enables-copy-only");
         menu.Close();
         await Frame(ct);
