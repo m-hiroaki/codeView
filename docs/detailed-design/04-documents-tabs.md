@@ -165,7 +165,7 @@ Git 連携 Phase 1（実装済 #91）では、`BracketFoldingMargin` の隣に�
 
 本文所有と読込には既存の文書・タブを使う。プレビュー可能なMarkdown文書（`.md`・`.markdown`かつ128 Ki UTF-16コード単位以下）へ切り替える際は、`SourceSurface` を一時的に再表示せず非表示のまま保ち、同ターン内のカーソル復元や検索移動・履歴移動などの同期的な原文表示要求（`RevealSource`・`SelectSearchRange`）が完了した後かつ初回描画前（`DispatcherPriority.Normal`）にMarkdown専用のAvaloniaコントロールとテーマを初期化する（`FocusActiveDocument` によりタブ・ツリー・キーボード操作時のフォーカス引き継ぎを保持し、未表示の `SourceSurface` に対する遅延 `RestoreViewport` も抑止する）。MarkView.Avaloniaが本文を描画し、TextMate拡張がコードブロックを色分けし、Mermaid拡張が図をローカルで描画する。タブ切替・再読込・原文切替時にはプレビューを破棄し、原文表示切替や上限超過・検索移動・プレビュー生成失敗時は即座に `SourceSurface` を表示する。画像は文書の位置を基準にローカルパスを解決する。外部URL・UNCパスからの画像は自動取得しない。
 
-プレビューのレイアウトでは `MarkdownViewer` 内の `ScrollViewer`（`PART_ScrollViewer`）を全幅のまま維持して縦スクロールバーを常に右端へ固定しつつ、`PART_ContentPresenter` の `Padding` を表示幅 `MarkdownPreview.Bounds.Width` に応じて動的に調整する（最大本文幅 `920` DIP、左右最小余白 `24` DIP、上 `12` DIP・下 `24` DIP。左右余白は `Math.Max(24, Math.Floor((幅 - 920) / 2))`）。これにより全画面表示や広い画面でも 1 行が長くなり過ぎず中央に収まり、左右余白上でのホイール操作や狭い幅での最小余白維持も両立する。
+プレビューのレイアウトでは `MarkdownViewer` 内の `ScrollViewer`（`PART_ScrollViewer`）を全幅のまま維持して縦スクロールバーを常に右端へ固定しつつ、`PART_ContentPresenter` の `Padding` を表示幅 `MarkdownPreview.Bounds.Width` に応じて動的に調整する（最大本文幅 `920` DIP、左右最小余白 `24` DIP、上 `12` DIP・下 `24` DIP。左右余白は `Math.Max(24, Math.Floor((幅 - 920) / 2))`）。これにより全画面表示や広い画面でも 1 行が長くなり過ぎず中央に収まり、左右余白上でのホイール操作や狭い幅での最小余白維持も両立する。また、`MarkdownSurface` は `Background="Transparent"` として空白領域もヒットテスト対象に含め、選択ハイライト中に `ScrollBar`・`Button` 以外の領域を単発左クリック（`Shift` 未押下）した際は `MarkdownViewer.ClearSelection()` で選択を解除する（右クリックメニュー・ダブルクリック選択・`Shift`+クリックによる選択拡張・スクロール操作は維持する）。
 
 本文中のローカルファイルリンクは、Markdownファイルの位置を基準に解決し、通常の読込キューで別タブを開く。対象がすでに開いている場合はそのタブを選ぶ。拡張子を問わず既存のテキスト読込判定を使う。フォルダや読めないファイルは状態欄に理由を表示し、新しい失敗タブを残さない。文書内の見出しと外部URLはMarkdownビューアの機能で処理する。
 

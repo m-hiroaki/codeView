@@ -518,7 +518,7 @@
             </Border>
             <vm:IdentifierScrollMarkers x:Name="IdentifierMarkers" IsHitTestVisible="False" />
         </Grid>
-        <Border x:Name="MarkdownSurface" Grid.Row="4" IsVisible="False" />
+        <Border x:Name="MarkdownSurface" Grid.Row="4" IsVisible="False" Background="Transparent" />
         <Border x:Name="DiffSurfaceHost" Grid.Row="4" IsVisible="{Binding IsVirtualDiffActive}">
             <vm:DiffViewerControl x:Name="DiffSurface" DataContext="{Binding DiffViewer}" />
         </Border>
