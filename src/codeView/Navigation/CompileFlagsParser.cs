@@ -18,6 +18,11 @@ internal sealed class CompileFlagsMap(IReadOnlyDictionary<string, CompileFlagsDi
         .OrderBy(static p => p, StringComparer.OrdinalIgnoreCase)
         .ToArray();
 
+    internal IReadOnlyList<string> AllIncludeDirectories { get; } = entriesByDir.Values
+        .SelectMany(static e => e.IncludeDirectories)
+        .Distinct(PathComparer)
+        .ToArray();
+
     internal int Count => entriesByDir.Count;
 
     internal CompileFlagsDirectoryEntry? FindNearestForFile(string fileCanonicalPath)

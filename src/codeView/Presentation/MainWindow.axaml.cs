@@ -1142,8 +1142,11 @@ internal sealed partial class MainWindow : Window
                     }
                 }
             };
+            var dialogClosed = false;
+            dialog.Closed += (_, _) => dialogClosed = true;
             void RefreshSyntheticDialogControls()
             {
+                if (dialogClosed) return;
                 syntheticStatus.Text = _viewModel.SyntheticClangdStatusSummary;
                 syntheticGenerate.Content = _viewModel.IsSyntheticClangdActive
                     ? UiStrings.SyntheticClangdRegenerate
@@ -1158,7 +1161,7 @@ internal sealed partial class MainWindow : Window
                 syntheticDisable.IsEnabled = false;
                 syntheticStatus.Text = UiStrings.SyntheticClangdGenerating;
                 await _viewModel.EnableSyntheticClangdAsync(regenerate);
-                RefreshSyntheticDialogControls();
+                if (!dialogClosed) RefreshSyntheticDialogControls();
             });
             syntheticDisable.Click += (_, _) => Run(() =>
             {

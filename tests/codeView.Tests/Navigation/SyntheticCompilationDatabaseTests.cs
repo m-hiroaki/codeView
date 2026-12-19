@@ -318,4 +318,81 @@ public sealed class SyntheticCompilationDatabaseTests
         await File.WriteAllTextAsync(metaPath, "{ corrupt json");
         Assert.That(store.Load(canonicalRoot), Is.Null);
     }
+
+    [Test]
+    public async Task CompileFlagsTxtPassesKnownIncludesWithoutSpuriousHybridPromotion()
+    {
+        var workspace = Directory.CreateDirectory(Path.Combine(_root, "cf_known")).FullName;
+        var incDir = Directory.CreateDirectory(Path.Combine(workspace, "inc")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(incDir, "mylib.h"), "int mylib();");
+        await File.WriteAllTextAsync(Path.Combine(workspace, "compile_flags.txt"), "-Iinc\n-std=c++20\n");
+        await File.WriteAllTextAsync(Path.Combine(workspace, "main.cpp"), "#include \"mylib.h\"\nint main() { return mylib(); }\n");
+
+        var store = new SyntheticDatabaseStore(_cacheRoot);
+        var generator = new SyntheticCompilationDatabaseGenerator(new DirectoryReader(new SourceAccess()), store, EmptyProbe());
+        var result = await generator.GenerateAsync(
+            SourcePath.Create(workspace, workspace),
+            new ExclusionPolicy([]),
+            contentEpoch: 1,
+            ct: CancellationToken.None);
+
+        Assert.That(result.Status, Is.EqualTo(OperationStatus.Success));
+        Assert.That(result.Metadata!.SourceKind, Is.EqualTo(SyntheticSourceKind.CompileFlagsTxt));
+        Assert.That(result.Metadata.UnresolvedIncludeCount, Is.EqualTo(0));
+    }
+
+    [Test]
+    public async Task VcxprojWithMsvcProbeEmitsClangClCompatibleFlags()
+    {
+        var workspace = Directory.CreateDirectory(Path.Combine(_root, "msvc_cl")).FullName;
+        var src = Path.Combine(workspace, "app.cpp");
+        var forced = Path.Combine(workspace, "pch.h");
+        await File.WriteAllTextAsync(src, "int main() { return 0; }");
+        await File.WriteAllTextAsync(forced, "#pragma once\n");
+        await File.WriteAllTextAsync(Path.Combine(workspace, "App.vcxproj"), """
+            <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+              <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+                <ClCompile>
+                  <LanguageStandard>stdcpp20</LanguageStandard>
+                  <ForcedIncludeFiles>pch.h</ForcedIncludeFiles>
+                </ClCompile>
+              </ItemDefinitionGroup>
+              <ItemGroup>
+                <ClCompile Include="app.cpp" />
+              </ItemGroup>
+            </Project>
+            """);
+
+        var winInc = Directory.CreateDirectory(Path.Combine(_root, "MSVC_Tool", "include")).FullName;
+        var msvcProbe = new SystemToolchainProbe(
+            directoryExists: path => string.Equals(path, winInc, StringComparison.OrdinalIgnoreCase),
+            fileExists: _ => false,
+            getEnvironmentVariable: name => name == "INCLUDE" ? winInc : null,
+            runProcess: (_, _, _) => null,
+            isMacOs: false,
+            isWindows: true);
+
+        var store = new SyntheticDatabaseStore(_cacheRoot);
+        var generator = new SyntheticCompilationDatabaseGenerator(new DirectoryReader(new SourceAccess()), store, msvcProbe);
+        var result = await generator.GenerateAsync(
+            SourcePath.Create(workspace, workspace),
+            new ExclusionPolicy([]),
+            contentEpoch: 1,
+            forceToolchainRefresh: true,
+            ct: CancellationToken.None);
+
+        Assert.That(result.Status, Is.EqualTo(OperationStatus.Success));
+        using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(result.DatabasePath!));
+        var args = doc.RootElement.EnumerateArray().Single()
+            .GetProperty("arguments").EnumerateArray().Select(a => a.GetString()!).ToList();
+
+        Assert.That(args[0], Is.EqualTo("clang-cl"));
+        Assert.That(args, Does.Contain("--driver-mode=cl"));
+        Assert.That(args, Does.Contain("/std:c++20"));
+        Assert.That(args, Does.Not.Contain("-std=c++20"));
+        Assert.That(args, Does.Contain("/FI"));
+        Assert.That(args, Does.Not.Contain("-include"));
+        Assert.That(args, Does.Contain("/imsvc"));
+        Assert.That(args, Does.Not.Contain("-isystem"));
+    }
 }

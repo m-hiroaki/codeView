@@ -206,8 +206,8 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     public event Action<SyntaxHighlighting?>? SyntaxChanged;
     public Task PendingWork => Task.WhenAll(new[] { _pump, _lateSettings, _syntaxFailure, _recentWork, _settingsWrite,
         _stickySettingsWrite, _themeSettingsWrite, operations.PendingTreeWork, operations.PendingTabWork, operations.PendingSearchWork,
-        operations.PendingQuickFileOpenWork, operations.PendingResultMoveWork, operations.PendingGitWork, PendingPresentationGitWork,
-        SearchPanel.PendingWork, QuickFileOpen.PendingWork, InFileSearch.PendingWork }.Concat(_manualWork));
+        operations.PendingQuickFileOpenWork, operations.PendingResultMoveWork, operations.PendingGitWork, operations.PendingSyntheticDbWork,
+        PendingPresentationGitWork, SearchPanel.PendingWork, QuickFileOpen.PendingWork, InFileSearch.PendingWork }.Concat(_manualWork));
     public event PropertyChangedEventHandler? PropertyChanged;
     public event Action? FatalFailure;
     public event Action<int, int>? RestoreCaret;
@@ -265,8 +265,8 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         {
             if (options is null)
                 operations.DisableSyntheticClangd(owner);
-            else if (options.CompilationDatabase is not null)
-                operations.HandleOfficialDbPromotion(owner);
+            else if (operations.HasOfficialClangdDatabase(owner))
+                operations.ClearSyntheticDbForOfficial(owner);
         }
         RefreshSyntheticClangdUiState();
         Changed(nameof(DefinitionMenuLabel), nameof(ReferencesMenuLabel));

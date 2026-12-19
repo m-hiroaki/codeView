@@ -91,9 +91,12 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
     private readonly OperationIdentity _syntheticDbRequestIds = new();
     private CancellationTokenSource? _syntheticDbCancellation;
     private Task _activeSyntheticDbWork = Task.CompletedTask;
+    private readonly List<Task> _retiredSyntheticDbWork = [];
     private SyntheticDatabaseStore? _syntheticDbStore;
     internal SemanticWorkspaceOptions? SemanticOptions { get; private set; }
-    internal Task PendingSyntheticDbWork => _activeSyntheticDbWork;
+    internal Task PendingSyntheticDbWork => _retiredSyntheticDbWork.Count == 0
+        ? _activeSyntheticDbWork
+        : Task.WhenAll(_retiredSyntheticDbWork.Append(_activeSyntheticDbWork).ToArray());
     private string SemanticCacheRoot => semanticCacheDirectory ?? Path.Combine(UserCacheDirectory(), "codeView", "clangd");
     private SyntheticDatabaseStore SyntheticStore => _syntheticDbStore ??= new(SemanticCacheRoot);
     internal string? BundledClangdPath => BundledLanguageServers.Resolve(semanticAppDirectory ?? AppContext.BaseDirectory).Clangd;
@@ -479,6 +482,9 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         var officialDatabase = SemanticOptions?.CompilationDatabase;
 
         var task = RunSyntheticClangdAsync(owner, root, clangdExe, officialDatabase, regenerate, epoch, contentEpoch, requestId, linked, toolchainProbe);
+        _retiredSyntheticDbWork.RemoveAll(static t => t.IsCompleted);
+        if (!_activeSyntheticDbWork.IsCompleted)
+            _retiredSyntheticDbWork.Add(_activeSyntheticDbWork);
         _activeSyntheticDbWork = task;
         return task;
     }
@@ -562,8 +568,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         finally
         {
             if (entered) _syntheticDbSlot.Release();
-            if (ReferenceEquals(_syntheticDbCancellation, linked))
-                _syntheticDbCancellation = null;
+            Interlocked.CompareExchange(ref _syntheticDbCancellation, null, linked);
             linked.Dispose();
         }
 
@@ -600,7 +605,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
             ApplyCppSemanticOptions(SemanticOptions?.ClangdExecutable, officialDb);
     }
 
-    internal void HandleOfficialDbPromotion(WorkspaceState owner)
+    internal void ClearSyntheticDbForOfficial(WorkspaceState owner)
     {
         ArgumentNullException.ThrowIfNull(owner);
         CancelSyntheticClangdGeneration();
@@ -608,6 +613,11 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
             SyntheticStore.ClearEnabled(LspFilePath.Resolve(root.FullPath));
         owner.SyntheticDb = null;
         owner.SyntheticDatabasePath = null;
+    }
+
+    internal void HandleOfficialDbPromotion(WorkspaceState owner)
+    {
+        ClearSyntheticDbForOfficial(owner);
         ApplyCppSemanticOptions(SemanticOptions?.ClangdExecutable ?? BundledClangdPath, SemanticOptions?.CompilationDatabase);
     }
 

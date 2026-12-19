@@ -131,7 +131,7 @@ internal static partial class IncludePathInferrer
                 if (inc.Length == 0) continue;
 
                 var osRel = inc.Replace('/', Path.DirectorySeparatorChar);
-                if (File.Exists(Path.Combine(fileDir, osRel))) continue;
+                if (TryFileExists(fileDir, osRel)) continue;
                 if (IsResolvedByAny(knownIncludes, osRel)) continue;
 
                 var fileName = Path.GetFileName(inc);
@@ -226,8 +226,13 @@ internal static partial class IncludePathInferrer
             using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             var bufferSize = (int)Math.Min(DefaultMaxBytesPerFile, Math.Max(4096, stream.Length));
             var bytes = new byte[bufferSize];
-            var read = stream.Read(bytes, 0, bytes.Length);
+            var read = stream.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false);
             if (read == 0) return results;
+            if (read == DefaultMaxBytesPerFile && stream.Length > read)
+            {
+                var lastNewline = Array.LastIndexOf(bytes, (byte)'\n', read - 1);
+                if (lastNewline >= 0) read = lastNewline + 1;
+            }
 
             var text = Encoding.UTF8.GetString(bytes, 0, read);
             using var reader = new StringReader(text);
@@ -250,15 +255,17 @@ internal static partial class IncludePathInferrer
         return results;
     }
 
+    private static bool TryFileExists(string baseDir, string osRel)
+    {
+        try { return File.Exists(Path.Combine(baseDir, osRel)); }
+        catch (ArgumentException) { return false; }
+    }
+
     private static bool IsResolvedByAny(HashSet<string> includeDirs, string osRel)
     {
         foreach (var dir in includeDirs)
         {
-            try
-            {
-                if (File.Exists(Path.Combine(dir, osRel))) return true;
-            }
-            catch (ArgumentException) { }
+            if (TryFileExists(dir, osRel)) return true;
         }
         return false;
     }

@@ -1674,4 +1674,34 @@
   <data name="SyntheticClangdPromptHint" xml:space="preserve">
     <value>ステータスバーまたは「意味解析の設定」から仮想 DB を生成すると clangd を利用できます。</value>
   </data>
+  <data name="SyntheticClangdNoCppFiles" xml:space="preserve">
+    <value>対象の C/C++ ファイルが見つかりませんでした。</value>
+  </data>
+  <data name="SyntheticClangdWriteFailed" xml:space="preserve">
+    <value>仮想 compile_commands.json の書き出しに失敗しました。</value>
+  </data>
+  <data name="SyntheticClangdMetadataSaveFailed" xml:space="preserve">
+    <value>仮想 DB メタデータの保存に失敗しました。</value>
+  </data>
+  <data name="SyntheticClangdScanTimedOut" xml:space="preserve">
+    <value>ファイル走査がタイムアウト上限に達したため、収集済みの範囲で仮想 DB を生成しました。</value>
+  </data>
+  <data name="SyntheticClangdScanLimitReached" xml:space="preserve">
+    <value>ファイル走査件数が上限に達したため、収集済みの範囲で仮想 DB を生成しました。</value>
+  </data>
+  <data name="SyntheticClangdDescriptionFormat" xml:space="preserve">
+    <value>clangd（推定設定：{0}）</value>
+  </data>
+  <data name="SyntheticClangdSourceIncludeInference" xml:space="preserve">
+    <value>#include 逆算</value>
+  </data>
+  <data name="SyntheticClangdSourceHybridFormat" xml:space="preserve">
+    <value>{0} + #include 補完</value>
+  </data>
+  <data name="SyntheticClangdSourceHybridGeneric" xml:space="preserve">
+    <value>ハイブリッド推定</value>
+  </data>
+  <data name="SyntheticClangdSourceFallback" xml:space="preserve">
+    <value>推定設定</value>
+  </data>
 </root>

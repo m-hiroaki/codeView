@@ -1,5 +1,7 @@
+using System.Globalization;
 using CodeView.Contracts;
 using CodeView.Files;
+using CodeView.Resources;
 
 namespace CodeView.Navigation;
 
@@ -88,14 +90,14 @@ internal static class SyntheticSourceKindFormatting
             SyntheticSourceKind.Vcxproj => ".vcxproj",
             SyntheticSourceKind.VsCodeCppProperties => "c_cpp_properties.json",
             SyntheticSourceKind.CompileFlagsTxt => "compile_flags.txt",
-            SyntheticSourceKind.IncludeInference => "#include 逆算",
+            SyntheticSourceKind.IncludeInference => UiStrings.SyntheticClangdSourceIncludeInference,
             SyntheticSourceKind.Hybrid => primaryKind switch
             {
-                SyntheticSourceKind.Vcxproj => ".vcxproj + #include 補完",
-                SyntheticSourceKind.VsCodeCppProperties => "c_cpp_properties.json + #include 補完",
-                SyntheticSourceKind.CompileFlagsTxt => "compile_flags.txt + #include 補完",
-                _ => "ハイブリッド推定"
+                SyntheticSourceKind.Vcxproj => string.Format(CultureInfo.CurrentCulture, UiStrings.SyntheticClangdSourceHybridFormat, ".vcxproj"),
+                SyntheticSourceKind.VsCodeCppProperties => string.Format(CultureInfo.CurrentCulture, UiStrings.SyntheticClangdSourceHybridFormat, "c_cpp_properties.json"),
+                SyntheticSourceKind.CompileFlagsTxt => string.Format(CultureInfo.CurrentCulture, UiStrings.SyntheticClangdSourceHybridFormat, "compile_flags.txt"),
+                _ => UiStrings.SyntheticClangdSourceHybridGeneric
             },
-            _ => "推定設定"
+            _ => UiStrings.SyntheticClangdSourceFallback
         };
 }

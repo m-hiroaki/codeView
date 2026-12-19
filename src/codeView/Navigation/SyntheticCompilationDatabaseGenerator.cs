@@ -1,6 +1,7 @@
 using System.Text.Json;
 using CodeView.Contracts;
 using CodeView.Files;
+using CodeView.Resources;
 
 namespace CodeView.Navigation;
 
@@ -145,9 +146,8 @@ internal sealed class SyntheticCompilationDatabaseGenerator(
                     primaryKind = SyntheticSourceKind.CompileFlagsTxt;
                     sourceFiles = flagsMap.SourceFiles;
 
-                    var knownIncludes = new HashSet<string>(PathComparer);
                     var inferred = IncludePathInferrer.Infer(directories, rootPath, canonicalRoot, compositePolicy,
-                        knownIncludes, ct, maxScanFiles, scanTimeout);
+                        flagsMap.AllIncludeDirectories, ct, maxScanFiles, scanTimeout);
                     unresolvedIncludes = inferred.UnresolvedLocalIncludeCount;
                     limitReached = inferred.LimitReached;
                     timedOut = inferred.TimedOut;
@@ -223,7 +223,7 @@ internal sealed class SyntheticCompilationDatabaseGenerator(
                 OperationStatus.Failure,
                 DatabasePath: null,
                 Metadata: null,
-                Notice: "対象の C/C++ ファイルが見つかりませんでした。",
+                Notice: UiStrings.SyntheticClangdNoCppFiles,
                 Error: new OperationError(ErrorCode.NotFound, rootPath.DisplayPath));
         }
 
@@ -234,7 +234,7 @@ internal sealed class SyntheticCompilationDatabaseGenerator(
                 OperationStatus.Failure,
                 DatabasePath: null,
                 Metadata: null,
-                Notice: "仮想 compile_commands.json の書き出しに失敗しました。",
+                Notice: UiStrings.SyntheticClangdWriteFailed,
                 Error: new OperationError(ErrorCode.IoFailure, dbPath));
         }
 
@@ -260,13 +260,13 @@ internal sealed class SyntheticCompilationDatabaseGenerator(
                 OperationStatus.Failure,
                 DatabasePath: null,
                 Metadata: null,
-                Notice: "仮想 DB メタデータの保存に失敗しました。",
+                Notice: UiStrings.SyntheticClangdMetadataSaveFailed,
                 Error: new OperationError(ErrorCode.IoFailure, store.GetMetadataPath(canonicalRoot)));
         }
 
         string? notice = null;
-        if (timedOut) notice = "ファイル走査がタイムアウト上限に達したため、収集済みの範囲で仮想 DB を生成しました。";
-        else if (limitReached) notice = "ファイル走査件数が上限に達したため、収集済みの範囲で仮想 DB を生成しました。";
+        if (timedOut) notice = UiStrings.SyntheticClangdScanTimedOut;
+        else if (limitReached) notice = UiStrings.SyntheticClangdScanLimitReached;
 
         return new SyntheticDbGenerationResult(OperationStatus.Success, dbPath, metadata, notice);
     }
@@ -309,10 +309,25 @@ internal sealed class SyntheticCompilationDatabaseGenerator(
         }
 
         var hasExplicitStd = false;
+        var seenIncludes = new HashSet<string>(PathComparer);
         if (rawFlags is not null)
         {
+            var nextIsIncludeDir = false;
             foreach (var flag in rawFlags)
             {
+                if (nextIsIncludeDir)
+                {
+                    nextIsIncludeDir = false;
+                    if (!string.IsNullOrWhiteSpace(flag)) seenIncludes.Add(flag);
+                }
+                else if (flag is "-I" or "/I")
+                {
+                    nextIsIncludeDir = true;
+                }
+                else if ((flag.StartsWith("-I", StringComparison.Ordinal) || flag.StartsWith("/I", StringComparison.Ordinal)) && flag.Length > 2)
+                {
+                    seenIncludes.Add(flag[2..]);
+                }
                 if (flag.StartsWith("-std=", StringComparison.Ordinal) || flag.StartsWith("/std:", StringComparison.Ordinal))
                     hasExplicitStd = true;
                 args.Add(flag);
@@ -321,14 +336,8 @@ internal sealed class SyntheticCompilationDatabaseGenerator(
 
         var selectedStd = isC ? cStandard : cppStandard;
         if (!hasExplicitStd)
-        {
-            if (!string.IsNullOrWhiteSpace(selectedStd))
-                args.Add(selectedStd);
-            else
-                args.Add(isC ? "-std=c11" : "-std=c++17");
-        }
+            args.Add(FormatStandardFlag(selectedStd, isC, useClDriver));
 
-        var seenIncludes = new HashSet<string>(PathComparer);
         foreach (var dir in includeDirectories)
         {
             if (!string.IsNullOrWhiteSpace(dir) && seenIncludes.Add(dir))
@@ -348,17 +357,38 @@ internal sealed class SyntheticCompilationDatabaseGenerator(
         {
             if (!string.IsNullOrWhiteSpace(forced))
             {
-                args.Add("-include");
+                args.Add(useClDriver ? "/FI" : "-include");
                 args.Add(forced);
             }
         }
 
         foreach (var sysFlag in probe.SystemIncludeFlags)
-            args.Add(sysFlag);
+            args.Add(useClDriver && sysFlag == "-isystem" ? "/imsvc" : sysFlag);
 
         args.Add("-c");
         args.Add(filePath);
         return args;
+    }
+
+    private static string FormatStandardFlag(string? standard, bool isC, bool useClDriver)
+    {
+        var effective = !string.IsNullOrWhiteSpace(standard)
+            ? standard
+            : (isC ? "-std=c11" : "-std=c++17");
+        if (!useClDriver)
+            return effective;
+        if (effective.StartsWith("/std:", StringComparison.OrdinalIgnoreCase))
+            return effective;
+        return effective.ToLowerInvariant() switch
+        {
+            "-std=c++14" => "/std:c++14",
+            "-std=c++17" => "/std:c++17",
+            "-std=c++20" => "/std:c++20",
+            "-std=c++23" => "/std:c++latest",
+            "-std=c11" => "/std:c11",
+            "-std=c17" => "/std:c17",
+            _ => isC ? "/std:c11" : "/std:c++17"
+        };
     }
 
     private static bool WriteDatabaseAtomically(string targetPath, IReadOnlyList<SyntheticCompileCommandEntry> entries)

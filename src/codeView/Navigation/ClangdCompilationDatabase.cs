@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -154,8 +155,9 @@ internal sealed class ClangdCompilationDatabase(string root, string? selected, s
 
     private static string FormatSyntheticDescription(SyntheticDbMetadata? metadata) =>
         metadata is null
-            ? "clangd（推定設定）"
-            : $"clangd（推定設定：{SyntheticSourceKindFormatting.FormatDisplayName(metadata.SourceKind, metadata.PrimarySourceKind)}）";
+            ? UiStrings.SyntheticClangdBadge
+            : string.Format(CultureInfo.CurrentCulture, UiStrings.SyntheticClangdDescriptionFormat,
+                SyntheticSourceKindFormatting.FormatDisplayName(metadata.SourceKind, metadata.PrimarySourceKind));
 
     private static bool TryReadPaths(JsonElement entry, string databaseDirectory, out string directory, out string file)
     {
