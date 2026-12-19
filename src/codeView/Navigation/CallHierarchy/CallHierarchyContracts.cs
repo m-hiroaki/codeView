@@ -9,6 +9,7 @@ internal static class CallHierarchyLimits
     internal const int MaxDisplayNodesPerSide = 12;
     internal const int MaxRawItemsPerDirection = 300;
     internal const int MaxResponseBytes = 8 * 1024 * 1024;
+    internal const long MaxSourceFileBytes = 8 * 1024 * 1024;
     internal const int OversizedFrameDrainBufferBytes = 64 * 1024;
     internal static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(12);
     internal static readonly TimeSpan CancelWriteTimeout = TimeSpan.FromSeconds(1);
@@ -89,7 +90,8 @@ internal sealed record CallHierarchyEdge(
     CallHierarchySymbolId TargetId,
     string CallSiteUri,
     string CallSiteCanonicalPath,
-    IReadOnlyList<LspRange> FromRanges)
+    IReadOnlyList<LspRange> FromRanges,
+    SourceStamp? CallSiteStamp = null)
 {
     public int CallCount => FromRanges.Count;
 }

@@ -92,8 +92,10 @@ internal sealed partial class MainWindow
     {
         var snap = _viewModel.CallFlowPanel.Snapshot;
         if (snap is null || edge.FromRanges.Count == 0) return;
+        var expectedStamp = edge.CallSiteStamp
+            ?? (edge.Direction == CallHierarchyDirection.Outgoing ? snap.OriginStamp : null);
         await _viewModel.JumpToCallHierarchyLocationAsync(
-            edge.CallSiteUri, edge.FromRanges[0], snap.PositionEncoding);
+            edge.CallSiteUri, edge.FromRanges[0], snap.PositionEncoding, expectedStamp);
     }
 
     private async void ShowCallHierarchyClicked(object? sender, RoutedEventArgs args) =>

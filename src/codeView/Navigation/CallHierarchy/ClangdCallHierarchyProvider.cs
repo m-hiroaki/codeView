@@ -94,9 +94,11 @@ internal sealed class ClangdCallHierarchyProvider(ClangdNavigation clangd, FileR
             if (originItem.CapturedStamp is null || originItem.CapturedStamp.Value != currentStamp)
             {
                 targetFileChanged = true;
-                refreshedText = await CallHierarchyLspQuery.ReadTextAsync(files, itemPath, ct).ConfigureAwait(false);
-                if (refreshedText is null)
+                var read = await CallHierarchyLspQuery.ReadTextWithStampAsync(files, itemPath, ct, expectedStamp: currentStamp).ConfigureAwait(false);
+                if (read is null)
                     return new CallHierarchyQueryResult(CallHierarchyCompletionKind.Failed, null, "対象ファイルを読み取れません。");
+                refreshedText = read.Text;
+                currentStamp = read.Stamp;
             }
         }
         else if (originItem.IsWithinWorkspace && !File.Exists(originItem.CanonicalPath))
@@ -178,23 +180,31 @@ internal sealed class ClangdCallHierarchyProvider(ClangdNavigation clangd, FileR
         CancellationToken ct)
     {
         var text = alreadyLoadedText;
+        var stamp = currentStamp;
         if (text is null && File.Exists(node.CanonicalPath))
         {
-            text = await CallHierarchyLspQuery.ReadTextAsync(files, SourcePath.Create(node.CanonicalPath, canonicalRoot), ct).ConfigureAwait(false);
+            var read = await CallHierarchyLspQuery.ReadTextWithStampAsync(
+                files, SourcePath.Create(node.CanonicalPath, canonicalRoot), ct,
+                expectedStamp: stamp != default ? stamp : null).ConfigureAwait(false);
+            if (read is not null)
+            {
+                text = read.Text;
+                stamp = read.Stamp;
+            }
         }
         var uri = File.Exists(node.CanonicalPath) ? new Uri(node.CanonicalPath).AbsoluteUri : node.RawUri;
         if (text is not null)
         {
             await session.SynchronizeAsync(
                 transport, uri, ResolveCppLanguageId(node.CanonicalPath),
-                currentStamp.LastWriteUtc.Ticks, text, ct).ConfigureAwait(false);
+                stamp.LastWriteUtc.Ticks, text, ct).ConfigureAwait(false);
         }
         var prepareJson = await CallHierarchyLspQuery.PrepareAsync(transport, uri, node.SelectionRange.Start, null, ct)
             .ConfigureAwait(false);
         var (prepared, ambiguous) = CallHierarchyNormalizer.SelectPrepareItem(
             prepareJson, node.SelectionRange.Start, canonicalRoot, policy, session.SessionGeneration, TryReadStampSync);
-        if (prepared is not null && currentStamp != default)
-            prepared = prepared with { CapturedStamp = currentStamp };
+        if (prepared is not null && stamp != default)
+            prepared = prepared with { CapturedStamp = stamp };
         return (prepared, ambiguous);
     }
 
@@ -228,6 +238,8 @@ internal sealed class ClangdCallHierarchyProvider(ClangdNavigation clangd, FileR
         var partialReason = clangd.GetPartialReason(canonicalSource, uri, session.DocumentVersion, indexWasReady, documentWasReady);
         if (partialReason is null && isAmbiguous)
             partialReason = "複数候補からカーソル位置に最も狭く一致するシンボルを選択しました（部分結果）。";
+        if (partialReason is null && (incomingSide.Completion == CallHierarchyCompletionKind.Partial || outgoingSide.Completion == CallHierarchyCompletionKind.Partial))
+            partialReason = incomingSide.TruncationNotice ?? outgoingSide.TruncationNotice;
 
         var engineLabel = clangd.Compilation.Origin == ClangdDatabaseOrigin.Synthetic
             ? "clangd（推定設定）"

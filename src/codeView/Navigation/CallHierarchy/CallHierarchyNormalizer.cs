@@ -69,7 +69,7 @@ internal static class CallHierarchyNormalizer
             return a.SelectionRange.Start.Character.CompareTo(b.SelectionRange.Start.Character);
         });
 
-        return (narrowest[0], pool.Count > 1);
+        return (narrowest[0], narrowest.Count > 1);
     }
 
     internal static bool TryParseNode(
@@ -171,6 +171,7 @@ internal static class CallHierarchyNormalizer
         var selfRecursionRanges = new HashSet<LspRange>();
         var scanned = 0;
         var truncated = false;
+        var droppedInvalidRanges = false;
 
         foreach (var entry in callsArray.EnumerateArray())
         {
@@ -189,7 +190,12 @@ internal static class CallHierarchyNormalizer
 
             if (!IsCallableKind(neighbor.SymbolKind)) continue;
 
-            var fromRanges = ParseFromRanges(entry, neighbor.SelectionRange);
+            var fromRanges = ParseFromRanges(entry);
+            if (fromRanges.Count == 0)
+            {
+                droppedInvalidRanges = true;
+                continue;
+            }
 
             if (neighbor.Id.Equals(origin.Id))
             {
@@ -216,15 +222,20 @@ internal static class CallHierarchyNormalizer
         foreach (var (id, node) in nodesById)
         {
             var ranges = rangesById[id];
-            if (ranges.Count == 0) ranges.Add(node.SelectionRange);
+            if (ranges.Count == 0)
+            {
+                droppedInvalidRanges = true;
+                continue;
+            }
             ranges.Sort(CompareRange);
 
             var callSiteUri = direction == CallHierarchyDirection.Incoming ? node.RawUri : origin.RawUri;
             var callSitePath = direction == CallHierarchyDirection.Incoming ? node.CanonicalPath : origin.CanonicalPath;
+            var callSiteStamp = direction == CallHierarchyDirection.Incoming ? node.CapturedStamp : origin.CapturedStamp;
             var sourceId = direction == CallHierarchyDirection.Incoming ? node.Id : origin.Id;
             var targetId = direction == CallHierarchyDirection.Incoming ? origin.Id : node.Id;
 
-            var edge = new CallHierarchyEdge(direction, sourceId, targetId, callSiteUri, callSitePath, ranges);
+            var edge = new CallHierarchyEdge(direction, sourceId, targetId, callSiteUri, callSitePath, ranges, callSiteStamp);
             entries.Add((node, edge));
         }
 
@@ -259,6 +270,12 @@ internal static class CallHierarchyNormalizer
             completion = CallHierarchyCompletionKind.ResponseTruncated;
             overflowCount = 0;
             notice = "上限により一部表示";
+        }
+        else if (droppedInvalidRanges)
+        {
+            completion = CallHierarchyCompletionKind.Partial;
+            overflowCount = totalMatched > maxDisplayNodes ? totalMatched - visibleCount : 0;
+            notice = "一部の呼び出し位置情報が欠落していたため除外しました（部分結果）。";
         }
         else if (totalMatched > maxDisplayNodes)
         {
@@ -333,7 +350,7 @@ internal static class CallHierarchyNormalizer
         return last;
     }
 
-    private static List<LspRange> ParseFromRanges(JsonElement entry, LspRange fallback)
+    private static List<LspRange> ParseFromRanges(JsonElement entry)
     {
         var list = new List<LspRange>();
         if (entry.TryGetProperty("fromRanges", out var rangesProp) && rangesProp.ValueKind == JsonValueKind.Array)
@@ -343,7 +360,6 @@ internal static class CallHierarchyNormalizer
                 if (TryParseRange(r, out var parsed)) list.Add(parsed);
             }
         }
-        if (list.Count == 0) list.Add(fallback);
         return list;
     }
 
@@ -367,8 +383,12 @@ internal static class CallHierarchyNormalizer
         return true;
     }
 
-    private static bool Contains(LspRange range, LspPosition pos) =>
-        ComparePosition(range.Start, pos) <= 0 && ComparePosition(pos, range.End) <= 0;
+    private static bool Contains(LspRange range, LspPosition pos)
+    {
+        if (ComparePosition(range.Start, range.End) == 0)
+            return ComparePosition(pos, range.Start) == 0;
+        return ComparePosition(range.Start, pos) <= 0 && ComparePosition(pos, range.End) < 0;
+    }
 
     private static long RangeSpanScore(LspRange range)
     {

@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
+using Avalonia.Threading;
 using CodeView.Navigation.CallHierarchy;
 
 namespace CodeView.Presentation;
@@ -16,8 +17,11 @@ internal sealed class CallFlowCanvasControl : Control
     private double _lastLayoutWidth = -1;
     private List<StreamGeometry>? _ribbonGeometries;
     private StreamGeometry? _selfLoopGeometry;
+    private const int DoubleClickDeferralMilliseconds = 260;
     private Dictionary<FlowNodeVisual, (FormattedText Primary, FormattedText? Secondary)>? _textCache;
     private CallFlowHitTarget _hovered;
+    private DispatcherTimer? _pendingClickTimer;
+    private CallHierarchyNode? _pendingClickNode;
 
     public event Action<CallHierarchyNode>? NodeClicked;
     public event Action<CallHierarchyNode>? NodeDoubleClicked;
@@ -70,6 +74,7 @@ internal sealed class CallFlowCanvasControl : Control
 
     internal void ReleaseRenderCaches()
     {
+        CancelPendingNodeClick();
         _layout = null;
         _lastLayoutWidth = -1;
         _ribbonGeometries = null;
@@ -134,17 +139,59 @@ internal sealed class CallFlowCanvasControl : Control
         var hit = CallFlowLayoutEngine.HitTest(_layout, pos.X, pos.Y);
         if (hit.Node is { Node: { } node, IsOverflowSummary: false })
         {
-            if (e.ClickCount >= 2 && !hit.Node.IsOrigin)
+            if (hit.Node.IsOrigin)
+            {
+                if (e.ClickCount == 1)
+                {
+                    CancelPendingNodeClick();
+                    NodeClicked?.Invoke(node);
+                }
+            }
+            else if (e.ClickCount >= 2)
+            {
+                CancelPendingNodeClick();
                 NodeDoubleClicked?.Invoke(node);
+            }
             else if (e.ClickCount == 1)
-                NodeClicked?.Invoke(node);
+            {
+                SchedulePendingNodeClick(node);
+            }
             e.Handled = true;
         }
         else if (hit.Ribbon is { Edge: { } edge } && e.ClickCount == 1)
         {
+            CancelPendingNodeClick();
             RibbonClicked?.Invoke(edge);
             e.Handled = true;
         }
+    }
+
+    private void SchedulePendingNodeClick(CallHierarchyNode node)
+    {
+        CancelPendingNodeClick();
+        _pendingClickNode = node;
+        _pendingClickTimer ??= CreatePendingClickTimer();
+        _pendingClickTimer.Start();
+    }
+
+    private DispatcherTimer CreatePendingClickTimer()
+    {
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(DoubleClickDeferralMilliseconds) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            var pending = _pendingClickNode;
+            _pendingClickNode = null;
+            if (pending is not null)
+                NodeClicked?.Invoke(pending);
+        };
+        return timer;
+    }
+
+    private void CancelPendingNodeClick()
+    {
+        _pendingClickTimer?.Stop();
+        _pendingClickNode = null;
     }
 
     public override void Render(DrawingContext context)

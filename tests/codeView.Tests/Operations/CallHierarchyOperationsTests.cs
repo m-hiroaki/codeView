@@ -78,12 +78,13 @@ internal sealed class CallHierarchyOperationsTests
             Assert.That(validRes.Target.Column, Is.EqualTo(14));
             Assert.That(validRes.Target.IsStale, Is.False);
 
-            // Stale stamp -> succeeds but marks IsStale = true
+            // Stale stamp -> rejected without applying old range to modified text
             var staleRes = await ops.ResolveCallHierarchyJumpAsync(
                 ws, new Uri(validPath).AbsoluteUri, new LspRange(new LspPosition(1, 13), new LspPosition(1, 16)), "utf-16",
                 expectedStamp: new SourceStamp(1, DateTime.UnixEpoch));
-            Assert.That(staleRes.Succeeded, Is.True);
-            Assert.That(staleRes.Target!.IsStale, Is.True);
+            Assert.That(staleRes.Succeeded, Is.False);
+            Assert.That(staleRes.Target, Is.Null);
+            Assert.That(staleRes.Message, Is.Not.Empty);
         }
         finally
         {
@@ -110,5 +111,48 @@ internal sealed class CallHierarchyOperationsTests
             hasDocument: true, canSearchWorkspace: true, canRevealInFileManager: true,
             filePath: "/repo/notes.txt", document: doc, caret: 6, selectionStart: 0, selectionLength: 0, isRectangleSelection: false);
         Assert.That(txtState.CanShowCallHierarchy, Is.False);
+    }
+
+    [Test]
+    public async Task ReadTextWithStampEnforcesSizeLimitAndStampMatch()
+    {
+        var dir = Directory.CreateTempSubdirectory("codeview-ch-read-");
+        try
+        {
+            var filePath = Path.Combine(dir.FullName, "sample.cpp");
+            await File.WriteAllTextAsync(filePath, "int main() { return 0; }\n");
+            var sourcePath = SourcePath.Create(filePath, dir.FullName);
+            var reader = new FileReader(new SourceAccess());
+            var stamp = (await reader.CheckStampAsync(sourcePath, CancellationToken.None)).Value;
+
+            var ok = await CallHierarchyLspQuery.ReadTextWithStampAsync(reader, sourcePath, CancellationToken.None, expectedStamp: stamp);
+            Assert.That(ok, Is.Not.Null);
+            Assert.That(ok!.Stamp, Is.EqualTo(stamp));
+
+            var tooLarge = await CallHierarchyLspQuery.ReadTextWithStampAsync(reader, sourcePath, CancellationToken.None, maximumBytes: 4);
+            Assert.That(tooLarge, Is.Null);
+
+            var mismatched = await CallHierarchyLspQuery.ReadTextWithStampAsync(
+                reader, sourcePath, CancellationToken.None, expectedStamp: new SourceStamp(1, DateTime.UnixEpoch));
+            Assert.That(mismatched, Is.Null);
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Test]
+    public void CallFlowPanelViewModelDisplaysPreemptionNoticeOnCancelledResult()
+    {
+        var vm = new CallFlowPanelViewModel();
+        vm.BeginLoading("Foo");
+        vm.ApplyResult(new CallHierarchyQueryResult(
+            CallHierarchyCompletionKind.Cancelled, null,
+            "定義ジャンプ／参照検索を優先したためコール階層取得を中断しました。"));
+
+        Assert.That(vm.IsLoading, Is.False);
+        Assert.That(vm.ShowEmptyState, Is.True);
+        Assert.That(vm.EmptyMessage, Does.Contain("優先"));
     }
 }

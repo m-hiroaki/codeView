@@ -323,7 +323,7 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
         if (Workspace is not { CanSearch: true, ResolvedPath: { } root } owner
             || LanguageOf(file.Path.FullPath) is not { } language || SemanticOptions is not { } options
             || options.Executable(language) is not { } executable) return null;
-        CancelActiveCallHierarchy(language);
+        CancelActiveCallHierarchy(language, CallHierarchyCancelReason.PreemptedByNavigation);
         var operation = definitions ? SemanticOperation.Definition : SemanticOperation.References;
         var uri = new Uri(file.Path.FullPath).AbsoluteUri;
         var origin = new SemanticOrigin(file.Path, file.Stamp);

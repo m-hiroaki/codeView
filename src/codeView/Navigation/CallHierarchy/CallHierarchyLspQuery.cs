@@ -52,18 +52,26 @@ internal static class CallHierarchyLspQuery
             writer.WriteEndObject();
         }, ct, CallHierarchyLimits.MaxResponseBytes);
 
-    internal static Task<string?> ReadTextAsync(
+    internal sealed record ReadSourceTextResult(string Text, CodeView.Contracts.SourceStamp Stamp);
+
+    internal static Task<ReadSourceTextResult?> ReadTextWithStampAsync(
         CodeView.Files.FileReader files,
         CodeView.Contracts.SourcePath path,
-        CancellationToken ct) =>
+        CancellationToken ct,
+        CodeView.Contracts.SourceStamp? expectedStamp = null,
+        long maximumBytes = CallHierarchyLimits.MaxSourceFileBytes) =>
         Task.Run(() =>
         {
-            var prepared = files.Prepare(path, CodeView.Files.EncodingChoice.Auto, ct);
+            var prepared = files.Prepare(path, CodeView.Files.EncodingChoice.Auto, ct, maximumBytes);
             if (prepared.Status != CodeView.Contracts.OperationStatus.Success)
                 return null;
             using var text = prepared.Value;
+            if (expectedStamp is { } expected && text.Stamp != expected)
+                return null;
             var sb = new System.Text.StringBuilder((int)Math.Min(text.Stamp.LengthBytes, 1024 * 1024));
-            files.ReadChunks(text, chunk => sb.Append(chunk.Span), ct);
-            return sb.ToString();
+            var read = files.ReadChunks(text, chunk => sb.Append(chunk.Span), ct);
+            if (read.Status != CodeView.Contracts.OperationStatus.Success)
+                return null;
+            return new ReadSourceTextResult(sb.ToString(), text.Stamp);
         }, ct);
 }

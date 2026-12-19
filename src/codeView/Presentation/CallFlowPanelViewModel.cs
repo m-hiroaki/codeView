@@ -158,7 +158,16 @@ internal sealed class CallFlowPanelViewModel : INotifyPropertyChanged
     {
         IsLoading = false;
         if (result.Status == CallHierarchyCompletionKind.Cancelled)
+        {
+            if (!string.IsNullOrWhiteSpace(result.Notice))
+            {
+                if (_snapshot is not null)
+                    StatusBannerText = result.Notice;
+                else
+                    EmptyMessage = result.Notice;
+            }
             return;
+        }
 
         if (result.Snapshot is { } snap)
         {

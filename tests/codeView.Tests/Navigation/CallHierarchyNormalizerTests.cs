@@ -15,7 +15,7 @@ internal sealed class CallHierarchyNormalizerTests
         new Uri(Path.Combine(TestRoot, relativePath)).AbsoluteUri;
 
     [Test]
-    public void SelectPrepareItemPicksNarrowestRangeContainingCaretAndFlagsAmbiguity()
+    public void SelectPrepareItemPicksNarrowestRangeUnambiguouslyAndFlagsOnlyTies()
     {
         var uri = MakeUri("src/app.cpp");
         using var doc = JsonDocument.Parse($$"""
@@ -42,7 +42,64 @@ internal sealed class CallHierarchyNormalizerTests
 
         Assert.That(node, Is.Not.Null);
         Assert.That(node!.DisplayLabel, Is.EqualTo("Inner(...)"));
-        Assert.That(isAmbiguous, Is.True);
+        Assert.That(isAmbiguous, Is.False);
+
+        // True tie: same narrowest span -> isAmbiguous == true
+        using var tieDoc = JsonDocument.Parse($$"""
+        [
+          {
+            "name": "Alpha(int)",
+            "kind": 12,
+            "uri": "{{uri}}",
+            "range": { "start": { "line": 4, "character": 2 }, "end": { "line": 8, "character": 3 } },
+            "selectionRange": { "start": { "line": 4, "character": 6 }, "end": { "line": 4, "character": 11 } }
+          },
+          {
+            "name": "Beta(int)",
+            "kind": 12,
+            "uri": "{{uri}}",
+            "range": { "start": { "line": 4, "character": 2 }, "end": { "line": 8, "character": 3 } },
+            "selectionRange": { "start": { "line": 4, "character": 6 }, "end": { "line": 4, "character": 11 } }
+          }
+        ]
+        """);
+
+        var (tieNode, tieAmbiguous) = CallHierarchyNormalizer.SelectPrepareItem(
+            tieDoc.RootElement, new LspPosition(4, 7), TestRoot, DefaultPolicy, sessionGeneration: 1);
+        Assert.That(tieNode, Is.Not.Null);
+        Assert.That(tieAmbiguous, Is.True);
+    }
+
+    [Test]
+    public void SelectPrepareItemTreatsLspRangeEndAsExclusive()
+    {
+        var uri = MakeUri("src/app.cpp");
+        using var doc = JsonDocument.Parse($$"""
+        [
+          {
+            "name": "First",
+            "kind": 12,
+            "uri": "{{uri}}",
+            "range": { "start": { "line": 1, "character": 0 }, "end": { "line": 1, "character": 5 } },
+            "selectionRange": { "start": { "line": 1, "character": 0 }, "end": { "line": 1, "character": 5 } }
+          },
+          {
+            "name": "Second",
+            "kind": 12,
+            "uri": "{{uri}}",
+            "range": { "start": { "line": 1, "character": 5 }, "end": { "line": 1, "character": 11 } },
+            "selectionRange": { "start": { "line": 1, "character": 5 }, "end": { "line": 1, "character": 11 } }
+          }
+        ]
+        """);
+
+        // Caret at (1, 5) is at First.end (exclusive) and Second.start (inclusive) -> must pick Second unambiguously
+        var (node, isAmbiguous) = CallHierarchyNormalizer.SelectPrepareItem(
+            doc.RootElement, new LspPosition(1, 5), TestRoot, DefaultPolicy, sessionGeneration: 1);
+
+        Assert.That(node, Is.Not.Null);
+        Assert.That(node!.DisplayLabel, Is.EqualTo("Second"));
+        Assert.That(isAmbiguous, Is.False);
     }
 
     [Test]
@@ -236,6 +293,86 @@ internal sealed class CallHierarchyNormalizerTests
 
         Assert.That(truncated.Completion, Is.EqualTo(CallHierarchyCompletionKind.ResponseTruncated));
         Assert.That(truncated.VisibleNodes.Count, Is.EqualTo(CallHierarchyLimits.MaxDisplayNodesPerSide));
+    }
+
+    [Test]
+    public void NormalizeSideDropsMissingFromRangesAsPartialAndPopulatesCallSiteStamp()
+    {
+        var originUri = MakeUri("src/origin.cs");
+        var validCalleeUri = MakeUri("src/valid.cs");
+        var missingRangeCalleeUri = MakeUri("src/missing.cs");
+        var originStamp = new SourceStamp(100, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        var callerStamp = new SourceStamp(200, new DateTime(2026, 1, 2, 0, 0, 0, DateTimeKind.Utc));
+
+        using var originDoc = JsonDocument.Parse($$"""
+        {
+          "name": "Run()",
+          "kind": 6,
+          "uri": "{{originUri}}",
+          "range": { "start": { "line": 1, "character": 0 }, "end": { "line": 10, "character": 1 } },
+          "selectionRange": { "start": { "line": 1, "character": 4 }, "end": { "line": 1, "character": 7 } }
+        }
+        """);
+        Assert.That(CallHierarchyNormalizer.TryParseNode(originDoc.RootElement, TestRoot, DefaultPolicy, 1, _ => originStamp, out var origin), Is.True);
+
+        using var outgoingDoc = JsonDocument.Parse($$"""
+        [
+          {
+            "to": {
+              "name": "ValidTarget()",
+              "kind": 6,
+              "uri": "{{validCalleeUri}}",
+              "range": { "start": { "line": 2, "character": 0 }, "end": { "line": 6, "character": 1 } },
+              "selectionRange": { "start": { "line": 2, "character": 4 }, "end": { "line": 2, "character": 15 } }
+            },
+            "fromRanges": [
+              { "start": { "line": 4, "character": 8 }, "end": { "line": 4, "character": 19 } }
+            ]
+          },
+          {
+            "to": {
+              "name": "MissingRangesTarget()",
+              "kind": 6,
+              "uri": "{{missingRangeCalleeUri}}",
+              "range": { "start": { "line": 9, "character": 0 }, "end": { "line": 12, "character": 1 } },
+              "selectionRange": { "start": { "line": 9, "character": 4 }, "end": { "line": 9, "character": 23 } }
+            },
+            "fromRanges": []
+          }
+        ]
+        """);
+
+        var (outgoingSide, _) = CallHierarchyNormalizer.NormalizeSide(
+            outgoingDoc.RootElement, CallHierarchyDirection.Outgoing, origin, TestRoot, DefaultPolicy, 1,
+            CancellationToken.None, _ => callerStamp);
+
+        Assert.That(outgoingSide.VisibleNodes.Count, Is.EqualTo(1));
+        Assert.That(outgoingSide.VisibleNodes[0].DisplayLabel, Is.EqualTo("ValidTarget()"));
+        Assert.That(outgoingSide.VisibleEdges[0].CallSiteUri, Is.EqualTo(originUri));
+        Assert.That(outgoingSide.VisibleEdges[0].CallSiteStamp, Is.EqualTo(originStamp));
+        Assert.That(outgoingSide.Completion, Is.EqualTo(CallHierarchyCompletionKind.Partial));
+
+        // Incoming CallSiteStamp comes from the caller (neighbor) node
+        using var incomingDoc = JsonDocument.Parse($$"""
+        [
+          {
+            "from": {
+              "name": "CallerFunc()",
+              "kind": 6,
+              "uri": "{{validCalleeUri}}",
+              "range": { "start": { "line": 2, "character": 0 }, "end": { "line": 6, "character": 1 } },
+              "selectionRange": { "start": { "line": 2, "character": 4 }, "end": { "line": 2, "character": 14 } }
+            },
+            "fromRanges": [
+              { "start": { "line": 3, "character": 4 }, "end": { "line": 3, "character": 7 } }
+            ]
+          }
+        ]
+        """);
+        var (incomingSide, _) = CallHierarchyNormalizer.NormalizeSide(
+            incomingDoc.RootElement, CallHierarchyDirection.Incoming, origin, TestRoot, DefaultPolicy, 1,
+            CancellationToken.None, _ => callerStamp);
+        Assert.That(incomingSide.VisibleEdges[0].CallSiteStamp, Is.EqualTo(callerStamp));
     }
 
     [Test]
