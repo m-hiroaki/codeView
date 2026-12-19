@@ -155,7 +155,7 @@ SearchResultsはスライス中の行をStageし、Publishで1回のAddRange通�
 
 右サイドバーの上段スロットは Markdown プレビュー時の目次パネルと、C#・C・C++ ソース表示時のシンボルパネルで共用（排他表示）し、下段の検索結果パネルと同時表示する場合は高さ調整用スプリッタで上下に分割する。シンボルパネルは既定オンとし、セッション中の開閉状態を維持する（非対応ファイルや Markdown プレビュー時は自動で非表示にする）。Windows `Ctrl+L` ／ macOS `Cmd+L`、ヘッダーの「シンボル」ボタン、「表示 → シンボル」で開閉し、パネルを閉じている間はシンボル走査を実行しない。詳細は [06の11節](06-navigation.md#11-ファイル内シンボル一覧右サイドバー) を参照する。
 
-ヘッダー右上のパネル切替ボタン 4 種（検索 `ChromeSearch`・シンボル `SymbolsButton`・目次 `MarkdownContentsButton`・Trail `TrailButton`）は、いずれも `InkButton` テーマの `ink quiet` を基本とし、対応パネルの表示中は `primary` アクティブ配色（`InkButtonPrimaryBackground`・`InkButtonPrimaryForeground`、ホバー・押下時も高コントラスト文字色を維持）へ統一し、非表示時は `quiet` 配色とする（`ButtonStyles.axaml` 内で `^.quiet` を `^.primary` より先に定義し、ダーク／ライト双方の `ThemeDictionaries` トークンを `{DynamicResource}` で参照する）。さらに `TrailButton` の右隣にテーマ切替ボタン（`ThemeToggleButton`：ダーク時は `☀`、ライト時は `☾`）を配置する。
+ヘッダーのパネル切替ボタン群（左側のファイルツリー `FileTreeToggleButton`、および右上の検索 `ChromeSearch`・シンボル `SymbolsButton`・目次 `MarkdownContentsButton`・Trail `TrailButton`・Git 履歴 `GitHistoryButton`）は、いずれも `InkButton` テーマの `ink quiet`（アイコンボタンは `ink quiet icon`）を基本とし、対応パネルの表示中は `primary` アクティブ配色（`InkButtonPrimaryBackground`・`InkButtonPrimaryForeground`、ホバー・押下時も高コントラスト文字色を維持）へ統一し、非表示時は `quiet` 配色とする（`ButtonStyles.axaml` 内で `^.quiet` を `^.primary` より先に定義し、ダーク／ライト双方の `ThemeDictionaries` トークンを `{DynamicResource}` で参照する）。さらに `GitHistoryButton` の右隣にテーマ切替ボタン（`ThemeToggleButton`：ダーク時は `☀`、ライト時は `☾`）を配置する。
 
 ## 7. UIコマンドと入力
 
@@ -169,14 +169,15 @@ SearchResultsはスライス中の行をStageし、Publishで1回のAddRange通�
 | `GoToDefinition` | ルート・C#またはC/C++本文・有効識別子 | 「定義へジャンプ（簡易）」を実行 |
 | `FindReferences` | ルート・有効識別子 | 共用参照一覧を開始 |
 | `CloseTab` / `NextTab` / `PreviousTab` | 対象タブあり | 本文・位置の独立状態を操作。最後のタブ閉鎖は空画面 |
-| `ToggleTree` / `ToggleResults` | 常時 | 表示状態だけ変更 |
+| `ToggleTree` | フォルダが開いている（`HasWorkspace`） | タイトルバー `FileTreeToggleButton`・`Ctrl+B`/`Cmd+B`・「表示 → ファイルツリー」で開閉。未開放時は無操作。ツリー内フォーカス時に閉じると本文等へフォーカス復帰 |
+| `ToggleResults` | 常時 | 表示状態だけ変更 |
 | 検索結果パネルを閉じる | パネルを表示中 | Ctrl/Cmd+J、表示メニュー、×で閉じる。検索と結果を保持し、本文にフォーカスを移す。本文がなければ「ファイルを開く」にフォーカスする |
 
 ショートカットは基本設計3.2に従う。検索欄への入力はIME変換中に開始しない。変換確定後150msの候補値でまとめ、旧要求を取消する。EscapeはIMEの変換取消、検索欄内の処理取消、欄を閉じる操作の順に扱い、複数操作を同時発火させない。
 
 ### 7.1 タイトルバーと共通メニュー
 
-タイトル行は40 DIPとし、OS標準のウィンドウ操作ボタンの領域を避けて、☰・パンくず・検索を配置する。パンくずは作業フォルダ配下のファイルなら相対階層を表示する。ルート外では直近の親フォルダとファイル名、ファイル未選択時は作業フォルダ名またはアプリ名を表示する。省略したパスはツールチップで全文を表示する。
+タイトル行は40 DIPとし、OS標準のウィンドウ操作ボタンの領域を避けて、☰・ファイルツリー開閉ボタン（`FileTreeToggleButton`、フォルダ開放時のみ表示）・パンくず・右側の各パネル切替およびテーマ切替ボタンを配置する。パンくずは作業フォルダ配下のファイルなら相対階層を表示する。ルート外では直近の親フォルダとファイル名、ファイル未選択時は作業フォルダ名またはアプリ名を表示する。省略したパスはツールチップで全文を表示する。
 
 WindowsとmacOSで同じAvalonia `Menu` を使用する。☰を押すか、Alt／Optionを単独で押して離すとタイトル行の下に表示する。別のキーを押した場合やウィンドウが非アクティブになった場合は単独操作の候補を解除する。既存のクリック処理と有効条件を再利用し、メニューのフォーカスが残った状態で閉じた場合は開く前のコントロールへ戻す。
 
@@ -351,6 +352,23 @@ WindowsとmacOSで同じAvalonia `Menu` を使用する。☰を押すか、Alt�
 - **Phase 2（実装済 #92）**: 右サイドバーに `GitHistoryPane`（`SymbolsPane` / `MarkdownContentsPane` / `SearchResultsPane` と排他表示、上下 `GridSplitter` リサイズ、`NotAvailable` 時のボタン非表示・自動クローズ）を追加し、専用枠 `_gitHistorySlot`、先頭ページ有界キャッシュ（最大 8 件）、タブ切替 `180ms`・コミット選択 `150ms` デバウンス、および `TabDocumentKey` による仮想リビジョンタブと操作境界（再読込・ファイルマネージャ・Diff・Blame・LSP・`RecentFiles` / `Trail` / `NavigationHistory` 除外）を統合した。詳細は [10 Git 連携 Phase 2](10-git-history.md) を参照する。
 - **Phase 3（実装済 #93）**: 専用枠 `_gitDiffViewerSlot`（同時数 1、キャンセル時 `null` 完了保証）、`GIT_NO_LAZY_FETCH=1` による部分クローン遅延取得抑止、履歴パネル連動プレビュータブ 1 枠再利用、Side-by-Side 既定＋Unified 切替・縦同期スクロール（横独立）による Diff ビューア、作業ツリー `HEAD` 差分右クリック導線を実装した。詳細は [11 Git 連携 Phase 3](11-git-diff.md) を参照する。
 - **Phase 4（詳細設計済 #94）**: ステータスバーの `GitBranchButton` クリックからインクリメンタル絞り込みポップアップを開き、Git 2.23+ 判定・8 段階排他ゲート・5 段階フェイルクローズ安全ガード・`core.hooksPath` 無効化（Windows 排他ハンドル付き 0 バイト空センチネルファイル）・非 Kill 書き込み専用ランナー（30 秒超過時は継続通知、異常終了時は `.git/index.lock` 非削除で再照会）・ワークスペース切替／ウィンドウ終了時の `PendingGitWriteWork` 完了待機・`WorkspaceState.ContentEpoch` 次世代採番と再開前旧本文同期無効化・不在タブ維持表示（「元のブランチへ戻す」「このタブを閉じる」）を統合する設計を確定した。詳細は [12 Git 連携 Phase 4](12-git-branch-switch.md) を参照する。
+
+### 7.14 ファイルツリー開閉ボタンとショートカット（#100）
+
+既存の `Presentation` レイヤ（`MainWindow.axaml`・`MainWindow.axaml.cs`・`MainWindowViewModel.cs`・`UiStrings.resx`）内で、ファイルツリーの素早い開閉導線を提供する。設定 JSON への開閉状態永続化は行わず、現行と同じセッション内保持を維持する。
+
+- **タイトルバー配置と視覚状態（`FileTreeToggleButton`）**:
+  - `ChromeHeader` の列定義を `Auto,Auto,*,Auto,Auto,Auto,Auto,Auto,Auto` とし、`ChromeMenuButton`（Col 0）の直右・`BreadcrumbText`（Col 2）の左の Col 1 に `FileTreeToggleButton` を配置する。ツリーの開閉によってボタン位置が移動しないようにする。
+  - 既存のタイトルバーボタンと揃えて `Classes="ink quiet icon"`、`Classes.primary="{Binding IsTreeVisible}"`、`Width="28" Height="28"` とし、サイドバー開閉を表すベクター図形アイコンをボタンの `Foreground` 連動で描画する（表示中は `primary` アクティブ配色、非表示時は `quiet` 配色）。
+  - フォルダ未開放時（`HasWorkspace == false`）は `IsVisible="{Binding HasWorkspace}"` および `IsEnabled="{Binding HasWorkspace}"` により非表示かつ操作不可とする。
+  - `ToolTip.Tip` および `AutomationProperties.Name` には `UiStrings.FileTreeToggleTooltip`（`ファイルツリーを表示 / 非表示（{0}）`）へ OS 別ショートカット表記（Windows：`Ctrl+B` ／ macOS：`Cmd+B`）を埋め込んだ文字列を設定する。
+- **キーボードショートカットとメニュー連携**:
+  - 「表示 → ファイルツリー」の `MenuItem` に `x:Name="FileTreeMenu"` を付与し、`MainWindow.CreateFileTreeToggleGesture(modifier)`（`new KeyGesture(Key.B, modifier)`、macOS は `KeyModifiers.Meta`・Windows は `KeyModifiers.Control`）を `FileTreeMenu.InputGesture` へ設定してメニュー上にショートカットを表示する。
+  - ウィンドウレベルの `KeyDownEvent`（`RoutingStrategies.Tunnel`）で `fileTreeToggleGesture.Matches(e)` を検出し、検索欄やクイックファイルオープン絞り込み欄などのテキスト入力にフォーカスがある場合も含め、`Ctrl+J`/`Cmd+J` や `Ctrl+K`/`Cmd+K` と同じ一貫した挙動で開閉を切り替える（`Shift`/`Alt` 併用などの別修飾キーは一致させない）。
+  - `MainWindowViewModel.ToggleTree()` および `IsTreeVisible` セッターは `!HasWorkspace` のとき内部フラグ `_isTreeVisible` を変更せず無操作とする（フォルダ未開放中にショートカットを押しても、後からフォルダを開いた際の初期表示状態が崩れないようにする）。
+- **フォーカス復帰と幅復元**:
+  - ファイルツリーを非表示にする際、`FileTreePane.IsKeyboardFocusWithin` が真（`FileTreeList`・`QuickOpenFilterBox`・`QuickOpenResultsList`・ツリーヘッダーボタン等にフォーカスがある場合）であれば、本文エディタ等へフォーカスを復帰する（優先順：`FocusActiveDocument()` による Markdown プレビュー／仮想 Diff／画像／ソース本文 `Editor.TextArea` → `IsWelcomeVisible` 時は `EmptyOpenFolderButton` → 空ワークスペース時は `WorkspaceEmptyOpenFileButton` → フォールバックとして `MainWindow`）。ツリー外にフォーカスがある場合はフォーカスを奪わない。
+  - 非表示時は既存の `ConfigureResizablePanels` / `UpdateTree()` により `FileTreePane` と `FileTreeSplitter` を隠して直前幅（初期 280 DIP）を退避し本文領域を全幅へ広げ、再表示時に退避幅を復元する。
 
 ## 8. 例外境界と終了
 
