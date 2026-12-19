@@ -1,370 +1,541 @@
-# codeView ソフトウェアアーキテクチャマップ
+# codeView ソフトウェアアーキテクチャマップ（4+1 ビューモデル）
 
 | 項目 | 内容 |
 | --- | --- |
 | 対象 | codeView の現行実装（main ブランチ） |
 | 確認日 | 2026-12-19 |
-| 目的 | システム境界、主要コンポーネント、依存方向、実行時の連携、制約を俯瞰する |
+| 整理方式 | 4+1 ビューモデル（論理・プロセス・開発・物理 + シナリオ） |
 | 図の形式 | GitHub Markdown / Mermaid |
-| 詳細設計 | [アーキテクチャ設計書](architecture.md)、[基本設計書](basic-design.md)、[詳細設計書](detailed-design/README.md) |
+| 詳細資料 | [アーキテクチャ設計書](architecture.md)、[基本設計書](basic-design.md)、[詳細設計書](detailed-design/README.md) |
 
-この文書は、設計思想だけでなく、ソースコードの配置と実際の責務分担から現状を把握するための図解である。ここに示す境界は主として**論理上の境界**であり、別プロセス・別アセンブリに分離されていることを意味しない。
+本書は、codeView の現行実装を **4つの構造ビューと、それらを検証するシナリオビュー**から説明する。
 
-## 1. システム全体と外部境界
+- **論理ビュー（Logical View）**：利用者に提供する機能と、機能を実現する主要コンポーネントおよび依存関係。
+- **プロセスビュー（Process View）**：実行時のプロセス、非同期処理、キュー、並行実行制御、プロセス間通信。
+- **開発ビュー（Development View）**：ソースコード、プロジェクト、テスト、ビルド資産の静的な配置。
+- **物理ビュー（Physical View）**：Windows / macOS の実行環境と、実行ファイル・子プロセス・データの配置。
+- **シナリオビュー（Scenarios / +1）**：代表的な利用シナリオを通して、上記4ビューの構造がどう連携するかを示す。
 
-codeView は Windows / macOS 向けのローカルデスクトップアプリケーションである。通常の閲覧・検索・探索は単一の .NET プロセスで動作する。Git と言語サーバーは、必要な機能でローカル子プロセスとして起動される。
+各ビューは同じシステムを異なる観点から表現したものであり、別々のシステムや追加の実装レイヤーを意味しない。
 
-~~~mermaid
-flowchart LR
-    User([利用者])
+---
 
-    subgraph CV["codeView アプリケーション境界"]
-      subgraph Proc["単一 .NET 10 プロセス"]
-        Boot["Program / App<br/>起動・依存オブジェクト組立"]
-        UI["Presentation<br/>MainWindow / ViewModel / UI"]
-        Ops["Operations<br/>操作・状態・処理寿命の調整"]
-        Core["機能モジュール<br/>Documents / Files / Search / Navigation / Git / Settings"]
-        Boot --> UI
-        Boot --> Ops
-        UI --> Ops
-        Ops --> Core
-      end
-      GitRunner["GitProcessRunner<br/>GitWriteProcessRunner"]
-      LspSession["LanguageServerSession<br/>LSP over stdio"]
-      GitRunner -. "ローカルプロセス起動" .-> GitProc["git 実行ファイル"]
-      LspSession -. "ローカルプロセス起動" .-> LspProc["Roslyn Language Server / clangd"]
-    end
+# 1. 論理ビュー（Logical View）
 
-    User --> UI
-    Core --> FS[("ローカルファイルシステム<br/>閲覧対象・Git リポジトリ")]
-    Core --> AppData[("アプリ専用データ領域<br/>設定・履歴・キャッシュ")]
-    GitProc --> FS
-    LspProc --> FS
-    UI --> OS["Windows / macOS<br/>ウィンドウ・入力・ファイルピッカー"]
-    UI -. "利用者が明示した Web 検索のみ" .-> Browser["OS 既定ブラウザー"]
-    UI -. "利用者が保存先を指定" .-> Pdf["PDF 出力先"]
+## 1.1 論理構成
 
-    classDef process fill:#e8f2ff,stroke:#3572b0,color:#142b45;
-    classDef external fill:#f4f4f4,stroke:#777,color:#222;
-    class Boot,UI,Ops,Core process;
-    class FS,AppData,OS,Browser,Pdf,GitProc,LspProc external;
-~~~
+codeView はコードリーディングを中心に、ファイル閲覧、検索、シンボル探索、Git参照、Markdown / 画像閲覧などの機能を提供する。
 
-### 1.1 境界の読み方
-
-| 境界 | 内側 | 外側との接点 |
-| --- | --- | --- |
-| アプリプロセス | UI、操作調整、本文処理、検索、探索、Git連携、設定 | OS、ローカルファイル、Git / LSP 子プロセス |
-| ソース読取 | SourceAccess、FileReader、DirectoryReader | 利用者が選択したファイル・フォルダー。汎用書込 API は公開しない |
-| アプリ専用データ | 設定、最近開いた項目、Reading Trail、探索キャッシュ | アプリ専用の保存先。閲覧対象のソースとは分離する |
-| 子プロセス | 子プロセスの起動・通信・終了管理 | ローカル Git 実行ファイル、Roslyn Language Server、clangd |
-| OS 連携 | クロスプラットフォーム UI と OS 差の吸収 | ファイル選択、クリップボード、ファイルマネージャー、既定ブラウザー等 |
-
-## 2. 内部コンポーネントと依存方向
-
-下図の矢印 **A → B は「A が B を利用する / 参照する」方向**を表す。データや結果が戻る方向とは異なる。フォルダー・名前空間を中心にした論理構造であり、厳密な Clean Architecture の同心円やアセンブリ境界を表したものではない。
+下図は、主要な機能コンポーネントと依存方向を表す。**A → B は「A が B を利用する / 参照する」方向**であり、戻り値やイベントの流れる方向ではない。
 
 ~~~mermaid
 flowchart TB
-    Boot["Bootstrap<br/>Program / App"]
+    Bootstrap["Bootstrap<br/>Program / App"]
 
-    subgraph Presentation["Presentation / UI 層"]
-      View["MainWindow<br/>XAML・コードビハインド"]
-      VM["MainWindowViewModel<br/>各種 Panel / ViewModel"]
-      View --> VM
+    subgraph UI["Presentation / UI"]
+        View["MainWindow<br/>画面・入力・描画"]
+        VM["MainWindowViewModel<br/>Panel / 各種 ViewModel"]
+        View --> VM
     end
 
-    subgraph Operations["Operations / ユースケース調整"]
-      AppOps["AppOperations"]
-      Tab["TabManager"]
-      Workspace["WorkspaceState / TreeSession"]
-      SearchCoord["SearchCoordinator"]
-      Quick["QuickFileOpenCoordinator"]
-      Startup["StartupOpenQueue"]
-      ResultNav["SearchResultNavigator"]
-      AppOps --> Tab
-      AppOps --> Workspace
-      AppOps --> SearchCoord
-      AppOps --> Quick
-      AppOps --> Startup
-      AppOps --> ResultNav
+    subgraph UseCases["Operations / 操作調整"]
+        AppOps["AppOperations"]
+        Tab["TabManager<br/>タブ・本文寿命"]
+        Workspace["WorkspaceState / TreeSession<br/>作業フォルダー・ツリー"]
+        Startup["StartupOpenQueue<br/>起動時 Open 要求"]
+        SearchCoord["SearchCoordinator<br/>検索世代・結果採用"]
+        Quick["QuickFileOpenCoordinator"]
+        ResultNav["SearchResultNavigator"]
+        AppOps --> Tab
+        AppOps --> Workspace
+        AppOps --> Startup
+        AppOps --> SearchCoord
+        AppOps --> Quick
+        AppOps --> ResultNav
     end
 
-    subgraph Modules["機能モジュール"]
-      Docs["Documents<br/>DocumentAdapter・DocumentHandle<br/>位置・構文ハイライト"]
-      Files["Files<br/>SourceAccess・FileReader<br/>DirectoryReader・ImageFileReader"]
-      Search["Search<br/>TextSearch・Matcher<br/>WorkspaceSearch・InFileSearch"]
-      Navigation["Navigation<br/>簡易シンボル探索・Roslyn / clangd<br/>Reading Trail・C++ 定義タグ"]
-      Git["Git<br/>GitClient・Runner・Parser<br/>ブランチ切替ガード"]
-      Settings["Settings<br/>SettingsStore・RecentHistoryStore<br/>ReadingTrailStore"]
-      Contracts["Contracts<br/>パス・位置・操作結果などの小さな共有型"]
+    subgraph Features["機能モジュール"]
+        Docs["Documents<br/>DocumentAdapter / DocumentHandle<br/>位置・構文ハイライト"]
+        Files["Files<br/>SourceAccess / FileReader<br/>DirectoryReader / ImageFileReader"]
+        Search["Search<br/>TextSearch / Matcher<br/>WorkspaceSearch / InFileSearch"]
+        Nav["Navigation<br/>定義・参照探索 / LSP<br/>C++ タグ / Reading Trail"]
+        Git["Git<br/>GitClient / Runner / Parser<br/>ブランチ切替ガード"]
+        Settings["Settings<br/>SettingsStore / RecentHistoryStore<br/>ReadingTrailStore"]
+        Contracts["Contracts<br/>パス・位置・操作結果などの共有データ"]
     end
 
-    Boot --> View
-    Boot --> AppOps
-    Boot --> Docs
-    Boot --> Settings
+    Bootstrap --> View
+    Bootstrap --> AppOps
+    Bootstrap --> Settings
+    Bootstrap --> Docs
+
     VM --> AppOps
     VM --> Docs
     VM --> Files
-    VM --> Navigation
+    VM --> Nav
     VM --> Settings
 
     AppOps --> Docs
     AppOps --> Files
     AppOps --> Search
-    AppOps --> Navigation
+    AppOps --> Nav
     AppOps --> Git
-    AppOps --> Settings
 
     Search --> Files
-    Navigation --> Files
-    Navigation --> Search
-    Settings --> Navigation
+    Nav --> Files
+    Nav --> Search
     Settings --> Files
+    Settings --> Nav
 
     AppOps --> Contracts
     Docs --> Contracts
     Files --> Contracts
     Search --> Contracts
+    Nav --> Contracts
     Git --> Contracts
-    Navigation --> Contracts
+
+    View -. "UI フレームワーク" .-> Avalonia["Avalonia"]
+    View -. "Markdown 表示" .-> MarkView["MarkView.Avalonia"]
+    Docs -. "本文表示・構文" .-> EditorLib["AvaloniaEdit / TextMateSharp"]
 ~~~
 
-### 2.1 コンポーネントの責務
+### 1.2 コンポーネントの責務
 
-| コンポーネント | 主な実装 | 責務と境界 |
+| コンポーネント | 主な実装 | 責務 |
 | --- | --- | --- |
-| Bootstrap | Program.cs / App.axaml.cs | Avalonia 起動、具体オブジェクトの組立、設定の先読み、テーマ初期化、MainWindow への依存注入 |
-| Presentation | MainWindow、MainWindowViewModel、各 ViewModel / Renderer | 画面、入力、表示状態、メニュー、検索パネル、シンボル一覧、Markdown / 画像表示、PDF 出力 |
-| Operations | AppOperations、TabManager、SearchCoordinator、WorkspaceState、TreeSession 等 | 操作要求、タブ・ワークスペース状態、世代・取消・処理枠、結果の採用、子プロセスセッションの寿命調整 |
-| Documents | DocumentAdapter、DocumentHandle、DocumentNavigation、SyntaxHighlighting 等 | 本文オブジェクトの構築・表示接続・読取ビュー・位置変換・構文情報。AvaloniaEdit の型を閉じ込める |
-| Files | SourceAccess、FileReader、DirectoryReader、ImageFileReader | OS 差を含むローカル読み取り、文字コード判定・逐次デコード、ディレクトリ列挙、画像読込 |
-| Search | TextSearch、WorkspaceSearch、InFileSearch、各 Matcher | ファイル内 / フォルダー横断の文字列照合、結果位置と抜粋の生成。UI コレクションを直接操作しない |
-| Navigation | SimpleSymbolNavigator、RoslynNavigation、ClangdNavigation、LanguageServerSession 等 | C# / C / C++ の定義・参照探索、LSP 通信、シンボル抽出、Reading Trail |
-| Git | GitClient、GitProcessRunner、GitWriteProcessRunner、GitBranchSwitchGuard、Parser 群 | ローカル Git CLI の実行、状態・差分・履歴・Blame、ガード付きブランチ切替 |
-| Settings | SettingsStore、RecentHistoryStore、ReadingTrailStore | アプリ設定・最近開いた項目・Reading Trail の検証、読込、保存 |
-| Contracts | OperationResult、SourcePath、TextPosition 等 | モジュール間で共有する小さな UI 非依存データ契約。サービス集積場所にはしない |
+| Bootstrap | Program.cs / App.axaml.cs | Avalonia 起動、依存オブジェクトの組立、設定先読み、テーマ初期化、メインウィンドウ生成 |
+| Presentation | MainWindow、MainWindowViewModel、各 Panel / Renderer | 画面、入力、表示状態、タブ・ツリー・検索結果・シンボル一覧、Markdown / 画像 / PDF 表示 |
+| Operations | AppOperations、TabManager、SearchCoordinator、WorkspaceState、TreeSession 等 | ユースケース調整、タブ・ワークスペース状態、要求世代、取消、処理枠、結果の採否、子プロセス寿命 |
+| Documents | DocumentAdapter、DocumentHandle、DocumentNavigation、SyntaxHighlighting 等 | 本文文書の構築・表示接続・読取ビュー・位置変換・構文情報 |
+| Files | SourceAccess、FileReader、DirectoryReader、ImageFileReader | ローカル読取、文字コード判定と逐次デコード、ディレクトリ列挙、画像読込 |
+| Search | TextSearch、WorkspaceSearch、InFileSearch、Matcher 群 | 本文・フォルダー横断の文字列照合、検索結果位置・抜粋の生成 |
+| Navigation | SimpleSymbolNavigator、RoslynNavigation、ClangdNavigation、LanguageServerSession 等 | C# / C / C++ の定義・参照探索、LSP 通信、シンボル抽出、Reading Trail、C++ 定義タグ |
+| Git | GitClient、GitProcessRunner、GitWriteProcessRunner、GitBranchSwitchGuard 等 | ローカル Git CLI、状態・差分・履歴・Blame、ガード付きブランチ切替 |
+| Settings | SettingsStore、RecentHistoryStore、ReadingTrailStore | アプリ設定、最近開いた項目、Reading Trail の検証・読込・保存 |
+| Contracts | OperationResult、SourcePath、TextPosition 等 | モジュール境界で共有する小さな UI 非依存データ契約 |
 
-### 2.2 依存ルールと限界
+### 1.3 依存関係と論理境界
 
-- Presentation は操作を Operations に依頼し、結果を画面状態へ変換する。UI のコードビハインドや ViewModel は一部の Files / Documents / Navigation / Settings 型も直接利用する。
-- Operations は処理順序・寿命・状態を調整する。検索照合、ファイル列挙、デコード、Git 出力解析そのものを UI に実装しない。
-- Search と Navigation は Files の読取機能を利用する。Navigation は簡易探索の一部で Search の照合機能も利用し、意味解析が利用できない場合の代替経路を持つ。
-- Documents は AvaloniaEdit / TextMateSharp に接続する境界である。Operations・Search・Files の内部ロジックへ UI フレームワークの型を広げない。
-- Contracts は複数モジュールで共有する必要のあるデータに限定する。汎用サービス、キャッシュ、画面選択状態は置かない。
-- Settings の ReadingTrailStore は Navigation が所有する Reading Trail のデータを永続化するため、Settings から Navigation の型を参照する。
-- AppOperations は複数のユースケースを束ねる中心的な調整役として残る。TabManager、SearchCoordinator、WorkspaceState 等は、各状態や処理寿命の所有者を局所化するための内部コンポーネントである。
+- Presentation は主に Operations に操作を依頼する。一方、表示接続のため Documents、Files、Navigation、Settings の型も一部直接利用する。
+- Operations は機能の実行順序・状態・寿命を調整する。照合アルゴリズム、ファイル列挙、デコード、Git 出力解析を UI に実装しない。
+- Search と Navigation は Files の読取機能を利用する。Navigation は簡易探索の一部で Search の照合機能も利用する。
+- Documents は AvaloniaEdit / TextMateSharp を表示境界に閉じ込める。Presentation は Avalonia と MarkView.Avalonia を利用する。
+- Settings は SourceAccess を介して設定・履歴を読み取る。また ReadingTrailStore は Navigation の Reading Trail データを永続化するため、そのデータ型を参照する。
+- Contracts は小さな共有データに限定する。汎用サービス、キャッシュ、画面選択状態を集約する場所ではない。
 
-## 3. 代表的な実行フロー
+**重要：** ここでのモジュールは論理的な責務区分である。製品コードは1つの codeView.csproj に含まれ、フォルダーごとに別アセンブリや独立サービスへ分割されているわけではない。
 
-### 3.1 ファイルを開く
+---
+
+# 2. プロセスビュー（Process View）
+
+## 2.1 実行時プロセス構成
+
+通常の UI、読込、検索、Git連携の調整、設定処理は **単一の codeView プロセス**で実行される。意味解析用サーバーは必要なときにローカル子プロセスとして起動し、Git コマンドも要求単位でローカル子プロセスとして起動される。
+
+~~~mermaid
+flowchart TB
+    User([利用者])
+
+    subgraph AppProcess["codeView プロセス（.NET 10 / Native AOT または開発時 .NET）"]
+        UIThread["Avalonia UI Dispatcher<br/>MainWindow / ViewModel"]
+        OperationContext["Operations の直列化された操作入口<br/>世代・状態・要求の調停"]
+        Coordinators["Coordinator 群<br/>TabManager / SearchCoordinator<br/>TreeSession / QuickFileOpenCoordinator"]
+        Workers["バックグラウンド Task / Worker<br/>読込・検索・列挙・構文解析・変換"]
+        DataModules["Documents / Files / Search<br/>Navigation / Git / Settings"]
+        UIThread <--> OperationContext
+        OperationContext <--> Coordinators
+        Coordinators --> Workers
+        Workers --> DataModules
+        DataModules --> OperationContext
+        OperationContext --> UIThread
+    end
+
+    subgraph ChildProcesses["必要時に起動するローカル子プロセス"]
+        GitProc["git 実行プロセス<br/>コマンド単位で起動・終了"]
+        RoslynProc["Roslyn Language Server<br/>C# 意味解析時に起動"]
+        ClangdProc["clangd<br/>C / C++ 意味解析時に起動"]
+    end
+
+    User --> UIThread
+    DataModules -. "GitProcessRunner / GitWriteProcessRunner" .-> GitProc
+    DataModules -. "LanguageServerSession<br/>LSP over stdio" .-> RoslynProc
+    DataModules -. "LanguageServerSession<br/>LSP over stdio" .-> ClangdProc
+    DataModules --> LocalFiles[("ローカルファイルシステム")]
+    Workers --> LocalFiles
+    DataModules --> AppData[("アプリ専用データ領域")]
+~~~
+
+### 2.2 スレッド・非同期処理・処理枠
+
+バックグラウンド処理は Task / 非同期 I/O / 制限付き実行枠を使う。処理枠は同時実行を制御する論理的な上限であり、機能ごとに専用の常駐スレッドやプロセスを生成する設計ではない。
+
+| 処理 | 実行時の調整主体 | 現行の基本ポリシー |
+| --- | --- | --- |
+| ファイル読込・再読込 | TabManager / AppOperations | 読込枠は全体で原則1件。タブ単位の世代管理と有界 FIFO 待機。旧要求は取消・不採用 |
+| フォルダー横断検索・定義・参照 | SearchCoordinator | 共用の実行枠は原則1件。実行中1件 + 最新の待機要求1件。新要求で旧要求を取消 |
+| ファイル内検索 | AppOperations / InFileSearch | 専用枠で実行し、アクティブタブの最新条件を優先 |
+| ファイルツリー列挙 | TreeSession | ワークスペース単位で列挙枠を制御。要求・キャッシュに上限を設ける |
+| クイックファイルオープン | QuickFileOpenCoordinator | 専用枠、デバウンス、最新要求優先。有界パスキャッシュ |
+| 構文ハイライト | AppOperations / Documents | 対象文法を遅延初期化。文法キャッシュは最大2文法 |
+| LSP要求 | LanguageServerSession | セッション内の要求を直列化。要求タイムアウトと終了処理を持つ |
+| Git操作 | AppOperations / Git Runner | ワークスペース・本文・履歴・Diff 等の用途別枠。ブランチ切替は専用の排他経路 |
+
+### 2.3 非同期処理の共通原則
+
+- **世代管理：** タブ、ワークスペース、検索条件などの変更前に旧世代を無効化し、遅れて返った結果を採用しない。
+- **キャンセル：** タブ閉鎖、再読込、検索条件変更、作業フォルダー変更、終了時に関連処理へ取消を伝える。
+- **有界化：** 待機要求、検索結果キュー、キャッシュ、保持する抜粋などに上限を設ける。過剰な要求は未受付として扱い、無制限に蓄積しない。
+- **UI応答性：** ファイル走査・照合・デコードなどを UI 操作から分離し、結果はバッチで UI に反映する。
+- **寿命管理：** タブやワークスペースの所有者が本文・セッション・キャッシュの破棄時期を管理する。
+
+### 2.4 子プロセスと通信
+
+| 子プロセス | 起動契機・寿命 | 通信・目的 |
+| --- | --- | --- |
+| Git | Git状態・差分・履歴・Blame・ブランチ切替などの操作時 | 引数・標準入出力を使うコマンド実行。通常コマンドとブランチ切替は Runner を分離 |
+| Roslyn Language Server | C# の意味解析が必要になったとき。ワークスペース / 構成に応じてセッション管理 | 標準入出力上の Language Server Protocol（LSP） |
+| clangd | C / C++ の意味解析が必要になったとき。ワークスペース / 構成に応じてセッション管理 | 標準入出力上の LSP。コンパイルデータベースや補助情報を利用 |
+
+Git と言語サーバーはいずれもローカル実行ファイルであり、アプリケーションがクラウド上の解析サービスへ要求を送る構成ではない。
+
+---
+
+# 3. 開発ビュー（Development View）
+
+## 3.1 リポジトリとプロジェクト構成
+
+開発ビューは、機能がどのソースコード・プロジェクト・テストに配置されているかを示す。論理ビューの機能単位と、おおむね同じフォルダー構造を対応付けている。
+
+~~~mermaid
+flowchart TB
+    Repo["codeView リポジトリ"]
+    Repo --> Product["src/codeView<br/>製品プロジェクト"]
+    Repo --> Tests["tests"]
+    Repo --> Docs["docs<br/>要件・設計・検証資料"]
+    Repo --> Build["build / tools<br/>アイコン・言語サーバー定義・ビルド補助"]
+    Repo --> CI[".github/workflows<br/>CI / 検証"]
+
+    Product --> Bootstrap["Program.cs / App.axaml(.cs)"]
+    Product --> Presentation["Presentation/"]
+    Product --> Operations["Operations/"]
+    Product --> Contracts["Contracts/"]
+    Product --> Documents["Documents/"]
+    Product --> Files["Files/"]
+    Product --> Search["Search/"]
+    Product --> Navigation["Navigation/"]
+    Product --> Git["Git/"]
+    Product --> Settings["Settings/"]
+    Product --> Resources["Resources/"]
+    Product --> Assets["Assets/"]
+
+    Tests --> Unit["codeView.Tests/<br/>単体・結合・性能ロジック試験"]
+    Tests --> GuiProbe["GuiProbe/<br/>GUI計測・受入検証用コード"]
+
+    Unit -. "ProjectReference / InternalsVisibleTo" .-> Product
+    CI --> Unit
+    CI --> GuiProbe
+~~~
+
+### 3.2 ソース配置と主な役割
+
+~~~text
+src/codeView/
+  Program.cs / App.axaml(.cs)   # 起動、依存オブジェクトの組立
+  Presentation/                 # View、ViewModel、UI部品、Markdown、PDF
+  Operations/                   # AppOperations、TabManager、SearchCoordinator 等
+  Contracts/                    # 共有する小さなデータ契約
+  Documents/                    # 本文モデル、表示アダプター、位置、構文情報
+  Files/                        # ソース読取、デコード、ディレクトリ列挙、画像
+  Search/                       # 本文・フォルダー横断の照合
+  Navigation/                   # シンボル探索、LSP、C++タグ、Reading Trail
+  Git/                          # Git CLI、実行Runner、Parser、安全ガード
+  Settings/                     # 設定、最近開いた項目、Reading Trail永続化
+  Resources/                    # UI文言リソース
+  Assets/                       # アプリ内アセット
+
+tests/
+  codeView.Tests/               # 単体・結合・性能ロジック試験
+  GuiProbe/                     # GUI計測・受入検証用コード
+~~~
+
+### 3.3 プロジェクト・テスト境界
+
+| 対象 | 配置・関係 |
+| --- | --- |
+| 製品 | src/codeView/codeView.csproj。製品コードは単一プロジェクト |
+| テスト | tests/codeView.Tests/codeView.Tests.csproj。製品プロジェクトを ProjectReference |
+| 内部型のテスト利用 | InternalsVisibleTo により codeView.Tests へ公開 |
+| GUI検証コード | tests/GuiProbe。通常ビルドへ常時含めず、専用 MSBuild プロパティで条件付きコンパイル |
+| CI | GitHub Actions で Windows / macOS のビルド・テストを実行。Native AOT 配布物の検証ワークフローも分離 |
+
+### 3.4 開発ビューから見た制約
+
+- フォルダーによる分割はソースコード上の責務境界であり、独立した NuGet パッケージやアセンブリ境界ではない。
+- 依存方向をコンパイラーが完全に強制する多プロジェクト構成ではない。依存ルールは設計・コードレビュー・テストで維持する。
+- 抽象化やインターフェースは、読取 I/O、本文ライブラリ、探索処理など必要な試験・差替境界に限定する。
+- GuiProbe は本番アプリの常時機能ではない。性能測定・ネイティブ GUI 検証などを行うための補助コードである。
+
+---
+
+# 4. 物理ビュー（Physical View）
+
+## 4.1 配布・実行環境
+
+物理ビューは、製品プロセスと補助プロセスが利用者の PC 上でどこに配置され、どのファイル・OS機能と接続するかを示す。
+
+~~~mermaid
+flowchart TB
+    subgraph Windows["Windows x64 PC"]
+        WinApp["配布フォルダー<br/>codeView.exe<br/>Native AOT / self-contained"]
+        WinServers["language-servers/<br/>roslyn / clangd"]
+        WinOS["Windows OS<br/>Avalonia platform / native libraries"]
+        WinGit["ホストにインストールされた Git"]
+        WinData[("ユーザー用アプリデータ")]
+        WinRepo[("ローカル作業フォルダー / Git リポジトリ")]
+        WinApp --> WinOS
+        WinApp --> WinServers
+        WinApp --> WinData
+        WinApp --> WinRepo
+        WinApp -. "Git CLI" .-> WinGit
+        WinServers -. "子プロセス起動" .-> WinRepo
+    end
+
+    subgraph Mac["macOS PC（Apple Silicon / Intel）"]
+        MacApp["codeView.app<br/>Contents/MacOS/codeView<br/>Native AOT / self-contained"]
+        MacHelpers["Contents/Helpers/<br/>Roslyn.app / clangd"]
+        MacResources["Contents/Resources/<br/>clangd resources 等"]
+        MacOS["macOS<br/>Avalonia platform / native libraries"]
+        MacGit["macOS の Git 実行環境"]
+        MacData[("ユーザー用アプリデータ")]
+        MacRepo[("ローカル作業フォルダー / Git リポジトリ")]
+        MacApp --> MacOS
+        MacApp --> MacHelpers
+        MacApp --> MacResources
+        MacApp --> MacData
+        MacApp --> MacRepo
+        MacApp -. "Git CLI" .-> MacGit
+        MacHelpers -. "子プロセス起動" .-> MacRepo
+    end
+~~~
+
+## 4.2 成果物と実行対象
+
+| 配布先 | Runtime Identifier | 成果物 | 意味解析サーバー |
+| --- | --- | --- | --- |
+| Windows x64 | win-x64 | artifacts/publish/win-x64/codeView/codeView.exe を含む配布フォルダー | language-servers/roslyn、language-servers/clangd/bin |
+| macOS Apple Silicon | osx-arm64 | artifacts/publish/osx-arm64/codeView.app | Contents/Helpers/Roslyn.app、Contents/Helpers/clangd |
+| macOS Intel | osx-x64 | artifacts/publish/osx-x64/codeView.app | Contents/Helpers/Roslyn.app、Contents/Helpers/clangd |
+
+- 製品は .NET 10 の Native AOT / Trimmed / Self-contained で発行する。通常の利用者 PC に .NET ランタイムを別途インストールすることを前提にしない。
+- Roslyn と clangd はアプリの配布物に同梱され、必要時にローカル子プロセスとして起動する。
+- Git はアプリに同梱する言語サーバーとは異なり、ホスト OS 上の実行ファイルを解決して利用する。
+- Avalonia、AvaloniaEdit、TextMateSharp、MarkView、Skia 等のマネージド / ネイティブ依存資産は、対象 RID に応じた配布物に含まれる。
+- 設定・最近開いた項目・Reading Trail・探索キャッシュは、ソースの作業フォルダーではなくユーザー用アプリデータ / キャッシュ領域へ保存する。
+
+## 4.3 外部接続とネットワーク境界
+
+- 基本機能はローカルファイルとローカルプロセスで完結する。アプリ自身が一般的な Web API やクラウドサービスへ接続する構成ではない。
+- 定義・参照の意味解析は同梱の Roslyn / clangd、Git 連携はローカル Git を利用する。
+- 本文の「選択範囲を Web で検索」は利用者の明示操作に限り、生成した URL を OS の既定ブラウザーへ渡す。アプリ内の汎用 HTTP クライアントでソース本文を送信する機構ではない。
+- OS のファイル選択・保存ピッカー、ファイルマネージャー、クリップボード等は OS の機能へ委譲する。
+
+---
+
+# 5. シナリオビュー（Scenarios / +1）
+
+シナリオビューは、代表的な利用要求を通して論理ビューのコンポーネント、プロセスビューの実行時連携、開発ビューの配置、物理ビューの外部接点を結び付ける。
+
+## 5.1 シナリオ一覧とビューの対応
+
+| シナリオ | 利用者の目的 | 主な論理要素 | 主なプロセス要素 | 主な物理接点 |
+| --- | --- | --- | --- | --- |
+| S1 ファイルを開く | ローカルソースをタブで閲覧する | Presentation、Operations、Files、Documents | 読込キュー、読込ワーカー、世代確認 | ローカルファイルシステム |
+| S2 フォルダー横断検索 | 作業フォルダーから一致箇所を探す | Search、Files、Operations、Presentation | 検索ワーカー、取消、上限付き結果キュー | ローカルディレクトリ・ファイル |
+| S3 定義へジャンプ | C# / C / C++ の定義を探す | Navigation、Search、Files、Operations | 簡易探索または LSP セッション | 同梱 Roslyn / clangd、作業フォルダー |
+| S4 Git ブランチ切替 | ローカルブランチを安全に切り替える | Git、Operations、Presentation | 排他制御、安全確認、専用書込 Runner | ローカル Git リポジトリ |
+| S5 Markdown PDF 出力 | 閲覧中の Markdown を PDF 化する | Presentation、MarkdownPdfExporter | PDF生成ワーカー、キャンセル | OS 保存ピッカー・指定出力先 |
+
+## 5.2 S1：ファイルを開く
 
 ~~~mermaid
 sequenceDiagram
     actor User as 利用者
-    participant UI as MainWindow
-    participant VM as MainWindowViewModel
+    participant UI as Presentation
     participant Ops as AppOperations
     participant Tabs as TabManager
     participant Reader as FileReader
-    participant Access as SourceAccess
+    participant Source as SourceAccess
     participant FS as ローカルファイル
     participant Doc as DocumentAdapter
 
     User->>UI: ファイルを選択 / ドロップ
-    UI->>VM: Open 要求
-    VM->>Ops: パス・読込条件を渡す
-    Ops->>Tabs: タブ作成・読込世代の管理
-    Ops->>Reader: 読込・文字コード判定
-    Reader->>Access: OpenRead
-    Access->>FS: 読取専用で開く
-    FS-->>Access: バイトストリーム
-    Access-->>Reader: 読取ストリーム
-    Reader->>Doc: デコード済みチャンクを文書構築へ渡す
+    UI->>Ops: Open 要求
+    Ops->>Tabs: タブと読込世代を管理
+    Tabs->>Reader: 読込要求
+    Reader->>Source: OpenRead
+    Source->>FS: 読取専用で開く
+    FS-->>Source: バイトストリーム
+    Source-->>Reader: 読取ストリーム
+    Reader->>Doc: デコード済みチャンク
     Doc-->>Ops: DocumentHandle
-    Ops->>Tabs: 世代・取消状態を確認して採用
-    Tabs-->>VM: タブ状態・読込結果
-    VM-->>UI: 表示状態を更新
+    Ops->>Tabs: 世代・取消状態を検証して採用
+    Tabs-->>UI: タブ状態・本文を反映
+    UI-->>User: ソースを表示
 ~~~
 
-ファイル読込と文書構築は UI の入力処理から分離される。タブを閉じた後や再読込で古い世代の処理が完了しても、その結果は画面へ採用しない。再読込は新しい本文の構築に成功した場合に限り、旧本文と入れ替える。
+- 読込待ちの上限を設け、UI 操作中に複数の本文読込ワーカーを無制限に増やさない。
+- タブが閉じられた後や、再読込で世代が変わった後に完了した古い結果は表示へ採用しない。
+- 読込失敗時の再読込では、成功するまで旧本文を維持する。
 
-### 3.2 フォルダー横断検索
+## 5.3 S2：フォルダー横断検索
 
 ~~~mermaid
 sequenceDiagram
     participant UI as SearchPanelViewModel
     participant Coord as SearchCoordinator
-    participant Ops as AppOperations
     participant Search as TextSearch
     participant Dir as DirectoryReader
     participant Reader as FileReader
-    participant Access as SourceAccess
+    participant Source as SourceAccess
     participant Queue as 上限付き結果キュー
 
     UI->>Coord: 検索条件
-    Coord->>Ops: 実行要求（旧世代を取消）
-    Ops->>Search: 検索セッション開始
-    loop ファイルを逐次走査
+    Coord->>Coord: 旧世代を無効化・取消
+    Coord->>Search: 実行枠を得て開始
+    loop 対象ファイルを逐次走査
         Search->>Dir: 次の対象ファイル
-        Dir->>Access: ディレクトリ列挙
-        Search->>Reader: ファイル読取・デコード
-        Reader->>Access: OpenRead
-        Search->>Queue: 一致結果を小さなバッチで投入
-        Note over Search,Queue: キュー容量を制限し、満杯時は取消可能な待機
-        UI->>Queue: 表示時間予算内で結果を取得
-        UI->>Coord: 結果世代を確認して表示
+        Dir->>Source: ディレクトリ列挙
+        Search->>Reader: 読取・文字コード判定・デコード
+        Reader->>Source: OpenRead
+        Search->>Queue: 一致結果の小さなバッチ
+        Note over Search,Queue: キュー満杯時は取消可能な待機
+        UI->>Queue: 表示時間予算内で取得
+        UI->>Coord: 現世代の結果だけ反映
     end
     Search-->>Coord: 終了理由・集計
-    Coord-->>UI: 現世代の結果だけ反映
+    Coord-->>UI: 完了状態を反映
 ~~~
 
-検索は全ファイルの常駐索引を前提とせず、対象を逐次走査する。処理枠・結果キュー・保持する抜粋には上限があり、新しい検索要求は古い要求を無効化する。ファイル内検索は別の読取境界を使い、現在の本文の読取ビューを利用する。
+- 全ファイルの常駐索引を前提とせず、ディレクトリを逐次走査する。
+- 実行中の検索は原則1件で、新しい条件は古い検索を取消して最新要求を優先する。
+- 結果キューと UI への反映量を制限し、検索結果が多くても Dispatcher の待機列を無制限に増やさない。
 
-### 3.3 シンボル探索・意味解析
+## 5.4 S3：定義へジャンプ・参照検索
 
 ~~~mermaid
-flowchart TD
-    Request["F12 定義へジャンプ / F1 参照検索"] --> Ops["AppOperations"]
-    Ops --> Decide{"言語・設定・プロジェクト"}
-    Decide -->|C#| Roslyn["RoslynNavigation"]
-    Decide -->|C / C++| Clangd["ClangdNavigation"]
-    Decide -->|意味解析なし / 利用不可| Simple["SimpleSymbolNavigator"]
-    Roslyn --> Session["LanguageServerSession"]
-    Clangd --> Session
-    Session --> Transport["LspTransport<br/>標準入出力"]
-    Transport -.-> RoslynProc["Roslyn Language Server<br/>ローカル子プロセス"]
-    Transport -.-> ClangdProc["clangd<br/>ローカル子プロセス"]
-    Simple --> TextSearch["TextSearch / 宣言スキャナー"]
-    TextSearch --> Files["DirectoryReader / FileReader"]
-    Roslyn --> Map["SemanticResultMapper / 位置変換"]
-    Clangd --> Map
-    Map --> Result["候補・位置・探索状態"]
-    Simple --> Result
-    Result --> Ops
+sequenceDiagram
+    actor User as 利用者
+    participant UI as Presentation
+    participant Ops as AppOperations
+    participant Nav as Navigation
+    participant LSP as LanguageServerSession
+    participant Server as Roslyn / clangd 子プロセス
+    participant Simple as SimpleSymbolNavigator / TextSearch
+    participant Files as Files
+
+    User->>UI: F12 / F1
+    UI->>Ops: 探索要求
+    Ops->>Nav: 言語・ワークスペースに応じた探索
+    alt 意味解析サーバーを利用できる
+        Nav->>LSP: LSP要求
+        LSP->>Server: 標準入出力で問い合わせ
+        Server-->>LSP: 定義 / 参照 Location
+        LSP-->>Nav: 結果と位置情報
+    else 簡易探索へフォールバック
+        Nav->>Simple: 宣言・名前一致を探索
+        Simple->>Files: ファイルを逐次読取
+        Files-->>Simple: 候補と位置
+        Simple-->>Nav: 探索候補
+    end
+    Nav-->>Ops: 候補・位置・検証状態
+    Ops-->>UI: 現在の要求に対応する結果
+    UI-->>User: 移動 / 候補一覧
 ~~~
 
-- C# はソリューション / プロジェクトをコンテキストとして Roslyn Language Server に問い合わせる。
-- C / C++ は clangd を利用する。意味解析にはコンパイルコマンド情報（compile_commands.json 等）が重要であり、情報不足やサーバー未準備時は探索結果を未検証として扱う。
-- 簡易宣言スキャン・定義タグ・文字列検索は代替経路であり、コンパイラーと同等の意味解決を保証しない。
-- LanguageServerSession はワークスペースごとのローカルサーバープロセスと LSP 通信の寿命を管理する。アプリから外部ネットワークサービスへ接続する構成ではない。
+意味解析サーバーが未準備、設定不足、利用不可の場合は簡易探索へフォールバックできる。ただし、簡易探索はコンパイラーと同等の意味解決を保証しない。C / C++ の意味解析ではコンパイルコマンド情報の有無・完全性が結果の確度に影響する。
 
-### 3.4 Git 連携とブランチ切替
+## 5.5 S4：Git ブランチ切替
 
 ~~~mermaid
-flowchart TD
-    UI["Git UI 操作"] --> Ops["AppOperations"]
-    Ops --> Client["GitClient"]
-    Client --> ReadRunner["GitProcessRunner"]
-    ReadRunner --> GitRead["git status / diff / blame / log / show"]
-    GitRead --> Repo[("ローカル Git リポジトリ")]
-    Client --> Guard["GitBranchSwitchGuard"]
-    Guard --> Checks["切替前の安全確認<br/>対象ブランチ・進行中操作・index.lock<br/>外部 filter・追跡変更・衝突"]
-    Checks -->|不安全| Block["切替を拒否・理由を返す"]
-    Checks -->|安全| WriteRunner["GitWriteProcessRunner<br/>専用の書込実行経路"]
-    WriteRunner --> Switch["git switch<br/>--no-guess --no-recurse-submodules"]
-    Switch --> Repo
-    Block --> Ops
-    Repo --> Ops
-    Ops --> UI
+sequenceDiagram
+    actor User as 利用者
+    participant UI as Presentation
+    participant Ops as AppOperations
+    participant Git as GitClient
+    participant Guard as GitBranchSwitchGuard
+    participant Read as GitProcessRunner
+    participant Write as GitWriteProcessRunner
+    participant Repo as ローカル Git リポジトリ
+
+    User->>UI: 切替先ブランチを選択
+    UI->>Ops: 切替要求
+    Ops->>Ops: 関連処理を調停・排他
+    Ops->>Git: 安全確認
+    Git->>Guard: 対象ブランチ・リポジトリ確認
+    Guard->>Read: status / index.lock / filter / 衝突を検査
+    Read->>Repo: 読み取り系 Git コマンド
+    Repo-->>Read: 検査結果
+    Read-->>Guard: 検査結果
+    Guard-->>Git: 安全 / 拒否理由
+    alt 安全確認に成功
+        Git->>Write: git switch
+        Write->>Repo: 作業ツリー・HEAD・index を切替
+        Repo-->>Write: 終了状態
+        Write-->>Git: 結果
+        Git-->>Ops: 切替結果
+        Ops-->>UI: ワークスペースを再同期
+    else 安全確認に失敗
+        Git-->>Ops: 切替を拒否
+        Ops-->>UI: 理由を表示
+    end
 ~~~
 
-読み取り用 Git 実行経路とブランチ切替用の書込経路は分離されている。ブランチ切替はユーザーの明示操作であり、切替前に次のような確認を行う。
+ブランチ切替はローカルリポジトリを実際に変更する限定的な例外である。安全確認には進行中 Git 操作、index.lock、外部 filter、追跡対象の変更、未追跡 / ignored ファイルとの衝突等を含む。切替処理は読み取り用 Runner と分離され、Git フックを無効化する。commit / push / pull / fetch / stash 等は提供しない。
 
-1. 対象ローカルブランチの存在と Git バージョンを確認する。
-2. merge / rebase / cherry-pick 等の進行中操作や index.lock がないことを確認する。
-3. 外部 smudge / process filter による実行を必要としないことを確認する。
-4. 追跡対象の作業ツリーに変更・競合がないことを確認する。
-5. 切替先で追加されるファイルと未追跡 / ignored ファイル、シンボリックリンク等の衝突を確認する。
+## 5.6 S5：Markdown PDF 出力
 
-安全確認を通過した場合のみ、専用 Runner がローカルの git switch を実行する。この操作は .git/HEAD・index だけでなく作業ツリーのファイルも切り替えるため、一般的な「ソース読取専用」とは区別した限定的な例外である。
+1. Presentation が現在の Markdown 表示状態と画像等のローカルリソースを使って PDF 文書を生成する。
+2. 利用者が OS の保存ファイルピッカーで出力先を選択する。
+3. MarkdownPdfExporter が生成済み PDF を指定ストリームへ書き込む。
+4. 元の Markdown ファイルは編集・上書きしない。リモート画像や UNC パスを取得して出力を補完する構成ではない。
 
-## 4. データの所有と読み書き境界
+---
 
-~~~mermaid
-flowchart LR
-    Source[("閲覧対象ソース / フォルダー")]
-    Access["SourceAccess<br/>読み取り API のみ"]
-    Reader["FileReader / DirectoryReader"]
-    Source --> Access --> Reader
+# 6. 4+1 ビューを横断するアーキテクチャ制約
 
-    OpsCache["Navigation のキャッシュ管理"]
-    Cache[("アプリ専用キャッシュ<br/>C++ 定義タグ・合成 compile DB 等")]
-    OpsCache <--> Cache
-
-    Stores["Settings の Store 群"]
-    AppData[("アプリ専用データ<br/>設定 JSON・最近開いた項目<br/>Reading Trail")]
-    Stores <--> AppData
-
-    Pdf["MarkdownPdfExporter"]
-    Save["OS 保存先ピッカー"]
-    Output[("利用者が選択した PDF 出力先")]
-    Pdf --> Save --> Output
-
-    GitWrite["GitWriteProcessRunner<br/>安全確認後の git switch"]
-    GitWrite --> Source
-~~~
-
-| 対象 | 読み取り | 書き込み・変更 | 制約 |
-| --- | --- | --- | --- |
-| 閲覧対象ソース | SourceAccess / FileReader | 通常の編集・保存 API はない | 表示・検索・解析の対象。アプリから任意のソース内容を書き換えない |
-| ディレクトリ | DirectoryReader / SourceAccess | なし | 明示されたルートを列挙し、除外フォルダーやリンクの規則を適用する |
-| アプリ設定・履歴 | Settings の Store 群 | アプリ専用の保存先へ保存 | 閲覧対象ファイルや作業フォルダー内へ保存しない |
-| 探索キャッシュ | Navigation 内の Store / Cache | アプリ専用キャッシュへ保存 | C++ 定義タグや合成コンパイルデータ等。ソースの編集とは別 |
-| PDF | Markdown の表示状態から生成 | 利用者が OS 保存ピッカーで選択した出力先 | 元の Markdown ファイルは変更しない。オフラインで生成 |
-| Git 作業ツリー | Git 読み取りコマンド | 安全確認後のローカルブランチ切替のみ | commit / push / pull / fetch / stash 等の操作は提供しない |
-
-## 5. 実行・配布構造
-
-| 項目 | 現状 |
+| 領域 | 現行の制約 |
 | --- | --- |
-| 製品プロジェクト | src/codeView/codeView.csproj の 1 プロジェクト |
-| テストプロジェクト | tests/codeView.Tests/codeView.Tests.csproj。製品プロジェクトを ProjectReference |
-| ソリューション | codeView.slnx |
-| ターゲット | .NET 10 |
-| UI | Avalonia 12.1.6 |
-| ソース表示 | AvaloniaEdit 12.0.0、TextMateSharp 2.0.4 |
-| Markdown | MarkView.Avalonia 12.4.1 と Syntax Highlighting / Mermaid 拡張 |
-| 配布 | Windows / macOS 向けの自己完結型 Native AOT 発行に対応 |
-| GUI 検証コード | tests/GuiProbe は通常ビルドに含めず、専用 MSBuild プロパティで条件付きコンパイル |
+| システム形態 | 通常機能は単一デスクトッププロセス。常駐デーモン、検索専用プロセス、DB、メッセージブローカーは設けない |
+| 論理分割 | 機能フォルダーによる責務分担。製品コードの独立アセンブリ境界ではない |
+| 依存方向 | UI / Operations と、読取・照合・探索の責務を区分。UI型を下位ロジックへ広げない |
+| 並行実行 | 非同期 Task と有界な処理枠・キューを使用。専用スレッドを機能数だけ増やさない |
+| データ | 閲覧対象、アプリ専用データ、明示的な PDF 出力、Git ブランチ切替を別の書込境界として扱う |
+| ネットワーク | アプリ自身による一般的なクラウド通信なし。明示した Web 検索は URL を OS 既定ブラウザーへ委譲 |
+| Git | ローカル Git の参照機能と、安全ガード付きローカルブランチ切替のみ |
+| 配布 | Windows x64、macOS arm64 / x64 の Native AOT self-contained 配布。Linux は現行配布対象に含めない |
+| 拡張方針 | 性能・単純さを優先し、将来の差替だけを理由にプロジェクトやレイヤーを増やさない |
 
-### 5.1 リポジトリ上の対応関係
+## 6.1 読取と書込の区別
 
-~~~text
-src/codeView/
-  Program.cs, App.axaml(.cs)   起動・依存組立
-  Presentation/                View / ViewModel / UI部品 / Markdown / PDF
-  Operations/                  操作調整 / タブ / ワークスペース / 検索セッション
-  Contracts/                   UI非依存の共有データ契約
-  Documents/                   本文モデル / 表示アダプター / 位置 / 構文
-  Files/                       ソース読取 / ディレクトリ列挙 / 画像読込
-  Search/                      テキスト照合 / フォルダー横断検索
-  Navigation/                  シンボル探索 / LSP / Reading Trail / C++タグ
-  Git/                         Git CLI / Parser / ブランチ切替ガード
-  Settings/                    設定 / 最近開いた項目 / Reading Trail 永続化
-  Resources/                   UI文言
-  Assets/                      アプリ内アセット
+| 対象 | 読み取り | 書き込み・変更 |
+| --- | --- | --- |
+| 閲覧対象ソース | SourceAccess / FileReader | 通常の編集・保存 API なし |
+| ディレクトリ | SourceAccess / DirectoryReader | なし |
+| アプリ設定・最近開いた項目 | Settings の Store 群 | アプリ専用データ領域へ保存 |
+| Reading Trail・探索キャッシュ | Settings / Navigation | アプリ専用データ領域へ保存 |
+| Markdown PDF | 表示中の Markdown とローカル参照資源 | 利用者がピッカーで指定した別ファイルへ出力 |
+| Git 作業ツリー | Git の status / diff / log / show 等 | 安全確認済みのブランチ切替のみ |
 
-tests/
-  codeView.Tests/              単体・結合・性能ロジックのテスト
-  GuiProbe/                    GUI 計測・受入検証用コード
-~~~
+**補足：** 同一プロセス内の責務分離は OS のセキュリティサンドボックスではない。ソース不変の基本方針は、書込 API の境界・処理経路・安全ガード・テストによって守る。
 
-## 6. アーキテクチャ上の重要な制約
+---
 
-1. **単一プロセス・単一製品アセンブリ**：機能ごとのフォルダーは論理的な責務境界であり、別プロジェクト / 別アセンブリでコンパイル時に完全強制されているわけではない。依存方向はコードレビューとテストで維持する。
-2. **オフライン前提**：アプリ自身が一般的な Web API やクラウドサービスへ接続する構成はない。Roslyn / clangd / Git はローカル実行ファイルと標準入出力等で連携する。明示的な Web 検索操作では URL を OS の既定ブラウザーへ渡す。
-3. **読み取り中心**：ソース編集機能は持たない。PDF 出力は別ファイルへの生成であり、元ソースへの保存ではない。
-4. **Git 書込の例外はブランチ切替だけ**：Git の読み取り機能とは専用 Runner と安全確認を分ける。一般的な Git 同期・履歴変更コマンドを提供しない。
-5. **依存注入は明示的**：Bootstrap で具体オブジェクトを組み立て、コンストラクター引数で渡す。汎用サービスロケーターやイベントバスを前提にしない。
-6. **性能優先**：常駐デーモン、データベース、全ファイルの常駐インデックスを基本構成に追加しない。検索や読込は上限付きキュー・処理枠・取消・世代確認を用いる。
-7. **UI 技術の閉じ込め**：Avalonia / AvaloniaEdit の型をすべてのモジュールへ伝播させず、Presentation / Documents の表示境界で扱う。
-
-## 7. 関連ドキュメント
+# 7. 関連ドキュメント
 
 - [アーキテクチャ設計書](architecture.md)：品質特性、設計判断、資源所有、検証方針
 - [基本設計書](basic-design.md)：機能・画面・ユースケースの設計
 - [詳細設計書](detailed-design/README.md)：内部契約、状態遷移、アルゴリズム、試験観点
 - [要件定義書](requirements.md)：要求と制約
 - [ビルド手順](build.md)：SDK、ビルド、テスト、Native AOT 発行
+- [実装・検証記録](development-log.md)：実装段階、検証状況、継続課題
