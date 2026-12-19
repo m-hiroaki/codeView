@@ -6,8 +6,17 @@ namespace CodeView.Tests;
 internal sealed class SingleThreadTestContext : SynchronizationContext, IDisposable
 {
     private readonly BlockingCollection<(SendOrPostCallback Callback, object? State)> _work = new();
+    private readonly object _gate = new();
+    private bool _disposed;
 
-    public override void Post(SendOrPostCallback callback, object? state) => _work.Add((callback, state));
+    public override void Post(SendOrPostCallback callback, object? state)
+    {
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _work.Add((callback, state));
+        }
+    }
 
     public static void Run(Func<Task> operation)
     {
@@ -28,5 +37,14 @@ internal sealed class SingleThreadTestContext : SynchronizationContext, IDisposa
         finally { SetSynchronizationContext(previous); }
     }
 
-    public void Dispose() => _work.Dispose();
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _work.CompleteAdding();
+            _work.Dispose();
+        }
+    }
 }
