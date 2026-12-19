@@ -596,14 +596,14 @@ Phase 1・2 の読み取り専用 CLI 基盤と Git 履歴パネルを発展さ�
 | 1（最優先） | 正規 / ユーザー手動指定の `compile_commands.json` | 存在時は仮想 DB を生成せず、既存の `ClangdCompilationDatabase` 経路をそのまま使用する |
 | 2 | Visual Studio プロジェクト（`.vcxproj` / `.sln`） | `<ClCompile>` 対象ソース、`AdditionalIncludeDirectories`（`-I`）、`PreprocessorDefinitions`（`-D`）、`LanguageStandard` / `LanguageStandard_C` を XML 解析してプロジェクト単位で変換する |
 | 3 | VS Code 設定（`.vscode/c_cpp_properties.json`） | OS に一致する構成（`Win32` / `Mac` 等、未一致時は先頭構成）から `includePath`・`defines`・`cStandard` / `cppStandard` を抽出し、`${workspaceFolder}` を解決する |
-| 4 | `compile_flags.txt` | 各行の共通フラグをワークスペース内の C/C++ ソースへ展開する |
+| 4 | `compile_flags.txt` | ルート直下およびサブフォルダ配下の `compile_flags.txt` を収集し、各 C/C++ ソースから最も近い祖先ディレクトリの `compile_flags.txt`（相対 `-I` はその配置ディレクトリ基準で解決）を適用する |
 | 5（補完兼用） | `#include` 逆算によるディレクトリ推定 | ソース・ヘッダー先頭の `#include "..."` / `#include <...>` とワークスペース内ヘッダー配置を照合し、最頻・最短で解決できる `-I` 候補ディレクトリを逆算する。優先順 2〜4 で未展開マクロや記述漏れにより不足したインクルードパスの補完にも使用する |
 
 - **複数 `.vcxproj` の統合・重複排除・構成フォールバック**：
-  - ワークスペース配下に `.sln` が存在する場合は `.sln` に列挙された `.vcxproj` 群を優先対象とし、存在しない場合は除外ディレクトリ（`.git` / `bin` / `obj` / `build` / `out` / `x64` / `Debug` / `Release` / `node_modules` 等）を除いてサブフォルダ配下の `.vcxproj` を走査する。
+  - 除外ディレクトリ（`.git` / `bin` / `obj` / `build` / `out` / `x64` / `Debug` / `Release` / `node_modules` 等）を除いた 1 回のワークスペース走査で、ルート直下および専用フォルダ・各コンポーネント配下の `.sln` と `.vcxproj` を併せて収集する。有効な `.sln`（サブフォルダ配下を含む）が存在する場合は `.sln` に列挙された `.vcxproj` 群を優先対象とし、`.sln` に属さない（または `.sln` 不在の）場合も走査で見つかった `.vcxproj` を対象とする。
   - 各 `.vcxproj` ごとにプロジェクト固有の `-I`・`-D`・標準フラグを当該プロジェクトの `<ClCompile>` ソースへ適用したうえで、1 つの仮想 `compile_commands.json` に統合する。抽出したソースパスのうち**ディスク上に存在しないファイル（ビルド時生成ファイル等）またはワークスペースルート外（`..\shared\...` 等）のファイルは生成段階で除外**し、除外件数のみツールチップ要約へ記録することで `ClangdCompilationDatabase.IsComplete` の汚染を防ぐ。
   - 複数の `.vcxproj` で同一の `.cpp` / `.c` ファイルが共有される場合は **1 ファイル 1 エントリへ重複排除**する（テスト系プロジェクトより本体・ライブラリ系プロジェクトを優先し、同順位は `-D` / `-I` 情報量が多い側を採用）。これにより `ClangdCompilationDatabase.IsComplete` の整合条件（重複 `file` エントリ不可）を満たす。
-  - 構成（`Configuration|Platform`）はプロジェクトごとに `Debug|x64` → 任意の `x64` → 先頭構成の順でフォールバック解決する。`$(SolutionDir)`・`$(ProjectDir)`・`$(MSBuildProjectDirectory)` 等の代表的な MSBuild 変数は静的展開し、展開不能な `$(...)` 参照は無視したうえで欠損パスを `#include` 逆算で補完する。
+  - 構成（`Configuration|Platform`）はプロジェクトごとに `Debug|x64` → 任意の `x64` → 先頭構成の順でフォールバック解決する。`$(SolutionDir)`（当該 `.vcxproj` を参照する `.sln` の所在ディレクトリ、未参照時はワークスペースルート）・`$(ProjectDir)`・`$(MSBuildProjectDirectory)` 等の代表的な MSBuild 変数は静的展開し、展開不能な `$(...)` 参照は無視したうえで欠損パスを `#include` 逆算で補完する。
 - **OS 別標準フラグ・C/C++ 分離・Header-Only 扱い**：
   - **macOS**：6.7.1 のスタブ回避原則に揃え、まず `Directory.Exists` で既定 SDK パス（`/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk`・Xcode SDK・`/var/db/xcode_select_link` 配下）をプロセス非起動で確認し、CLT / Xcode 実体が確認できた環境でのみ `xcrun --show-sdk-path`（`UseShellExecute = false`・短タイムアウト）を補助利用して `-isysroot <sdkPath>` を付与する（CLT 未導入環境でのインストールダイアログ起動を防止する）。
   - **Windows**：`INCLUDE` 環境変数・MinGW 標準パスおよび既定配置先の `vswhere.exe`（`UseShellExecute = false` / `CreateNoWindow = true` / 2 秒タイムアウト）からシステムインクルードを補完し、`.vcxproj` 由来エントリは `--driver-mode=cl`（`clang-cl` 互換）を付与、それ以外は `clang++` / `clang` 互換フラグを生成する。

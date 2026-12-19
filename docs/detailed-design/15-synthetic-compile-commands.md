@@ -17,7 +17,7 @@
 | `Navigation/` | `SyntheticCompilationDatabaseGenerator`（新規） | ソース優先順位パイプラインの統括、各パーサ結果の正規化・統合・重複排除、`compile_commands.json` の原子的出力 |
 | `Navigation/` | `VisualStudioProjectParser`（新規） | `.sln` / `.vcxproj` XML 解析、MSBuild 変数展開、構成フォールバック、複数プロジェクト統合 |
 | `Navigation/` | `VsCodeCppPropertiesParser`（新規） | `.vscode/c_cpp_properties.json`（JSONC）の解析・OS 構成選定 |
-| `Navigation/` | `CompileFlagsParser`（新規） | ルート直下 `compile_flags.txt` の読み込みとフラグ正規化 |
+| `Navigation/` | `CompileFlagsParser`（新規） | ルート直下およびサブフォルダ配下の `compile_flags.txt` 読み込みと最近接祖先適用・フラグ正規化 |
 | `Navigation/` | `IncludePathInferrer`（新規） | `#include` 逆算およびソース 2〜4 に対するハイブリッド `-I` 補完（有界走査） |
 | `Navigation/` | `SystemToolchainProbe`（新規） | OS 別システムヘッダ・ツールチェイン検出（macOS スタブ回避、Windows `INCLUDE`/MinGW/`vswhere.exe`） |
 | `Navigation/` | `SyntheticDatabaseStore`（新規） | ワークスペース別の仮想 DB 有効化状態・生成メタデータの専用 JSON 永続化 |
@@ -188,12 +188,14 @@ internal sealed record ToolchainProbeResult(
 
 ### 3.2 `.sln` / `.vcxproj` 解析・複数プロジェクト統合（`VisualStudioProjectParser`）
 
-#### (1) 対象 `.vcxproj` の探索
-- ルート直下に `.sln` が存在する場合：
-  - `.sln` を読み取り、`Project("...") = "Name", "RelativePath.vcxproj", "{GUID}"` 形式の行から `.vcxproj` パスを抽出する。
+#### (1) 対象 `.sln` / `.vcxproj` の探索（専用フォルダ・分散配置対応）
+- `DirectoryReader.WalkFiles`（`ExclusionPolicy` 適用・シンボリックリンク除外・`build`/`out`/`bin`/`obj`/`.git` 等の出力ディレクトリ除外）による **1 回の有界走査** で、ルート直下だけでなく専用フォルダ（`projects/`, `msvc/` 等）や各コンポーネント配下に配置された `.sln`（上限 100 件）と `.vcxproj`（上限 500 件）を併せて収集する。
+- 有効な `.sln` が 1 件以上見つかった場合：
+  - 各 `.sln` を読み取り、`Project("...") = "Name", "RelativePath.vcxproj", "{GUID}"` 形式の行から `.vcxproj` パスを `.sln` 所在ディレクトリ基準で解決する。
   - パス区切り（`\` / `/`）を現在 OS に正規化し、ルート配下に実在する `.vcxproj` のみを採用する（`LspFilePath.IsWithin(canonicalRoot, projCanonical)` かつ `File.Exists`）。
-- `.sln` が存在しない（または有効な `.vcxproj` が 0 件の）場合：
-  - `DirectoryReader.WalkFiles`（`ExclusionPolicy` 適用・シンボリックリンク除外・`build`/`out`/`bin`/`obj`/`.git` 等の出力ディレクトリ除外）でワークスペース配下の `.vcxproj` を収集する（上限 500 プロジェクト）。
+  - 複数 `.sln` が同一 `.vcxproj` を参照している場合は、① より浅い階層にある `.sln` → ② 参照プロジェクト数が多い `.sln` → ③ 相対パス辞書順で代表の参照元 `.sln` を決定し、その所在ディレクトリを当該 `.vcxproj` の `$(SolutionDir)` に紐づける。
+- `.sln` が存在しない（または `.sln` から有効な `.vcxproj` が 0 件の）場合：
+  - 同じ走査で収集済みの `.vcxproj` 一覧をそのまま対象とする（`$(SolutionDir)` はワークスペースルートへフォールバック）。
 
 #### (2) XML 解析と構成解決
 - `XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null }` を用いた `XDocument.Load` で安全に解析する（XXE 防止）。XML 破損プロジェクトはスキップし、他プロジェクトの解析を継続する。
@@ -212,7 +214,7 @@ internal sealed record ToolchainProbeResult(
 
 #### (3) MSBuild 変数展開と安全スキップ
 - 既知変数の置換表（大文字小文字無視）：
-  - `$(SolutionDir)` → `.sln` 所在ディレクトリ（末尾区切り付き）。`.sln` 不在時はワークスペースルート。
+  - `$(SolutionDir)` → 当該 `.vcxproj` を参照する代表 `.sln` の所在ディレクトリ（末尾区切り付き。サブフォルダ配下の `.sln` を含む）。`.sln` 不在または未参照時はワークスペースルート。
   - `$(ProjectDir)`, `$(MSBuildProjectDirectory)` → `.vcxproj` 所在ディレクトリ。
   - `$(Configuration)` → 選択構成名（例：`Debug`）。
   - `$(Platform)` → 選択プラットフォーム名（例：`x64`）。
@@ -245,10 +247,10 @@ internal sealed record ToolchainProbeResult(
 
 ### 3.4 `compile_flags.txt` 解析（`CompileFlagsParser`）
 
-- 対象パス：`Path.Combine(canonicalRoot, "compile_flags.txt")`。
-- UTF-8 で行単位に読み込み、前後空白をトリム。空行および `#` 開始行はスキップ。
-- `-I<rel>` または `-I` の次行 `<rel>` が相対パスの場合、`canonicalRoot` 基準で絶対化する。
-- ワークスペース走査で収集した C/C++ ファイル一覧に対し、抽出フラグを適用する。
+- ワークスペース走査（3.5 節と共通の有界走査、`ExclusionPolicy`・シンボリックリンク除外）により、ルート直下およびサブフォルダ配下の `compile_flags.txt`（上限 200 件）を収集する。
+- 各 `compile_flags.txt` を UTF-8 で行単位に読み込み、前後空白をトリム。空行および `#` 開始行はスキップする。
+- `-I<rel>` または `-I` の次行 `<rel>` が相対パスの場合、**その `compile_flags.txt` の所在ディレクトリ基準**で絶対化する。
+- 各 C/C++ ソースファイルについて、自身のディレクトリからワークスペースルートまで祖先方向へ辿り、**最も近い祖先ディレクトリの `compile_flags.txt`** のフラグを適用する（どの `compile_flags.txt` の配下にも属さないファイルは `#include` 逆算へフォールバック）。
 
 ### 3.5 `#include` 逆算およびハイブリッド補完（`IncludePathInferrer`）
 
@@ -464,8 +466,8 @@ sequenceDiagram
 | テスト ID | 対象・観点 | 主な検証項目 |
 | --- | --- | --- |
 | `SCC-01` | ソース優先順位と自動昇格 | 1. 公式 DB > 2. `.vcxproj`/`.sln` > 3. `c_cpp_properties.json` > 4. `compile_flags.txt` > 5. `#include` 逆算の優先順。仮想 DB 有効後に公式 DB を配置した場合、次回 `RefreshAsync` で自動昇格し `Origin == Official`・`Enabled == false` になること |
-| `SCC-02` | `.sln` / `.vcxproj` 複数プロジェクト統合 | `.sln` 優先列挙、`.sln` 不在時のサブフォルダ走査、`Debug|x64`→任意 `x64`→先頭構成フォールバック、MSBuild 変数展開と未展開変数無視＋ハイブリッド補完、ルート外・不在ファイル除外（`Skipped*Count` 計上）、共有 `.cpp` の重複排除（非テスト優先→情報量優先→辞書順） |
-| `SCC-03` | `c_cpp_properties.json` / `compile_flags.txt` | JSONC コメント・末尾カンマ許容、`${workspaceFolder}` 展開、`**` 有界展開、OS 別構成選定、`compile_flags.txt` の相対 `-I` 絶対化・`#` コメントスキップ |
+| `SCC-02` | `.sln` / `.vcxproj` 複数プロジェクト統合 | ルート直下およびサブフォルダ配下の `.sln` 優先列挙（参照元 `.sln` の所在ディレクトリで `$(SolutionDir)` 解決）、`.sln` 不在時の分散 `.vcxproj` 走査、`Debug|x64`→任意 `x64`→先頭構成フォールバック、MSBuild 変数展開と未展開変数無視＋ハイブリッド補完、ルート外・不在ファイル除外（`Skipped*Count` 計上）、共有 `.cpp` の重複排除（非テスト優先→情報量優先→辞書順） |
+| `SCC-03` | `c_cpp_properties.json` / `compile_flags.txt` | JSONC コメント・末尾カンマ許容、`${workspaceFolder}` 展開、`**` 有界展開、OS 別構成選定、ルート直下・コンポーネント別 `compile_flags.txt` の最近接祖先適用および配置ディレクトリ基準の相対 `-I` 絶対化・`#` コメントスキップ |
 | `SCC-04` | `#include` 逆算・ハイブリッド・有界性 | 先頭 200 行のみ読取（201 行目以降を無視）、`ExclusionPolicy`・シンボリックリンク除外、ファイル数上限・タイムアウトでの安全打ち切り、ソース 2〜4 欠落時のハイブリッド `-I` 補完と `UnresolvedIncludeCount` 計上 |
 | `SCC-05` | C/C++ 分離とヘッダオンリー | `.c`（`-std=c11`）と `.cpp`（`-std=c++17`）の分離、ソース明示 `-std` 優先。ソース 0 件＋ヘッダのみの場合に実在ヘッダ＋`-x c++-header` が出力され、`ClangdCompilationDatabase.RefreshAsync` で `IsComplete == true`・`HasCommand(header) == true` となること |
 | `SCC-06` | OS ツールチェイン検出 | macOS で既知 SDK パスが存在する場合は外部プロセス（`xcrun`）を一切起動しないこと（プローブ用デリゲート注入で起動回数 0 を検証）。Windows で `INCLUDE`・`vswhere`・`--driver-mode=cl`（`.vcxproj` 時）が正しく付与されること |
