@@ -20,7 +20,7 @@ build-windows.bat
 
 `codeView`フォルダ全体を使う。Native AOT本体、描画用のネイティブDLL、`language-servers`と`licenses`を収録する。本体の起動は自己完結構成である。C#の意味解析には.NET 10互換ランタイムと対象プロジェクトのSDKが必要になる。配布対象はWindows x64である。
 
-バッチは`dotnet publish -c Release -r win-x64 --self-contained true -p:PublishAot=true -p:PublishTrimmed=true`を実行する。通常のJIT発行へ切り替えるフォールバックはない。AOT/トリミングの警告を隠さず、コンパイラー/リンカーの警告もエラーとして扱う。[AvaloniaのAOT資料](https://docs.avaloniaui.net/docs/deployment/native-aot)も参照する。
+バッチは`dotnet publish -c Release -r win-x64 --self-contained true -p:PublishAot=true -p:PublishTrimmed=true -p:OptimizationPreference=Size`を実行する。通常のJIT発行へ切り替えるフォールバックはない。AOT/トリミングの警告を隠さず、コンパイラー/リンカーの警告もエラーとして扱う。SDKが生成する`.pdb`は配布フォルダには含めず`artifacts\symbols\win-x64\`へ退避する。[AvaloniaのAOT資料](https://docs.avaloniaui.net/docs/deployment/native-aot)も参照する。
 
 Windows 2025 CIで実バッチのAOTリンク・通常ウィンドウ起動・終了0を確認した。実行と結果。AOT時の全機能・文法・ネイティブ依存の互換性を確認済みとはしない。
 
@@ -41,7 +41,7 @@ macOS上で同じ.NET SDK、Python 3、Xcode Command Line ToolsまたはXcodeの
 
 出力先：`artifacts/publish/<RID>/codeView.app`
 
-`.app`全体を使う。Mac版もPublishAot=trueとPublishTrimmed=trueを指定してNative AOTで発行し、コンパイラー/リンカーの警告をエラーとする。SDKが生成する.dSYMは `Contents/Resources` に入る。Roslynとclangdを `Contents/Helpers` に置き、補助コードからアプリ全体の順にad hoc署名して厳密に検証する。一般配布用のDeveloper ID署名と公証は別工程で行う。Info.plistの製品名・識別子・版は `build/Info.plist` で管理する。
+`.app`全体を使う。Mac版も`PublishAot=true`・`PublishTrimmed=true`・`OptimizationPreference=Size`を指定してNative AOTで発行し、コンパイラー/リンカーの警告をエラーとする。SDKが生成する`.dSYM`は配布バンドルへは含めず`artifacts/symbols/<RID>/`へ退避する。Roslynとclangdを `Contents/Helpers` に置き（Roslynの日本語以外のサテライトロケールは除外）、補助コードからアプリ全体の順にad hoc署名して厳密に検証する。一般配布用のDeveloper ID署名と公証は別工程で行う。Info.plistの製品名・識別子・版は `build/Info.plist` で管理する。
 
 ## NU1903（ILCompiler 10.0.12）が出る場合
 

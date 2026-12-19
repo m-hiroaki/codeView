@@ -15,6 +15,9 @@ from check_windows_publish import native_x64
 
 ROOT = Path(__file__).resolve().parents[1]
 ROSLYN_EXECUTABLE = 'Microsoft.CodeAnalysis.LanguageServer'
+ROSLYN_EXCLUDED_LOCALES = frozenset({
+    'cs', 'de', 'es', 'fr', 'it', 'ko', 'pl', 'pt-BR', 'ru', 'tr', 'zh-Hans', 'zh-Hant',
+})
 
 
 def verify_archive(path, expected):
@@ -47,19 +50,21 @@ def copy_entry(package, entry, target):
         shutil.copyfileobj(source, output)
 
 
-def copy_tree(package, prefix, target):
+def copy_tree(package, prefix, target, excluded_top_dirs=()):
     for entry in package.infolist():
         if entry.is_dir() or not entry.filename.startswith(prefix) or entry.filename.endswith('.pdb'):
             continue
         relative = PurePosixPath(entry.filename[len(prefix):])
         if relative.is_absolute() or '..' in relative.parts or any('\\' in part or ':' in part for part in relative.parts):
             raise ValueError(f'Unexpected archive path: {entry.filename}')
+        if relative.parts and relative.parts[0] in excluded_top_dirs:
+            continue
         copy_entry(package, entry, target.joinpath(*relative.parts))
 
 
 def stage_roslyn(roslyn, rid, managed, notices):
     with ZipFile(roslyn) as package:
-        copy_tree(package, f'tools/net10.0/{rid}/', managed)
+        copy_tree(package, f'tools/net10.0/{rid}/', managed, excluded_top_dirs=ROSLYN_EXCLUDED_LOCALES)
         copy_entry(package, 'ThirdPartyNotices.rtf', notices / 'ThirdPartyNotices.rtf')
     shutil.copyfile(ROOT / 'build/licenses/Roslyn.txt', notices / 'LICENSE.txt')
     require_files(managed / (ROSLYN_EXECUTABLE + '.runtimeconfig.json'),
