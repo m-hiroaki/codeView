@@ -86,7 +86,7 @@ flowchart TD
 | テキスト検索 | 条件評価、結果の逐次返却、正規表現の時間制限、クイックファイルオープンの照合・ランキング（#112・実装済） | 実行中の検索バッファのみ |
 | 定義・参照探索・読解支援 | 識別子抽出、簡易宣言判定、C/C++定義タグ、Roslyn/clangd LSP通信、仮想 `compile_commands.json` 自動生成（#127・設計案）、シンボル一覧・Sticky Scroll解析、Reading Trail | 実行中の候補、タブ/ワークスペース単位の解析キャッシュ |
 | Git連携（Phase 1〜3実装済・Phase 4設計確定） | 実行ファイル検出（`GitExecutableResolver`）、`git` 読み取り専用CLI実行（テキストおよびバイナリ安全な `RunBytesAsync`）、status/diff/blame・log/show(--raw)・Unified Diff 出力の解析、Phase 4 書き込み専用経路による安全ガード付きローカルブランチ切替 | 実行ファイルパスキャッシュのみ（状態・差分・履歴・Diffビュー・切替排他ゲートはワークスペース/タブ側で管理） |
-| 設定・履歴・Trail保存 | 設定JSON・最近開いた履歴・Reading Trail・ワークスペース別意味解析／仮想DB有効化状態（#127・設計案）の検証、既定値補完、原子的保存 | 小さな設定・履歴・Trailオブジェクト |
+| 設定・履歴・Trail保存 | 設定JSON（`schemaVersion=1` 維持）・最近開いた履歴・Reading Trail・アプリ専用領域のワークスペース別仮想DB有効化状態（#127・設計案）の検証、既定値補完、原子的保存 | 小さな設定・履歴・Trailオブジェクト |
 
 定義探索と参照探索は共用の結果一覧とファイル移動を使う。「検索」メニューから C/C++ タグの更新・再構築や、「意味解析の設定」による作業フォルダごとの Roslyn Language Server / clangd 指定を行える。
 
@@ -582,10 +582,10 @@ Phase 1・2 の読み取り専用 CLI 基盤と Git 履歴パネルを発展さ�
 
 #### 6.8.2 明示トリガ UX・ステータス表示・ワークスペース記憶
 
-- **起動・フォルダ Open 時コストゼロ（Q-01）**：フォルダを開いた時点で自動スキャンや `clangd` の自動起動は行わない。
+- **起動・フォルダ Open 時コストゼロ（Q-01）**：フォルダを開いた時点で再帰スキャンや `clangd` の自動起動は行わない。ステータスバーへの 1 クリック導線は、**C/C++ のソース／ヘッダーをタブで開いたとき**（または既存の直下列挙でルート直下に `.sln` / `.vcxproj` / `compile_flags.txt` / `.vscode/c_cpp_properties.json` が見えたとき）に限り表示し、フォルダ Open 時の追加 I/O をゼロに保つ。
 - **1 クリック明示トリガ**：正規の `compile_commands.json`（ユーザー手動指定・ルート直下・`build/`）が存在しない C/C++ ワークスペースにおいて、ステータスバー・意味解析設定ダイアログ・初回意味解析操作時の案内から **「仮想 DB を生成して clangd を有効化」** を 1 クリックで実行できる導線を設ける。
-- **ワークスペース単位の記憶と手動制御**：一度有効化したワークスペースは有効化状態と生成済みキャッシュを記憶し、次回以降のフォルダ Open では再クリックなしでキャッシュ済み仮想 DB を再利用してオンデマンドに `clangd` を起動する。あわせて「仮想 DB を再生成」「仮想 DB を無効化」の手動操作を提供する。
-- **推定設定の視覚的区別**：仮想 DB で動作中の `clangd` は正規 DB と混同しないよう、ステータスバーに `clangd（推定設定）` を表示し、ツールチップで参照元ソース種別（例：`.vcxproj` / `c_cpp_properties.json` / `#include` 逆算）・対象ファイル数・未解決インクルード有無・生成時刻を確認できるようにする。
+- **ワークスペース単位の記憶・鮮度管理・正規 DB への自動昇格**：一度有効化したワークスペースの有効化状態・メタデータはポータブル設定（`codeview.settings.json`、`schemaVersion = 1`）へ混ぜず、アプリ専用領域の専用ストア（または `_cacheNamespace` 配下のメタデータ JSON）へ分離保存する。次回以降は毎回の検索で自動再走査せず生成済みキャッシュを再利用し、更新は手動の「仮想 DB を再生成」または Git ブランチ切替（`ContentEpoch` 更新）時の再評価で行う（「仮想 DB を無効化」も提供）。また、後から正規の `compile_commands.json` が配置・手動指定された場合は次回 `RefreshAsync` / フォルダ再オープン時に自動で正規 DB へ昇格し、`clangd（推定設定）` 表示を解除する。
+- **推定設定の視覚的区別と `partial` 判定方針**：仮想 DB で動作中の `clangd` は正規 DB と混同しないよう、ステータスバーに `clangd（推定設定）` を表示し、ツールチップで参照元ソース種別（例：`.vcxproj` / `c_cpp_properties.json` / `#include` 逆算）・対象ファイル数・除外件数・未解決インクルード有無・生成時刻を確認できるようにする。なお、`ClangdNavigation` における `partial` 判定（単一候補の自動ジャンプ抑止）は仮想 DB であることを理由に一律 `partial = true` とせず、正規 DB と同じ検証条件（`HasCommand`・`IsComplete`・インデックス完了・診断エラーなし）で判定する。
 
 #### 6.8.3 設定ソースの優先順位・複数 `.vcxproj` 統合・変換ルール
 
@@ -601,14 +601,14 @@ Phase 1・2 の読み取り専用 CLI 基盤と Git 履歴パネルを発展さ�
 
 - **複数 `.vcxproj` の統合・重複排除・構成フォールバック**：
   - ワークスペース配下に `.sln` が存在する場合は `.sln` に列挙された `.vcxproj` 群を優先対象とし、存在しない場合は除外ディレクトリ（`.git` / `bin` / `obj` / `build` / `out` / `x64` / `Debug` / `Release` / `node_modules` 等）を除いてサブフォルダ配下の `.vcxproj` を走査する。
-  - 各 `.vcxproj` ごとにプロジェクト固有の `-I`・`-D`・標準フラグを当該プロジェクトの `<ClCompile>` ソースへ適用したうえで、1 つの仮想 `compile_commands.json` に統合する。
+  - 各 `.vcxproj` ごとにプロジェクト固有の `-I`・`-D`・標準フラグを当該プロジェクトの `<ClCompile>` ソースへ適用したうえで、1 つの仮想 `compile_commands.json` に統合する。抽出したソースパスのうち**ディスク上に存在しないファイル（ビルド時生成ファイル等）またはワークスペースルート外（`..\shared\...` 等）のファイルは生成段階で除外**し、除外件数のみツールチップ要約へ記録することで `ClangdCompilationDatabase.IsComplete` の汚染を防ぐ。
   - 複数の `.vcxproj` で同一の `.cpp` / `.c` ファイルが共有される場合は **1 ファイル 1 エントリへ重複排除**する（テスト系プロジェクトより本体・ライブラリ系プロジェクトを優先し、同順位は `-D` / `-I` 情報量が多い側を採用）。これにより `ClangdCompilationDatabase.IsComplete` の整合条件（重複 `file` エントリ不可）を満たす。
   - 構成（`Configuration|Platform`）はプロジェクトごとに `Debug|x64` → 任意の `x64` → 先頭構成の順でフォールバック解決する。`$(SolutionDir)`・`$(ProjectDir)`・`$(MSBuildProjectDirectory)` 等の代表的な MSBuild 変数は静的展開し、展開不能な `$(...)` 参照は無視したうえで欠損パスを `#include` 逆算で補完する。
 - **OS 別標準フラグ・C/C++ 分離・Header-Only 扱い**：
-  - **macOS**：仮想 DB 生成時のみオンデマンドで `xcrun --show-sdk-path`（失敗時は CLT / Xcode 既定パス探索）から SDK パスを取得し、`-isysroot <sdkPath>` を付与する。
-  - **Windows**：`vswhere` / `INCLUDE` 環境変数 / MinGW 標準パスからシステムインクルードを補完し、`.vcxproj` 由来エントリは `--driver-mode=cl`（`clang-cl` 互換）を付与、それ以外は `clang++` / `clang` 互換フラグを生成する。
+  - **macOS**：6.7.1 のスタブ回避原則に揃え、まず `Directory.Exists` で既定 SDK パス（`/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk`・Xcode SDK・`/var/db/xcode_select_link` 配下）をプロセス非起動で確認し、CLT / Xcode 実体が確認できた環境でのみ `xcrun --show-sdk-path`（`UseShellExecute = false`・短タイムアウト）を補助利用して `-isysroot <sdkPath>` を付与する（CLT 未導入環境でのインストールダイアログ起動を防止する）。
+  - **Windows**：`INCLUDE` 環境変数・MinGW 標準パスおよび既定配置先の `vswhere.exe`（`UseShellExecute = false` / `CreateNoWindow = true` / 2 秒タイムアウト）からシステムインクルードを補完し、`.vcxproj` 由来エントリは `--driver-mode=cl`（`clang-cl` 互換）を付与、それ以外は `clang++` / `clang` 互換フラグを生成する。
   - **C / C++ 言語分離**：拡張子に応じて C ソース（`.c`、既定 `-std=c11`）と C++ ソース（`.cc` / `.cpp` / `.cxx` / `.c++` 等、既定 `-std=c++17`）を分離し、設定ソースに標準指定がある場合はそちらを優先する。
-  - **Header-Only リポジトリ**：`.c` / `.cpp` が 0 件でヘッダー（`.h` / `.hh` / `.hpp` / `.hxx` 等）のみ存在するワークスペースでも、ヘッダー解析用の代表エントリ（`-x c++-header` 相当）を生成して `clangd` を有効化できるようにする。
+  - **Header-Only リポジトリ**：`.c` / `.cpp` が 0 件でヘッダー（`.h` / `.hh` / `.hpp` / `.hxx` 等）のみ存在するワークスペースでは、不在のダミー翻訳単位ではなく**実在する各ヘッダーファイル自身**に対して `-x c++-header` 相当のエントリを生成し、`ClangdCompilationDatabase` の `File.Exists`・`IsWithin`・`HasCommand` 検証を通過させる。
 
 #### 6.8.4 キャッシュ寿命・性能有界設計・レイヤ配置（Q-01〜Q-05 準拠）
 
@@ -617,7 +617,7 @@ Phase 1・2 の読み取り専用 CLI 基盤と Git 履歴パネルを発展さ�
   - 仮想 DB 生成はバックグラウンド（`Task.Run`）で専用 1 枠実行し、キャンセル（`CancellationToken`）および `WorkspaceState.Epoch` / `ContentEpoch` による世代整合で古い結果を破棄する。
   - `#include` 逆算スキャンは各ファイルの先頭 N 行（暫定 200 行）のみを軽量走査し、対象ファイル数（暫定 50,000 ファイル）・走査時間に有界上限を設ける。除外フォルダ（`ExclusionPolicy`）およびシンボリックリンク除外ルールは既存走査と統一する。
   - Git ローカルブランチ切替（6.7.6）の 8 段階排他実行時は進行中の仮想 DB 生成をキャンセル・完了待機し、切替後の `ContentEpoch` でキャッシュを再評価・必要時再生成できるようにする。
-- **レイヤ配置**：既存アーキテクチャの依存方向を維持し、UI 非依存のパーサ・推定器・仮想 DB 生成ロジックを `Navigation/`（`SyntheticCompileCommandsGenerator` 等、単体テスト可能）、実行・キャンセル・世代整合・`ClangdNavigation` 連携を `Operations/`、1 クリック有効化導線・`clangd（推定設定）` 表示・設定 UI を `Presentation/`、ワークスペース単位の有効化状態保存を `Settings/` へ配置する。
+- **レイヤ配置**：既存アーキテクチャの依存方向を維持し、UI 非依存のパーサ・推定器・仮想 DB 生成ロジックを `Navigation/`（`SyntheticCompileCommandsGenerator` 等、単体テスト可能）、実行・キャンセル・世代整合・`ClangdNavigation` 連携を `Operations/`、1 クリック有効化導線・`clangd（推定設定）` 表示・設定 UI を `Presentation/`、アプリ専用領域のワークスペース別有効化状態ストアを `Settings/`（`codeview.settings.json` とは分離した専用 JSON または `_cacheNamespace` メタデータ）へ配置する。
 
 #### 6.8.5 境界条件・既知の制限と将来拡張（Tier 2 / Tier 3）
 
@@ -642,8 +642,8 @@ Phase 1・2 の読み取り専用 CLI 基盤と Git 履歴パネルを発展さ�
 | Git状態・差分・Blame・履歴・Diff・ブランチ切替（Phase 1〜3実装済・Phase 4設計確定） | ブランチ/HEAD、取得状態（`GitFetchState`）・取得日時、Index/WorkingTree分離の状態辞書（上限 10,000 件）、親フォルダドット集合、タブ単位の差分行範囲・Blame キャッシュ（最大 32 行）、履歴一覧（50件/ページ・最大 500 件）、先頭ページ有界キャッシュ（最大 8 ファイル）、選択コミット詳細（本文 64 KiB 上限・変更ファイル最大 500 件）、仮想タブの `LoadedFile`、Diff ビューアのプレビュータブ 1 枠・解析済みハンク（上限 4 MiB / 50,000 行）、ブランチ切替排他ゲート状態（一覧は都度取得・最大 500 件） | フォルダ切替・ブランチ切替・タブ閉鎖・再読込・終了まで |
 | Markdown PDF プレビュー状態（#110・設計確定） | 固定入力テキストスナップショット、A4 縦ページごとの `SKPicture` 列（上限 200 ページ）、可視領域中心の有界 LRU プレビュー `Bitmap` キャッシュ、生成キャンセル状態 | 簡易印刷プレビューダイアログを閉じるまで（ズーム切替時の旧 `Bitmap` およびクローズ時の全資源を即時 `Dispose`） |
 | クイックファイルオープン状態（#112・実装済） | 絞り込みクエリ、絞り込み世代番号、表示候補（上限 200 件・一致強調範囲）、オンデマンド相対パスキャッシュ（上限 50,000 件、超過時は非保持で都度走査へフォールバック） | ワークスペース切替・ツリー再読込・ブランチ切替（`ContentEpoch` 更新）・終了まで（通常ツリー復帰時は表示候補を破棄） |
-| 仮想 `compile_commands.json` 状態（#127・設計案） | ワークスペース有効化フラグ、採用ソース種別（`.vcxproj` / `c_cpp_properties.json` / `compile_flags.txt` / `#include` 逆算）、生成済みキャッシュ世代パス（`_cacheNamespace` 配下）、対象ファイル数・未解決インクルード要約、生成進行・キャンセル状態 | ワークスペース切替・明示無効化・再生成・終了まで（有効化フラグと生成済みキャッシュはアプリ専用領域で次回再利用） |
-| 設定・履歴・Trail | 設定（形式版、除外フォルダ名、Sticky Scroll、テーマ、ワークスペース別意味解析・仮想DB有効化状態）、最近開いた履歴（各最大 5 件）、Reading Trail | アプリ実行中とアプリ専用保存領域のJSON |
+| 仮想 `compile_commands.json` 状態（#127・設計案） | ワークスペース有効化フラグ（専用メタデータストアへ分離保存）、採用ソース種別（`.vcxproj` / `c_cpp_properties.json` / `compile_flags.txt` / `#include` 逆算）、生成済みキャッシュ世代パス（`_cacheNamespace` 配下）、対象ファイル数・除外件数・未解決インクルード要約、生成進行・キャンセル状態 | ワークスペース切替・明示無効化・再生成・正規DB自動昇格・終了まで（有効化フラグと生成済みキャッシュはアプリ専用領域で次回再利用） |
+| 設定・履歴・Trail | 設定（形式版 `schemaVersion=1` 維持、除外フォルダ名、Sticky Scroll、テーマ）、最近開いた履歴（各最大 5 件）、Reading Trail | アプリ実行中とアプリ専用保存領域のJSON |
 
 未表示ファイルの全文は保持しない。検索結果は本文への参照を持たず、小さな抜粋だけを上限付きで保持する。表示ファイルの本文も生バイト列と文字列と表示用文書の重複保持を避ける。閉じたタブの本文を履歴キャッシュに残さない。
 
@@ -755,7 +755,7 @@ L1の暫定合格基準は、初回ツリー表示と直下展開が各1秒以�
 
 ### 9.3 安全性・プライバシー
 
-アプリ本体は認証情報を要求せず、ネットワーク通信や自動更新を行わない。ユーザーの明示操作による「選択範囲を Web で検索」のみ `TopLevel.Launcher.LaunchUriAsync` で単一行・200 文字以下の `https://` URL を OS 既定ブラウザへ渡し、バックグラウンド通信や任意コード実行は行わない。また「エクスプローラーで表示／Finder で表示」は Windows の `SHOpenFolderAndSelectItems` および macOS の `/usr/bin/open -R`（`UseShellExecute = false`）を使用し、シェルコマンド解析や対象ファイルの実行を行わない。意味解析では配布物に同梱したローカルの言語サーバーと標準入出力で通信する。Git 連携（Phase 1〜3 実装済）でもローカルの `git` CLI を `ArgumentList`・`--no-optional-locks`・`--literal-pathspecs`・`core.fsmonitor=false`・`diff.external=`・`diff.textconv=`・`gc.auto=0`・`credential.helper=`・`GIT_OPTIONAL_LOCKS=0`・`GIT_TERMINAL_PROMPT=0`・`GIT_PAGER=cat`・`GIT_NO_LAZY_FETCH=1`・`UseShellExecute = false` で読み取り専用・完全オフライン実行し、macOS では `/usr/bin/git` スタブを避けて実体バイナリのみ使用する（`safe.directory` 拒否時は自動変更せず無効化）。さらに Git 連携 Phase 4（#94・設計確定）のローカルブランチ切替では Q-05 例外規定として明示操作時のみ `git switch --no-guess --no-recurse-submodules` を許可するが、`-c core.hooksPath` による全フック無効化、外部 smudge/process filter 定義時の事前検知ブロック、Ignored/未追跡衝突の事前検知、タイムアウト時非 Kill・`.git/index.lock` 非自動削除を徹底し、完全オフライン・任意プログラム非実行・データ消失防止を維持する。また Markdown PDF 出力（#110・設計確定）では、閲覧対象ファイルを改変せず完全オフラインのまま、OS 保存ダイアログでユーザーが明示選択した `IStorageFile.OpenWriteAsync()` 経由のみへ PDF を書き出す（`SourceAccess` 層には書込 API を設けない）。閲覧対象はアプリから読取専用で開く。索引キャッシュはアプリのユーザー領域に置く。ローカルのプロジェクト読込に伴う外部ツールの動作は意味解析の設定時に案内する。
+アプリ本体は認証情報を要求せず、ネットワーク通信や自動更新を行わない。ユーザーの明示操作による「選択範囲を Web で検索」のみ `TopLevel.Launcher.LaunchUriAsync` で単一行・200 文字以下の `https://` URL を OS 既定ブラウザへ渡し、バックグラウンド通信や任意コード実行は行わない。また「エクスプローラーで表示／Finder で表示」は Windows の `SHOpenFolderAndSelectItems` および macOS の `/usr/bin/open -R`（`UseShellExecute = false`）を使用し、シェルコマンド解析や対象ファイルの実行を行わない。意味解析では配布物に同梱したローカルの言語サーバーと標準入出力で通信し、仮想 `compile_commands.json` 自動生成（#127・設計案）で SDK／ツールチェインパスを補助探索する場合も `UseShellExecute = false`・`CreateNoWindow = true`・短タイムアウトでオフライン実行し、macOS では CLT 未導入時の `xcrun` スタブ起動を回避して既定 SDK パスを優先確認する。Git 連携（Phase 1〜3 実装済）でもローカルの `git` CLI を `ArgumentList`・`--no-optional-locks`・`--literal-pathspecs`・`core.fsmonitor=false`・`diff.external=`・`diff.textconv=`・`gc.auto=0`・`credential.helper=`・`GIT_OPTIONAL_LOCKS=0`・`GIT_TERMINAL_PROMPT=0`・`GIT_PAGER=cat`・`GIT_NO_LAZY_FETCH=1`・`UseShellExecute = false` で読み取り専用・完全オフライン実行し、macOS では `/usr/bin/git` スタブを避けて実体バイナリのみ使用する（`safe.directory` 拒否時は自動変更せず無効化）。さらに Git 連携 Phase 4（#94・設計確定）のローカルブランチ切替では Q-05 例外規定として明示操作時のみ `git switch --no-guess --no-recurse-submodules` を許可するが、`-c core.hooksPath` による全フック無効化、外部 smudge/process filter 定義時の事前検知ブロック、Ignored/未追跡衝突の事前検知、タイムアウト時非 Kill・`.git/index.lock` 非自動削除を徹底し、完全オフライン・任意プログラム非実行・データ消失防止を維持する。また Markdown PDF 出力（#110・設計確定）では、閲覧対象ファイルを改変せず完全オフラインのまま、OS 保存ダイアログでユーザーが明示選択した `IStorageFile.OpenWriteAsync()` 経由のみへ PDF を書き出す（`SourceAccess` 層には書込 API を設けない）。閲覧対象はアプリから読取専用で開く。索引キャッシュはアプリのユーザー領域に置く。ローカルのプロジェクト読込に伴う外部ツールの動作は意味解析の設定時に案内する。
 
 ローカルの不正な内容も入力として扱い、デコード失敗、巨大な行、正規表現の過大負荷、シンボリックリンク循環でUI全体を停止させない。OSが未完了のI/Oを長時間待つケースは、画面上のキャンセル受付と実際のI/O終了を区別して表示する。
 
@@ -809,7 +809,7 @@ L1の暫定合格基準は、初回ツリー表示と直下展開が各1秒以�
 | Git連携（Phase 4詳細設計済 #94） | ローカルブランチ一覧 NUL（`%00`）解析・絞り込み・正常切替、Detached HEAD からの確認付き切替、通常タブ再読込・消失タブ専用表示（「元のブランチへ戻す」「このタブを閉じる」）・過去リビジョンタブ維持・作業ツリー Diff 再取得、ツリー／検索／履歴キャッシュ／`ContentEpoch` 整合性 | 未コミット追跡変更ブロック、マージ／リベース等進行中操作ブロック、Ignored file・Ignored directory と切替先追跡ファイルの衝突ブロック、`post-checkout` フック非実行、smudge/process filter 定義時の安全ブロック、`git status` 等失敗・タイムアウト・不正出力時のフェイルクローズ、別 Worktree 使用中ブランチのエラー表示、切替中の外部ファイル変更保護、異常終了時の `.git/index.lock` 非自動削除 | 同一ブランチ選択時の無操作、500 件上限到達注記（501 件目検知）・1 MiB 打ち切り、制御文字・改行を含む commit subject のサニタイズ、Git 2.23 未満での安全な機能無効化、LSP 停止遅延時および Git 読み取りキャンセル遅延時の完全終了待機／待機タイムアウト安全中断、30 秒超過時の非 Kill 継続通知、`--no-recurse-submodules` によるサブモジュール非変更 |
 | Markdown PDF 出力（#110・設計確定） | 見出し・段落・水平線・取り消し線・リスト・引用・テーブル・構文ハイライトコードブロック・ローカル画像（ラスター／ローカル SVG）・Mermaid ベクター図を含む A4 縦（`595×842 pt`・余白 `48 pt`）ライトテーマ固定 PDF の生成、日本語本文・日本語 Mermaid ラベルのテキスト抽出可能確認、`SKPicture` プレビュー再利用、過去リビジョン仮想タブからの出力（`<元ファイル名>@<短縮ハッシュ>.pdf`）、ダイアログ閉鎖時の即時 `Dispose` | ローカル画像欠損・デコード失敗・8 MiB 超・リモート URL（`http`/`https`）／UNC パス拒否時の代替テキスト継続、生 HTML のプレーン化、Mermaid 構文エラー時のコードブロックフォールバック、PlantUML のコードブロックフォールバック、書込失敗時の `EndPage`/`Close`/`Dispose` 完了とエラー通知、`Esc`・キャンセル・アプリ終了時の正常中断 | Markdown プレビュー表示中のみ有効（生ソース表示・非 Markdown・128 Ki 文字超過時は無効）、ショートカット切替（`Ctrl+P`/`Cmd+P` で PDF、`Ctrl+Shift+V`/`Cmd+Shift+V` でプレビュー切替）、画面ズーム非連動（印刷用固定文字サイズ）、入力スナップショット固定、孤立見出し防止（keep-with-next）、1 ページ超コードブロック／リスト／テーブル（ヘッダー再描画）の改ページ分割、画像・Mermaid 縮小配置、ページ数上限（200 ページ）打ち切り、有界 LRU プレビューキャッシュ、空 Markdown 文書、長行折り返し、絵文字・CJK 混在時のフォントフォールバック |
 | クイックファイルオープン（#112・設計案） | 大文字小文字非区別（`OrdinalIgnoreCase`）の部分一致、スペース区切り AND 照合、`\`→`/` 正規化とトークン単位の相対パス照合、ランキング優先度（完全一致→先頭一致→部分一致位置→相対パス一致→階層浅さ→名前順）、一致強調範囲算出、`ExclusionPolicy`・シンボリックリンク除外、通常ツリー展開状態の復元、絞り込み中の `RevealPathAsync` 背面更新、`↓`/`↑`/`Enter`/`Esc`・ダブルクリック操作、Git 状態バッジ（`!` 含む）・コンテキストメニュー連動 | アクセス拒否・消失ディレクトリのスキップ継続、高速連続入力時の先行キャンセル、古い `Epoch` / `ContentEpoch` / 世代番号の結果破棄、ワークスペース未オープン時の入力無効化、走査中の `Enter` 無操作、Git ブランチ切替排他中の新規受付停止・走査完了待機 | 空文字・空白のみ入力（通常ツリー維持）、0 件表示、200 件表示上限と注記、50,000 件キャッシュ上限境界（超過時の非保持・有界 Top-K ストリーミング走査フォールバック）、ワークスペース切替・再読込・ブランチ切替・終了時のキャッシュ即時破棄、同名別パス区別、NFC/NFD 非正規化一致、IME 未確定中の検索抑止と `Esc` 変換取消優先 |
-| 仮想 `compile_commands.json` 自動生成（#127・設計案） | 優先順位解決（正規 DB > `.vcxproj`/`.sln` > `.vscode/c_cpp_properties.json` > `compile_flags.txt` > `#include` 逆算ハイブリッド補完）、複数 `.vcxproj` のプロジェクト別フラグ統合、`.sln` 優先走査、MSBuild 変数（`$(SolutionDir)` / `$(ProjectDir)` 等）展開、OS 別フラグ（macOS `-isysroot`・Windows `--driver-mode=cl`）、C（`-std=c11`）/C++（`-std=c++17`）分離、`_cacheNamespace` への出力とソースツリー非汚染 | 破損した `.vcxproj` / `c_cpp_properties.json` のスキップ継続、未展開 `$(...)` マクロの安全な無視と `#include` 逆算補完、SDK / `vswhere` 未検出時のフォールバック、生成途中キャンセル・古い `Epoch` / `ContentEpoch` 破棄、Git ブランチ切替排他時のキャンセル待機 | 正規 DB 存在時の非生成、共有 `.cpp` の 1 ファイル 1 エントリ重複排除（非テスト優先・情報量タイブレーク、`ClangdCompilationDatabase.IsComplete == true` 維持）、構成フォールバック（`Debug|x64` → `x64` → 先頭）、Header-Only リポジトリ（`.cpp` 0 件）、除外ディレクトリ・シンボリックリンク除外、先頭 N 行・ファイル数上限境界 |
+| 仮想 `compile_commands.json` 自動生成（#127・設計案） | 優先順位解決（正規 DB > `.vcxproj`/`.sln` > `.vscode/c_cpp_properties.json` > `compile_flags.txt` > `#include` 逆算ハイブリッド補完）、複数 `.vcxproj` のプロジェクト別フラグ統合、`.sln` 優先走査、MSBuild 変数（`$(SolutionDir)` / `$(ProjectDir)` 等）展開、OS 別フラグ（macOS 既定 SDK 優先探索＋`-isysroot`・Windows `vswhere`＋`--driver-mode=cl`）、C（`-std=c11`）/C++（`-std=c++17`）分離、`_cacheNamespace` 出力と専用メタデータストア分離（`codeview.settings.json` 非変更）、正規 DB 後発出現時の自動昇格 | 破損した `.vcxproj` / `c_cpp_properties.json` のスキップ継続、不在・ルート外パスの生成時除外（`IsComplete` 保護）、未展開 `$(...)` マクロの安全な無視と `#include` 逆算補完、macOS CLT 未導入環境での `xcrun` スタブ非起動、SDK / `vswhere` 未検出時のフォールバック、生成途中キャンセル・古い `Epoch` / `ContentEpoch` 破棄、Git ブランチ切替排他時のキャンセル待機 | 正規 DB 存在時の非生成、共有 `.cpp` の 1 ファイル 1 エントリ重複排除（非テスト優先・情報量タイブレーク、`ClangdCompilationDatabase.IsComplete == true` 維持）、構成フォールバック（`Debug|x64` → `x64` → 先頭）、Header-Only リポジトリ（実在ヘッダーに対する `-x c++-header` 生成と `HasCommand` 通過）、仮想 DB 動作時の通常 `partial` 判定、除外ディレクトリ・シンボリックリンク除外、先頭 N 行・ファイル数上限境界 |
 
 ### 11.2 結合・受け入れ試験
 
@@ -894,7 +894,7 @@ L1の暫定合格基準は、初回ツリー表示と直下展開が各1秒以�
 | Git連携 Phase 4（#94） | 安全ガード付きローカルブランチ切替（Q-05 例外規定、Git 2.23+、`WorkspaceState.ContentEpoch`、8 段階排他・完全待機、Ignored/未追跡衝突防止、hooks 無効化・外部 filter 安全ブロック、非 Kill 書き込み経路、消失タブ専用表示） | 実装済（単体・結合検証済・[詳細設計12](detailed-design/12-git-branch-switch.md)） |
 | Markdown PDF 出力・簡易印刷プレビュー（#110） | A4 縦固定（`595×842 pt`・余白 `48 pt`・固定印刷フォントサイズ）・ライトテーマ固定・テキスト選択可能な PDF 出力、`SKPicture` 共通経路＋可視領域オンデマンド有界 LRU プレビューによる簡易印刷プレビューダイアログ、ページ上限 200・改ページ／テーブルヘッダー継続・画像 8 MiB／リモート拒否・過去リビジョン仮想タブ対応・入力スナップショット固定、既存依存のみ（新規 NuGet なし）・OS フォント＋`MatchCharacter` フォールバック、ショートカット再割当て（`Ctrl+P`/`Cmd+P`＝PDF、`Ctrl+Shift+V`/`Cmd+Shift+V`＝プレビュー切替）、Markdown プレビュー表示中のみ有効 | 実装済（[詳細設計13](detailed-design/13-markdown-pdf-export.md)） |
 | クイックファイルオープン（#112） | `FileTreePane` ヘッダー直下のインクリメンタル絞り込み入力欄・フラット仮想化候補一覧切替・クリア時の通常ツリー展開状態復元、`Ctrl+K`/`Cmd+K`（「検索」メニュー）＋キーボード完結（`↓`/`↑`/`Enter`/`Esc`）・ダブルクリック・IME 未確定抑止、`DirectoryReader.WalkFiles`＋`ExclusionPolicy` 再利用、`OrdinalIgnoreCase`＋`\`→`/` 正規化の部分一致＋スペース区切り AND・5 段階ランキング、専用 1 枠・初回入力時オンデマンド走査・100〜150ms デバウンス・表示上限 200 件・有界キャッシュ上限 50,000 件（超過時は有界 Top-K ストリーミング走査へフォールバック）・`Epoch`/`ContentEpoch` 整合・Git ブランチ切替排他統合、`Search/`＋`Operations/`＋`Presentation/` 配置 | 実装済（[詳細設計14](detailed-design/14-quick-file-open.md)） |
-| 仮想 `compile_commands.json` 自動生成（Tier 1）（#127） | 起動・Open 時コストゼロの 1 クリック明示トリガ（ワークスペース有効化記憶・手動再生成/無効化・`clangd（推定設定）` 表示）、既存 C/C++ タグとの役割分担（#126 タグ拡張不要）、優先順位（正規 DB > `.vcxproj`/`.sln` > `.vscode/c_cpp_properties.json` > `compile_flags.txt` > `#include` 逆算ハイブリッド補完）、複数 `.vcxproj` 統合・共有 `.cpp` 1 エントリ重複排除・構成フォールバック、OS 別標準フラグ・C/C++ 分離・Header-Only 対応、`_cacheNamespace` 出力（ソースツリー非汚染）・専用 1 枠有界スキャン・Git ブランチ切替排他統合 | 設計案（#127） |
+| 仮想 `compile_commands.json` 自動生成（Tier 1）（#127） | 起動・Open 時コストゼロの 1 クリック明示トリガ（C/C++ タブ表示時または直下検出時のみ導線表示・専用メタデータストア分離保存・手動再生成/無効化・正規 DB 後発出現時の自動昇格・`clangd（推定設定）` 表示・通常 `partial` 判定維持）、既存 C/C++ タグとの役割分担（#126 タグ拡張不要）、優先順位（正規 DB > `.vcxproj`/`.sln` > `.vscode/c_cpp_properties.json` > `compile_flags.txt` > `#include` 逆算ハイブリッド補完）、複数 `.vcxproj` 統合・不在/ルート外除外・共有 `.cpp` 1 エントリ重複排除・構成フォールバック、OS 別標準フラグ（macOS 既定 SDK 優先探索で `xcrun` スタブ回避）・C/C++ 分離・Header-Only 実在ヘッダー対応、`_cacheNamespace` 出力（ソースツリー非汚染）・専用 1 枠有界スキャン・Git ブランチ切替排他統合 | 設計案（#127） |
 
 特に性能を伴う表示方式の変更、レイヤ・依存方向・公開API・データ構造の変更は、引き続き理由、メリット、デメリット、影響範囲、移行計画を提示して承認を得た後に実施する。
 
