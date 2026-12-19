@@ -252,6 +252,9 @@
   <data name="FileTree" xml:space="preserve">
     <value>ファイルツリー</value>
   </data>
+  <data name="FileTreeToggleTooltip" xml:space="preserve">
+    <value>ファイルツリーを表示 / 非表示（{0}）</value>
+  </data>
   <data name="FileUnsupportedSize" xml:space="preserve">
     <value>本文の位置が表示モデルの範囲を超えています。</value>
   </data>

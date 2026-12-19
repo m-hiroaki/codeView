@@ -61,6 +61,14 @@ internal sealed partial class MainWindow : Window
         this.FindControl<MenuItem>("JumpForwardMenu")!.InputGesture = new KeyGesture(Key.Right, jumpModifier);
         this.FindControl<MenuItem>("InFileSearchMenu")!.InputGesture = new KeyGesture(Key.F, modifier);
         this.FindControl<MenuItem>("WorkspaceSearchMenu")!.InputGesture = new KeyGesture(Key.F, modifier | KeyModifiers.Shift);
+        var fileTreeToggleGesture = CreateFileTreeToggleGesture(modifier);
+        this.FindControl<MenuItem>("FileTreeMenu")!.InputGesture = fileTreeToggleGesture;
+        var fileTreeToggleTooltip = string.Format(
+            UiStrings.FileTreeToggleTooltip,
+            OperatingSystem.IsMacOS() ? "Cmd+B" : "Ctrl+B");
+        var fileTreeToggleButton = this.FindControl<Button>("FileTreeToggleButton")!;
+        ToolTip.SetTip(fileTreeToggleButton, fileTreeToggleTooltip);
+        Avalonia.Automation.AutomationProperties.SetName(fileTreeToggleButton, fileTreeToggleTooltip);
         var hideSearchGesture = new KeyGesture(Key.J, modifier);
         this.FindControl<MenuItem>("HideSearchMenu")!.InputGesture = hideSearchGesture;
         ToolTip.SetTip(this.FindControl<Button>("HideSearchButton")!,
@@ -84,6 +92,12 @@ internal sealed partial class MainWindow : Window
             if (key.Key != Key.F || key.KeyModifiers != modifier) return;
             key.Handled = true;
             Run(ShowInFileSearch);
+        }, RoutingStrategies.Tunnel);
+        AddHandler(KeyDownEvent, (_, key) =>
+        {
+            if (!viewModel.HasWorkspace || !fileTreeToggleGesture.Matches(key)) return;
+            key.Handled = true;
+            Run(ToggleFileTree);
         }, RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, (_, key) =>
         {
@@ -596,6 +610,7 @@ internal sealed partial class MainWindow : Window
         var columns = this.FindControl<Grid>("DocumentLayout")!.ColumnDefinitions;
         var sidebarRows = this.FindControl<Grid>("RightSidebar")!.RowDefinitions;
         var trailRows = this.FindControl<Grid>("RightSidebarLayout")!.RowDefinitions;
+        var treePane = this.FindControl<Border>("FileTreePane")!;
         var contents = this.FindControl<Border>("MarkdownContentsPane")!;
         var sidebarSplitter = this.FindControl<GridSplitter>("SearchResultsSplitter")!;
         var heightSplitter = this.FindControl<GridSplitter>("RightSidebarHeightSplitter")!;
@@ -635,9 +650,11 @@ internal sealed partial class MainWindow : Window
             }
             else
             {
+                var hadTreeFocus = treePane.IsKeyboardFocusWithin;
                 if (tree.Width.Value > 0) savedTreeWidth = tree.Width.Value;
                 tree.MinWidth = 0;
                 tree.Width = new GridLength(0);
+                if (hadTreeFocus) RestoreFocusAfterClosingFileTree();
             }
         }
 
@@ -889,6 +906,39 @@ internal sealed partial class MainWindow : Window
         await (back ? _viewModel.JumpBackAsync() : _viewModel.JumpForwardAsync());
         if (!_closing && _viewModel.HasDocument && _viewModel.ViewEpoch != epoch)
             this.FindControl<TextEditor>("Editor")!.TextArea.Focus();
+    }
+
+    internal static KeyGesture CreateFileTreeToggleGesture(KeyModifiers modifier) => new(Key.B, modifier);
+
+    private void ToggleFileTreeClicked(object? sender, RoutedEventArgs args) => Run(ToggleFileTree);
+    private void ToggleFileTree()
+    {
+        if (!_viewModel.HasWorkspace) return;
+        var treePane = this.FindControl<Border>("FileTreePane");
+        var hadTreeFocus = _viewModel.IsTreeVisible && treePane?.IsKeyboardFocusWithin == true;
+        if (!_viewModel.ToggleTree()) return;
+        if (!_viewModel.IsTreeVisible && hadTreeFocus)
+            RestoreFocusAfterClosingFileTree();
+    }
+
+    private void RestoreFocusAfterClosingFileTree()
+    {
+        if (_viewModel.HasDocument || _viewModel.IsVirtualDiffActive || _viewModel.IsImageActive)
+        {
+            FocusActiveDocument();
+            return;
+        }
+        if (_viewModel.IsWelcomeVisible)
+        {
+            this.FindControl<Button>("EmptyOpenFolderButton")?.Focus();
+            return;
+        }
+        if (this.FindControl<Button>("WorkspaceEmptyOpenFileButton") is { IsVisible: true, IsEffectivelyEnabled: true } openFileButton)
+        {
+            openFileButton.Focus();
+            return;
+        }
+        Focus();
     }
 
     private void ShowSearchClicked(object? sender, RoutedEventArgs args) => Run(ShowSearch);

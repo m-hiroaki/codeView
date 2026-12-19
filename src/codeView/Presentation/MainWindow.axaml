@@ -104,32 +104,40 @@
     </Window.WindowDecorationsTheme>
     <Grid x:Name="MainLayout" Background="{DynamicResource ReadingBackground}" RowDefinitions="Auto,*,Auto">
         <StackPanel x:Name="ChromeStack">
-        <Grid x:Name="ChromeHeader" Height="40" ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto,Auto" Background="{DynamicResource ReadingBackground}"
+        <Grid x:Name="ChromeHeader" Height="40" ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto,Auto,Auto,Auto" Background="{DynamicResource ReadingBackground}"
               WindowDecorationProperties.ElementRole="TitleBar">
             <Button Classes="ink quiet icon" x:Name="ChromeMenuButton" Content="☰" AutomationProperties.Name="{resources:UiText Menu}" ToolTip.Tip="{resources:UiText Menu}"
                     Width="32" Height="28" Margin="4,0" WindowDecorationProperties.ElementRole="User" />
-            <TextBlock x:Name="BreadcrumbText" Grid.Column="1" Text="{Binding Breadcrumb}" ToolTip.Tip="{Binding BreadcrumbPath}"
+            <Button Classes="ink quiet icon" Classes.primary="{Binding IsTreeVisible}"
+                    x:Name="FileTreeToggleButton" Grid.Column="1" Click="ToggleFileTreeClicked"
+                    IsVisible="{Binding HasWorkspace}" IsEnabled="{Binding HasWorkspace}"
+                    Width="28" Height="28" Margin="0,0,4,0"
+                    WindowDecorationProperties.ElementRole="User">
+                <PathIcon Width="14" Height="14"
+                          Data="M1,2 L15,2 L15,14 L1,14 Z M2.3,3.3 L2.3,12.7 L5.2,12.7 L5.2,3.3 Z M6.5,3.3 L6.5,12.7 L13.7,12.7 L13.7,3.3 Z" />
+            </Button>
+            <TextBlock x:Name="BreadcrumbText" Grid.Column="2" Text="{Binding Breadcrumb}" ToolTip.Tip="{Binding BreadcrumbPath}"
                        HorizontalAlignment="Left" VerticalAlignment="Center" Margin="4,0,8,0" TextTrimming="LeadingCharacterEllipsis"
                        WindowDecorationProperties.ElementRole="User"
                        FontSize="12" FontWeight="Medium" />
             <Button Classes="ink quiet" Classes.primary="{Binding SearchPanel.IsVisible}"
-                    x:Name="ChromeSearch" Grid.Column="2" Content="{resources:UiText Search}" Click="ToggleChromeSearchClicked"
+                    x:Name="ChromeSearch" Grid.Column="3" Content="{resources:UiText Search}" Click="ToggleChromeSearchClicked"
                     IsEnabled="{Binding CanSearchWorkspace}" WindowDecorationProperties.ElementRole="User"
                     Margin="0,0,6,0" />
-            <Button Classes="ink quiet" x:Name="SymbolsButton" Grid.Column="3" Content="{resources:UiText Symbols}"
+            <Button Classes="ink quiet" x:Name="SymbolsButton" Grid.Column="4" Content="{resources:UiText Symbols}"
                     IsVisible="{Binding SymbolsPanel.CanToggle}" WindowDecorationProperties.ElementRole="User" Margin="0,0,6,0" />
-            <Button Classes="ink quiet" x:Name="MarkdownContentsButton" Grid.Column="4" Content="{resources:UiText Contents}"
+            <Button Classes="ink quiet" x:Name="MarkdownContentsButton" Grid.Column="5" Content="{resources:UiText Contents}"
                     IsVisible="False" WindowDecorationProperties.ElementRole="User" Margin="0,0,6,0" />
             <Button Classes="ink quiet" Classes.primary="{Binding IsTrailVisible}"
-                    x:Name="TrailButton" Grid.Column="5" Content="Trail" Click="ToggleTrailClicked"
+                    x:Name="TrailButton" Grid.Column="6" Content="Trail" Click="ToggleTrailClicked"
                     WindowDecorationProperties.ElementRole="User" Margin="0,0,6,0"
                     AutomationProperties.Name="{resources:UiText TrailToggle}" />
             <Button Classes="ink quiet" Classes.primary="{Binding GitHistoryPanel.IsVisible}"
-                    x:Name="GitHistoryButton" Grid.Column="6" Content="{resources:UiText GitHistory}"
+                    x:Name="GitHistoryButton" Grid.Column="7" Content="{resources:UiText GitHistory}"
                     IsVisible="{Binding ShowGitHistoryButton}"
                     WindowDecorationProperties.ElementRole="User" Margin="0,0,6,0"
                     AutomationProperties.Name="{resources:UiText GitHistory}" />
-            <Button Classes="ink quiet icon" x:Name="ThemeToggleButton" Grid.Column="7"
+            <Button Classes="ink quiet icon" x:Name="ThemeToggleButton" Grid.Column="8"
                     Content="{Binding ThemeToggleGlyph}" Click="ToggleThemeClicked"
                     ToolTip.Tip="{Binding ThemeToggleTooltip}"
                     AutomationProperties.Name="{Binding ThemeToggleTooltip}"
@@ -170,7 +178,7 @@
                 <MenuItem x:Name="ResetDocumentFontMenu" Header="{resources:UiText ResetDocumentFont}" IsEnabled="{Binding HasDocument}" />
                 <Separator />
                 <MenuItem x:Name="MarkdownViewMenu" Header="{resources:UiText ShowMarkdown}" IsEnabled="False" Click="ToggleMarkdownViewClicked" />
-                <MenuItem Header="{resources:UiText FileTree}" ToggleType="CheckBox" IsChecked="{Binding IsTreeVisible, Mode=TwoWay}" IsEnabled="{Binding HasWorkspace}" />
+                <MenuItem x:Name="FileTreeMenu" Header="{resources:UiText FileTree}" ToggleType="CheckBox" IsChecked="{Binding IsTreeVisible, Mode=OneWay}" IsEnabled="{Binding HasWorkspace}" Click="ToggleFileTreeClicked" />
                 <MenuItem x:Name="SymbolsMenu" Header="{resources:UiText Symbols}" ToggleType="CheckBox"
                           IsChecked="{Binding SymbolsPanel.IsRequested, Mode=TwoWay}" IsEnabled="{Binding SymbolsPanel.CanToggle}" />
                 <MenuItem x:Name="StickyScrollMenu" Header="{resources:UiText StickyScroll}" ToggleType="CheckBox"

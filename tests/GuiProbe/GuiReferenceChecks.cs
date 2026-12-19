@@ -458,6 +458,55 @@ internal sealed partial class GuiPerformanceProbe
             await Frame(ct);
             Require(Math.Abs(treePane.Bounds.Width - resizedWidth) < 1, "tree-show-restores-width");
 
+            var treeToggleButton = _window.FindControl<Button>("FileTreeToggleButton")!;
+            var fileTreeMenu = _window.FindControl<MenuItem>("FileTreeMenu")!;
+            var quickOpenBox = _window.FindControl<TextBox>("QuickOpenFilterBox")!;
+            var treeToggleModifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+            var toggleBoundsOpen = treeToggleButton.Bounds;
+            Require(treeToggleButton.IsEffectivelyVisible
+                && treeToggleButton.Classes.Contains("primary")
+                && fileTreeMenu.IsChecked
+                && fileTreeMenu.InputGesture?.Key == Key.B
+                && fileTreeMenu.InputGesture.KeyModifiers == treeToggleModifier,
+                "tree-toggle-button-and-menu-initial-state");
+            treeToggleButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Frame(ct);
+            Require(!_viewModel.IsTreeVisible
+                && !treePane.IsEffectivelyVisible
+                && !treeSplitter.IsEffectivelyVisible
+                && !treeToggleButton.Classes.Contains("primary")
+                && !fileTreeMenu.IsChecked
+                && Math.Abs(treeToggleButton.Bounds.X - toggleBoundsOpen.X) < 1,
+                "tree-toggle-button-hides-and-keeps-position");
+            RaiseSearchKey(_editor.TextArea, new KeyEventArgs
+            {
+                RoutedEvent = InputElement.KeyDownEvent,
+                Key = Key.B,
+                KeyModifiers = treeToggleModifier
+            });
+            await Frame(ct);
+            Require(_viewModel.IsTreeVisible
+                && treePane.IsEffectivelyVisible
+                && treeSplitter.IsEffectivelyVisible
+                && treeToggleButton.Classes.Contains("primary")
+                && fileTreeMenu.IsChecked
+                && Math.Abs(treePane.Bounds.Width - resizedWidth) < 1,
+                "tree-shortcut-reopens-and-restores-width");
+            quickOpenBox.Focus();
+            await Frame(ct);
+            Require(treePane.IsKeyboardFocusWithin, "tree-quickopen-focus-before-shortcut-close");
+            RaiseSearchKey(quickOpenBox, new KeyEventArgs
+            {
+                RoutedEvent = InputElement.KeyDownEvent,
+                Key = Key.B,
+                KeyModifiers = treeToggleModifier
+            });
+            await Frame(ct);
+            Require(!_viewModel.IsTreeVisible && _editor.TextArea.IsFocused, "tree-shortcut-close-restores-editor-focus");
+            treeToggleButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Frame(ct);
+            Require(_viewModel.IsTreeVisible, "tree-toggle-reopens-for-following-checks");
+
             await _viewModel.OpenFilesAsync([subCaller], OpenOrigin.Menu);
             await Frame(ct);
             _editor.TextArea.Focus();
