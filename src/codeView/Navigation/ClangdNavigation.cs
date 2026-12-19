@@ -3,9 +3,10 @@ using CodeView.Resources;
 
 namespace CodeView.Navigation;
 
-internal sealed class ClangdNavigation(string root, string? database, string cacheRoot)
+internal sealed class ClangdNavigation(string root, string? database, string cacheRoot,
+    string? syntheticDatabase = null, SyntheticDbMetadata? syntheticMetadata = null)
 {
-    private readonly ClangdCompilationDatabase _compilation = new(root, database, cacheRoot);
+    private readonly ClangdCompilationDatabase _compilation = new(root, database, cacheRoot, syntheticDatabase, syntheticMetadata);
     private List<string> _arguments = [];
     private int _indexState;
     private Diagnostics? _lastDiagnostics;
@@ -45,7 +46,8 @@ internal sealed class ClangdNavigation(string root, string? database, string cac
                 : !indexWasReady || Volatile.Read(ref _indexState) != 2 ? UiStrings.ClangdIndexNotReady
                 : !documentWasReady || !HasCurrentDiagnostics(uri, session.DocumentVersion) ? UiStrings.ClangdDocumentNotReady
                 : null;
-            return new SemanticReply(result, session.PositionEncoding, _compilation.Description, reason is not null, reason);
+            return new SemanticReply(result, session.PositionEncoding, _compilation.Description, reason is not null, reason,
+                _compilation.Origin, _compilation.PromotedToOfficial);
         }, ct).ConfigureAwait(false);
     }
 

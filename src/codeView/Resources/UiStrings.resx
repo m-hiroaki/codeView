@@ -1611,4 +1611,67 @@
   <data name="MarkdownPdfFileTypeName" xml:space="preserve">
     <value>PDF ドキュメント</value>
   </data>
+  <data name="SyntheticClangdEnableAction" xml:space="preserve">
+    <value>仮想 DB を生成して clangd を有効化</value>
+  </data>
+  <data name="SyntheticClangdEnableTooltip" xml:space="preserve">
+    <value>公式 compile_commands.json が見つからないため、設定ファイルや #include から仮想 DB をキャッシュ領域に生成します（ソースは変更しません）</value>
+  </data>
+  <data name="SyntheticClangdGenerating" xml:space="preserve">
+    <value>仮想 DB を生成中…</value>
+  </data>
+  <data name="SyntheticClangdGeneratingTooltip" xml:space="preserve">
+    <value>クリックして仮想 compile_commands.json の生成をキャンセルします</value>
+  </data>
+  <data name="SyntheticClangdBadge" xml:space="preserve">
+    <value>clangd（推定設定）</value>
+  </data>
+  <data name="SyntheticClangdBadgeStale" xml:space="preserve">
+    <value>clangd（推定設定・要更新）</value>
+  </data>
+  <data name="SyntheticClangdRegenerate" xml:space="preserve">
+    <value>仮想 DB を再生成</value>
+  </data>
+  <data name="SyntheticClangdDisable" xml:space="preserve">
+    <value>仮想 DB を無効化</value>
+  </data>
+  <data name="SyntheticClangdOpenSettings" xml:space="preserve">
+    <value>意味解析の設定を開く…</value>
+  </data>
+  <data name="SyntheticClangdEnabled" xml:space="preserve">
+    <value>仮想 compile_commands.json を生成し、clangd（推定設定）を有効にしました。</value>
+  </data>
+  <data name="SyntheticClangdDisabled" xml:space="preserve">
+    <value>仮想 compile_commands.json を無効にしました。</value>
+  </data>
+  <data name="SyntheticClangdCancelled" xml:space="preserve">
+    <value>仮想 compile_commands.json の生成を取り消しました。</value>
+  </data>
+  <data name="SyntheticClangdPromoted" xml:space="preserve">
+    <value>公式の compile_commands.json を検出したため、推定設定から切り替えました。</value>
+  </data>
+  <data name="SyntheticClangdFailed" xml:space="preserve">
+    <value>仮想 compile_commands.json の生成に失敗しました。簡易検索を使用します。</value>
+  </data>
+  <data name="SyntheticClangdTooltipFormat" xml:space="preserve">
+    <value>推定元: {0}&#xA;対象ファイル: {1} 件（除外: {2} 件）&#xA;未解決 #include: {3} 件&#xA;生成日時: {4}</value>
+  </data>
+  <data name="SyntheticClangdSettingsSectionTitle" xml:space="preserve">
+    <value>C/C++ 仮想 compile_commands.json（推定設定）</value>
+  </data>
+  <data name="SyntheticClangdStatusOfficial" xml:space="preserve">
+    <value>公式の compile_commands.json を使用中です。</value>
+  </data>
+  <data name="SyntheticClangdStatusInactive" xml:space="preserve">
+    <value>未有効（公式 compile_commands.json なしで clangd を利用する場合に生成できます）</value>
+  </data>
+  <data name="SyntheticClangdStatusActiveFormat" xml:space="preserve">
+    <value>有効（推定元: {0}・{1} 件・生成日時: {2}）</value>
+  </data>
+  <data name="SyntheticClangdStatusStaleFormat" xml:space="preserve">
+    <value>有効・要更新（推定元: {0}・{1} 件・生成日時: {2}）</value>
+  </data>
+  <data name="SyntheticClangdPromptHint" xml:space="preserve">
+    <value>ステータスバーまたは「意味解析の設定」から仮想 DB を生成すると clangd を利用できます。</value>
+  </data>
 </root>

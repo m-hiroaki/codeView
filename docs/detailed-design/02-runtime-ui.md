@@ -396,3 +396,5 @@ UI・ランタイムの最終例外フックはD-01で採用版を固定後に�
 | RT-03 | ルート切替後に新結果を表示 | 旧列挙・旧検索が後着、無効ルート、単体ファイルだけの状態 |
 | RT-04 | IME確定後に検索 | 変換取消、入力連打、欄を隠す、本文へのIME入力 |
 | RT-05 | 通常の終了・例外の通知 | ワーカー途中失敗、UI更新失敗、設定Taskの遅延例外、後始末失敗 |
+
+※ C/C++ 仮想 `compile_commands.json` 生成専用の 1 枠（`_syntheticDbSlot`）および世代・`ContentEpoch` 整合の詳細は [15 C/C++ 向け仮想 compile_commands.json 自動生成](15-synthetic-compile-commands.md#4-同時実行制御キャッシュ世代整合git-phase-4-排他統合) を参照。

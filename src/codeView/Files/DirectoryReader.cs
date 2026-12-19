@@ -27,6 +27,13 @@ internal sealed class ExclusionPolicy
 
     public bool IsExcludedDirectory(string name) => _excluded.Contains(name);
     public bool IsSearchTarget(SourceEntry entry) => entry.Kind == SourceEntryKind.FileCandidate && !entry.IsLink;
+
+    internal ExclusionPolicy WithAdditionalExcludedDirectories(IEnumerable<string> additional)
+    {
+        ArgumentNullException.ThrowIfNull(additional);
+        var caseSensitive = ReferenceEquals(_excluded.Comparer, StringComparer.Ordinal);
+        return new(_excluded.Concat(additional), caseSensitive);
+    }
 }
 
 internal enum DirectoryWalkKind { File, SkippedLink, SkippedDirectory, SkippedSpecialEntry, Failed }

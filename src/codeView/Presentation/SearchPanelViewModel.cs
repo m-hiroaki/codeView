@@ -10,7 +10,7 @@ using CodeView.Resources;
 namespace CodeView.Presentation;
 
 internal sealed class SearchPanelViewModel(Func<SearchCoordinator> coordinator, Func<WorkspaceState?> workspace,
-    Func<Task>? yieldToUi = null) : INotifyPropertyChanged
+    Func<Task>? yieldToUi = null, Action? onOfficialClangdPromoted = null) : INotifyPropertyChanged
 {
     private readonly Func<Task> _yieldToUi = yieldToUi ?? YieldAsync;
     private readonly SearchResults _results = new();
@@ -330,6 +330,7 @@ internal sealed class SearchPanelViewModel(Func<SearchCoordinator> coordinator, 
             Changed(nameof(Description));
         }
         if (end.DefinitionNotice is { } notice) _notice += " " + notice;
+        if (end.Semantic is { PromotedToOfficial: true }) onOfficialClangdPromoted?.Invoke();
     }
 
     private string SemanticNotice(SearchCompletion end, SemanticSearchSummary semantic, bool definitions)
