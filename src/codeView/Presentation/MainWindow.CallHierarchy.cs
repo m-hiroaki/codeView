@@ -14,7 +14,7 @@ internal sealed partial class MainWindow
         var menuItem = this.FindControl<MenuItem>("ShowCallHierarchyMenu");
         if (menuItem is not null)
         {
-            menuItem.InputGesture = new KeyGesture(Key.H, KeyModifiers.Shift | KeyModifiers.Alt);
+            menuItem.InputGesture = new KeyGesture(Key.F2);
         }
 
         var canvas = this.FindControl<CallFlowCanvasControl>("CallFlowCanvas");
@@ -120,7 +120,7 @@ internal sealed partial class MainWindow
 
     private bool HandleCallHierarchyKey(KeyEventArgs key)
     {
-        if (key.Key == Key.H && key.KeyModifiers == (KeyModifiers.Shift | KeyModifiers.Alt))
+        if (key.Key == Key.F2 && key.KeyModifiers == KeyModifiers.None)
         {
             key.Handled = true;
             _ = RunAsync(ShowCallHierarchyFromEditorAsync);

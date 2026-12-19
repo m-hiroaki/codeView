@@ -26,7 +26,7 @@
 | `Presentation/` | `CallFlowLayoutEngine.cs`（新規・GUI 非依存） | 3 列（`-1` / `0` / `+1`）座標、リボン幅、「他 +N 件」／「上限により一部表示」集約ノード、3 次ベジェ制御点およびヒットテスト用折れ線の算出 |
 | `Presentation/` | `CallFlowPanelViewModel.cs`（新規） | パネル開閉・最大化／復元・ホバー／選択・詳細ストリップ・空状態／部分結果／打ち切り表示・リフレッシュ／起点切替コマンド |
 | `Presentation/` | `CallFlowCanvasControl.cs`（新規） | Avalonia 12 ネイティブ描画（`Control.Render`）、`StreamGeometry` / `FormattedText` キャッシュ、中心線ポリライン最短距離ヒットテスト、`ScrollViewer`＋`MeasureOverride` |
-| `Presentation/` | `MainWindow.axaml` / `MainWindow.axaml.cs` / `MainWindowViewModel.cs`（拡張） | 中央縦 `Grid`＋水平 `GridSplitter` の下部ペイン統合、右クリックメニュー・「検索」メニュー・ショートカット（`Shift+Alt+H` / `Shift+Option+H` / `Esc`） |
+| `Presentation/` | `MainWindow.axaml` / `MainWindow.axaml.cs` / `MainWindowViewModel.cs`（拡張） | 中央縦 `Grid`＋水平 `GridSplitter` の下部ペイン統合、右クリックメニュー・「検索」メニュー・ショートカット（`F2` / `Esc`） |
 | `App.axaml` | テーマリソース（拡張） | Dark / Light テーマ別のコールフロー配色ブラシ定義 |
 | `Resources/` | `UiStrings.resx`（拡張） | パネル表示・空状態・部分結果・打ち切り・制限注記・エラー文言 |
 | `Settings/` / `Contracts/` / `Files/` / `Search/` / `Git/` / `Documents/` | **変更なし** | 既存の読取・除外・タブ・Git 基盤をそのまま利用する |
@@ -392,7 +392,7 @@ sequenceDiagram
     participant Nav as F12 / F1 Task
     participant Sess as LanguageServerSession (_gate)
 
-    User->>Ops: コール階層を表示 (Shift+Alt+H)
+    User->>Ops: コール階層を表示 (F2)
     Ops->>CH: 開始 (_callHierarchyCts 発行)
     CH->>Sess: _gate 取得 (prepare / incoming / outgoing 実行中)
     User->>Ops: F12 (定義ジャンプ) を実行
@@ -413,7 +413,7 @@ sequenceDiagram
 | イベント | コール階層の挙動 |
 | --- | --- |
 | **アプリ起動・フォルダ Open** | パネル閉鎖のまま未初期化・未実行（追加コスト 0 ms） |
-| **右クリック／メニュー／`Shift+Alt+H`（`Shift+Option+H`）** | 有効条件（通常タブ・C#/C/C++・ワークスペース Open・有効識別子）を満たせばパネルを開き、デバウンス後に取得開始。意味解析未設定時は空状態ビュー＋設定導線（C/C++ は #127 仮想 DB 有効化導線）を表示 |
+| **右クリック／メニュー／`F2`** | 有効条件（通常タブ・C#/C/C++・ワークスペース Open・有効識別子）を満たせばパネルを開き、デバウンス後に取得開始。意味解析未設定時は空状態ビュー＋設定導線（C/C++ は #127 仮想 DB 有効化導線）を表示 |
 | **ノードクリック／リボンクリック** | `SearchResultNavigator` 経由で `PositionEncoding` 変換・URI／ファイル鮮度検証を行い、上段エディタへジャンプ＋ジャンプ履歴記録＋ツリー選択追従 |
 | **左右ノードダブルクリック** | 保持済み `RawItemJson` を用いて新起点として ±1 階層を再取得（150ms デバウンス＋先行キャンセル） |
 | **F12 / F1 実行（割り込み）** | 進行中のコール階層要求を即時キャンセル・破棄して `_gate` を解放し、F12 / F1 を優先実行 |
