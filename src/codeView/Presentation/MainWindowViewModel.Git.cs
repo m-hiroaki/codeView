@@ -583,6 +583,7 @@ internal sealed partial class MainWindowViewModel
 
     private void CancelGitPresentationWork()
     {
+        ClearCallHierarchyOnWorkspaceOrBranchChange();
         CancelAndReplace(ref _gitWorkspaceUiCts);
         CancelGitDiff();
         CancelGitBlame();

@@ -87,7 +87,19 @@ internal sealed class RoslynNavigation(string root, string project)
         && (text.Contains("ProjectSystem]", StringComparison.Ordinal)
             || text.Contains("BuildHostProcessManager]", StringComparison.Ordinal));
 
-    private async Task<bool> WaitForProjectAsync(CancellationToken ct)
+    internal string ProjectPath => project;
+
+    internal string? GetPartialReason(bool loaded, bool contextIsPartial) =>
+        (!loaded, _projectScopePartial, Volatile.Read(ref _loadIssue) != 0, contextIsPartial) switch
+        {
+            (true, _, _, _) => UiStrings.RoslynProjectNotReady,
+            (_, true, _, _) => UiStrings.RoslynReferencesUnverified,
+            (_, _, true, _) => UiStrings.RoslynProjectLoadIssue,
+            (_, _, _, true) => UiStrings.RoslynConfigurationAmbiguous,
+            _ => null
+        };
+
+    internal async Task<bool> WaitForProjectAsync(CancellationToken ct)
     {
         try
         {
@@ -97,7 +109,7 @@ internal sealed class RoslynNavigation(string root, string project)
         catch (TimeoutException) { return false; }
     }
 
-    private static async Task<(JsonElement? Context, string? Label, bool IsPartial)> GetProjectContextAsync(
+    internal static async Task<(JsonElement? Context, string? Label, bool IsPartial)> GetProjectContextAsync(
         LspTransport transport, string uri, CancellationToken ct)
     {
         JsonElement result;

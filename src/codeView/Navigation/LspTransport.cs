@@ -15,10 +15,12 @@ internal sealed class LspTransport : IAsyncDisposable
     private readonly Action<string, JsonElement> _notify;
     private readonly Func<string, JsonElement, Action<Utf8JsonWriter>?> _serverRequest;
     private readonly SemaphoreSlim _write = new(1);
-    private readonly ConcurrentDictionary<long, TaskCompletionSource<JsonElement>> _pending = new();
+    private readonly ConcurrentDictionary<long, PendingRequest> _pending = new();
     private readonly CancellationTokenSource _stop = new();
     private readonly Task _reader;
     private long _nextId;
+
+    private sealed record PendingRequest(TaskCompletionSource<JsonElement> Response, int MaxResponseBytes);
 
     internal LspTransport(Stream input, Stream output, Action<string, JsonElement> notify,
         Func<string, JsonElement, Action<Utf8JsonWriter>?> serverRequest)
@@ -32,12 +34,14 @@ internal sealed class LspTransport : IAsyncDisposable
 
     internal bool IsClosed => _stop.IsCancellationRequested;
 
-    internal async Task<JsonElement> RequestAsync(string method, Action<Utf8JsonWriter>? parameters, CancellationToken ct)
+    internal async Task<JsonElement> RequestAsync(string method, Action<Utf8JsonWriter>? parameters,
+        CancellationToken ct, int? maxResponseBytes = null)
     {
         ct.ThrowIfCancellationRequested();
+        var limit = maxResponseBytes is > 0 and <= MaximumMessageBytes ? maxResponseBytes.Value : MaximumMessageBytes;
         var id = Interlocked.Increment(ref _nextId);
         var response = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
-        if (!_pending.TryAdd(id, response)) throw new InvalidOperationException();
+        if (!_pending.TryAdd(id, new PendingRequest(response, limit))) throw new InvalidOperationException();
         try
         {
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _stop.Token);
@@ -48,7 +52,7 @@ internal sealed class LspTransport : IAsyncDisposable
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
-                _ = CancelRequestAsync(id);
+                await CancelRequestAsync(id).ConfigureAwait(false);
                 throw;
             }
         }
@@ -126,6 +130,7 @@ internal sealed class LspTransport : IAsyncDisposable
             while (true)
             {
                 using var frame = await ReadFrameAsync(header, ct).ConfigureAwait(false);
+                if (frame is null) continue;
                 var message = frame.RootElement;
                 if (message.ValueKind != JsonValueKind.Object) throw new InvalidDataException("無効なLSPメッセージです。");
                 var hasId = message.TryGetProperty("id", out var id);
@@ -139,17 +144,21 @@ internal sealed class LspTransport : IAsyncDisposable
                     continue;
                 }
                 if (hasId && id.ValueKind == JsonValueKind.Number && id.TryGetInt64(out var requestId)
-                    && _pending.TryRemove(requestId, out var response))
+                    && _pending.TryRemove(requestId, out var pending))
                 {
                     if (message.TryGetProperty("result", out var result))
-                        response.TrySetResult(result.Clone());
+                        pending.Response.TrySetResult(result.Clone());
                     else
                     {
                         var details = message.TryGetProperty("error", out var error) ? error.GetRawText() : "";
-                        response.TrySetException(new LspRequestException(details));
+                        pending.Response.TrySetException(new LspRequestException(details));
                     }
                 }
             }
+        }
+        catch (LspMessageTooLargeException error)
+        {
+            if (!ct.IsCancellationRequested) closed = error;
         }
         catch (Exception error) when (error is IOException or InvalidDataException or JsonException
             or InvalidOperationException or OperationCanceledException)
@@ -159,8 +168,8 @@ internal sealed class LspTransport : IAsyncDisposable
         finally
         {
             _stop.Cancel();
-            foreach (var (id, response) in _pending)
-                if (_pending.TryRemove(id, out _)) response.TrySetException(closed);
+            foreach (var (id, pending) in _pending)
+                if (_pending.TryRemove(id, out _)) pending.Response.TrySetException(closed);
         }
     }
 
@@ -186,7 +195,7 @@ internal sealed class LspTransport : IAsyncDisposable
         }, ct);
     }
 
-    private async Task<JsonDocument> ReadFrameAsync(byte[] header, CancellationToken ct)
+    private async Task<JsonDocument?> ReadFrameAsync(byte[] header, CancellationToken ct)
     {
         var length = 0;
         do
@@ -197,6 +206,14 @@ internal sealed class LspTransport : IAsyncDisposable
         }
         while (length < 4 || !header.AsSpan(length - 4, 4).SequenceEqual("\r\n\r\n"u8));
         var contentLength = ParseLength(header.AsSpan(0, length));
+        if (TryGetRestrictedSinglePending(out var pendingId, out var pendingMaxBytes) && contentLength > pendingMaxBytes)
+        {
+            await DrainFrameAsync(contentLength, ct).ConfigureAwait(false);
+            if (_pending.TryRemove(pendingId, out var drained))
+                drained.Response.TrySetException(new LspMessageTooLargeException(
+                    $"LSP応答サイズが上限（{pendingMaxBytes} bytes）を超えました。", contentLength));
+            return null;
+        }
         var payload = ArrayPool<byte>.Shared.Rent(contentLength);
         try
         {
@@ -211,6 +228,38 @@ internal sealed class LspTransport : IAsyncDisposable
         finally { ArrayPool<byte>.Shared.Return(payload, clearArray: true); }
     }
 
+    private bool TryGetRestrictedSinglePending(out long requestId, out int maxBytes)
+    {
+        requestId = 0;
+        maxBytes = MaximumMessageBytes;
+        var count = 0;
+        foreach (var (id, pending) in _pending)
+        {
+            count++;
+            if (count > 1) return false;
+            requestId = id;
+            maxBytes = pending.MaxResponseBytes;
+        }
+        return count == 1 && maxBytes < MaximumMessageBytes;
+    }
+
+    private async Task DrainFrameAsync(int contentLength, CancellationToken ct)
+    {
+        const int drainChunkBytes = 64 * 1024;
+        var scratch = ArrayPool<byte>.Shared.Rent(drainChunkBytes);
+        try
+        {
+            var remaining = contentLength;
+            while (remaining > 0)
+            {
+                var toRead = Math.Min(remaining, drainChunkBytes);
+                await _input.ReadExactlyAsync(scratch.AsMemory(0, toRead), ct).ConfigureAwait(false);
+                remaining -= toRead;
+            }
+        }
+        finally { ArrayPool<byte>.Shared.Return(scratch, clearArray: true); }
+    }
+
     private static int ParseLength(ReadOnlySpan<byte> header)
     {
         var value = -1;
@@ -220,8 +269,10 @@ internal sealed class LspTransport : IAsyncDisposable
             if (separator < 1) throw new InvalidDataException("無効なLSPヘッダーです。");
             if (!line.AsSpan(0, separator).Equals("Content-Length", StringComparison.OrdinalIgnoreCase)) continue;
             if (value != -1 || !int.TryParse(line.AsSpan(separator + 1).Trim(), NumberStyles.None,
-                CultureInfo.InvariantCulture, out value) || value <= 0 || value > MaximumMessageBytes)
+                CultureInfo.InvariantCulture, out value) || value <= 0)
                 throw new InvalidDataException("無効なLSPメッセージ長です。");
+            if (value > MaximumMessageBytes)
+                throw new LspMessageTooLargeException($"LSPメッセージ長が上限（{MaximumMessageBytes} bytes）を超えました。", value);
         }
         return value > 0 ? value : throw new InvalidDataException("LSPメッセージ長がありません。");
     }
@@ -237,3 +288,7 @@ internal sealed class LspTransport : IAsyncDisposable
 }
 
 internal sealed class LspRequestException(string details) : IOException(details);
+internal sealed class LspMessageTooLargeException(string message, long actualLength = 0) : IOException(message)
+{
+    internal long ActualLength { get; } = actualLength;
+}

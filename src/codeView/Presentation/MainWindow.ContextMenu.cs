@@ -18,9 +18,10 @@ internal readonly record struct EditorContextMenuState(
     bool CanWebSearch,
     bool CanCopy,
     bool CanRevealInFileManager = false,
-    bool CanShowHeadDiff = false)
+    bool CanShowHeadDiff = false,
+    bool CanShowCallHierarchy = false)
 {
-    public bool AnyEnabled => CanGoToDefinition || CanFindReferences || CanWebSearch || CanCopy || CanRevealInFileManager || CanShowHeadDiff;
+    public bool AnyEnabled => CanGoToDefinition || CanFindReferences || CanShowCallHierarchy || CanWebSearch || CanCopy || CanRevealInFileManager || CanShowHeadDiff;
 }
 
 /// <summary>Evaluates read-only editor context menu state and constructs bounded https web search URIs.</summary>
@@ -125,14 +126,16 @@ internal static class EditorContextMenuLogic
 
         var canFindReferences = false;
         var canGoToDefinition = false;
+        var canShowCallHierarchy = false;
         if (canSearchWorkspace && !isRectangleSelection
             && HasValidIdentifier(document, filePath, caret, selectionStart, selectionLength))
         {
             canFindReferences = true;
             canGoToDefinition = IsDefinitionSupportedPath(filePath);
+            canShowCallHierarchy = canGoToDefinition;
         }
 
-        return new EditorContextMenuState(canGoToDefinition, canFindReferences, canWebSearch, canCopy, reveal, canShowHeadDiff);
+        return new EditorContextMenuState(canGoToDefinition, canFindReferences, canWebSearch, canCopy, reveal, canShowHeadDiff, canShowCallHierarchy);
     }
 
     private static bool IsCSharpPath(string? filePath) =>
@@ -151,6 +154,7 @@ internal sealed partial class MainWindow
         menu.DataContext = _viewModel;
         var definitionsItem = this.FindControl<MenuItem>("EditorContextDefinitions")!;
         var referencesItem = this.FindControl<MenuItem>("EditorContextReferences")!;
+        var callHierarchyItem = this.FindControl<MenuItem>("EditorContextCallHierarchy");
         var webSearchItem = this.FindControl<MenuItem>("EditorContextWebSearch")!;
         var copyItem = this.FindControl<MenuItem>("EditorContextCopy")!;
         var revealItem = this.FindControl<MenuItem>("EditorContextRevealInFileManager")!;
@@ -232,6 +236,8 @@ internal sealed partial class MainWindow
 
             definitionsItem.IsEnabled = state.CanGoToDefinition;
             referencesItem.IsEnabled = state.CanFindReferences;
+            if (callHierarchyItem is not null)
+                callHierarchyItem.IsEnabled = state.CanShowCallHierarchy;
             webSearchItem.IsEnabled = state.CanWebSearch;
             copyItem.IsEnabled = state.CanCopy;
             revealItem.IsEnabled = state.CanRevealInFileManager;

@@ -67,6 +67,14 @@
                     <SolidColorBrush x:Key="GitNoticeBarErrorBorder" Color="#6E3236" />
                     <SolidColorBrush x:Key="ImageCheckerboardLightBackground" Color="#262B36" />
                     <SolidColorBrush x:Key="ImageCheckerboardDarkBackground" Color="#1B1F27" />
+                    <SolidColorBrush x:Key="CallFlowIncomingRibbonBrush" Color="#5C8AE6" />
+                    <SolidColorBrush x:Key="CallFlowOutgoingRibbonBrush" Color="#48A878" />
+                    <SolidColorBrush x:Key="CallFlowOriginBackground" Color="#222C42" />
+                    <SolidColorBrush x:Key="CallFlowOriginBorder" Color="#7EA4FF" />
+                    <SolidColorBrush x:Key="CallFlowNodeBackground" Color="#1A2029" />
+                    <SolidColorBrush x:Key="CallFlowNodeHoverBackground" Color="#252E3C" />
+                    <SolidColorBrush x:Key="CallFlowNodeBorder" Color="#323B49" />
+                    <SolidColorBrush x:Key="CallFlowBadgeBackground" Color="#2A3342" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="ReadingBackground" Color="#FFFFFF" />
@@ -129,6 +137,14 @@
                     <BoxShadows x:Key="PopupShadow">0 4 12 0 #26000000</BoxShadows>
                     <SolidColorBrush x:Key="ImageCheckerboardLightBackground" Color="#FFFFFF" />
                     <SolidColorBrush x:Key="ImageCheckerboardDarkBackground" Color="#E6EAF0" />
+                    <SolidColorBrush x:Key="CallFlowIncomingRibbonBrush" Color="#2B6CB0" />
+                    <SolidColorBrush x:Key="CallFlowOutgoingRibbonBrush" Color="#2F855A" />
+                    <SolidColorBrush x:Key="CallFlowOriginBackground" Color="#E3EEFF" />
+                    <SolidColorBrush x:Key="CallFlowOriginBorder" Color="#1A73E8" />
+                    <SolidColorBrush x:Key="CallFlowNodeBackground" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="CallFlowNodeHoverBackground" Color="#EDF3FB" />
+                    <SolidColorBrush x:Key="CallFlowNodeBorder" Color="#D0D7DE" />
+                    <SolidColorBrush x:Key="CallFlowBadgeBackground" Color="#E4EAF1" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>

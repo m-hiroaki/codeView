@@ -335,6 +335,7 @@ internal sealed class EditorContextMenuTests
         {
             "EditorContextDefinitions",
             "EditorContextReferences",
+            "EditorContextCallHierarchy",
             "EditorContextWebSearch",
             "EditorContextCopy",
             "EditorContextShowHeadDiff",

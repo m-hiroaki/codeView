@@ -1107,6 +1107,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             return;
         }
         _treeRevealGeneration = checked(_treeRevealGeneration + 1);
+        ClearCallHierarchyOnWorkspaceOrBranchChange();
         operations.CloseWorkspace();
         FileTree.Clear();
         QuickFileOpen.Clear(clearGitSnapshot: true);
@@ -1599,6 +1600,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         List<Exception>? failures = null;
         Attempt(CancelSyntax);
         Attempt(CancelGitPresentationWork);
+        Attempt(ClearCallHierarchyOnWorkspaceOrBranchChange);
         Attempt(InFileSearch.Stop);
         Attempt(SearchPanel.Stop);
         Attempt(() => QuickFileOpen.CancelPendingAndStop(stopping: true));
