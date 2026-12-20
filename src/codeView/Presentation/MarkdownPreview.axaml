@@ -2,8 +2,18 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:mv="using:MarkView.Avalonia"
         x:Class="CodeView.Presentation.MarkdownPreview">
+    <Border.Resources>
+        <x:Double x:Key="ReadingListLineHeight">24</x:Double>
+    </Border.Resources>
     <Border.Styles>
         <StyleInclude Source="avares://MarkView.Avalonia/Themes/MarkdownTheme.axaml" />
+        <Style Selector=":is(mv|MarkdownViewer) :is(TextBlock).markdown-list-marker">
+            <Setter Property="Padding" Value="0,2,0,0" />
+            <Setter Property="LineHeight" Value="{DynamicResource ReadingListLineHeight}" />
+        </Style>
+        <Style Selector=":is(mv|MarkdownViewer) StackPanel.markdown-list > Grid > StackPanel > :is(TextBlock).markdown-paragraph">
+            <Setter Property="LineHeight" Value="{DynamicResource ReadingListLineHeight}" />
+        </Style>
         <Style Selector=":is(mv|MarkdownViewer).reading-font-adjusted :is(TextBlock).markdown-h1">
             <Setter Property="FontSize" Value="{DynamicResource ReadingHeading1FontSize}" />
         </Style>

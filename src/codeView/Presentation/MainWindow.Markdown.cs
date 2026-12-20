@@ -416,10 +416,20 @@ internal sealed partial class MarkdownPreview : Border
     internal const double MinHorizontalPadding = 24;
     internal const double TopPadding = 12;
     internal const double BottomPadding = 24;
+    internal const double ListLineHeightRatio = 1.70;
+    internal const double ListMarkerTopPadding = 2;
     private ContentPresenter? _contentPresenter;
     private double _availableWidth;
 
     public MarkdownPreview() => AvaloniaXamlLoader.Load(this);
+
+    internal static double ComputeListLineHeight(double fontSize)
+    {
+        var effectiveFontSize = double.IsFinite(fontSize) && fontSize > 0
+            ? fontSize
+            : MainWindow.DefaultDocumentFontSize;
+        return Math.Ceiling(effectiveFontSize * ListLineHeightRatio);
+    }
 
     internal static Thickness ComputeContentPadding(double viewportWidth)
     {
