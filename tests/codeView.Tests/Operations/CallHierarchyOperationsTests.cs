@@ -14,10 +14,21 @@ namespace CodeView.Tests.Operations;
 
 internal sealed class CallHierarchyOperationsTests
 {
+    private static async Task ShutdownAsync(AppOperations ops)
+    {
+        ops.CloseWorkspace();
+        await ops.PendingCallHierarchyWork;
+        await ops.PendingSearchWork;
+        await ops.PendingTabWork;
+        await ops.PendingTreeWork;
+    }
+
     [Test]
     public async Task QueryReturnsUnsupportedForNonSupportedExtensionAndUnconfiguredServer()
     {
         var dir = Directory.CreateTempSubdirectory("codeview-ch-ops-");
+        var access = new SourceAccess();
+        using var ops = new AppOperations(new(access), new AvaloniaEditDocumentAdapter(), new(access));
         try
         {
             var txtPath = Path.Combine(dir.FullName, "notes.txt");
@@ -25,8 +36,6 @@ internal sealed class CallHierarchyOperationsTests
             await File.WriteAllTextAsync(txtPath, "hello world");
             await File.WriteAllTextAsync(cppPath, "int main() { return 0; }");
 
-            var access = new SourceAccess();
-            using var ops = new AppOperations(new(access), new AvaloniaEditDocumentAdapter(), new(access));
             var ws = (await ops.OpenFolderAsync(SourcePath.Create(dir.FullName, dir.FullName), SettingsSnapshot.Default)).Value;
 
             var txtFile = (await ops.OpenFileAsync(SourcePath.Create(txtPath, dir.FullName), EncodingChoice.Auto)).Value;
@@ -39,6 +48,7 @@ internal sealed class CallHierarchyOperationsTests
         }
         finally
         {
+            await ShutdownAsync(ops);
             dir.Delete(recursive: true);
         }
     }
@@ -48,6 +58,9 @@ internal sealed class CallHierarchyOperationsTests
     {
         var dir = Directory.CreateTempSubdirectory("codeview-ch-ops-e2e-");
         var cacheDir = Directory.CreateTempSubdirectory("codeview-ch-ops-cache-");
+        var access = new SourceAccess();
+        using var ops = new AppOperations(new(access), new AvaloniaEditDocumentAdapter(), new(access), semanticCacheDirectory: cacheDir.FullName);
+        FakeCallHierarchyLspFixture? lsp = null;
         try
         {
             var slnxPath = Path.Combine(dir.FullName, "App.slnx");
@@ -68,7 +81,7 @@ internal sealed class CallHierarchyOperationsTests
                 new { directory = canonicalRoot, file = canonicalCpp, arguments = new[] { "clang++", "-c", canonicalCpp } }
             }));
 
-            using var lsp = await FakeCallHierarchyLspFixture.CreateAsync(new()
+            lsp = await FakeCallHierarchyLspFixture.CreateAsync(new()
             {
                 ["sendClangdReady"] = true,
                 ["originName"] = "Target",
@@ -84,8 +97,6 @@ internal sealed class CallHierarchyOperationsTests
                 ["calleeCol"] = 9
             });
 
-            var access = new SourceAccess();
-            using var ops = new AppOperations(new(access), new AvaloniaEditDocumentAdapter(), new(access), semanticCacheDirectory: cacheDir.FullName);
             var ws = (await ops.OpenFolderAsync(SourcePath.Create(dir.FullName, dir.FullName), SettingsSnapshot.Default)).Value;
             ops.ConfigureSemanticNavigation(new SemanticWorkspaceOptions(lsp.ExecutablePath, slnxPath, lsp.ExecutablePath, compDbPath));
 
@@ -167,6 +178,8 @@ internal sealed class CallHierarchyOperationsTests
         }
         finally
         {
+            await ShutdownAsync(ops);
+            lsp?.Dispose();
             dir.Delete(recursive: true);
             cacheDir.Delete(recursive: true);
         }
@@ -176,10 +189,10 @@ internal sealed class CallHierarchyOperationsTests
     public async Task SwitchOriginValidatesGuardsWhenServerOrLanguageUnavailable()
     {
         var dir = Directory.CreateTempSubdirectory("codeview-ch-switch-guard-");
+        var access = new SourceAccess();
+        using var ops = new AppOperations(new(access), new AvaloniaEditDocumentAdapter(), new(access));
         try
         {
-            var access = new SourceAccess();
-            using var ops = new AppOperations(new(access), new AvaloniaEditDocumentAdapter(), new(access));
             var ws = (await ops.OpenFolderAsync(SourcePath.Create(dir.FullName, dir.FullName), SettingsSnapshot.Default)).Value;
 
             using var doc = JsonDocument.Parse("{}");
@@ -200,6 +213,7 @@ internal sealed class CallHierarchyOperationsTests
         }
         finally
         {
+            await ShutdownAsync(ops);
             dir.Delete(recursive: true);
         }
     }
@@ -209,6 +223,8 @@ internal sealed class CallHierarchyOperationsTests
     {
         var dir = Directory.CreateTempSubdirectory("codeview-ch-jump-");
         var outsideDir = Directory.CreateTempSubdirectory("codeview-ch-outside-");
+        var access = new SourceAccess();
+        using var ops = new AppOperations(new(access), new AvaloniaEditDocumentAdapter(), new(access));
         try
         {
             Directory.CreateDirectory(Path.Combine(dir.FullName, "bin"));
@@ -219,8 +235,6 @@ internal sealed class CallHierarchyOperationsTests
             await File.WriteAllTextAsync(excludedPath, "void gen() {}");
             await File.WriteAllTextAsync(outsidePath, "void ext() {}");
 
-            var access = new SourceAccess();
-            using var ops = new AppOperations(new(access), new AvaloniaEditDocumentAdapter(), new(access));
             var ws = (await ops.OpenFolderAsync(SourcePath.Create(dir.FullName, dir.FullName), SettingsSnapshot.Default)).Value;
 
             // Outside workspace -> rejected
@@ -266,6 +280,7 @@ internal sealed class CallHierarchyOperationsTests
         }
         finally
         {
+            await ShutdownAsync(ops);
             dir.Delete(recursive: true);
             outsideDir.Delete(recursive: true);
         }
