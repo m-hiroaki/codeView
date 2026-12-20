@@ -243,7 +243,15 @@ with open(os.environ['TEST_LOG'], 'a') as stream:
     stream.write(json.dumps(dict(tool=name, args=args, cwd=os.getcwd(),
                                  chrome_capture=os.environ.get('CODEVIEW_CHROME_CAPTURE'),
                                  github_actions=os.environ.get('GITHUB_ACTIONS'))) + '\\n')
-if name == 'dotnet':
+if name == 'dotnet' and args[:2] == ['tool', 'restore']:
+    key = 'TEST_TOOL_RESTORE_EXIT'
+elif name == 'dotnet' and args[:3] == ['tool', 'run', 'reportgenerator']:
+    key = 'TEST_REPORT_EXIT'
+    if os.environ.get(key, '0') == '0' and not os.environ.get('TEST_NO_HTML'):
+        target = pathlib.Path(next(arg.split(':', 1)[1] for arg in args if arg.startswith('-targetdir:')))
+        target.mkdir(parents=True, exist_ok=True)
+        (target / 'index.html').write_text('<html>coverage</html>')
+elif name == 'dotnet':
     key = 'TEST_' + args[0].upper() + '_EXIT'
 else:
     key = 'TEST_PYTHON_EXIT'
@@ -256,6 +264,12 @@ sys.exit(int(os.environ.get(key, '0')))
             tool.write_text(stub)
             tool.chmod(0o755)
         self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ['PATH'], TEST_LOG=str(self.log))
+
+    def install_fake_dotnet_coverage(self):
+        tool = self.bin / 'dotnet-coverage'
+        tool.write_text('#!/bin/sh\nexit 0\n')
+        tool.chmod(0o755)
+        return tool
 
     def run_script(self, *args, **env):
         return subprocess.run([str(self.repo / 'test-gui-mac.sh'), *args], cwd=self.repo.parent,
@@ -297,9 +311,35 @@ sys.exit(int(os.environ.get(key, '0')))
         self.assertEqual(calls[8]['args'][0], 'tools/check_row_projection.py')
         self.assertIn('--contextual', calls[8]['args'])
 
+    def test_coverage_mode_requires_dotnet_coverage(self):
+        result = self.run_script('--coverage')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('Install dotnet-coverage first', result.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_coverage_mode_wraps_app_and_generates_gui_and_merged_reports(self):
+        self.install_fake_dotnet_coverage()
+        unit_cov = self.repo / 'artifacts/test-results/macos/coverage/current/run1/coverage.cobertura.xml'
+        unit_cov.parent.mkdir(parents=True)
+        unit_cov.write_text('<coverage />')
+
+        result = self.run_script('--reference-only', '--coverage')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.calls()
+        self.assertEqual([c['tool'] for c in calls], ['dotnet', 'dotnet', 'python3', 'python3', 'dotnet', 'dotnet', 'dotnet'])
+        wrapper = Path(calls[2]['args'][calls[2]['args'].index('--app') + 1])
+        self.assertEqual(wrapper.name, 'codeView-coverage.sh')
+        self.assertTrue(wrapper.exists())
+        self.assertEqual(calls[4]['args'], ['tool', 'restore', '--tool-manifest', str(self.repo / '.config/dotnet-tools.json')])
+        self.assertEqual(calls[5]['args'][:4], ['tool', 'run', 'reportgenerator', '--'])
+        self.assertIn('-targetdir:' + str(self.repo / 'artifacts/gui-local/macos/coverage/html'), calls[5]['args'])
+        self.assertEqual(calls[6]['args'][:4], ['tool', 'run', 'reportgenerator', '--'])
+        self.assertIn('-targetdir:' + str(self.repo / 'artifacts/gui-local/macos/coverage/merged-html'), calls[6]['args'])
+
     def test_invalid_arguments_and_non_mac_host_fail_fast(self):
-        self.assertEqual(self.run_script('--unknown').returncode, 2)
-        self.assertEqual(self.run_script('--full', 'extra').returncode, 2)
+        for args in [('--unknown',), ('--full', 'extra'), ('--full', '--reference-only'), ('--coverage', '--coverage')]:
+            with self.subTest(args=args):
+                self.assertEqual(self.run_script(*args).returncode, 2)
         self.assertEqual(self.run_script(TEST_OS='Linux').returncode, 1)
         self.assertEqual(self.calls(), [])
 

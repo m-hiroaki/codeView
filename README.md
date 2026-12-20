@@ -83,21 +83,30 @@ dotnet run --project src/codeView/codeView.csproj --no-restore
 
 ```sh
 ./test-mac.sh
+./test-gui-mac.sh
 ```
 
 ### Windows
 
 ```bat
 test-windows.bat
+test-gui-windows.bat
 ```
 
 ## カバレッジ計測・HTMLレポート
+
+GUIテストのカバレッジ計測（`--coverage`）には `dotnet-coverage`（`dotnet tool install --global dotnet-coverage`）が必要です。単体テストのカバレッジ結果が存在する場合は、単体＋GUI合算レポート（`merged-html/index.html`）も自動生成されます。
 
 ### macOS
 
 ```sh
 ./test-mac.sh --coverage
 open artifacts/test-results/macos/coverage/html/index.html
+
+# GUIテストのカバレッジ（単体テスト結果があれば merged-html も生成）
+./test-gui-mac.sh --coverage
+open artifacts/gui-local/macos/coverage/html/index.html
+open artifacts/gui-local/macos/coverage/merged-html/index.html
 ```
 
 ### Windows
@@ -105,6 +114,11 @@ open artifacts/test-results/macos/coverage/html/index.html
 ```bat
 test-windows.bat --coverage
 start "" "artifacts\test-results\windows\coverage\html\index.html"
+
+rem GUIテストのカバレッジ（単体テスト結果があれば merged-html も生成）
+test-gui-windows.bat --coverage
+start "" "artifacts\gui-local\windows\coverage\html\index.html"
+start "" "artifacts\gui-local\windows\coverage\merged-html\index.html"
 ```
 
 ## 性能試験（[データ準備](docs/performance-plan.md)）
