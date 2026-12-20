@@ -52,9 +52,15 @@ class PackageLanguageServersTests(unittest.TestCase):
             stage_windows(self.root / 'broken', managed, native, settings)
         with ZipFile(managed, 'a') as package:
             package.writestr(prefix + host, b'build host')
+            package.writestr(prefix + 'ja/Microsoft.CodeAnalysis.resources.dll', b'ja-locale')
+            package.writestr(prefix + 'de/Microsoft.CodeAnalysis.resources.dll', b'de-locale')
+            package.writestr(prefix + 'ru/Microsoft.CodeAnalysis.resources.dll', b'ru-locale')
         output = self.root / 'application'
         stage_windows(output, managed, native, settings)
         self.assertEqual((output / 'language-servers/roslyn' / host).read_bytes(), b'build host')
+        self.assertEqual((output / 'language-servers/roslyn/ja/Microsoft.CodeAnalysis.resources.dll').read_bytes(), b'ja-locale')
+        self.assertFalse((output / 'language-servers/roslyn/de').exists())
+        self.assertFalse((output / 'language-servers/roslyn/ru').exists())
         self.assertEqual((output / 'language-servers/clangd/lib/clang/23/include/stddef.h').read_bytes(), b'header')
         self.assertEqual((output / 'language-servers/clangd/lib/clang/23/share/ignorelist.txt').read_bytes(), b'compiler config')
         self.assertFalse((output / 'language-servers/clangd/lib/clang/23/lib').exists())

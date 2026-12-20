@@ -51,6 +51,9 @@ output = pathlib.Path(args[args.index('-o') + 1]); output.mkdir(parents=True)
 if os.environ.get('TEST_MISSING_EXECUTABLE') != '1':
     app = output / 'codeView'; app.write_text('#!/bin/sh\\nexit 0\\n'); app.chmod(0o755)
 (output / 'libAvaloniaNative.dylib').write_bytes(b'native dependency')
+dsym = output / 'codeView.dSYM/Contents/Resources/DWARF'
+dsym.mkdir(parents=True)
+(dsym / 'codeView').write_bytes(b'debug symbols')
 ''')
         self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ['PATH'],
                         TEST_LOG=str(self.repo / "calls.jsonl"))
@@ -75,6 +78,12 @@ if os.environ.get('TEST_MISSING_EXECUTABLE') != '1':
         app = self.repo / "artifacts/publish/osx-arm64/codeView.app"
         self.assertTrue((app / "Contents/MacOS/codeView").stat().st_mode & 0o111)
         self.assertTrue((app / "Contents/MacOS/libAvaloniaNative.dylib").exists())
+        self.assertFalse((app / "Contents/MacOS/codeView.dSYM").exists())
+        self.assertFalse((app / "Contents/Resources/codeView.dSYM").exists())
+        self.assertEqual(
+            (self.repo / "artifacts/symbols/osx-arm64/codeView.dSYM/Contents/Resources/DWARF/codeView").read_bytes(),
+            b'debug symbols',
+        )
         self.assertEqual((app / 'Contents/Helpers/selected-rid').read_text(), 'osx-arm64')
         with (app / "Contents/Info.plist").open('rb') as stream:
             info = plistlib.load(stream)
@@ -90,6 +99,7 @@ if os.environ.get('TEST_MISSING_EXECUTABLE') != '1':
         self.assertIn('-p:CodeViewPerformanceProbe=false', publish)
         self.assertIn('-p:PublishAot=true', publish)
         self.assertIn('-p:PublishTrimmed=true', publish)
+        self.assertIn('-p:OptimizationPreference=Size', publish)
         self.assertIn('-p:IlcTreatWarningsAsErrors=true', publish)
         self.assertIn('-p:ILLinkTreatWarningsAsErrors=true', publish)
         self.assertTrue((app.parent / 'publish.packages.lock.json').exists())
