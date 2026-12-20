@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -246,6 +247,62 @@ internal sealed class MarkdownPreviewTests
             Assert.That(MainWindow.IsMarkdownSelectionClearExcludedTarget(new TextBlock()), Is.False);
             Assert.That(MainWindow.IsMarkdownSelectionClearExcludedTarget(new ScrollBar()), Is.True);
             Assert.That(MainWindow.IsMarkdownSelectionClearExcludedTarget(new Button()), Is.True);
+        });
+    }
+
+    [TestCase(8d, 14d)]
+    [TestCase(10d, 17d)]
+    [TestCase(14d, 24d)]
+    [TestCase(20d, 34d)]
+    [TestCase(24d, 41d)]
+    [TestCase(32d, 55d)]
+    [TestCase(0d, 24d)]
+    [TestCase(-1d, 24d)]
+    [TestCase(double.NaN, 24d)]
+    [TestCase(double.PositiveInfinity, 24d)]
+    [TestCase(double.NegativeInfinity, 24d)]
+    public void ComputeListLineHeightScalesAndFallsBackToDefaultFontSize(double fontSize, double expected)
+    {
+        Assert.That(MarkdownPreview.ComputeListLineHeight(fontSize), Is.EqualTo(expected));
+    }
+
+    [Test]
+    public void MarkdownPreviewXamlDefinesListMarkerAlignmentResourceAndStyles()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "codeView.slnx")))
+            dir = dir.Parent;
+        Assert.That(dir, Is.Not.Null);
+
+        var xamlPath = Path.Combine(dir!.FullName, "src", "codeView", "Presentation", "MarkdownPreview.axaml");
+        var doc = XDocument.Load(xamlPath);
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+
+        var resource = doc.Descendants()
+            .FirstOrDefault(e => e.Name.LocalName == "Double" && e.Attribute(x + "Key")?.Value == "ReadingListLineHeight");
+
+        var markerStyle = doc.Descendants()
+            .FirstOrDefault(e => e.Name.LocalName == "Style"
+                && e.Attribute("Selector")?.Value == ":is(mv|MarkdownViewer) :is(TextBlock).markdown-list-marker");
+
+        var paragraphStyle = doc.Descendants()
+            .FirstOrDefault(e => e.Name.LocalName == "Style"
+                && e.Attribute("Selector")?.Value == ":is(mv|MarkdownViewer) StackPanel.markdown-list > Grid > StackPanel > :is(TextBlock).markdown-paragraph");
+
+        static string? GetSetterValue(XElement? style, string property) =>
+            style?.Elements()
+                .FirstOrDefault(e => e.Name.LocalName == "Setter" && e.Attribute("Property")?.Value == property)
+                ?.Attribute("Value")?.Value;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(resource, Is.Not.Null);
+            Assert.That(resource!.Value, Is.EqualTo(MarkdownPreview.ComputeListLineHeight(MainWindow.DefaultDocumentFontSize).ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            Assert.That(markerStyle, Is.Not.Null);
+            Assert.That(GetSetterValue(markerStyle, "Padding"), Is.EqualTo("0,2,0,0"));
+            Assert.That(GetSetterValue(markerStyle, "LineHeight"), Is.EqualTo("{DynamicResource ReadingListLineHeight}"));
+            Assert.That(paragraphStyle, Is.Not.Null);
+            Assert.That(GetSetterValue(paragraphStyle, "LineHeight"), Is.EqualTo("{DynamicResource ReadingListLineHeight}"));
         });
     }
 }

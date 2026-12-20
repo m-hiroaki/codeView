@@ -143,6 +143,7 @@ internal sealed partial class MainWindow
     private void InitializeMarkdownFont(MarkdownViewer viewer)
     {
         _markdownUnscaledFontSize = viewer.FontSize;
+        viewer.Resources["ReadingListLineHeight"] = MarkdownPreview.ComputeListLineHeight(_markdownUnscaledFontSize);
         if (_documentFontSize != DefaultDocumentFontSize) ApplyMarkdownFont(viewer);
     }
 
@@ -155,11 +156,14 @@ internal sealed partial class MainWindow
             viewer.Classes.Set("reading-font-adjusted", false);
             viewer.Resources.Remove("MarkdownCodeFontSize");
             viewer.Resources.Remove("MarkdownAlertHeaderFontSize");
+            viewer.Resources["ReadingListLineHeight"] = MarkdownPreview.ComputeListLineHeight(_markdownUnscaledFontSize);
             NotifyMarkdownContentsLayoutChanged();
             return;
         }
 
-        viewer.FontSize = _markdownUnscaledFontSize * scale;
+        var scaledFontSize = _markdownUnscaledFontSize * scale;
+        viewer.FontSize = scaledFontSize;
+        viewer.Resources["ReadingListLineHeight"] = MarkdownPreview.ComputeListLineHeight(scaledFontSize);
         viewer.Resources["MarkdownCodeFontSize"] = 13 * scale;
         viewer.Resources["MarkdownAlertHeaderFontSize"] = 13 * scale;
         viewer.Resources["ReadingHeading1FontSize"] = 28 * scale;
