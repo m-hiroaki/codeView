@@ -244,3 +244,42 @@ A-02専用試作の行選択を、既存22章と同じ10万反復・経過/CPU�
 A-02比較試作で、原文の連続範囲と16 Ki UTF-16単位の全体上限を保ち、1行上限以下の通常行を画面高さ相当（1〜512行）だけ取得する。対象範囲に1行上限超過/全体上限超過があれば従来の文字数窓へ戻す。通常行での改善と、長行混在でまだ画面を埋められない限界を区別する。
 
 `DocumentViewportSliceTests.MeasureViewportSlices`で10万の短い固定行を構築後、80行を全域1,000点から取得する。測定前の予算は経過/CPU各1秒、当該スレッド割当40 MiB（1,000窓×最大16 Ki単位の文字列本体と付帯分）、GC停止100ms以内。原文走査/再構築・GUI・物理描画・OSメモリを測るものではない。専用GUIは`CODEVIEW_GUI_VIEWPORT=1`で高さ/DefaultLineHeightから余裕2行を足して要求し、従来窓と同じ入力・サイズで比較する。既存の接続100ms・メモリ512 MiB・tick16.7ms目標は変更しない。
+
+## 25. Git 状態・履歴・Diff の代表操作のベースライン測定
+
+`GitPerformanceTests.MeasureGitStatusHistoryAndDiff`へ`CODEVIEW_PERF_GIT_REPO`を渡す。既存リポジトリのパス（例：現行リポジトリの固定コミット）または決定的な生成フィクスチャ（`fixture`）を対象に、`GitClient`の代表8操作（`FetchWorkspaceSnapshotAsync`、ワークスペース履歴、`--follow`ファイル履歴、`FetchCommitDetailAsync`、`FetchFileDiffAsync`、`FetchUnifiedDiffAsync`のCompact/Full、`FetchLocalBranchesAsync`）を既定3ラウンド（`CODEVIEW_PERF_GIT_ROUNDS`で1〜20回）順次計測し、`TestResults/<label>.json`へ最小・中央値・最大値・各ラウンド時間を保存する。
+
+`fixture`モードでは`CODEVIEW_PERF_GIT_COMMITS`（既定100、2〜2000）と`CODEVIEW_PERF_GIT_FILES`（既定200、1〜5000）で決定的な一時リポジトリを測定区間外で生成し、両OSで同一条件を比較できる。既存リポジトリ指定時は`CODEVIEW_PERF_GIT_FILE`で対象ファイルを明示できる（省略時はHEADコミットの先頭変更ファイルまたは追跡ファイルを選択）。
+
+```sh
+CODEVIEW_PERF_GIT_REPO=fixture CODEVIEW_PERF_LABEL=git-fixture CODEVIEW_PERF_CACHE=warm \
+dotnet test codeView.slnx -c Release --no-build --filter FullyQualifiedName~GitPerformanceTests
+```
+
+ホスト側のCPU・割当・GC・10ms間隔OSメモリと`.git/index.lock`非生成を記録する。子プロセス（`git`本体）のCPU/メモリ、個別GC停止、GUI描画応答は測定外（`not-measured` / `not-traced`）として区別する。
+
+## 26. Roslyn / clangd の初回起動・初回要求・後続要求のベースライン測定
+
+`LanguageServerPerformanceTests`（`MeasureRoslynStartupAndRequests` / `MeasureClangdStartupAndRequests`）は、`CODEVIEW_PERF_LSP=1`（または個別に`CODEVIEW_PERF_ROSLYN=1` / `CODEVIEW_PERF_CLANGD=1`）と`CODEVIEW_TEST_ROSLYN` / `CODEVIEW_TEST_CLANGD`（`test-mac.sh --performance`・`test-windows.bat --performance`では同梱バイナリを自動設定）を指定した時だけ実行する。
+
+決定的な小規模プロジェクト（Roslynは`Lib`+`App`の`.slnx`、clangdは`compile_commands.json`付きC++3ファイル+ヘッダ）の生成と`dotnet restore`は測定区間外で完了させた上で、セッション起動から初回`Definition`応答（`FirstRequestMilliseconds`・`FirstReplyIsPartial`）、非partialな`Definition`完了（`ReadyDefinitionMilliseconds`・`ReadyPollCount`）、後続の`Definition`および`References`要求（`CODEVIEW_PERF_LSP_ROUNDS`、既定5回、1〜50回）の最小・中央値・最大値、および`DisposeAsync`終了時間を`TestResults/<label>.json`へ保存する。
+
+```sh
+CODEVIEW_PERF_LSP=1 CODEVIEW_PERF_LSP_ROUNDS=5 CODEVIEW_PERF_CACHE=warm \
+./test-mac.sh --performance
+```
+
+ホスト側のCPU・割当・GC・10ms間隔OSメモリを記録し、言語サーバー子プロセス（Roslyn / clangd）のCPU/メモリ、個別GC停止、GUI描画応答は測定外として区別する。実行環境に同梱サーバーが無い場合は未測定としてスキップする。
+
+## 27. ベースライン記録とリグレッション検証
+
+取得したベースラインは `docs/validation/baselines/<platform>-main.json`（例：`docs/validation/baselines/macos-arm64-main.json`）へ記録し、`tools/check_perf_regression.py` で最新計測結果ディレクトリと比較して著しい乖離（回帰）を検知する。
+
+```sh
+python3 tools/check_perf_regression.py \
+  --baseline docs/validation/baselines/macos-arm64-main.json \
+  --results <最新の結果JSONディレクトリ> \
+  --require-all
+```
+
+各指標の上限は `max(baseline * maxRatio, baseline + minDelta)` とし、既定は `maxRatio`（1.50 倍）および微小値の測定ノイズ吸収用 `minDelta`（時間系 +25 ms・メモリ/割当系 +8 MiB）を用いる。さらに事前固定予算（`budgetMax`）が定義された指標は、倍率内であっても予算超過時に即失敗させる。`--require-all` を付けると、ベースラインに定義された計測結果ファイルが欠損している場合も失敗となる。単体テストは `python3 -m unittest discover -s tools -p 'test_check_perf_regression.py' -v` で実行する。

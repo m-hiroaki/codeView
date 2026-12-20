@@ -1,5 +1,56 @@
 # codeView 実装・検証記録
 
+## 2026-12-20：現行 main の macOS arm64 性能ベースライン再取得とリグレッション検証基盤（Issue #136）
+
+品質改善 Phase 1（Issue #136）として、製品コード（`src/codeView/`）および事前固定予算を変更せず、`main`（`bfc9558697bbb9540f4371ed9545c192a7ba0db7`）の macOS arm64 実機ベースラインを再取得した。あわせて不足していた Git 代表操作（`GitPerformanceTests`）および Roslyn / clangd 起動・要求（`LanguageServerPerformanceTests`）の opt-in 計測ハーネスと、ベースライン値からの著しい乖離を検知する検証スクリプト（`tools/check_perf_regression.py`）を整備した。
+
+### 計測環境・入力条件
+
+- コミット：`bfc9558697bbb9540f4371ed9545c192a7ba0db7`（`ProductInformationalVersion`: `1.0.0+bfc9558697bbb9540f4371ed9545c192a7ba0db7`）
+- OS・ハードウェア：macOS 27.2.1（Build `26B131`）、Apple M4（物理10 / 論理10コア）、32 GiB RAM、空き容量 614 GiB
+- ツールチェーン：.NET SDK 10.0.403 / .NET Runtime 10.0.14、Release、`git version 2.39.5 (Apple Git-154)`
+- 入力フィクスチャ（`seed 20261106`、全件 `tools/generate_fixture.py --verify` 合格、Warm 条件）：`text10` / `text50` / `text100` / `long50`（単一行）/ `tabs50`（50 MiB×5）/ `l1`（50,000 ファイル・1 GiB・wide/mixed・深さ10）。各 SHA-256 ダイジェストと詳細数値は [`docs/validation/baselines/macos-arm64-main.json`](validation/baselines/macos-arm64-main.json) に保存した。
+- メモリ指標：`macOS.phys_footprint`（10ms 定期サンプル増分、瞬間最大値の保証ではない）。
+
+### 主な実測値（macOS arm64・Warm）
+
+| シナリオ | 主要指標（実測） | 事前固定予算 | 判定 |
+| --- | --- | --- | --- |
+| 10 MiB UTF-8 読取・構築 | 構築 570.76 ms / OS メモリ +36.8 MiB / GC 停止 23.70 ms | 5,000 ms / 512 MiB / 150 ms | 合格 |
+| 50 MiB UTF-8 読取・構築 | 構築 546.32 ms / OS メモリ +153.0 MiB / GC 停止 96.11 ms | 5,000 ms / 512 MiB / 150 ms | 合格 |
+| 100 MiB UTF-8（拡張評価） | 構築 1,086.98 ms / OS メモリ +291.2 MiB / GC 停止 177.60 ms | 拡張評価（参考） | 記録 |
+| 50 MiB 単一長行 読取・構築 | 構築 155.33 ms / OS メモリ +101.4 MiB / GC 停止 53.01 ms | 5,000 ms / 512 MiB / 150 ms | 合格 |
+| 50 MiB×5 タブ保持・切替・閉鎖 | 構築最大 881.22 ms / 切替割当 329 KiB / 閉鎖 1.80 ms / OS メモリ +716.7 MiB / GC 486.55 ms / 閉鎖後残存 0/10 | 5,000 ms / 1 MiB / 1.5 GiB / 750 ms | 合格 |
+| 長行表示・コピー / ビューポート切出し | 10万移動 18.94 ms（93.7 KiB）/ 全文コピー 49.71 ms（872 B, GC 0）/ 1,000窓切出し 17.53 ms（2.54 MiB） | 各 1,000 ms | 合格 |
+| 同梱 TextMate 文法 | 初期化 21.73 ms / OS メモリ +49.6 MiB / Markdown 41.1+42.8 ms / C++ 15.5+37.9 ms | 64 MiB | 合格 |
+| L1 列挙・ツリー投影（wide） | 全件列挙 344.48 ms（+7.6 MiB）/ ルート Open 78.82 ms・投影 3.87 ms・子展開 2.33 ms（+5.4 MiB） | 5,000 ms / 1,000 ms / 64 MiB | 合格 |
+| L1 全文検索（通常・未一致） | 完走 5,587.37 ms（183.3 MiB/s）/ CPU 9,148.58 ms / 割当 3.20 GiB / OS メモリ +3.7 MiB / GC 100.37 ms（Gen0 409） | 15,000 ms / 4 GiB / 128 MiB / 500 ms | 合格 |
+| L1 全文検索（marker・上限停止） | 初回仮 5.98 ms / 初回確定 6.76 ms / 上限停止 1,471.62 ms（10,000 件） | 初回各 1,000 ms | 合格 |
+| L1 全文検索（Regex・未一致） | 完走 7,360.59 ms（139.1 MiB/s）/ CPU 11,034.63 ms / 割当 3.20 GiB / OS メモリ +6.2 MiB / GC 105.54 ms（Gen0 409） | 30,000 ms / 4 GiB / 128 MiB / 500 ms | 合格 |
+| L1 検索キャンセル応答 | キャンセル応答 0.72 ms | 500 ms | 合格 |
+| Git 代表8操作（100コミット・200ファイル / 実リポジトリ、3回中央値） | Snapshot 75.33 / 82.35 ms、履歴 21.64 / 21.32 ms、ファイル履歴 27.53 / 24.33 ms、詳細・Diff・ブランチ各 19.3〜22.6 ms、ホスト増分 +2.14 / +4.14 MiB | ベースライン記録 | 記録 |
+| Roslyn（小規模 `.slnx`、5回中央値） | 初回要求・準備完了 2,464.44 ms（partial=false）/ 後続 Definition 1.42 ms / 後続 References 507.51 ms / 終了 55.08 ms | ベースライン記録 | 記録 |
+| clangd（C++3ファイル、5回中央値） | 初回要求 72.46 ms（partial=true）/ 準備完了 123.81 ms（1 poll）/ 後続 Definition 0.084 ms / 後続 References 0.081 ms / 終了 310.99 ms | ベースライン記録 | 記録 |
+
+### 未測定（not-measured）として区別した項目
+
+- **ネイティブ GUI 起動・初回描画・スクロール（macOS）**：サンドボックス実行環境では Avalonia `RenderTimer` が `-6661` で初期化失敗するため未測定。対話デスクトップ端末で `tools/measure_gui_startup.py` 等を実行して追記する。
+- **Windows x64 ベースライン**：macOS 環境では未取得。
+- **Cold I/O 条件・EventPipe 個別 GC 停止 / LOH 割当量トレース・子プロセス（git / Roslyn / clangd）の CPU/メモリ**：未測定。
+
+### ボトルネック候補（現時点の整理）
+
+1. **L1 全文検索の総割当量**：通常・Regex ともに 3.20 GiB（予算 4 GiB の 80%、Gen0 回収 409 回）。
+2. **Roslyn の初回要求と後続 References**：初回 Definition 2,464 ms、後続 References 中央値 507.5 ms（後続 Definition 1.42 ms との差が大きい）。
+3. **Git `WorkspaceSnapshot`**：75〜82 ms（単発 `git` 実行の約 19〜22 ms に対し約 3.5〜4 倍、直列サブプロセス実行のコスト）。
+4. **同梱 TextMate 文法のメモリ・初回トークン化**：OS メモリ +49.6 MiB（予算 64 MiB の 78%）、Markdown（41.1 + 42.8 ms）・C++（15.5 + 37.9 ms）の初回コスト。
+
+### 検証結果
+
+- `.NET` ハーネス補助単体試験（`PerformanceReportHelpersTests`）：9/9 合格。
+- リグレッション検証スクリプト単体試験（`tools/test_check_perf_regression.py`）：5/5 合格。
+- 取得済み 21 件の JSON と `docs/validation/baselines/macos-arm64-main.json` の全 76 指標照合（`tools/check_perf_regression.py --require-all`）：76/76 合格。
+
 ## 2026-11-22：C/C++の手動定義タグ（P5-18）
 
 `93d63eb` のRelease GUIプローブで、200ファイル・8 MiBとL1相当の5万ファイル・1 GiBを使った。同じ入力で簡易F12、初回タグ作成、別プロセスでのキャッシュ再利用、1ファイル変更後の手動更新を各1回実行した。各条件で同じファイルの定義へ2回直接ジャンプし、移動先の本文が変化していないことを確認した。索引を作らずに検索したときはキャッシュができず、再利用時は保存データが同一で、更新時は新しいファイル版が保存された。L1の確定キャッシュはmacOSで11.64 MiB、Windowsで11.68 MiB。

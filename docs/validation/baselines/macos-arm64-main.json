@@ -1,0 +1,210 @@
+{
+  "formatVersion": 1,
+  "platform": "macos-arm64",
+  "recordedAtUtc": "2026-12-20T11:20:00Z",
+  "commit": "bfc9558697bbb9540f4371ed9545c192a7ba0db7",
+  "machine": {
+    "os": "macOS 27.2.1 (26B131)",
+    "architecture": "Arm64",
+    "cpu": "Apple M4",
+    "physicalCores": 10,
+    "logicalCores": 10,
+    "ramBytes": 34359738368
+  },
+  "toolchain": {
+    "dotnetSdk": "10.0.403",
+    "dotnetRuntime": "10.0.14",
+    "configuration": "Release",
+    "gitVersion": "git version 2.39.5 (Apple Git-154)"
+  },
+  "fixtures": {
+    "seed": 20261106,
+    "contentDigests": {
+      "text10": "1252ca74cb2e2b3dd56af6042a774f2ab2c202347403a9caa1d8848522c6e742",
+      "text50": "ede1fa7b292cb5010b7a6f284e915416393c6a01248c36c5b3357b56b4b67e5b",
+      "text100": "60a26736aba31249367ba335b4f9ce45629788a39b7eba486072127f792c19f4",
+      "long50": "88d28fa1b1194b4b3af45de7eabc30609a114306c8958a459e8b36f5aa207a6d",
+      "tabs50": "92e0321b28a882f0f6b388d9eeea4d3949c822839bed3bf16c83f5379e8665ff",
+      "l1": "959c85a12f6a7260ca893cf0a2408262e9a5a83c10bad066ce8624ef738f259b"
+    }
+  },
+  "notMeasured": {
+    "nativeGuiStartupAndScroll": "Sandboxed shell cannot register Avalonia.Native RenderTimer (-6661); run tools/measure_gui_startup.py from an interactive macOS desktop session.",
+    "windowsBaseline": "Requires Windows host or CI runner.",
+    "coldIo": "Fixture generation and verification warm OS page cache.",
+    "eventPipeIndividualGcPauses": "Requires dotnet-trace EventPipe collection (tools/measure_diagnostics.py)."
+  },
+  "scenarios": {
+    "core-utf8-10-1.json": {
+      "cacheCondition": "warm",
+      "metrics": {
+        "BuildMilliseconds[0]": { "value": 570.76, "unit": "ms", "budget": 5000 },
+        "MemoryIncrease": { "value": 38551552, "unit": "bytes", "budget": 536870912 },
+        "GcPauseTotalMilliseconds": { "value": 23.70, "unit": "ms", "budget": 150 }
+      }
+    },
+    "core-utf8-50-1.json": {
+      "cacheCondition": "warm",
+      "metrics": {
+        "BuildMilliseconds[0]": { "value": 546.32, "unit": "ms", "budget": 5000 },
+        "MemoryIncrease": { "value": 160481400, "unit": "bytes", "budget": 536870912 },
+        "GcPauseTotalMilliseconds": { "value": 96.11, "unit": "ms", "budget": 150 }
+      }
+    },
+    "core-utf8-100-1.json": {
+      "cacheCondition": "warm",
+      "metrics": {
+        "BuildMilliseconds[0]": { "value": 1086.98, "unit": "ms" },
+        "MemoryIncrease": { "value": 305299792, "unit": "bytes" },
+        "GcPauseTotalMilliseconds": { "value": 177.60, "unit": "ms" }
+      }
+    },
+    "core-long-50-1.json": {
+      "cacheCondition": "warm",
+      "metrics": {
+        "BuildMilliseconds[0]": { "value": 155.33, "unit": "ms", "budget": 5000 },
+        "MemoryIncrease": { "value": 106315872, "unit": "bytes", "budget": 536870912 },
+        "GcPauseTotalMilliseconds": { "value": 53.01, "unit": "ms", "budget": 150 }
+      }
+    },
+    "core-utf8-50x5-5.json": {
+      "cacheCondition": "warm",
+      "metrics": {
+        "BuildMilliseconds[max]": { "value": 882.78, "unit": "ms", "budget": 5000 },
+        "MemoryIncrease": { "value": 871056176, "unit": "bytes", "budget": 1610612736 },
+        "GcPauseTotalMilliseconds": { "value": 476.81, "unit": "ms", "budget": 750 }
+      }
+    },
+    "tabs-50x5.json": {
+      "cacheCondition": "warm",
+      "metrics": {
+        "BuildMilliseconds[max]": { "value": 881.22, "unit": "ms", "budget": 5000 },
+        "SwitchAllocatedBytes": { "value": 336984, "unit": "bytes", "budget": 1048576 },
+        "CloseMilliseconds": { "value": 1.80, "unit": "ms" },
+        "MemoryIncrease": { "value": 751485432, "unit": "bytes", "budget": 1610612736 },
+        "GcPauseMilliseconds": { "value": 486.55, "unit": "ms", "budget": 750 }
+      }
+    },
+    "display-long-50.json": {
+      "cacheCondition": "warm",
+      "metrics": {
+        "Navigation.Milliseconds": { "value": 18.94, "unit": "ms", "budget": 1000 },
+        "CopyMilliseconds": { "value": 49.71, "unit": "ms", "budget": 1000 },
+        "CopyAllocatedBytes": { "value": 872, "unit": "bytes", "budget": 262144 }
+      }
+    },
+    "viewport-slices.json": {
+      "cacheCondition": "warm",
+      "metrics": {
+        "Milliseconds": { "value": 17.53, "unit": "ms", "budget": 1000 },
+        "AllocatedBytes": { "value": 2664280, "unit": "bytes", "budget": 41943040 }
+      }
+    },
+    "bundled-grammars.json": {
+      "cacheCondition": "warm",
+      "metrics": {
+        "InitializationMilliseconds": { "value": 21.73, "unit": "ms" },
+        "MemoryIncrease": { "value": 52052040, "unit": "bytes", "budget": 67108864 }
+      }
+    },
+    "directory-l1-wide.json": {
+      "cacheCondition": "warm",
+      "metrics": {
+        "RootChildrenMilliseconds": { "value": 67.47, "unit": "ms", "budget": 1000 },
+        "WalkMilliseconds": { "value": 344.48, "unit": "ms", "budget": 5000 },
+        "MemoryIncrease": { "value": 7979008, "unit": "bytes", "budget": 67108864 }
+      }
+    },
+    "filetree-l1-wide.json": {
+      "cacheCondition": "warm",
+      "metrics": {
+        "RootOpenMilliseconds": { "value": 78.82, "unit": "ms", "budget": 1000 },
+        "RootProjectionMilliseconds": { "value": 3.87, "unit": "ms" },
+        "ChildExpandMilliseconds": { "value": 2.33, "unit": "ms", "budget": 1000 },
+        "MemoryIncrease": { "value": 5636096, "unit": "bytes", "budget": 67108864 }
+      }
+    },
+    "search-l1-literal-missing.json": {
+      "cacheCondition": "warm",
+      "metrics": {
+        "TotalMilliseconds": { "value": 5587.37, "unit": "ms", "budget": 15000 },
+        "CpuMilliseconds": { "value": 9148.58, "unit": "ms", "budget": 15000 },
+        "AllocatedBytes": { "value": 3433062056, "unit": "bytes", "budget": 4294967296 },
+        "MemoryIncrease": { "value": 3866624, "unit": "bytes", "budget": 134217728 },
+        "GcPauseMilliseconds": { "value": 100.37, "unit": "ms", "budget": 500 }
+      }
+    },
+    "search-l1-literal-marker.json": {
+      "cacheCondition": "warm",
+      "metrics": {
+        "FirstProvisionalMilliseconds": { "value": 5.98, "unit": "ms", "budget": 1000 },
+        "FirstCommittedMilliseconds": { "value": 6.76, "unit": "ms", "budget": 1000 },
+        "TotalMilliseconds": { "value": 1471.62, "unit": "ms" }
+      }
+    },
+    "search-l1-regex-missing.json": {
+      "cacheCondition": "warm",
+      "metrics": {
+        "TotalMilliseconds": { "value": 7360.59, "unit": "ms", "budget": 30000 },
+        "CpuMilliseconds": { "value": 11034.63, "unit": "ms", "budget": 30000 },
+        "AllocatedBytes": { "value": 3439204384, "unit": "bytes", "budget": 4294967296 },
+        "MemoryIncrease": { "value": 6455296, "unit": "bytes", "budget": 134217728 },
+        "GcPauseMilliseconds": { "value": 105.54, "unit": "ms", "budget": 500 }
+      }
+    },
+    "search-l1-cancel.json": {
+      "cacheCondition": "warm",
+      "metrics": {
+        "CancelResponseMilliseconds": { "value": 0.72, "unit": "ms", "budget": 500 }
+      }
+    },
+    "git-fixture.json": {
+      "cacheCondition": "warm",
+      "metrics": {
+        "Operations.WorkspaceSnapshot.MedianMilliseconds": { "value": 75.33, "unit": "ms" },
+        "Operations.WorkspaceHistory.MedianMilliseconds": { "value": 21.64, "unit": "ms" },
+        "Operations.FileHistory.MedianMilliseconds": { "value": 27.53, "unit": "ms" },
+        "Operations.CommitDetail.MedianMilliseconds": { "value": 19.25, "unit": "ms" },
+        "Operations.FileDiffHunks.MedianMilliseconds": { "value": 19.32, "unit": "ms" },
+        "Operations.UnifiedDiffCompact.MedianMilliseconds": { "value": 19.89, "unit": "ms" },
+        "Operations.UnifiedDiffFull.MedianMilliseconds": { "value": 19.63, "unit": "ms" },
+        "Operations.LocalBranches.MedianMilliseconds": { "value": 19.80, "unit": "ms" },
+        "HostMemoryIncrease": { "value": 2244608, "unit": "bytes" }
+      }
+    },
+    "git-codeview-repo.json": {
+      "cacheCondition": "warm",
+      "metrics": {
+        "Operations.WorkspaceSnapshot.MedianMilliseconds": { "value": 82.35, "unit": "ms" },
+        "Operations.WorkspaceHistory.MedianMilliseconds": { "value": 21.32, "unit": "ms" },
+        "Operations.FileHistory.MedianMilliseconds": { "value": 24.33, "unit": "ms" },
+        "Operations.CommitDetail.MedianMilliseconds": { "value": 20.78, "unit": "ms" },
+        "Operations.FileDiffHunks.MedianMilliseconds": { "value": 21.58, "unit": "ms" },
+        "Operations.UnifiedDiffCompact.MedianMilliseconds": { "value": 21.68, "unit": "ms" },
+        "Operations.UnifiedDiffFull.MedianMilliseconds": { "value": 22.62, "unit": "ms" },
+        "Operations.LocalBranches.MedianMilliseconds": { "value": 21.28, "unit": "ms" },
+        "HostMemoryIncrease": { "value": 4341760, "unit": "bytes" }
+      }
+    },
+    "roslyn-baseline.json": {
+      "cacheCondition": "warm",
+      "metrics": {
+        "FirstRequestMilliseconds": { "value": 2464.44, "unit": "ms" },
+        "ReadyDefinitionMilliseconds": { "value": 2464.44, "unit": "ms" },
+        "SubsequentDefinition.MedianMilliseconds": { "value": 1.42, "unit": "ms" },
+        "SubsequentReferences.MedianMilliseconds": { "value": 507.51, "unit": "ms" },
+        "ShutdownMilliseconds": { "value": 55.08, "unit": "ms" }
+      }
+    },
+    "clangd-baseline.json": {
+      "cacheCondition": "warm",
+      "metrics": {
+        "FirstRequestMilliseconds": { "value": 72.46, "unit": "ms" },
+        "ReadyDefinitionMilliseconds": { "value": 123.81, "unit": "ms" },
+        "SubsequentDefinition.MedianMilliseconds": { "value": 0.084, "unit": "ms" },
+        "SubsequentReferences.MedianMilliseconds": { "value": 0.081, "unit": "ms" },
+        "ShutdownMilliseconds": { "value": 310.99, "unit": "ms" }
+      }
+    }
+  }
+}
