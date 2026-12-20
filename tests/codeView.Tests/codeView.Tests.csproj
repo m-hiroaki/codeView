@@ -10,6 +10,7 @@
         <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
         <PackageReference Include="NUnit" Version="4.1.0" />
         <PackageReference Include="NUnit3TestAdapter" Version="4.5.0" PrivateAssets="all" />
+        <PackageReference Include="TngTech.ArchUnitNET.NUnit" Version="0.13.5" />
         <ProjectReference Include="../../src/codeView/codeView.csproj" />
         <Using Include="NUnit.Framework" />
         <None Update="Documents/TestData/Unicode16/GraphemeBreakTest.txt" CopyToOutputDirectory="PreserveNewest" />

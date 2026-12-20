@@ -3,7 +3,7 @@
 | 項目 | 内容 |
 | --- | --- |
 | 対象 | codeView の現行実装（main ブランチ） |
-| 確認日 | 2026-12-19 |
+| 確認日 | 2026-12-20 |
 | 整理方式 | 4+1 ビューモデル（論理・プロセス・開発・物理 + シナリオ） |
 | 図の形式 | GitHub Markdown / Mermaid |
 | 詳細資料 | [アーキテクチャ設計書](architecture.md)、[基本設計書](basic-design.md)、[詳細設計書](detailed-design/README.md) |
@@ -116,12 +116,12 @@ flowchart TB
 
 ### 1.3 依存関係と論理境界
 
-- Presentation は主に Operations に操作を依頼する。一方、表示接続のため Documents、Files、Navigation、Settings の型も一部直接利用する。
+- Presentation は主に Operations に操作を依頼する。一方、表示接続のため Documents、Files、Navigation、Settings、Search、Git の型も一部直接利用する。
 - Operations は機能の実行順序・状態・寿命を調整する。照合アルゴリズム、ファイル列挙、デコード、Git 出力解析を UI に実装しない。
-- Search と Navigation は Files の読取機能を利用する。Navigation は簡易探索の一部で Search の照合機能も利用する。
-- Documents は AvaloniaEdit / TextMateSharp を表示境界に閉じ込める。Presentation は Avalonia と MarkView.Avalonia を利用する。
+- Search と Navigation は Files の読取機能および Documents の読取ビュー・位置契約を利用する。Navigation は簡易探索の一部で Search の照合機能も利用する。
+- Documents は AvaloniaEdit / TextMateSharp を表示境界に閉じ込める（Avalonia UI 型へは直接依存しない）。Presentation は Avalonia、MarkView.Avalonia、および PDF/描画ライブラリ（SkiaSharp 等）を利用する。
 - Settings は SourceAccess を介して設定・履歴を読み取る。また ReadingTrailStore は Navigation の Reading Trail データを永続化するため、そのデータ型を参照する。
-- Contracts は小さな共有データに限定する。汎用サービス、キャッシュ、画面選択状態を集約する場所ではない。
+- Contracts は小さな共有データに限定し、他の内部モジュール・UI フレームワーク・本文ライブラリへ依存しない。汎用サービス、キャッシュ、画面選択状態を集約する場所ではない。
 
 **重要：** ここでのモジュールは論理的な責務区分である。製品コードは1つの codeView.csproj に含まれ、フォルダーごとに別アセンブリや独立サービスへ分割されているわけではない。
 
@@ -272,7 +272,7 @@ tests/
 ### 3.4 開発ビューから見た制約
 
 - フォルダーによる分割はソースコード上の責務境界であり、独立した NuGet パッケージやアセンブリ境界ではない。
-- 依存方向をコンパイラーが完全に強制する多プロジェクト構成ではない。依存ルールは設計・コードレビュー・テストで維持する。
+- 依存方向をコンパイラーが完全に強制する多プロジェクト構成ではない。依存ルールは設計・コードレビューに加え、`tests/codeView.Tests/ArchitectureRules/`（ArchUnitNET による IL 依存ルール自動検証およびフォルダ／名前空間整合テスト）で継続的に維持する。
 - 抽象化やインターフェースは、読取 I/O、本文ライブラリ、探索処理など必要な試験・差替境界に限定する。
 - GuiProbe は本番アプリの常時機能ではない。性能測定・ネイティブ GUI 検証などを行うための補助コードである。
 
