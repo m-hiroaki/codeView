@@ -20,6 +20,8 @@ internal sealed partial class MainWindow
     private EditorPaneControl? _rightPaneControl;
     private double _savedLeftRatio = SplitLayoutLimits.DefaultLeftRatio;
     private Action? _refreshPanelLimits;
+    private ObservingTextInputMethodClient? _activeImeClient;
+    private bool _isImePreeditActive;
 
     internal EditorPaneControl? RightPaneControl => _rightPaneControl;
 
@@ -39,6 +41,47 @@ internal sealed partial class MainWindow
         this.FindControl<MenuItem>("SplitEditorMenu")!.InputGesture = new KeyGesture(Key.OemPipe, modifier);
         this.FindControl<MenuItem>("SwitchActivePaneMenu")!.InputGesture = new KeyGesture(Key.F6);
 
+        // Track IME preedit composition across both TextBox and AvaloniaEdit TextArea
+        AddHandler(InputElement.TextInputMethodClientRequestedEvent, (_, args) =>
+        {
+            if (_closing || args.Client is null) return;
+            if (args.Client is ObservingTextInputMethodClient existing)
+            {
+                if (!ReferenceEquals(_activeImeClient, existing))
+                {
+                    _activeImeClient?.Detach();
+                    _activeImeClient = existing;
+                }
+                _isImePreeditActive = existing.IsComposing;
+                return;
+            }
+            _activeImeClient?.Detach();
+            ObservingTextInputMethodClient? wrapper = null;
+            wrapper = new ObservingTextInputMethodClient(args.Client, composing =>
+            {
+                if (ReferenceEquals(_activeImeClient, wrapper))
+                    _isImePreeditActive = composing;
+            });
+            _activeImeClient = wrapper;
+            _isImePreeditActive = false;
+            args.Client = wrapper;
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
+        AddHandler(InputElement.TextInputEvent, (_, _) =>
+        {
+            _isImePreeditActive = false;
+            _activeImeClient?.ClearComposition();
+        }, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(InputElement.LostFocusEvent, (_, _) =>
+        {
+            _isImePreeditActive = false;
+            _activeImeClient?.ClearComposition();
+        }, RoutingStrategies.Tunnel, handledEventsToo: true);
+        Deactivated += (_, _) =>
+        {
+            _isImePreeditActive = false;
+            _activeImeClient?.ClearComposition();
+        };
+
         // Ctrl+\ / Cmd+\ (US & JIS) and F6 active pane switch
         AddHandler(KeyDownEvent, (_, key) =>
         {
@@ -54,7 +97,7 @@ internal sealed partial class MainWindow
 
             if (key.Key == Key.F6 && key.KeyModifiers == KeyModifiers.None)
             {
-                if (!_viewModel.CanSwitchActivePane || IsBranchSwitcherPopupOpen() || IsFocusedTextBoxComposing())
+                if (!_viewModel.CanSwitchActivePane || IsBranchSwitcherPopupOpen() || IsImeComposing())
                     return;
                 key.Handled = true;
                 Run(SwitchActivePaneFromUi);
@@ -121,6 +164,9 @@ internal sealed partial class MainWindow
 
     private void OnRightPaneClosing(EditorPaneViewModel rightPane)
     {
+        _activeImeClient?.Detach();
+        _activeImeClient = null;
+        _isImePreeditActive = false;
         _rightPaneControl?.DetachAndDispose();
         _rightPaneControl = null;
         _rightPaneHost.Content = null;
@@ -206,8 +252,11 @@ internal sealed partial class MainWindow
     private bool IsBranchSwitcherPopupOpen() =>
         this.FindControl<Popup>("GitBranchSwitcherPopup")?.IsOpen == true;
 
-    private bool IsFocusedTextBoxComposing() =>
-        FocusManager?.GetFocusedElement() is TextBox textBox && IsComposing(textBox);
+    private bool IsImeComposing()
+    {
+        if (_isImePreeditActive) return true;
+        return FocusManager?.GetFocusedElement() is TextBox textBox && IsComposing(textBox);
+    }
 
     private void ToggleSplitClicked(object? sender, RoutedEventArgs args) => Run(ToggleSplitFromUi);
     private void SwitchActivePaneClicked(object? sender, RoutedEventArgs args) => Run(SwitchActivePaneFromUi);
@@ -293,9 +342,9 @@ internal sealed partial class MainWindow
     internal Task CopySourceForPaneAsync(EditorPaneId paneId, TextEditor editor) =>
         CopySourceAsync(editor, paneId);
 
-    internal void HandlePaneFontWheel(PointerWheelEventArgs wheel)
+    internal void HandlePaneFontWheel(EditorPaneId paneId, PointerWheelEventArgs wheel)
     {
-        if (_closing || (!_viewModel.HasDocument && !_viewModel.IsVirtualDiffActive) || wheel.KeyModifiers != KeyModifiers.Control)
+        if (_closing || !CanAdjustDocumentFont(paneId) || wheel.KeyModifiers != KeyModifiers.Control)
         {
             _fontWheelRemainder = 0;
             return;
@@ -303,7 +352,7 @@ internal sealed partial class MainWindow
         if (wheel.Delta.Y == 0 || !double.IsFinite(wheel.Delta.Y)) return;
         wheel.Handled = true;
         var (steps, remainder) = AccumulateDocumentFontWheel(_fontWheelRemainder, wheel.Delta.Y);
-        if (steps != 0) Run(() => SetDocumentFontSize(this.FindControl<TextEditor>("Editor")!, _documentFontSize + steps));
+        if (steps != 0) Run(() => SetDocumentFontSize(this.FindControl<TextEditor>("Editor")!, _documentFontSize + steps, paneId));
         _fontWheelRemainder = remainder;
     }
 

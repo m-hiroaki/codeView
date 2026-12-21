@@ -1,5 +1,8 @@
 using System.Runtime.CompilerServices;
 using System.Xml.Linq;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input.TextInput;
 using CodeView.Contracts;
 using CodeView.Documents;
 using CodeView.Files;
@@ -262,6 +265,71 @@ internal sealed class SplitViewControlTests
             foreach (var key in expectedSplitBrushes)
                 Assert.That(keys, Does.Contain(key), $"テーマ辞書に {key} が定義されていること");
         }
+    }
+
+    // レビュー指摘 #5: ObservingTextInputMethodClient が TextArea / TextBox 共通で preedit 開始・確定・リセットを追跡すること
+    [Test]
+    public void SV09_ObservingTextInputMethodClientTracksPreeditAndReset()
+    {
+        var inner = new FakeTextInputMethodClient();
+        var states = new List<bool>();
+        var observer = new ObservingTextInputMethodClient(inner, composing => states.Add(composing));
+
+        Assert.That(observer.IsComposing, Is.False);
+
+        observer.SetPreeditText("変換中");
+        Assert.Multiple(() =>
+        {
+            Assert.That(observer.IsComposing, Is.True);
+            Assert.That(inner.LastPreedit, Is.EqualTo("変換中"));
+            Assert.That(states, Is.EqualTo(new[] { true }));
+        });
+
+        observer.SetPreeditText("変換中テキスト", 3);
+        Assert.Multiple(() =>
+        {
+            Assert.That(observer.IsComposing, Is.True);
+            Assert.That(inner.LastPreedit, Is.EqualTo("変換中テキスト"));
+            Assert.That(inner.LastCursorPos, Is.EqualTo(3));
+        });
+
+        // ResetRequested で未確定状態が解除されること
+        inner.TriggerReset();
+        Assert.Multiple(() =>
+        {
+            Assert.That(observer.IsComposing, Is.False);
+            Assert.That(states, Is.EqualTo(new[] { true, false }));
+        });
+
+        // 再開始後、null / 空文字で解除されること
+        observer.SetPreeditText("あ");
+        Assert.That(observer.IsComposing, Is.True);
+        observer.SetPreeditText(null);
+        Assert.That(observer.IsComposing, Is.False);
+
+        observer.Detach();
+        inner.TriggerReset(); // Detach 後は通知されないこと
+        Assert.That(states, Is.EqualTo(new[] { true, false, true, false }));
+    }
+
+    private sealed class FakeTextInputMethodClient : TextInputMethodClient
+    {
+        private readonly Border _visual = new();
+        public string? LastPreedit { get; private set; }
+        public int? LastCursorPos { get; private set; }
+        public override Visual TextViewVisual => _visual;
+        public override bool SupportsPreedit => true;
+        public override bool SupportsSurroundingText => false;
+        public override string SurroundingText => "";
+        public override Rect CursorRectangle => default;
+        public override TextSelection Selection { get; set; }
+        public override void SetPreeditText(string? preeditText) => LastPreedit = preeditText;
+        public override void SetPreeditText(string? preeditText, int? cursorPos)
+        {
+            LastPreedit = preeditText;
+            LastCursorPos = cursorPos;
+        }
+        public void TriggerReset() => RequestReset();
     }
 
     private static XElement? FindByName(XDocument doc, string elementName, string xName) =>

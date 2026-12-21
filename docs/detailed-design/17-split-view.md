@@ -559,8 +559,9 @@ return newTab;
 ### 3.3 共有画像 LRU と表示中優先保護アルゴリズム
 
 ```csharp
-private void TrimResidentImages(SharedDocumentEntry? explicitProtect = null)
+private void TrimResidentImages()
 {
+    // 呼出時点で実際に左右ペインへ表示中の画像のみを保護する（読込完了時に既に非表示なら即座に回収対象とする）
     var leftProtected = LeftActiveTab?.Entry;
     var rightProtected = RightActiveTab?.Entry;
 
@@ -574,15 +575,14 @@ private void TrimResidentImages(SharedDocumentEntry? explicitProtect = null)
         SharedDocumentEntry? victim = null;
         foreach (var candidate in _residentImages)
         {
-            if (!ReferenceEquals(candidate, explicitProtect)
-                && !ReferenceEquals(candidate, leftProtected)
+            if (!ReferenceEquals(candidate, leftProtected)
                 && !ReferenceEquals(candidate, rightProtected))
             {
                 victim = candidate;
                 break;
             }
         }
-        // 表示中・明示保護対象以外に解放候補がない場合は終了
+        // 表示中以外に解放候補がない場合は終了
         // （表示中 1〜2 枚のみで 128 MiB 超過時は非表示キャッシュを 0 件まで解放したうえで例外許容）
         if (victim is null) break;
 

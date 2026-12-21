@@ -415,6 +415,54 @@ internal sealed class SplitViewTabManagerTests
         });
     });
 
+    // レビュー指摘 #1: 画像読込中に別タブへ切替→読込完了→操作なしで 128 MiB 超の非表示画像が即座に解放されること
+    [Test]
+    public void SV04_HiddenOverBudgetImageCompletedAfterTabSwitchIsEvictedImmediatelyWithoutFurtherInteraction() => SingleThreadTestContext.Run(async () =>
+    {
+        using var loader = new Loader();
+        using var slot = new SemaphoreSlim(1, 1);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim(false);
+        var handleResource = new TrackingDisposable();
+
+        using var tabs = new TabManager(
+            loader.Load,
+            slot,
+            loadImage: (path, ct) =>
+            {
+                entered.TrySetResult();
+                release.Wait(ct);
+                // 5000 x 8000 x 4 = 160 MiB (> 128 MiB budget)
+                var image = new LoadedImage(path, new(1024, DateTime.UnixEpoch), ImageFileFormat.Png, 5000, 8000, 1024, new ImageHandle(handleResource));
+                return OperationResult<LoadedImage>.Success(image);
+            });
+
+        // 1. 128 MiB 超画像の読込を開始（デコード中で一時停止）
+        var openImage = tabs.OpenAsync(PathOf("huge.png"), EncodingChoice.Auto);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var imageTab = tabs.LeftTabs[0];
+
+        // 2. 読込完了前にテキストタブを開いてアクティブ切替（huge.png は非表示になる）
+        var openText = tabs.OpenAsync(PathOf("code.cs"), EncodingChoice.Auto);
+        var textTab = tabs.LeftTabs[1];
+        Assert.That(tabs.LeftActiveTab, Is.SameAs(textTab));
+
+        // 3. デコードを完了させ、以後一切のタブ操作を行わずに予算回収を検証
+        release.Set();
+        var imageResult = await openImage;
+        var textResult = await openText;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(imageResult.Status, Is.EqualTo(OperationStatus.Success));
+            Assert.That(textResult.Status, Is.EqualTo(OperationStatus.Success));
+            Assert.That(tabs.LeftActiveTab, Is.SameAs(textTab));
+            Assert.That(imageTab.Image, Is.Not.Null);
+            Assert.That(imageTab.Image!.HasHandle, Is.False, "読込完了時点で非表示の 128 MiB 超画像は操作なしで即時解放されること");
+            Assert.That(handleResource.Disposed, Is.True);
+        });
+    });
+
     private sealed class TrackingDisposable : IDisposable
     {
         public bool Disposed { get; private set; }

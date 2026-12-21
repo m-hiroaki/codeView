@@ -2822,10 +2822,31 @@ internal sealed partial class GuiPerformanceProbe
             && ReferenceEquals(_editor.Document, rightControl.Editor.Document),
             "split-view-shortcut-splits-and-shares-document");
 
-        // 3. 独立カーソル位置 & F6 によるアクティブペイン往復切替
+        // 3. 独立カーソル位置・TextArea IME 変換中の F6 抑止・F6 によるアクティブペイン往復切替
         _editor.TextArea.Caret.Location = new AvaloniaEdit.Document.TextLocation(1, 1);
         rightControl!.Editor.TextArea.Caret.Location = new AvaloniaEdit.Document.TextLocation(3, 1);
         await Frame(ct);
+
+        // レビュー指摘 #5: AvaloniaEdit TextArea 上で IME 変換中（preedit 設定中）の F6 はアクティブペイン切替を抑止する
+        var editorImeRequest = new TextInputMethodClientRequestedEventArgs
+        {
+            RoutedEvent = InputElement.TextInputMethodClientRequestedEvent
+        };
+        rightControl.Editor.TextArea.RaiseEvent(editorImeRequest);
+        var hasEditorImeClient = editorImeRequest.Client is not null;
+        var f6BlockedDuringEditorIme = false;
+        if (editorImeRequest.Client is { } editorImeClient)
+        {
+            editorImeClient.SetPreeditText("変換中");
+            var f6DuringIme = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.F6 };
+            RaiseSearchKey(rightControl.Editor.TextArea, f6DuringIme);
+            await Frame(ct);
+            f6BlockedDuringEditorIme = !f6DuringIme.Handled && _viewModel.ActivePaneId == EditorPaneId.Right;
+            editorImeClient.SetPreeditText(null);
+            await Frame(ct);
+        }
+        require(hasEditorImeClient && f6BlockedDuringEditorIme,
+            "split-view-f6-suppressed-during-editor-ime");
 
         var f6ToLeft = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.F6 };
         RaiseSearchKey(rightControl.Editor.TextArea, f6ToLeft);
@@ -2838,6 +2859,37 @@ internal sealed partial class GuiPerformanceProbe
         await Frame(ct);
         require(switchedToLeft && f6ToRight.Handled && _viewModel.ActivePaneId == EditorPaneId.Right,
             "split-view-f6-switches-active-pane-and-independent-caret");
+
+        // レビュー指摘 #3: 右ペインをアクティブにして Ctrl+ホイールした際、右ペイン基準でフォント拡大・両ペイン同期されること
+        var initialFontSize = rightControl.Editor.FontSize;
+        var rightSourceSurface = rightControl.FindControl<Grid>("PaneSourceSurface")!;
+        var zoomInWheel = new PointerWheelEventArgs(
+            rightSourceSurface,
+            new Pointer(Pointer.GetNextFreeId(), PointerType.Mouse, isPrimary: true),
+            rightSourceSurface,
+            new Point(10, 10),
+            0,
+            new PointerPointProperties(RawInputModifiers.Control, PointerUpdateKind.Other),
+            KeyModifiers.Control,
+            new Vector(0, 1));
+        rightSourceSurface.RaiseEvent(zoomInWheel);
+        await Frame(ct);
+        var zoomedRightAndLeft = zoomInWheel.Handled
+            && rightControl.Editor.FontSize > initialFontSize
+            && Math.Abs(_editor.FontSize - rightControl.Editor.FontSize) < 0.01;
+        var zoomOutWheel = new PointerWheelEventArgs(
+            rightSourceSurface,
+            new Pointer(Pointer.GetNextFreeId(), PointerType.Mouse, isPrimary: true),
+            rightSourceSurface,
+            new Point(10, 10),
+            0,
+            new PointerPointProperties(RawInputModifiers.Control, PointerUpdateKind.Other),
+            KeyModifiers.Control,
+            new Vector(0, -1));
+        rightSourceSurface.RaiseEvent(zoomOutWheel);
+        await Frame(ct);
+        require(zoomedRightAndLeft && Math.Abs(rightControl.Editor.FontSize - initialFontSize) < 0.01,
+            "split-view-right-pane-ctrl-wheel-zooms-both-panes");
 
         // 4. 右ペインで別ファイルを開き、狭幅 680 DIP + 両サイドバーでもオーバーフローせず 2 ペイン維持
         await _viewModel.OpenPathInRightPaneAsync(CodeView.Contracts.SourcePath.Create(secondaryPath, Path.GetDirectoryName(secondaryPath)!));

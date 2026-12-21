@@ -604,9 +604,7 @@ internal sealed class EditorPaneViewModel : INotifyPropertyChanged, IDisposable
     {
         try
         {
-            var continuation = file.TakeSyntaxContinuation();
-            var result = await _operations.HighlightAsync(file.Document, scope, continuation, request.Token);
-            file.CacheSyntax(new(result.Highlighting, result.Status, IsComplete: true));
+            var result = await _operations.HighlightFileAsync(file, scope, request.Token);
             if (!_disposed && ReferenceEquals(_syntaxRequest, request) && !request.IsCancellationRequested)
                 SetSyntax(result.Highlighting, result.Status);
         }

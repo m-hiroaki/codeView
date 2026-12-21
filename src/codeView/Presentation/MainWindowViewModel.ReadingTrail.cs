@@ -130,7 +130,7 @@ internal sealed partial class MainWindowViewModel
         try
         {
             var hash = await _readingTrailStore.SaveAsync(root, snapshot, _trailHash,
-                _tabManager.Tabs.Select(tab => tab.Path.FullPath).ToArray(), _lifetime.Token);
+                GetAllOpenSourcePaths(), _lifetime.Token);
             if (root != _trailRoot || _stopping) return false;
             _trailHash = hash;
             _trailSavedVersion = savedVersion;

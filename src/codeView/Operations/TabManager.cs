@@ -886,20 +886,21 @@ internal sealed class TabManager : IDisposable
     {
         _residentImages.Remove(entry);
         _residentImages.AddLast(entry);
-        TrimResidentImages(explicitProtect: entry);
+        TrimResidentImages();
     }
 
     private void TouchResidentImage(SharedDocumentEntry entry)
     {
         _residentImages.Remove(entry);
         _residentImages.AddLast(entry);
-        TrimResidentImages(explicitProtect: entry);
+        TrimResidentImages();
     }
 
     private void RemoveResidentImage(SharedDocumentEntry entry) => _residentImages.Remove(entry);
 
-    private void TrimResidentImages(SharedDocumentEntry? explicitProtect = null)
+    private void TrimResidentImages()
     {
+        // 呼出時点で実際に左右ペインへ表示中の画像のみを保護する（読込完了時に既に非表示なら即座に回収対象とする）
         var leftProtected = LeftActiveTab?.Entry;
         var rightProtected = RightActiveTab?.Entry;
 
@@ -913,8 +914,7 @@ internal sealed class TabManager : IDisposable
             SharedDocumentEntry? victim = null;
             foreach (var candidate in _residentImages)
             {
-                if (!ReferenceEquals(candidate, explicitProtect)
-                    && !ReferenceEquals(candidate, leftProtected)
+                if (!ReferenceEquals(candidate, leftProtected)
                     && !ReferenceEquals(candidate, rightProtected))
                 {
                     victim = candidate;

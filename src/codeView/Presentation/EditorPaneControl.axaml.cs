@@ -112,6 +112,10 @@ internal sealed partial class EditorPaneControl : UserControl
     private bool _viewerAttaching;
     private bool _viewerFitPending;
 
+    // Font viewport anchor state
+    private (TextDocument Document, long View, long Interaction, int Line, double HorizontalUnits)? _fontViewport;
+    private EventHandler? _fontLayoutRestore;
+
     // Identifier click tracking
     private IPointer? _idPressedPointer;
     private Point _idPressOrigin;
@@ -234,7 +238,7 @@ internal sealed partial class EditorPaneControl : UserControl
         // Ctrl+Wheel font zoom shared across both panes
         _fontWheelHandler = (_, wheel) =>
         {
-            if (!_detached) _host.HandlePaneFontWheel(wheel);
+            if (!_detached) _host.HandlePaneFontWheel(_pane.PaneId, wheel);
         };
         _sourceSurface.AddHandler(PointerWheelChangedEvent, _fontWheelHandler, RoutingStrategies.Tunnel);
         _markdownSurface.AddHandler(PointerWheelChangedEvent, _fontWheelHandler, RoutingStrategies.Tunnel);
@@ -726,9 +730,11 @@ internal sealed partial class EditorPaneControl : UserControl
         }
     }
 
-    internal void ApplyFontSize(double fontSize)
+    internal void ApplyFontSize(double fontSize, double previousFontSize)
     {
         if (_detached) return;
+        if (VisibleMarkdownViewer is null && _pane.HasDocument)
+            KeepSourcePositionOnFontChange(previousFontSize, fontSize);
         _editor.FontSize = fontSize;
         _stickyType.Number.FontSize = _stickyType.Code.FontSize = fontSize;
         _stickyMethod.Number.FontSize = _stickyMethod.Code.FontSize = fontSize;
@@ -737,6 +743,49 @@ internal sealed partial class EditorPaneControl : UserControl
             _editor.TextArea.TextView.InvalidateMeasure();
         if (VisibleMarkdownViewer is { } viewer)
             _host.ApplyMarkdownFontToViewer(viewer, _markdownUnscaledFontSize);
+    }
+
+    private void CancelFontViewportRestore()
+    {
+        if (_fontLayoutRestore is not null)
+        {
+            _editor.TextArea.TextView.LayoutUpdated -= _fontLayoutRestore;
+            _fontLayoutRestore = null;
+        }
+        _fontViewport = null;
+    }
+
+    private void KeepSourcePositionOnFontChange(double previousFontSize, double nextFontSize)
+    {
+        var view = _editor.TextArea.TextView;
+        var epoch = _pane.ViewEpoch;
+        var interaction = _mainViewModel.InteractionEpoch;
+        if (_fontViewport is { } pending && pending.View == epoch && ReferenceEquals(pending.Document, _editor.Document))
+        {
+            _fontViewport = pending with { Interaction = interaction };
+            return;
+        }
+        CancelFontViewportRestore();
+        if (!view.VisualLinesValid && view.Bounds.Height > 0) view.EnsureVisualLines();
+        if (!view.VisualLinesValid || view.VisualLines.Count == 0 || _editor.Document is null) return;
+        var baseFontSize = previousFontSize > 0 ? previousFontSize : _editor.FontSize;
+        _fontViewport = (_editor.Document, epoch, interaction, view.VisualLines[0].FirstDocumentLine.LineNumber,
+            view.HorizontalOffset / baseFontSize);
+        _fontLayoutRestore = (_, _) =>
+        {
+            if (!_detached && !MainWindow.IsFontViewportLayoutReady(view.IsMeasureValid, view.IsArrangeValid)) return;
+            var saved = _fontViewport;
+            CancelFontViewportRestore();
+            if (saved is not { } anchor || !MainWindow.ShouldRestoreFontViewport(_detached, VisibleMarkdownViewer is not null,
+                ReferenceEquals(anchor.Document, _editor.Document), anchor.View, _pane.ViewEpoch,
+                anchor.Interaction, _mainViewModel.InteractionEpoch))
+                return;
+            view.EnsureVisualLines();
+            var scrollable = (IScrollable)view;
+            scrollable.Offset = EditorViewport.Constrain(anchor.HorizontalUnits * nextFontSize,
+                view.GetVisualTopByDocumentLine(anchor.Line), scrollable.Extent, scrollable.Viewport);
+        };
+        view.LayoutUpdated += _fontLayoutRestore;
     }
 
     internal void RefreshTheme()
@@ -846,6 +895,7 @@ internal sealed partial class EditorPaneControl : UserControl
         if (_detached) return;
         // 1. Mark detached so any pending Dispatcher callbacks are discarded immediately.
         _detached = true;
+        CancelFontViewportRestore();
 
         // 2 & 3. Clear syntax/bracket/search/git-diff transformers, renderers, foldings, and detach TextDocument.
         _stickyCancellation?.Cancel();

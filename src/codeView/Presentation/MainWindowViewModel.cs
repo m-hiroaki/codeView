@@ -627,10 +627,16 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         ? OpenFilesAsync([item.FullPath], OpenOrigin.Menu)
         : Task.CompletedTask;
 
+    private string[] GetAllOpenSourcePaths()
+    {
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        return _tabManager.AllTabs.Select(tab => tab.Path.FullPath).Distinct(comparer).ToArray();
+    }
+
     internal Task RemoveRecentAsync(string? itemPath)
     {
         if (_stopping || recentHistory is null) return Task.CompletedTask;
-        var sources = Tabs.Select(tab => tab.FullPath).ToArray();
+        var sources = GetAllOpenSourcePaths();
         var workspace = WorkspacePath;
         return _recentWork = UpdateRecentAsync(_recentWork,
             () => recentHistory.RemoveAsync(itemPath, sources, workspace, CancellationToken.None), reportFailure: true);
@@ -639,7 +645,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     private void RecordRecent(List<RecentItem>? opened)
     {
         if (_stopping || recentHistory is null || opened is not { Count: > 0 }) return;
-        var sources = Tabs.Select(tab => tab.FullPath).ToArray();
+        var sources = GetAllOpenSourcePaths();
         var workspace = WorkspacePath;
         _recentWork = UpdateRecentAsync(_recentWork,
             () => recentHistory.RecordAsync(opened, sources, workspace, CancellationToken.None), reportFailure: false);
@@ -1056,7 +1062,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         try
         {
             Changed(nameof(CanSaveSettings));
-            var openSources = _tabManager.AllTabs.Select(tab => tab.Path.FullPath).ToArray();
+            var openSources = GetAllOpenSourcePaths();
             var saved = await Task.Run(() => settingsStore.SaveAsync(loaded, snapshot, openSources, _lifetime.Token));
             if (_stopping) return;
             if (saved.Status == OperationStatus.Success)

@@ -162,4 +162,142 @@ internal sealed class SplitViewViewModelTests
             await vmOps.PendingWork;
         }
     });
+
+    // レビュー指摘 #2: partial キャッシュ状態の同一 LoadedFile を左右で表示した際、構文ハイライトが 1 回だけ実行され共有されること
+    [Test]
+    public void SV07_SharedLoadedFileWithPartialSyntaxCoalescesHighlightToSingleRun() => SingleThreadTestContext.Run(async () =>
+    {
+        var fileA = WriteFile("SharedSyntax.cs", "namespace Demo {\n    class Sample { int Value => 42; }\n}\n");
+
+        var vm = CreateViewModel(out var operations);
+        using (operations)
+        {
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var invocations = 0;
+
+            operations.HighlightRunnerOverride = async (document, scope, continuation, ct) =>
+            {
+                Interlocked.Increment(ref invocations);
+                entered.TrySetResult();
+                await release.Task.WaitAsync(ct);
+                return await operations.HighlightAsync(document, scope, continuation, ct);
+            };
+
+            await vm.InitializeAsync([]);
+            await vm.OpenFilesAsync([fileA], OpenOrigin.Menu);
+            await vm.PendingWork;
+
+            // partial キャッシュ（IsComplete == false）状態を作成し、左右ペイン双方にリスナーを装着して同時に RefreshSyntax を走らせる
+            var sharedFile = vm.LeftPane.DisplayedTab!.File!;
+            sharedFile.CacheSyntax(new SyntaxHighlightResult(null, "部分", IsComplete: false));
+            Assert.That(vm.ToggleSplit(), Is.True);
+            Assert.That(vm.RightPane!.DisplayedTab!.File, Is.SameAs(sharedFile));
+
+            SyntaxHighlighting? leftResult = null;
+            SyntaxHighlighting? rightResult = null;
+            vm.LeftPane.SyntaxChanged += h => { if (h is not null) leftResult = h; };
+            vm.RightPane.SyntaxChanged += h => { if (h is not null) rightResult = h; };
+
+            // 左右同時に RefreshSyntax を開始（1 回目のランナーでゲート待機中に 2 つ目が合流する）
+            vm.LeftPane.RefreshSyntax(sharedFile, isStopping: false, usePerformanceProbe: false);
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            vm.RightPane.RefreshSyntax(sharedFile, isStopping: false, usePerformanceProbe: false);
+
+            release.TrySetResult();
+            await vm.PendingWork;
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(invocations, Is.EqualTo(1), "同一 LoadedFile への同時構文ハイライトは 1 回へ coalesce されること");
+                Assert.That(operations.HighlightInvocationCount, Is.EqualTo(1));
+                Assert.That(leftResult, Is.Not.Null);
+                Assert.That(rightResult, Is.SameAs(leftResult));
+                Assert.That(sharedFile.Syntax?.IsComplete, Is.True);
+            });
+
+            vm.Stop();
+            await vm.PendingWork;
+        }
+    });
+
+    // レビュー指摘 #4: 非アクティブペインのみで開かれているファイルも RecentHistory / ReadingTrail の上書き防止 openSources に含まれること
+    [Test]
+    public void SV07_RecentHistoryAndReadingTrailProtectFilesOpenOnlyInInactivePane() => SingleThreadTestContext.Run(async () =>
+    {
+        var workspaceDir = Path.Combine(_tempDir, "ws");
+        var storageDir = Path.Combine(_tempDir, "storage");
+        Directory.CreateDirectory(workspaceDir);
+        Directory.CreateDirectory(storageDir);
+
+        var fileA = Path.Combine(workspaceDir, "Alpha.cs");
+        var fileB = Path.Combine(workspaceDir, "Beta.cs");
+        File.WriteAllText(fileA, "class Alpha { void Run() {} }\n");
+        File.WriteAllText(fileB, "class Beta { void Call() {} }\n");
+
+        var recentPath = Path.Combine(storageDir, "recent.json");
+        const string originalRecent = "{\"sentinel\":\"keep-recent\"}";
+        File.WriteAllText(recentPath, originalRecent);
+
+        var trailStore = new ReadingTrailStore(storageDir);
+        var recentStore = new RecentHistoryStore(recentPath);
+
+        var access = new SourceAccess();
+        var operations = new AppOperations(new FileReader(access), new AvaloniaEditDocumentAdapter(), new DirectoryReader(access));
+        var settingsStore = new SettingsStore(new(Path.Combine(storageDir, "portable.json"), Path.Combine(storageDir, "user.json")));
+        var vm = new MainWindowViewModel(operations, settingsStore, recentHistory: recentStore, readingTrailStore: trailStore);
+
+        using (operations)
+        {
+            await vm.InitializeAsync([]);
+            await vm.OpenFilesAsync([workspaceDir, fileA], OpenOrigin.Menu);
+            await vm.PendingWork;
+
+            // 1. recent.json を右ペインでのみ開き、左ペイン（Alpha.cs）をアクティブにする
+            await vm.OpenPathInRightPaneAsync(SourcePath.Create(recentPath, storageDir));
+            await vm.PendingWork;
+            Assert.That(vm.SetActivePane(EditorPaneId.Left), Is.True);
+            Assert.That(vm.Tabs.Any(t => t.FullPath == recentPath), Is.False, "アクティブペイン（左）には recent.json が含まれない前提");
+
+            // 左ペインで別ファイルを開いて RecordRecent を発火させ、RemoveRecentAsync も呼ぶ -> recent.json は保護され上書きされないこと
+            await vm.OpenFilesAsync([fileB], OpenOrigin.Menu);
+            await vm.PendingWork;
+            await vm.RecentWork;
+            await vm.RemoveRecentAsync(null);
+            await vm.RecentWork;
+            Assert.That(File.ReadAllText(recentPath), Is.EqualTo(originalRecent),
+                "非アクティブペインで開かれている recent.json は上書きされないこと");
+
+            // 2. ReadingTrail の保存先ファイルパスを特定して右ペインのみで開く
+            var trailDirFilesBefore = Directory.GetFiles(storageDir, "*.json");
+            await vm.ToggleTrailPanelAsync();
+            await vm.PendingWork;
+            await vm.ToggleTrailRecordingAsync();
+            await vm.PendingWork;
+            // 一度保存して保存先ファイルパスを確定させる
+            await vm.SaveTrailAsync();
+            await vm.PendingWork;
+            var trailFile = Directory.GetFiles(storageDir, "*.json")
+                .Except(trailDirFilesBefore, StringComparer.OrdinalIgnoreCase)
+                .Single();
+            const string protectedTrailContent = "{\"sentinel\":\"keep-trail\"}";
+            File.WriteAllText(trailFile, protectedTrailContent);
+
+            // trailFile を右ペインのみで開き、左ペインをアクティブにした状態で再保存を試みる
+            await vm.OpenPathInRightPaneAsync(SourcePath.Create(trailFile, storageDir));
+            await vm.PendingWork;
+            Assert.That(vm.SetActivePane(EditorPaneId.Left), Is.True);
+            Assert.That(vm.Tabs.Any(t => t.FullPath == trailFile), Is.False);
+
+            // Trail に変更を加えて SaveTrailAsync を実行 -> 非アクティブペインに開いているため保存が拒否され上書きされないこと
+            Assert.That(vm.ClearTrail(), Is.True);
+            await vm.SaveTrailAsync();
+            await vm.PendingWork;
+            Assert.That(File.ReadAllText(trailFile), Is.EqualTo(protectedTrailContent),
+                "非アクティブペインで開かれている Reading Trail ファイルは上書きされないこと");
+
+            vm.Stop();
+            await vm.PendingWork;
+        }
+    });
 }

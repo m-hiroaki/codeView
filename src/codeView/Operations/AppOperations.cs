@@ -42,6 +42,20 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
     private readonly SemaphoreSlim _treeSlot = new(1, 1);
     private SemaphoreSlim? _inFileSearchSlot;
     private readonly SemaphoreSlim _syntaxSlot = new(1, 1);
+    private readonly object _inFlightSyntaxGate = new();
+    private readonly Dictionary<LoadedFile, InFlightSyntaxHighlight> _inFlightSyntax = new(ReferenceEqualityComparer.Instance);
+    private long _syntaxThemeEpoch;
+    private int _highlightInvocationCount;
+    internal int HighlightInvocationCount => Volatile.Read(ref _highlightInvocationCount);
+    internal Func<DocumentHandle, string, SyntaxHighlightContinuation?, CancellationToken, Task<(SyntaxHighlighting? Highlighting, string Status)>>? HighlightRunnerOverride { get; set; }
+
+    private sealed class InFlightSyntaxHighlight(long themeEpoch, CancellationTokenSource cts)
+    {
+        public long ThemeEpoch { get; } = themeEpoch;
+        public CancellationTokenSource Cts { get; } = cts;
+        public int Waiters = 1;
+        public Task<(SyntaxHighlighting? Highlighting, string Status)> Task { get; set; } = null!;
+    }
     private readonly SemaphoreSlim _gitWorkspaceSlot = new(1, 1);
     private readonly SemaphoreSlim _gitDocumentSlot = new(1, 1);
     private readonly SemaphoreSlim _gitHistorySlot = new(1, 1);
@@ -190,11 +204,29 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
     {
         if (Volatile.Read(ref _lightSyntaxTheme) == lightTheme) return;
         Volatile.Write(ref _lightSyntaxTheme, lightTheme);
+        Interlocked.Increment(ref _syntaxThemeEpoch);
+        CancelAllInFlightSyntax();
         ClearSyntaxGrammarCache();
         if (_tabs is { } tabs)
         {
             foreach (var entry in tabs.Entries)
                 entry.File?.ClearSyntaxCache();
+        }
+    }
+
+    private void CancelAllInFlightSyntax()
+    {
+        InFlightSyntaxHighlight[] active;
+        lock (_inFlightSyntaxGate)
+        {
+            if (_inFlightSyntax.Count == 0) return;
+            active = _inFlightSyntax.Values.ToArray();
+            _inFlightSyntax.Clear();
+        }
+        foreach (var entry in active)
+        {
+            try { entry.Cts.Cancel(); }
+            catch (ObjectDisposedException) { }
         }
     }
 
@@ -234,6 +266,88 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
         finally { _syntaxSlot.Release(); }
     }
 
+    internal async Task<(SyntaxHighlighting? Highlighting, string Status)> HighlightFileAsync(
+        LoadedFile file, string scope, CancellationToken ct)
+    {
+        if (file.Syntax is { IsComplete: true } cached)
+            return (cached.Highlighting, cached.Status);
+
+        InFlightSyntaxHighlight entry;
+        lock (_inFlightSyntaxGate)
+        {
+            if (file.Syntax is { IsComplete: true } cachedLocked)
+                return (cachedLocked.Highlighting, cachedLocked.Status);
+
+            var currentEpoch = Volatile.Read(ref _syntaxThemeEpoch);
+            if (_inFlightSyntax.TryGetValue(file, out var existing)
+                && existing.ThemeEpoch == currentEpoch
+                && !existing.Cts.IsCancellationRequested)
+            {
+                existing.Waiters++;
+                entry = existing;
+            }
+            else
+            {
+                var cts = new CancellationTokenSource();
+                entry = new InFlightSyntaxHighlight(currentEpoch, cts);
+                _inFlightSyntax[file] = entry;
+                entry.Task = RunSharedHighlightAsync(file, scope, entry);
+            }
+        }
+
+        try
+        {
+            return await entry.Task.WaitAsync(ct);
+        }
+        finally
+        {
+            var shouldCancel = false;
+            lock (_inFlightSyntaxGate)
+            {
+                entry.Waiters--;
+                if (entry.Waiters <= 0 && !entry.Task.IsCompleted)
+                {
+                    if (_inFlightSyntax.TryGetValue(file, out var current) && ReferenceEquals(current, entry))
+                        _inFlightSyntax.Remove(file);
+                    shouldCancel = true;
+                }
+            }
+            if (shouldCancel)
+            {
+                try { entry.Cts.Cancel(); }
+                catch (ObjectDisposedException) { }
+            }
+        }
+    }
+
+    private async Task<(SyntaxHighlighting? Highlighting, string Status)> RunSharedHighlightAsync(
+        LoadedFile file, string scope, InFlightSyntaxHighlight entry)
+    {
+        try
+        {
+            var continuation = file.TakeSyntaxContinuation();
+            var result = HighlightRunnerOverride is { } runner
+                ? await runner(file.Document, scope, continuation, entry.Cts.Token)
+                : await HighlightAsync(file.Document, scope, continuation, entry.Cts.Token);
+            if (entry.ThemeEpoch == Volatile.Read(ref _syntaxThemeEpoch) && !entry.Cts.IsCancellationRequested)
+                file.CacheSyntax(new(result.Highlighting, result.Status, IsComplete: true));
+            return result;
+        }
+        catch (OperationCanceledException) when (entry.Cts.IsCancellationRequested)
+        {
+            return (null, "");
+        }
+        finally
+        {
+            lock (_inFlightSyntaxGate)
+            {
+                if (_inFlightSyntax.TryGetValue(file, out var current) && ReferenceEquals(current, entry))
+                    _inFlightSyntax.Remove(file);
+            }
+            entry.Cts.Dispose();
+        }
+    }
+
     internal async Task<(SyntaxHighlighting? Highlighting, string Status)> HighlightAsync(
         DocumentHandle document, string scope, SyntaxHighlightContinuation? continuation, CancellationToken ct)
     {
@@ -241,6 +355,7 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
         try
         {
             ct.ThrowIfCancellationRequested();
+            Interlocked.Increment(ref _highlightInvocationCount);
             using var lease = documents.AcquireReadView(document);
             var cache = AcquireGrammarCacheLocked();
             var (highlighting, status, _, _) = await Task.Run(() =>
@@ -2051,6 +2166,7 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
         Attempt(() => _tabs?.Dispose());
         Attempt(CloseWorkspace);
         Attempt(CloseFile);
+        Attempt(CancelAllInFlightSyntax);
         Attempt(ClearSyntaxGrammarCache);
         // Cancelled workers still need the semaphore to release their slot.
         if (failures is not null) throw new AggregateException(failures);
