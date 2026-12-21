@@ -2,7 +2,7 @@
 
 | 項目   | 内容                                                               |
 | ------ | ------------------------------------------------------------------ |
-| 作成日 | 2026-10-30（最終更新: 2026-12-20）                                 |
+| 作成日 | 2026-10-30（最終更新: 2026-12-22）                                 |
 | 状態   | 第3版・現行実装（閲覧・検索・探索・Markdown・テーマ切替等）を反映済み。有界表示の通常採用および最終実機受け入れは継続検証中 |
 | 入力   | [要件定義書](requirements.md)、[基本設計書 第2版](basic-design.md) |
 | 対象   | Windows / macOS向け、完全オフラインの読み取り専用コードビューア    |
@@ -77,7 +77,7 @@ Q-08は性能や単純さより優先しない。基本設計書8.4のL1は5万�
 | -------------- | ------------------------------------------------------- | ------------------------------------------------------------------------- |
 | アプリ実行境界 | UI、読込、検索、探索、設定・履歴・Trail、同梱文法       | ローカルファイルシステム、OSダイアログ・入力・描画、オンデマンドLSP子プロセス |
 | ソース読取境界 | 列挙、読み取り、文字コード判定                          | 利用者が指定するファイル・ルート。書込APIは提供しない                     |
-| アプリ専用保存境界 | 設定JSON・最近開いた履歴・Reading Trail・C/C++タグ等の検証・読込・保存 | アプリ専用保存場所のみ。閲覧対象ソースや作業フォルダ配下への書込を拒否する |
+| アプリ専用保存境界 | 設定JSON・最近開いた履歴・Reading Trail・C/C++タグ・オプトイン診断ログ（`Diagnostics`・#147 設計案）の検証・読込・保存 | アプリ専用保存場所（診断ログの明示パス指定時は検証済み指定先）のみ。閲覧対象ソースや作業フォルダ配下への書込を拒否する |
 | UI境界         | View、ViewModel、表示文書アダプター、Markdownプレビュー | ワーカーとは要求・結果・読取ビューだけを交換する                          |
 
 同一プロセスの責務分離はOSによる権限隔離ではない。読取専用はコードの経路とテストで保証し、任意のローカルファイルへのアクセスを防ぐセキュリティサンドボックスとは扱わない。
@@ -92,6 +92,7 @@ flowchart TD
     B --> D[Documents: DocumentAdapter・構文色付け]
     B --> O[Operations: 操作・セッション・LSP寿命管理]
     B --> C[Settings: 設定・履歴・Reading Trail保存]
+    B --> LG[Diagnostics: オプトイン軽量ログ（#147・設計案）]
     P --> O
     P --> D
     P --> MV[MarkView.Avalonia: Markdown表示]
@@ -113,6 +114,9 @@ flowchart TD
     G --> FS
     C --> CFG[アプリ専用保存領域]
     C --> R
+    O -. "単方向参照" .-> LG
+    N -. "優先計装" .-> LG
+    LG --> LOG[アプリ専用ログ領域 / 明示指定ファイル]
 ```
 
 `Program` / `App` が具体実装を組み立てて `Operations` と `MainWindowViewModel` へ渡す。設定・履歴・Reading Trail のストアも起動時に組み立てて渡し、各機能が保存ファイルを直接読み書きすることを避ける。
@@ -132,6 +136,7 @@ flowchart TD
 | Git（Phase 1〜3実装済 #91〜#93・Phase 4設計確定 #94） | `GitExecutableResolver`・読み取り専用ローカル `git` CLI 実行（`RunBytesAsync` 含む）・`status`/`diff`/`blame`/`log`/`show(--raw)`/Unified Diff 解析・Phase 4 の排他書き込み経路によるローカルブランチ切替（`src/codeView/Git/`） | `Avalonia` / `Operations` への依存、commit/push/pull/fetch/stash 等の書込・同期操作 |
 | SourceAccess          | 読取用ストリーム・列挙・メタデータ・リンク解決、OSごとの差の局所化                                           | 汎用ファイル書込、UI通知                         |
 | Settings              | `SettingsStore`（設定JSON）、`RecentHistoryStore`（最近開いたフォルダ・ファイル各最大5件）、`ReadingTrailStore`（Reading Trail永続化）の検証・読込・保存 | 閲覧対象ファイルの保存                           |
+| Diagnostics（#147・設計案） | `StartupArguments`（CLI 引数分離）、`AppLog`・`AppLogInterpolatedStringHandler`（無効時ゼロコスト判定）、有界非同期チャネルによるバッチ書込・ローテーション・終了時有界フラッシュ（`src/codeView/Diagnostics/`） | 他内部モジュール・UI ライブラリへの依存、通常起動時のファイル生成・タスク起動、ソース本文記録 |
 
 PresentationはAvaloniaおよびMarkView.Avaloniaを、DocumentsはAvaloniaEdit/TextMateSharpを利用できる。Operations、検索・探索・列挙・デコードのロジックにはAvaloniaやAvaloniaEditの型を漏らさない。エラーは構造化された結果として返し、表示文言はPresentation（および `Resources/UiStrings.resx`）で決める。
 
@@ -142,7 +147,7 @@ PresentationはAvaloniaおよびMarkView.Avaloniaを、DocumentsはAvaloniaEdit/
 - インターフェースは要件が求める探索差替、読取I/Oの試験境界、本文ライブラリ境界に限定する。単純な純粋関数や設定データまで一律に抽象化しない。
 - 初期組立はコンストラクターで依存を渡す。サービスロケーター、静的なワークスペース、汎用イベントバスは設けない。
 - CPU処理と同期I/Oは制限付きのバックグラウンド実行に載せ、UIからの呼出で暗黙にUI上の処理を始めない。
-- 現行の許可・禁止依存（内部モジュール間の許可リスト、`Avalonia` / `AvaloniaEdit` / `MarkView` / `SkiaSharp` 等の外部 UI・本文・描画ライブラリの使用境界、`MainWindow` / `MainWindowViewModel` / `*ViewModel` への逆依存禁止、およびフォルダと `namespace` の一致）は、`tests/codeView.Tests/ArchitectureRules/`（ArchUnitNET、テストプロジェクト限定）で通常 CI 実行時に自動検証する。
+- 現行の許可・禁止依存（内部モジュール間の許可リスト、`Avalonia` / `AvaloniaEdit` / `MarkView` / `SkiaSharp` 等の外部 UI・本文・描画ライブラリの使用境界、`MainWindow` / `MainWindowViewModel` / `*ViewModel` への逆依存禁止、およびフォルダと `namespace` の一致）は、`tests/codeView.Tests/ArchitectureRules/`（ArchUnitNET、テストプロジェクト限定）で通常 CI 実行時に自動検証する。なお軽量ログ出力モード（#147・設計案）で新設する `Diagnostics` モジュールは `Contracts` と同様の末端モジュール（他内部モジュールへの依存なし、UI／本文／描画ライブラリ使用禁止）とし、`Contracts`・`Resources` を除く各実行モジュールからの単方向依存のみを許可する。
 
 ### 3.4 Operationsの責務の維持と分割条件
 
@@ -193,6 +198,7 @@ src/codeView/
   Navigation/                   # 簡易C#/C++探索・CppDefinitionCache・Roslyn/clangd LSP・ReadingTrail等
   Git/                          # （Phase 1・2実装済 #91/#92）GitExecutableResolver・GitClient・Runner・Parsers
   Settings/                     # SettingsStore・RecentHistoryStore・ReadingTrailStore
+  Diagnostics/                  # （#147・設計案）AppLog・StartupArguments・有界非同期ログ出力
   Contracts/                    # 小さな要求・結果・位置データ
   Resources/                    # UiStrings.resx（UI文言リソース）
   Assets/                       # ウェルカム画面アイコン等のアプリ同梱アセット
@@ -258,16 +264,17 @@ Phase 2で読取ビューの複製量・スレッド安全性と方式の実現�
 
 ### 5.4 読取とアプリ専用書込の分離
 
-`SourceAccess` の利用者に任意パスへの書込機能を渡さない。書込はアプリ専用領域に限定した `SettingsStore`（設定JSON）、`RecentHistoryStore`（最近開いた履歴）、`ReadingTrailStore`（Reading Trail）、および C/C++ タグ・意味解析キャッシュのみを許可し、操作要求から閲覧対象ソースパスを保存先として受け取らない。各ストアは保存先が閲覧中ファイル・作業フォルダ配下と重複しないこと、およびシンボリックリンク・排他ロック・一時ファイル経由の原子的置換を検証する。承認なしにソース更新や本文の永続キャッシュへ用途を広げない。
+`SourceAccess` の利用者に任意パスへの書込機能を渡さない。書込はアプリ専用領域に限定した `SettingsStore`（設定JSON）、`RecentHistoryStore`（最近開いた履歴）、`ReadingTrailStore`（Reading Trail）、C/C++ タグ・意味解析キャッシュ、および起動時 CLI 引数で明示有効化された場合の診断ログ（`Diagnostics`・#147 設計案。既定はアプリ専用ログ領域、またはユーザー明示指定パス）のみを許可し、操作要求から閲覧対象ソースパスを保存先として受け取らない。各ストアおよび診断ログ出力先は閲覧中ファイル・作業フォルダ配下との衝突回避やリパースポイント／シンボリックリンク検証を徹底する（ストアは排他ロック・一時ファイル経由の原子的置換も検証）。承認なしにソース更新や本文の永続キャッシュへ用途を広げない。
 
 ## 6. 実行構造と主要シーケンス
 
 ### 6.1 起動
 
-1. `Program` / `App` は最低限のサービスと設定読込タスクを組み立てる。サービスのコンストラクターでルート走査・本文読込・全言語文法読込を始めない。
-2. 起動時のダーク／ライトテーマちらつきを防ぐため、ウィンドウ生成前に設定読込タスクの完了を**最大 50ms（`ThemePreloadWait`）**だけ待機し、間に合った場合は保存済みテーマ（Dark / Light）を `RequestedThemeVariant` と構文ハイライトパレットへ即時適用する（50ms 超・失敗時は Dark 既定値で継続し、起動ブロックの上限を固定する）。
-3. 最初のウィンドウを描画する。ここを起動時間の計測終点とする。
-4. 設定スナップショットの確定完了後（非同期）に引数・保留中の「開く」要求を処理し、ウェルカム画面の最近開いたフォルダ・ファイル履歴（`RecentHistoryStore`）も初回表示をブロックしない非同期読込で反映する。設定失敗時は既定値と通知で継続する。
+1. `Program.Main` 先頭で `StartupArguments.Parse` により診断ログ用 CLI オプション（`--log`・`--log-file`・`--log-level`・`--`、#147 設計案）と開くパス引数を分離し、有効指定時のみ `AppLog` を初期化する（通常起動時は未初期化・ファイル非生成でコストゼロ）。Avalonia / `MainWindow` へはパス引数のみを渡し、終了時は `Program.Main` の `finally` で上限 500ms の有界フラッシュを行う。
+2. `Program` / `App` は最低限のサービスと設定読込タスクを組み立てる。サービスのコンストラクターでルート走査・本文読込・全言語文法読込を始めない。
+3. 起動時のダーク／ライトテーマちらつきを防ぐため、ウィンドウ生成前に設定読込タスクの完了を**最大 50ms（`ThemePreloadWait`）**だけ待機し、間に合った場合は保存済みテーマ（Dark / Light）を `RequestedThemeVariant` と構文ハイライトパレットへ即時適用する（50ms 超・失敗時は Dark 既定値で継続し、起動ブロックの上限を固定する）。
+4. 最初のウィンドウを描画する。ここを起動時間の計測終点とする。
+5. 設定スナップショットの確定完了後（非同期）に引数・保留中の「開く」要求を処理し、ウェルカム画面の最近開いたフォルダ・ファイル履歴（`RecentHistoryStore`）も初回表示をブロックしない非同期読込で反映する。設定失敗時は既定値と通知で継続する。
 5. 対象言語の初回表示時に必要な文法だけを `SyntaxGrammarCache`（上限2文法）で遅延初期化する。ソースファイル表示時は 120ms 予算で先頭範囲の構文ハイライトを先行適用し、超過時は継続状態（`SyntaxHighlightContinuation`）を保持してバックグラウンドで残りを完了する。
 
 全タブ復元や全言語文法の事前準備は引き続き起動処理に追加しない。
@@ -397,7 +404,7 @@ UIのDispatcherへ結果1件ごとの仕事を登録しない。キューを取�
 - 取消に対応する`OperationCanceledException`は、当該操作の取消要求との対応を確認した場合にだけ正常な取消として扱う。無関係な取消例外を黙って無視しない。取消の扱いは[.NETの例外処理ベストプラクティス](https://learn.microsoft.com/en-us/dotnet/standard/exceptions/best-practices-for-exceptions)を参照する。
 - 失敗時もキュー完了と処理枠解放を保証し、UIの消費側を無期限に待たせない。`using`・`finally`相当で資源を解放し、再送出時に元の発生箇所の情報を失わない。
 - 例外通知・後始末自体が失敗した場合に通知を再帰させない。致命的経路では新要求の受付と設定保存を止め、可能な範囲で取消・解放して異常終了する。回復不能なメモリ不足やプロセス障害では、通知・解放の完了を保証しない。
-- 実行時の診断情報は処理種別と簡潔なエラー識別を基本とし、本文・検索語・例外全文を自動で永続化・送信しない。詳細なスタックやダンプは利用者が明示して行うローカルの原因調査に限る。
+- 実行時の診断情報は処理種別と簡潔なエラー識別を基本とし、通常起動時に永続化・自動送信しない。利用者が CLI 引数（`--log` 等、#147 設計案）で明示的に有効化したローカル原因調査モードに限り、意味解析（LSP ライフサイクル・`stderr`・プロジェクト読込・コンパイル DB 等）や起動・例外の構造化診断ログをローカルファイルへ非同期出力する（ソースコード本文・長い検索抜粋は記録しない）。
 
 トップレベルやUIの未処理例外を検出する具体的なフックは採用ランタイム・Avalonia版で確認し、検出できる障害範囲を試験する。全例外を捕捉できるとは扱わない。試験ではファイル単位の回復、ワーカー途中失敗、満杯キューでの失敗、UI更新失敗、起動失敗、後始末失敗を注入し、正常終了と区別した通知・終了を確認する。
 
@@ -409,7 +416,7 @@ OS固有処理は入力のコマンド変換（Cmd / Ctrl）、ファイルメ�
 
 日本語IMEの未確定入力は検索要求にせず、変換取消のEscapeを処理取消より優先する。本文は入力コマンドを持たず、選択・コピー・ナビゲーションだけを許す。ドラッグ&ドロップはファイルパスだけをOpen操作に渡し（非ファイル補助項目は無視）、本文挿入には接続しない。
 
-ネットワーククライアント、テレメトリ、オンライン文法取得、自動更新を製品構造に含めない。外部連携は明示クリック時の既定ブラウザ検索委譲（`LaunchUriAsync`）、OSファイルマネージャ表示、ローカルLSP子プロセス起動、ローカル `git` CLI 実行（Phase 1〜3 読み取り専用、Phase 4 明示操作による安全ガード付きローカルブランチ切替のみ。hooks 無効化・外部 smudge/process filter 安全ブロック・`GIT_NO_LAZY_FETCH=1`・非 Kill 書き込みプロセス管理を適用）、および OS 保存ピッカーでユーザーが明示指定した出力先への Markdown PDF 書き出し（#110・完全オフライン・リモート画像／UNC 非取得・`SourceAccess` 非拡張）のみとする。本文や検索語を含む永続ログも設けない。計測は通常ビルドから除外される明示試験（`tests/GuiProbe` 等）で行い、配布版の自動送信機能にしない。自己完結型でもOS署名確認の挙動は別に検証し、Gatekeeper無効化を前提にしない。
+ネットワーククライアント、テレメトリ、オンライン文法取得、自動更新を製品構造に含めない。外部連携は明示クリック時の既定ブラウザ検索委譲（`LaunchUriAsync`）、OSファイルマネージャ表示、ローカルLSP子プロセス起動、ローカル `git` CLI 実行（Phase 1〜3 読み取り専用、Phase 4 明示操作による安全ガード付きローカルブランチ切替のみ。hooks 無効化・外部 smudge/process filter 安全ブロック・`GIT_NO_LAZY_FETCH=1`・非 Kill 書き込みプロセス管理を適用）、および OS 保存ピッカーでユーザーが明示指定した出力先への Markdown PDF 書き出し（#110・完全オフライン・リモート画像／UNC 非取得・`SourceAccess` 非拡張）のみとする。通常起動時の常時永続ログや本文・検索語を記録するログは設けず、CLI 引数で明示有効化する軽量診断ログ（#147・設計案）もローカル出力・本文非記録・有界上限に限定する。計測は通常ビルドから除外される明示試験（`tests/GuiProbe` 等）で行い、配布版の自動送信機能にしない。自己完結型でもOS署名確認の挙動は別に検証し、Gatekeeper無効化を前提にしない。
 
 ## 10. 主な設計判断・代替案
 
@@ -491,7 +498,7 @@ AvaloniaEdit / TextMateの採否は基本設計書8.3のPhase 2評価で判断�
 
 ## 13. 決定済み事項と継続検証事項
 
-| 事項                   | 現状（2026-12-18時点）                                                                 | 状況         |
+| 事項                   | 現状（2026-12-22時点）                                                                 | 状況         |
 | ---------------------- | -------------------------------------------------------------------------------------- | ------------ |
 | SDK・ライブラリ版      | .NET 10 / Avalonia 12.1.6 / AvaloniaEdit 12.0.0 / TextMateSharp 2.0.4 / MarkView.Avalonia 12.4.1 を採用 | 決定・実装済 |
 | アプリ専用書込の範囲   | 設定JSON・最近開いた履歴・Reading Trail・C/C++タグ/意味解析キャッシュをアプリ専用領域へ分離（ソース書込禁止） | 決定・実装済 |
@@ -508,6 +515,7 @@ AvaloniaEdit / TextMateの採否は基本設計書8.3のPhase 2評価で判断�
 | Git連携 Phase 4（#94） | 安全ガード付きローカルブランチ切替（Q-05 例外規定、`WorkspaceState.ContentEpoch`、8段階排他・完全待機、Ignored 衝突防止、hooks 無効化・外部 filter 安全ブロック、非 Kill 書き込み経路、[詳細設計12](detailed-design/12-git-branch-switch.md)） | 実装済（単体・結合検証済） |
 | Markdown PDF 出力・簡易印刷プレビュー（#110） | `Presentation/` 内完結・既存依存再利用（新規 NuGet なし）・完全オフライン（リモート画像／UNC 非取得）・`SourceAccess` 非拡張（OS 保存ピッカー経由のみ書込）・`SKPicture` 共通経路＋有界 LRU プレビュー・ダイアログ閉鎖時即時 `Dispose`（[詳細設計13](detailed-design/13-markdown-pdf-export.md)） | 決定・実装済 |
 | クイックファイルオープン（#112） | 既存レイヤ（`Search/`・`Operations/`・`Presentation/`）維持、`DirectoryReader.WalkFiles`＋`ExclusionPolicy` 再利用、専用 1 枠・初回入力時オンデマンド走査・有界キャッシュ上限 50,000 件（超過時は有界 Top-K ストリーミング走査へフォールバック）・`Epoch`/`ContentEpoch` 整合・Git ブランチ切替排他統合（[詳細設計14](detailed-design/14-quick-file-open.md)） | 実装済 |
+| 軽量ログ出力モード（#147） | `Diagnostics` モジュール新設（A 案・他内部モジュールおよび UI ライブラリ非依存、`ArchUnitNET` 単方向依存ルール）、通常起動時ゼロコスト完全無効（`[InterpolatedStringHandler]`・ファイル／チャネル未生成）、CLI 引数事前分離、有界 `Channel`（2,048 件・`DropWrite`）＋単一非同期バッチ書込・10 MiB / 5 世代上限・終了時 500ms フラッシュ、Phase 1 で意味解析（Roslyn / clangd / LSP `stderr`）を優先計装（[基本設計6.10](basic-design.md#610-問題解析用の軽量ログ出力モード147設計案)） | 設計案（#147） |
 
 本書の範囲はアーキテクチャの設計と評価方針である。以後、レイヤ・モジュール・依存方向・公開API・データ構造を変更する場合は、AGENTS.mdに従って理由・メリット・デメリット・影響範囲・移行計画を提示し、承認後に実施する。
 
