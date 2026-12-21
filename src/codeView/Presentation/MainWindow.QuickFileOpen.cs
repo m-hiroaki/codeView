@@ -21,6 +21,7 @@ internal sealed partial class MainWindow
         var clearButton = this.FindControl<Button>("QuickOpenClearButton")!;
         var resultsList = this.FindControl<ListBox>("QuickOpenResultsList")!;
         var contextMenu = this.FindControl<ContextMenu>("QuickOpenContextMenu")!;
+        var openRightItem = this.FindControl<MenuItem>("QuickOpenContextOpenInRightPane")!;
         var showHeadDiffItem = this.FindControl<MenuItem>("QuickOpenContextShowHeadDiff")!;
 
         TextPresenter? presenter = null;
@@ -215,9 +216,12 @@ internal sealed partial class MainWindow
 
         contextMenu.Opening += (_, args) =>
         {
-            var canDiff = !_closing && _viewModel.CanShowHeadDiffForQuickOpenRow(_viewModel.QuickFileOpen.SelectedRow);
+            var row = _viewModel.QuickFileOpen.SelectedRow;
+            var canOpenRight = !_closing && _viewModel.CanOpenQuickOpenRowInRightPane(row);
+            var canDiff = !_closing && _viewModel.CanShowHeadDiffForQuickOpenRow(row);
+            openRightItem.IsEnabled = canOpenRight;
             showHeadDiffItem.IsEnabled = canDiff;
-            if (!canDiff && args is CancelEventArgs cancel)
+            if (!canOpenRight && !canDiff && args is CancelEventArgs cancel)
                 cancel.Cancel = true;
         };
     }

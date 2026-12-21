@@ -50,6 +50,12 @@ internal sealed partial class MainWindow
     private void DismissGitBranchNoticeClicked(object? sender, RoutedEventArgs args) =>
         Run(_viewModel.DismissGitBranchNotice);
 
+    private async void LeftSwitchBackFromMissingTabClicked(object? sender, RoutedEventArgs args) =>
+        await RunAsync(() => _viewModel.SwitchBackFromMissingTabInPaneAsync(Operations.EditorPaneId.Left));
+
+    private void LeftCloseMissingTabClicked(object? sender, RoutedEventArgs args) =>
+        Run(() => _viewModel.CloseMissingTabInPane(Operations.EditorPaneId.Left));
+
     private async void SwitchBackFromMissingTabClicked(object? sender, RoutedEventArgs args) =>
         await RunAsync(_viewModel.SwitchBackFromMissingTabAsync);
 

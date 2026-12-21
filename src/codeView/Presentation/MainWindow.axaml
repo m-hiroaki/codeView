@@ -94,6 +94,18 @@
                 <Pen Brush="Transparent" Thickness="1" />
             </Setter>
         </Style>
+        <Style Selector="Border.pane-active-bar">
+            <Setter Property="Background" Value="{DynamicResource SplitActivePaneBorderBrush}" />
+        </Style>
+        <Style Selector="Border.pane-active-bar.inactive-pane">
+            <Setter Property="Background" Value="{DynamicResource SplitInactivePaneBorderBrush}" />
+        </Style>
+        <Style Selector="ListBox.pane-tab-list.inactive-pane ListBoxItem">
+            <Setter Property="Opacity" Value="0.72" />
+        </Style>
+        <Style Selector="ListBox.pane-tab-list.inactive-pane ListBoxItem:selected Border.tab-indicator">
+            <Setter Property="Background" Value="{DynamicResource SplitInactiveTabIndicatorBrush}" />
+        </Style>
     </Window.Styles>
     <Window.WindowDecorationsTheme>
         <ControlTheme TargetType="WindowDrawnDecorations" BasedOn="{StaticResource {x:Type WindowDrawnDecorations}}">
@@ -195,6 +207,9 @@
                 </MenuItem>
                 <MenuItem Header="{resources:UiText SearchResultsPanel}" ToggleType="CheckBox" IsChecked="{Binding SearchPanel.IsVisible, Mode=TwoWay}" />
                 <MenuItem x:Name="HideSearchMenu" Header="{resources:UiText CloseSearchResultsPanel}" IsEnabled="{Binding SearchPanel.IsVisible}" Click="HideSearchClicked" />
+                <Separator />
+                <MenuItem x:Name="SplitEditorMenu" Header="{Binding SplitToggleMenuLabel}" IsEnabled="{Binding CanToggleSplit}" Click="ToggleSplitClicked" />
+                <MenuItem x:Name="SwitchActivePaneMenu" Header="{resources:UiText SwitchActivePaneMenu}" IsEnabled="{Binding CanSwitchActivePane}" Click="SwitchActivePaneClicked" />
             </MenuItem>
             <MenuItem Header="{resources:UiText Search}">
                 <MenuItem x:Name="QuickFileOpenMenu" Header="{resources:UiText QuickFileOpenMenu}" IsEnabled="{Binding QuickFileOpen.CanInteract}" Click="ShowQuickFileOpenClicked" />
@@ -265,6 +280,7 @@
                                  DoubleTapped="TreeDoubleTapped" AutomationProperties.Name="{resources:UiText FileTree}">
                         <ListBox.ContextMenu>
                             <ContextMenu x:Name="FileTreeContextMenu">
+                                <MenuItem x:Name="FileTreeContextOpenInRightPane" Header="{resources:UiText OpenInRightPaneMenu}" Click="FileTreeOpenInRightPaneClicked" />
                                 <MenuItem x:Name="FileTreeContextShowHeadDiff" Header="{resources:UiText GitDiffShowHeadMenu}" Click="FileTreeShowHeadDiffClicked" />
                             </ContextMenu>
                         </ListBox.ContextMenu>
@@ -322,6 +338,7 @@
                                  AutomationProperties.Name="{resources:UiText QuickFileOpenResultsName}">
                             <ListBox.ContextMenu>
                                 <ContextMenu x:Name="QuickOpenContextMenu">
+                                    <MenuItem x:Name="QuickOpenContextOpenInRightPane" Header="{resources:UiText OpenInRightPaneMenu}" Click="QuickOpenOpenInRightPaneClicked" />
                                     <MenuItem x:Name="QuickOpenContextShowHeadDiff" Header="{resources:UiText GitDiffShowHeadMenu}" Click="QuickOpenShowHeadDiffClicked" />
                                 </ContextMenu>
                             </ListBox.ContextMenu>
@@ -378,51 +395,8 @@
             <GridSplitter x:Name="FileTreeSplitter" Classes="reading-splitter" Width="6" HorizontalAlignment="Right" VerticalAlignment="Stretch"
                           ResizeDirection="Columns" ResizeBehavior="CurrentAndNext" Focusable="True"
                           IsVisible="{Binding IsTreeVisible}" AutomationProperties.Name="{resources:UiText ResizeFileTree}" />
-            <Grid x:Name="CenterWorkspaceGrid" Grid.Column="1" RowDefinitions="Auto,Auto,Auto,Auto,*,0,0">
-                <ListBox x:Name="TabList" Foreground="{DynamicResource MutedForeground}" MinHeight="28" IsVisible="{Binding HasTabs}" ItemsSource="{Binding Tabs}"
-                         SelectedItem="{Binding SelectedTab, Mode=TwoWay}" SelectionMode="Single"
-                         SelectionChanged="TabSelectionChanged"
-                         DoubleTapped="TabDoubleTapped"
-                         Background="Transparent" BorderThickness="0" Padding="0"
-                         ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Disabled"
-                         ScrollViewer.AllowAutoHide="False"
-                         AutomationProperties.Name="{resources:UiText OpenTabs}">
-                    <ListBox.Resources>
-                        <SolidColorBrush x:Key="SystemControlHighlightListAccentLowBrush" Color="Transparent" />
-                        <x:Double x:Key="ScrollBarSize">8</x:Double>
-                        <x:Double x:Key="ScrollBarButtonArrowIconFontSize">6</x:Double>
-                    </ListBox.Resources>
-                    <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel Orientation="Horizontal" /></ItemsPanelTemplate></ListBox.ItemsPanel>
-                    <ListBox.Styles>
-                        <Style Selector="ListBoxItem">
-                            <Setter Property="MinHeight" Value="28" />
-                            <Setter Property="Padding" Value="10,0" />
-                        </Style>
-                        <Style Selector="ListBoxItem:selected Border.tab-indicator">
-                            <Setter Property="IsVisible" Value="True" />
-                        </Style>
-                        <Style Selector="ListBoxItem:not(:selected) Border.tab-indicator">
-                            <Setter Property="IsVisible" Value="False" />
-                        </Style>
-                        <Style Selector="TextBlock.preview">
-                            <Setter Property="FontStyle" Value="Italic" />
-                        </Style>
-                    </ListBox.Styles>
-                    <ListBox.ItemTemplate>
-                        <DataTemplate x:DataType="vm:TabViewModel">
-                            <Grid ColumnDefinitions="*,Auto,Auto" ToolTip.Tip="{Binding Tooltip}" MinHeight="28">
-                                <TextBlock Classes.preview="{Binding IsPreviewTab}" Text="{Binding Label}" MaxWidth="230" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="12" />
-                                <TextBlock Grid.Column="1" Text="{Binding StatusText}" Margin="6,0" Foreground="{DynamicResource WarningForeground}" FontSize="10" VerticalAlignment="Center" />
-                                <Button Classes="ink quiet icon" Grid.Column="2" Content="×" Click="CloseTabClicked" Focusable="False"
-                                        Width="24" Height="24"
-                                        AutomationProperties.Name="{resources:UiText CloseTab}" />
-                                <Border Classes="tab-indicator" Grid.ColumnSpan="3" Height="2" VerticalAlignment="Bottom"
-                                        IsHitTestVisible="False" Background="{DynamicResource ReadingAccent}" />
-                            </Grid>
-                        </DataTemplate>
-                    </ListBox.ItemTemplate>
-                </ListBox>
-                <Border x:Name="GitBranchNoticeBar" Grid.Row="1"
+            <Grid x:Name="CenterWorkspaceGrid" Grid.Column="1" RowDefinitions="Auto,*,0,0">
+                <Border x:Name="GitBranchNoticeBar" Grid.Row="0"
                         IsVisible="{Binding IsGitBranchNoticeVisible}"
                         Classes.error="{Binding IsGitBranchNoticeError}"
                         Background="{DynamicResource GitNoticeBarWarningBackground}"
@@ -446,49 +420,108 @@
                                 AutomationProperties.Name="{resources:UiText Close}" />
                     </Grid>
                 </Border>
-                <Border x:Name="VirtualRevisionBanner" Grid.Row="2" IsVisible="{Binding IsVirtualRevisionActive}"
-                        Background="{DynamicResource PanelBackground}"
-                        BorderBrush="{DynamicResource SystemControlHighlightListAccentMediumBrush}" BorderThickness="0,0,0,1"
-                        Padding="10,4">
-                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-                        <TextBlock x:Name="VirtualRevisionBannerLabel" Text="{Binding VirtualRevisionBannerText}"
-                                   FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource ReadingAccent}"
-                                   VerticalAlignment="Center" />
-                        <TextBlock x:Name="VirtualRevisionBannerSubjectText" Grid.Column="1"
-                                   Text="{Binding VirtualRevisionBannerSubject}"
-                                   IsVisible="{Binding HasVirtualRevisionSubject}"
-                                   ToolTip.Tip="{Binding VirtualRevisionBannerSubject}"
-                                   FontSize="11" Foreground="{DynamicResource MutedForeground}"
-                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                        <Button x:Name="OpenWorkingTreeButton" Grid.Column="2" Classes="ink"
-                                Content="{resources:UiText GitOpenWorkingTree}"
-                                FontSize="11" MinHeight="22" Padding="8,2" />
-                    </Grid>
-                </Border>
-                <Border x:Name="InFileSearchBar" Grid.Row="3" Background="{DynamicResource PanelBackground}" Padding="8,5" IsVisible="{Binding InFileSearch.IsVisible}">
-                    <StackPanel Spacing="4">
-                        <Grid ColumnDefinitions="*,Auto,Auto,Auto">
-                            <TextBox x:Name="InFileQuery" Text="{Binding InFileSearch.Query, Mode=TwoWay}"
-                                     PlaceholderText="{resources:UiText SearchInFile}" AutomationProperties.Name="{resources:UiText InFileQueryName}" />
-                            <Button Classes="ink" Grid.Column="1" Content="{resources:UiText Previous}" Click="InFilePreviousClicked" Margin="6,0,0,0" />
-                            <Button Classes="ink" x:Name="InFileNext" Grid.Column="2" Content="{resources:UiText Next}" Click="InFileNextClicked" Margin="6,0,0,0" />
-                            <Button Classes="ink" Grid.Column="3" Content="{resources:UiText Close}" Click="HideInFileSearchClicked" Margin="6,0,0,0" />
-                        </Grid>
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <CheckBox Content="{resources:UiText MatchCase}" IsChecked="{Binding InFileSearch.MatchCase, Mode=TwoWay}" />
-                            <CheckBox Content="{resources:UiText WholeWord}" IsChecked="{Binding InFileSearch.WholeWord, Mode=TwoWay}" />
-                            <CheckBox Content="{resources:UiText Regex}" IsVisible="{Binding InFileSearch.CanUseRegex}"
-                                      IsChecked="{Binding InFileSearch.UseRegex, Mode=TwoWay}" />
+                <Grid x:Name="SplitWorkspaceGrid" Grid.Row="1" ColumnDefinitions="*,0,0">
+                    <Grid x:Name="LeftPaneRoot" Grid.Column="0" RowDefinitions="Auto,Auto,Auto,*">
+                        <StackPanel Grid.Row="0">
+                            <Border x:Name="LeftPaneActiveBar" Classes="pane-active-bar"
+                                    Classes.inactive-pane="{Binding LeftPane.IsInactiveInSplit}"
+                                    Height="2" IsVisible="{Binding LeftPane.ShowActiveIndicator}" IsHitTestVisible="False" />
+                            <ListBox x:Name="TabList" Classes="pane-tab-list"
+                                     Classes.inactive-pane="{Binding LeftPane.IsInactiveInSplit}"
+                                     Foreground="{DynamicResource MutedForeground}" MinHeight="28" IsVisible="{Binding LeftPane.HasTabs}" ItemsSource="{Binding LeftPane.Tabs}"
+                                     SelectedItem="{Binding LeftPane.SelectedTab, Mode=TwoWay}" SelectionMode="Single"
+                                     SelectionChanged="TabSelectionChanged"
+                                     DoubleTapped="TabDoubleTapped"
+                                     Background="Transparent" BorderThickness="0" Padding="0"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                                     ScrollViewer.AllowAutoHide="False"
+                                     AutomationProperties.Name="{resources:UiText OpenTabs}">
+                                <ListBox.Resources>
+                                    <SolidColorBrush x:Key="SystemControlHighlightListAccentLowBrush" Color="Transparent" />
+                                    <x:Double x:Key="ScrollBarSize">8</x:Double>
+                                    <x:Double x:Key="ScrollBarButtonArrowIconFontSize">6</x:Double>
+                                </ListBox.Resources>
+                                <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel Orientation="Horizontal" /></ItemsPanelTemplate></ListBox.ItemsPanel>
+                                <ListBox.Styles>
+                                    <Style Selector="ListBoxItem">
+                                        <Setter Property="MinHeight" Value="28" />
+                                        <Setter Property="Padding" Value="10,0" />
+                                    </Style>
+                                    <Style Selector="ListBoxItem:selected Border.tab-indicator">
+                                        <Setter Property="IsVisible" Value="True" />
+                                    </Style>
+                                    <Style Selector="ListBoxItem:not(:selected) Border.tab-indicator">
+                                        <Setter Property="IsVisible" Value="False" />
+                                    </Style>
+                                    <Style Selector="TextBlock.preview">
+                                        <Setter Property="FontStyle" Value="Italic" />
+                                    </Style>
+                                </ListBox.Styles>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:TabViewModel">
+                                        <Grid ColumnDefinitions="*,Auto,Auto" ToolTip.Tip="{Binding Tooltip}" MinHeight="28">
+                                            <Grid.ContextMenu>
+                                                <ContextMenu Opening="TabContextMenuOpening">
+                                                    <MenuItem x:Name="TabContextOpenInOtherPane"
+                                                              Header="{Binding OpenInOtherPaneMenuLabel}"
+                                                              Click="TabOpenInOtherPaneClicked" />
+                                                </ContextMenu>
+                                            </Grid.ContextMenu>
+                                            <TextBlock Classes.preview="{Binding IsPreviewTab}" Text="{Binding Label}" MaxWidth="230" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="12" />
+                                            <TextBlock Grid.Column="1" Text="{Binding StatusText}" Margin="6,0" Foreground="{DynamicResource WarningForeground}" FontSize="10" VerticalAlignment="Center" />
+                                            <Button Classes="ink quiet icon" Grid.Column="2" Content="×" Click="CloseTabClicked" Focusable="False"
+                                                    Width="24" Height="24"
+                                                    AutomationProperties.Name="{resources:UiText CloseTab}" />
+                                            <Border Classes="tab-indicator" Grid.ColumnSpan="3" Height="2" VerticalAlignment="Bottom"
+                                                    IsHitTestVisible="False" Background="{DynamicResource ReadingAccent}" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
                         </StackPanel>
-                        <TextBlock Text="{x:Static vm:SearchMessages.RegexLimits}" IsVisible="{Binding InFileSearch.ShowRegexLimits}"
-                                   Foreground="{DynamicResource WarningForeground}" FontSize="10" TextWrapping="Wrap" />
-                        <TextBlock Text="{Binding InFileSearch.Summary}" TextWrapping="Wrap" />
-                    </StackPanel>
-                </Border>
-        <Grid x:Name="SourceSurface" Grid.Row="4">
+                        <Border x:Name="VirtualRevisionBanner" Grid.Row="1" IsVisible="{Binding LeftPane.IsVirtualRevisionActive}"
+                                Background="{DynamicResource PanelBackground}"
+                                BorderBrush="{DynamicResource SystemControlHighlightListAccentMediumBrush}" BorderThickness="0,0,0,1"
+                                Padding="10,4">
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                <TextBlock x:Name="VirtualRevisionBannerLabel" Text="{Binding LeftPane.VirtualRevisionBannerText}"
+                                           FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource ReadingAccent}"
+                                           VerticalAlignment="Center" />
+                                <TextBlock x:Name="VirtualRevisionBannerSubjectText" Grid.Column="1"
+                                           Text="{Binding LeftPane.VirtualRevisionBannerSubject}"
+                                           IsVisible="{Binding LeftPane.HasVirtualRevisionSubject}"
+                                           ToolTip.Tip="{Binding LeftPane.VirtualRevisionBannerSubject}"
+                                           FontSize="11" Foreground="{DynamicResource MutedForeground}"
+                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                <Button x:Name="OpenWorkingTreeButton" Grid.Column="2" Classes="ink"
+                                        Content="{resources:UiText GitOpenWorkingTree}"
+                                        FontSize="11" MinHeight="22" Padding="8,2" />
+                            </Grid>
+                        </Border>
+                        <Border x:Name="InFileSearchBar" Grid.Row="2" Background="{DynamicResource PanelBackground}" Padding="8,5" IsVisible="{Binding LeftPane.InFileSearch.IsVisible}">
+                            <StackPanel Spacing="4">
+                                <Grid ColumnDefinitions="*,Auto,Auto,Auto">
+                                    <TextBox x:Name="InFileQuery" Text="{Binding LeftPane.InFileSearch.Query, Mode=TwoWay}"
+                                             PlaceholderText="{resources:UiText SearchInFile}" AutomationProperties.Name="{resources:UiText InFileQueryName}" />
+                                    <Button Classes="ink" Grid.Column="1" Content="{resources:UiText Previous}" Click="InFilePreviousClicked" Margin="6,0,0,0" />
+                                    <Button Classes="ink" x:Name="InFileNext" Grid.Column="2" Content="{resources:UiText Next}" Click="InFileNextClicked" Margin="6,0,0,0" />
+                                    <Button Classes="ink" Grid.Column="3" Content="{resources:UiText Close}" Click="HideInFileSearchClicked" Margin="6,0,0,0" />
+                                </Grid>
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <CheckBox Content="{resources:UiText MatchCase}" IsChecked="{Binding LeftPane.InFileSearch.MatchCase, Mode=TwoWay}" />
+                                    <CheckBox Content="{resources:UiText WholeWord}" IsChecked="{Binding LeftPane.InFileSearch.WholeWord, Mode=TwoWay}" />
+                                    <CheckBox Content="{resources:UiText Regex}" IsVisible="{Binding LeftPane.InFileSearch.CanUseRegex}"
+                                              IsChecked="{Binding LeftPane.InFileSearch.UseRegex, Mode=TwoWay}" />
+                                </StackPanel>
+                                <TextBlock Text="{x:Static vm:SearchMessages.RegexLimits}" IsVisible="{Binding LeftPane.InFileSearch.ShowRegexLimits}"
+                                           Foreground="{DynamicResource WarningForeground}" FontSize="10" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding LeftPane.InFileSearch.Summary}" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+        <Grid x:Name="SourceSurface" Grid.Row="3">
             <editor:TextEditor x:Name="Editor"
-                               IsVisible="{Binding HasDocument}"
-                               Document="{Binding Document}" IsReadOnly="True" ShowLineNumbers="True"
+                               IsVisible="{Binding LeftPane.HasDocument}"
+                               Document="{Binding LeftPane.Document}" IsReadOnly="True" ShowLineNumbers="True"
                                WordWrap="False" FontFamily="Menlo,Consolas,monospace" FontSize="{x:Static vm:MainWindow.DefaultDocumentFontSize}"
                                Background="{DynamicResource ReadingBackground}" Foreground="{DynamicResource ReadingForeground}" LineNumbersForeground="{DynamicResource MutedForeground}"
                                HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
@@ -528,11 +561,11 @@
             </Border>
             <vm:IdentifierScrollMarkers x:Name="IdentifierMarkers" IsHitTestVisible="False" />
         </Grid>
-        <Border x:Name="MarkdownSurface" Grid.Row="4" IsVisible="False" Background="Transparent" />
-        <Border x:Name="DiffSurfaceHost" Grid.Row="4" IsVisible="{Binding IsVirtualDiffActive}">
-            <vm:DiffViewerControl x:Name="DiffSurface" DataContext="{Binding DiffViewer}" />
+        <Border x:Name="MarkdownSurface" Grid.Row="3" IsVisible="False" Background="Transparent" />
+        <Border x:Name="DiffSurfaceHost" Grid.Row="3" IsVisible="{Binding LeftPane.IsVirtualDiffActive}">
+            <vm:DiffViewerControl x:Name="DiffSurface" DataContext="{Binding LeftPane.DiffViewer}" />
         </Border>
-        <Grid x:Name="ImageSurface" Grid.Row="4" IsVisible="{Binding IsImageActive}"
+        <Grid x:Name="ImageSurface" Grid.Row="3" IsVisible="{Binding LeftPane.IsImageActive}"
               Background="{DynamicResource ReadingBackground}" Focusable="True" ClipToBounds="True"
               AutomationProperties.Name="{resources:UiText ImageViewerName}">
             <Canvas x:Name="ImageStage" Background="Transparent" ClipToBounds="True">
@@ -583,28 +616,28 @@
                 </StackPanel>
             </Border>
         </Grid>
-        <Border x:Name="MissingOnBranchOverlay" Grid.Row="4"
-                IsVisible="{Binding IsActiveTabMissingOnBranch}"
+        <Border x:Name="MissingOnBranchOverlay" Grid.Row="3"
+                IsVisible="{Binding LeftPane.IsActiveTabMissingOnBranch}"
                 Background="{DynamicResource ReadingBackground}">
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="460" Margin="32,20" Spacing="14">
-                <TextBlock x:Name="MissingOnBranchTitleText" Text="{Binding MissingOnBranchTitle}"
+                <TextBlock x:Name="MissingOnBranchTitleText" Text="{Binding LeftPane.MissingOnBranchTitle}"
                            FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource ReadingForeground}"
                            TextWrapping="Wrap" HorizontalAlignment="Center" TextAlignment="Center" />
-                <TextBlock x:Name="MissingOnBranchPathText" Text="{Binding MissingOnBranchFilePath}"
+                <TextBlock x:Name="MissingOnBranchPathText" Text="{Binding LeftPane.MissingOnBranchFilePath}"
                            FontSize="11" FontFamily="Menlo,Consolas,monospace" Foreground="{DynamicResource MutedForeground}"
                            TextWrapping="Wrap" HorizontalAlignment="Center" TextAlignment="Center" />
                 <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center">
                     <Button x:Name="MissingOnBranchSwitchBackButton" Classes="ink primary"
-                            Content="{Binding MissingOnBranchSwitchBackLabel}"
-                            IsVisible="{Binding CanSwitchBackToPreviousBranch}"
-                            Click="SwitchBackFromMissingTabClicked" />
+                            Content="{Binding LeftPane.MissingOnBranchSwitchBackLabel}"
+                            IsVisible="{Binding LeftPane.CanSwitchBackToPreviousBranch}"
+                            Click="LeftSwitchBackFromMissingTabClicked" />
                     <Button x:Name="MissingOnBranchCloseTabButton" Classes="ink"
                             Content="{resources:UiText GitBranchCloseTabAction}"
-                            Click="CloseMissingTabClicked" />
+                            Click="LeftCloseMissingTabClicked" />
                 </StackPanel>
             </StackPanel>
         </Border>
-        <Border x:Name="GoToLineBar" Grid.Row="4" IsVisible="False"
+        <Border x:Name="GoToLineBar" Grid.Row="3" IsVisible="False"
                 HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,12,8" Width="284"
                 Padding="10,8" CornerRadius="8"
                 Background="{DynamicResource PanelBackground}"
@@ -628,9 +661,19 @@
                            Foreground="{DynamicResource WarningForeground}" TextWrapping="Wrap" />
             </StackPanel>
         </Border>
-        <Border Grid.Row="4" x:Name="WelcomeBackground" IsVisible="{Binding IsWelcomeVisible}" IsHitTestVisible="False"
+                    </Grid>
+                    <GridSplitter x:Name="SplitViewSplitter" Grid.Column="1" Classes="reading-splitter"
+                                  Width="6" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                  ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" Focusable="True"
+                                  IsVisible="False"
+                                  AutomationProperties.Name="{resources:UiText ResizeSplitView}" />
+                    <Border x:Name="RightPaneContainer" Grid.Column="2" IsVisible="False"
+                            BorderBrush="{DynamicResource SystemControlHighlightListAccentMediumBrush}" BorderThickness="1,0,0,0">
+                        <ContentControl x:Name="RightPaneHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+                    </Border>
+        <Border Grid.ColumnSpan="3" x:Name="WelcomeBackground" IsVisible="{Binding IsWelcomeVisible}" IsHitTestVisible="False"
                 Background="{DynamicResource WelcomeBackground}" />
-        <Grid Grid.Row="4" x:Name="WelcomeView" IsVisible="{Binding IsWelcomeVisible}"
+        <Grid Grid.ColumnSpan="3" x:Name="WelcomeView" IsVisible="{Binding IsWelcomeVisible}"
               MaxWidth="1100" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
               Margin="44,16">
             <Grid.ColumnDefinitions>
@@ -727,7 +770,7 @@
                            Foreground="{DynamicResource WelcomeSubtleForeground}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0" TextWrapping="Wrap" />
             </Grid>
         </Grid>
-        <Grid Grid.Row="4" x:Name="EmptyWorkspaceView" IsVisible="{Binding IsEmptyWorkspaceVisible}"
+        <Grid Grid.ColumnSpan="3" x:Name="EmptyWorkspaceView" IsVisible="{Binding IsEmptyWorkspaceVisible}"
               Background="{DynamicResource ReadingBackground}">
             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Width="288" Margin="32,20">
                 <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center" VerticalAlignment="Center">
@@ -779,12 +822,13 @@
                            Foreground="{DynamicResource WelcomeSubtleForeground}" TextWrapping="Wrap" />
             </StackPanel>
         </Grid>
-                <GridSplitter x:Name="CallFlowSplitter" Grid.Row="5" Classes="reading-splitter"
+                </Grid>
+                <GridSplitter x:Name="CallFlowSplitter" Grid.Row="2" Classes="reading-splitter"
                               Height="6" HorizontalAlignment="Stretch" VerticalAlignment="Center"
                               ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" Focusable="True"
                               IsVisible="{Binding CallFlowPanel.ShowSplitter}"
                               AutomationProperties.Name="{resources:UiText CallHierarchyResize}" />
-                <Border x:Name="CallFlowPanelHost" Grid.Row="6"
+                <Border x:Name="CallFlowPanelHost" Grid.Row="3"
                         IsVisible="{Binding CallFlowPanel.IsOpen}"
                         Background="{DynamicResource PanelBackground}"
                         BorderBrush="{DynamicResource SystemControlHighlightListAccentMediumBrush}"
@@ -1044,6 +1088,11 @@
                              Background="Transparent" BorderThickness="0" Padding="0" SelectionMode="Single"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
                              AutomationProperties.Name="{resources:UiText WorkspaceSearchResultsName}">
+                        <ListBox.ContextMenu>
+                            <ContextMenu x:Name="SearchResultsContextMenu">
+                                <MenuItem x:Name="SearchResultsContextOpenInRightPane" Header="{resources:UiText OpenInRightPaneMenu}" Click="SearchResultsOpenInRightPaneClicked" />
+                            </ContextMenu>
+                        </ListBox.ContextMenu>
                         <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
                         <ListBox.Styles><Style Selector="ListBoxItem"><Setter Property="Padding" Value="6,4" /><Setter Property="HorizontalContentAlignment" Value="Stretch" /></Style></ListBox.Styles>
                         <ListBox.ItemTemplate>

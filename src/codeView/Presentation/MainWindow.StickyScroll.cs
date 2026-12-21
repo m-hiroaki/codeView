@@ -39,10 +39,18 @@ internal sealed partial class MainWindow
         var view = editor.TextArea.TextView;
         view.VisualLinesChanged += (_, _) => UpdateStickyHeader(editor);
         view.ScrollOffsetChanged += (_, _) => UpdateStickyHeader(editor);
+        _viewModel.LeftPane.PropertyChanged += (_, change) =>
+        {
+            if (change.PropertyName == nameof(EditorPaneViewModel.Document))
+                RestartStickyScroll(editor);
+        };
         _viewModel.PropertyChanged += (_, change) =>
         {
-            if (change.PropertyName is nameof(MainWindowViewModel.Document) or nameof(MainWindowViewModel.StickyScrollEnabled))
+            if (change.PropertyName == nameof(MainWindowViewModel.StickyScrollEnabled))
+            {
                 RestartStickyScroll(editor);
+                _rightPaneControl?.RestartStickyScroll();
+            }
         };
 
         (Grid, TextBlock, TextBlock) FindStickyRow(string kind)
@@ -70,7 +78,7 @@ internal sealed partial class MainWindow
         _stickyTarget = null;
         _stickyIndex = -1;
         _stickyHeader!.IsVisible = false;
-        if (_closing || !_viewModel.StickyScrollEnabled || _viewModel.StickyFile is not { } file) return;
+        if (_closing || !_viewModel.StickyScrollEnabled || _viewModel.LeftPane.StickyFile is not { } file) return;
         var cancellation = new CancellationTokenSource();
         _stickyCancellation = cancellation;
         _stickyWork = ReadStickyScopesAsync(_stickyWork, editor, file, cancellation);
@@ -80,7 +88,7 @@ internal sealed partial class MainWindow
         CancellationTokenSource cancellation)
     {
         var ct = cancellation.Token;
-        bool IsActive() => !ct.IsCancellationRequested && !_closing && ReferenceEquals(file, _viewModel.StickyFile);
+        bool IsActive() => !ct.IsCancellationRequested && !_closing && ReferenceEquals(file, _viewModel.LeftPane.StickyFile);
         try
         {
             var (completed, ranges) = await ReadStickyScopesCoreAsync(
@@ -161,7 +169,7 @@ internal sealed partial class MainWindow
             header.Margin = new Thickness(0, origin.Y,
                 Math.Max(0, editor.Bounds.Width - origin.X - view.Bounds.Width), 0);
         }
-        if (_stickyTarget is { } target && ReferenceEquals(editor.Document, _viewModel.Document))
+        if (_stickyTarget is { } target && ReferenceEquals(editor.Document, _viewModel.LeftPane.Document))
         {
             _stickyTarget = null;
             if (target == StickyTarget(editor)) RevealBelowStickyHeader(editor, view);
@@ -252,7 +260,7 @@ internal sealed partial class MainWindow
     }
 
     private (long View, long Interaction, double Offset, int Caret) StickyTarget(TextEditor editor) =>
-        (_viewModel.ViewEpoch, _viewModel.InteractionEpoch, editor.TextArea.TextView.VerticalOffset, editor.CaretOffset);
+        (_viewModel.LeftPane.ViewEpoch, _viewModel.InteractionEpoch, editor.TextArea.TextView.VerticalOffset, editor.CaretOffset);
 
     private void KeepStickyTargetVisible(TextEditor editor)
     {

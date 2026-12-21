@@ -4,6 +4,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using AvaloniaEdit;
 using AvaloniaEdit.Document;
+using CodeView.Operations;
 using MarkView.Avalonia;
 
 namespace CodeView.Presentation;
@@ -47,19 +48,20 @@ internal sealed partial class MainWindow
         _diffSurface.AddHandler(PointerWheelChangedEvent, AdjustByWheel, RoutingStrategies.Tunnel);
         return;
 
-        void AdjustByWheel(object? sender, PointerWheelEventArgs wheel)
+        void AdjustByWheel(object? sender, PointerWheelEventArgs wheel) =>
+            HandlePaneFontWheel(EditorPaneId.Left, wheel);
+    }
+
+    private bool CanAdjustDocumentFont(EditorPaneId? sourcePane = null)
+    {
+        if (sourcePane is { } paneId)
         {
-            if (_closing || (!_viewModel.HasDocument && !_viewModel.IsVirtualDiffActive) || wheel.KeyModifiers != KeyModifiers.Control)
-            {
-                _fontWheelRemainder = 0;
-                return;
-            }
-            if (wheel.Delta.Y == 0 || !double.IsFinite(wheel.Delta.Y)) return;
-            wheel.Handled = true;
-            var (steps, remainder) = AccumulateDocumentFontWheel(_fontWheelRemainder, wheel.Delta.Y);
-            if (steps != 0) Run(() => SetDocumentFontSize(editor, _documentFontSize + steps));
-            _fontWheelRemainder = remainder;
+            var pane = _viewModel.GetPane(paneId);
+            return pane.HasDocument || pane.IsVirtualDiffActive;
         }
+        return _viewModel.HasDocument || _viewModel.IsVirtualDiffActive
+            || _viewModel.LeftPane.HasDocument || _viewModel.LeftPane.IsVirtualDiffActive
+            || _viewModel.RightPane is { HasDocument: true } or { IsVirtualDiffActive: true };
     }
 
     internal static (KeyGesture Increase, KeyGesture Decrease) CreateDocumentFontGestures(KeyModifiers modifier) =>
@@ -76,19 +78,21 @@ internal sealed partial class MainWindow
     internal static double LimitDocumentFontSize(double size) =>
         Math.Clamp(size, MinimumDocumentFontSize, MaximumDocumentFontSize);
 
-    private void SetDocumentFontSize(TextEditor editor, double size)
+    private void SetDocumentFontSize(TextEditor leftEditor, double size, EditorPaneId? sourcePane = null)
     {
-        if (_closing || (!_viewModel.HasDocument && !_viewModel.IsVirtualDiffActive)) return;
+        if (_closing || !CanAdjustDocumentFont(sourcePane)) return;
         _fontWheelRemainder = 0;
         var next = LimitDocumentFontSize(size);
         if (next == _documentFontSize) return;
-        if (VisibleMarkdownViewer is null && _viewModel.HasDocument) KeepSourcePositionOnFontChange(editor);
-        _documentFontSize = editor.FontSize = next;
+        var previous = _documentFontSize;
+        if (LeftVisibleMarkdownViewer is null && _viewModel.LeftPane.HasDocument) KeepSourcePositionOnFontChange(leftEditor);
+        _documentFontSize = leftEditor.FontSize = next;
         _stickyType.Number.FontSize = _stickyType.Code.FontSize = next;
         _stickyMethod.Number.FontSize = _stickyMethod.Code.FontSize = next;
         _diffSurface.ApplyFontSize(next);
-        if (VisibleMarkdownViewer is null && _viewModel.HasDocument) editor.TextArea.TextView.InvalidateMeasure();
-        if (VisibleMarkdownViewer is { } viewer) ApplyMarkdownFont(viewer);
+        if (LeftVisibleMarkdownViewer is null && _viewModel.LeftPane.HasDocument) leftEditor.TextArea.TextView.InvalidateMeasure();
+        if (LeftVisibleMarkdownViewer is { } viewer) ApplyMarkdownFont(viewer);
+        _rightPaneControl?.ApplyFontSize(next, previous);
     }
 
     internal static bool IsFontViewportLayoutReady(bool measureValid, bool arrangeValid) =>
@@ -112,7 +116,7 @@ internal sealed partial class MainWindow
     private void KeepSourcePositionOnFontChange(TextEditor editor)
     {
         var view = editor.TextArea.TextView;
-        var epoch = _viewModel.ViewEpoch;
+        var epoch = _viewModel.LeftPane.ViewEpoch;
         var interaction = _viewModel.InteractionEpoch;
         if (_fontViewport is { } pending && pending.View == epoch && ReferenceEquals(pending.Document, editor.Document))
         {
@@ -129,8 +133,8 @@ internal sealed partial class MainWindow
             if (!_closing && !IsFontViewportLayoutReady(view.IsMeasureValid, view.IsArrangeValid)) return;
             var saved = _fontViewport;
             CancelFontViewportRestore(editor);
-            if (saved is not { } anchor || !ShouldRestoreFontViewport(_closing, VisibleMarkdownViewer is not null,
-                ReferenceEquals(anchor.Document, editor.Document), anchor.View, _viewModel.ViewEpoch,
+            if (saved is not { } anchor || !ShouldRestoreFontViewport(_closing, LeftVisibleMarkdownViewer is not null,
+                ReferenceEquals(anchor.Document, editor.Document), anchor.View, _viewModel.LeftPane.ViewEpoch,
                 anchor.Interaction, _viewModel.InteractionEpoch)) return;
             view.EnsureVisualLines();
             var scrollable = (IScrollable)view;

@@ -31,8 +31,11 @@ internal sealed partial class MainWindow
     private bool _isPdfPreviewOpen;
     private (string Query, MarkdownFindOptions Options) _markdownFind;
     private bool _markdownFindQueued;
-    private MarkdownViewer? VisibleMarkdownViewer => _markdownSurface.IsVisible
+    private MarkdownHeadingAnchorTracker? _leftMarkdownAnchorTracker;
+    private MarkdownViewer? LeftVisibleMarkdownViewer => _markdownSurface.IsVisible
         && _markdownSurface.Child is MarkdownPreview { Child: MarkdownViewer viewer } ? viewer : null;
+    private MarkdownViewer? VisibleMarkdownViewer =>
+        IsRightPaneActive ? _rightPaneControl!.VisibleMarkdownViewer : LeftVisibleMarkdownViewer;
 
     private void ConfigureMarkdownView(KeyModifiers modifier)
     {
@@ -42,7 +45,7 @@ internal sealed partial class MainWindow
         _exportMarkdownPdfMenu = this.FindControl<MenuItem>("ExportMarkdownPdfMenu")!;
         _markdownSurface.AddHandler(PointerPressedEvent, (_, pointer) =>
         {
-            if (_closing || VisibleMarkdownViewer is not { } viewer)
+            if (_closing || LeftVisibleMarkdownViewer is not { } viewer)
                 return;
             if (ShouldClearMarkdownSelectionOnPointerPressed(
                     viewer.HasSelection,
@@ -76,27 +79,28 @@ internal sealed partial class MainWindow
                 await RunAsync(OpenMarkdownPdfPreviewAsync);
             }
         }, RoutingStrategies.Tunnel, handledEventsToo: true);
-        Closed += (_, _) => ShowMarkdownPreview(false);
-        _viewModel.RevealSource += () => ShowMarkdownPreview(false);
-        _viewModel.InFileSearch.PropertyChanged += (_, change) =>
+        Closed += (_, _) => ShowLeftMarkdownPreview(false);
+        _viewModel.LeftPane.RevealSource += () => ShowLeftMarkdownPreview(false);
+        _viewModel.LeftPane.InFileSearch.PropertyChanged += (_, change) =>
         {
-            if (VisibleMarkdownViewer is null) return;
-            if (change.PropertyName == nameof(InFileSearchViewModel.IsVisible) && !_viewModel.InFileSearch.IsVisible)
+            if (LeftVisibleMarkdownViewer is null) return;
+            if (change.PropertyName == nameof(InFileSearchViewModel.IsVisible) && !_viewModel.LeftPane.InFileSearch.IsVisible)
                 RefreshMarkdownFind();
             else if (change.PropertyName is nameof(InFileSearchViewModel.IsVisible) or nameof(InFileSearchViewModel.Query)
                 or nameof(InFileSearchViewModel.MatchCase) or nameof(InFileSearchViewModel.WholeWord))
                 QueueMarkdownFind();
         };
-        _viewModel.PropertyChanged += (_, change) =>
+        _viewModel.LeftPane.PropertyChanged += (_, change) =>
         {
-            if (change.PropertyName != nameof(MainWindowViewModel.Document)) return;
+            if (change.PropertyName != nameof(EditorPaneViewModel.Document)) return;
             var hadDocumentFocus = _sourceSurface.IsKeyboardFocusWithin || _markdownSurface.IsKeyboardFocusWithin;
-            var document = _viewModel.Document;
-            var path = _viewModel.FilePath;
+            var document = _viewModel.LeftPane.Document;
+            var path = _viewModel.LeftPane.FilePath;
             var transition = PlanMarkdownDocumentTransition(path, document?.TextLength);
-            _markdownViewMenu.IsEnabled = transition.CanPreview;
-            ResetMarkdownPreview(revealSource: transition.RevealSourceImmediately);
-            if (!transition.CanPreview) return;
+            var shouldAutoPreview = transition.CanPreview && _viewModel.LeftPane.MarkdownPreviewPreference != false;
+            ResetMarkdownPreview(revealSource: !shouldAutoPreview);
+            UpdateActivePaneMarkdownChrome();
+            if (!shouldAutoPreview) return;
             var generation = _markdownPreviewGeneration;
             _markdownPreviewRequested = true;
             _markdownPreviewFocusRequested = hadDocumentFocus;
@@ -104,8 +108,8 @@ internal sealed partial class MainWindow
             Dispatcher.UIThread.Post(() =>
             {
                 if (!_closing && _markdownPreviewRequested && generation == _markdownPreviewGeneration
-                    && ReferenceEquals(document, _viewModel.Document))
-                    ShowMarkdownPreview(true);
+                    && ReferenceEquals(document, _viewModel.LeftPane.Document))
+                    ShowLeftMarkdownPreview(true);
             }, transition.PreviewPriority);
         };
     }
@@ -123,8 +127,8 @@ internal sealed partial class MainWindow
 
     private void RefreshMarkdownFind()
     {
-        if (VisibleMarkdownViewer is not { } viewer) return;
-        var search = _viewModel.InFileSearch;
+        if (LeftVisibleMarkdownViewer is not { } viewer) return;
+        var search = _viewModel.LeftPane.InFileSearch;
         var query = search.IsVisible ? search.Query : "";
         var options = (search.MatchCase ? MarkdownFindOptions.MatchCase : MarkdownFindOptions.None)
             | (search.WholeWord ? MarkdownFindOptions.WholeWord : MarkdownFindOptions.None);
@@ -225,7 +229,14 @@ internal sealed partial class MainWindow
     private void ToggleMarkdownView()
     {
         if (_closing || !_markdownViewMenu.IsEnabled) return;
-        ShowMarkdownPreview(!_markdownSurface.IsVisible);
+        if (IsRightPaneActive)
+        {
+            _rightPaneControl!.ToggleMarkdownView();
+            return;
+        }
+        var nextShow = !_markdownSurface.IsVisible;
+        _viewModel.SavePaneMarkdownPreviewPreference(EditorPaneId.Left, nextShow);
+        ShowLeftMarkdownPreview(nextShow);
         if (_markdownSurface.Child is MarkdownPreview { Child: MarkdownViewer viewer })
             viewer.Focus();
         else
@@ -234,27 +245,59 @@ internal sealed partial class MainWindow
 
     private void FocusActiveDocument()
     {
-        if (VisibleMarkdownViewer is { } preview)
+        if (IsRightPaneActive)
+        {
+            _rightPaneControl!.FocusActiveDocument();
+            return;
+        }
+        if (LeftVisibleMarkdownViewer is { } preview)
             preview.Focus();
         else if (_markdownPreviewRequested)
             _markdownPreviewFocusRequested = true;
-        else if (_viewModel.IsVirtualDiffActive)
+        else if (_viewModel.LeftPane.IsVirtualDiffActive)
             _diffSurface.FocusActiveEditor();
-        else if (_viewModel.IsImageActive)
+        else if (_viewModel.LeftPane.IsImageActive)
             _imageSurface.Focus();
-        else if (_viewModel.HasDocument)
+        else if (_viewModel.LeftPane.HasDocument)
             this.FindControl<TextEditor>("Editor")!.TextArea.Focus();
     }
 
     private void RefreshMarkdownTheme()
     {
-        if (VisibleMarkdownViewer is null) return;
+        if (LeftVisibleMarkdownViewer is null) return;
         var hadFocus = _markdownSurface.IsKeyboardFocusWithin;
-        var savedOffset = _markdownContentsScrollViewer?.Offset;
+        var savedOffset = ReferenceEquals(_markdownContentsViewer, LeftVisibleMarkdownViewer)
+            ? _markdownContentsScrollViewer?.Offset : null;
         ResetMarkdownPreview(revealSource: false);
         _markdownPendingScrollOffset = savedOffset;
-        ShowMarkdownPreview(true);
-        if (hadFocus) VisibleMarkdownViewer?.Focus();
+        ShowLeftMarkdownPreview(true);
+        if (hadFocus) LeftVisibleMarkdownViewer?.Focus();
+    }
+
+    internal void UpdateActivePaneMarkdownChrome()
+    {
+        if (_closing || _markdownViewMenu is null) return;
+        var activeViewer = VisibleMarkdownViewer;
+        var activeTracker = IsRightPaneActive ? _rightPaneControl!.MarkdownAnchorTracker : _leftMarkdownAnchorTracker;
+        var canPreview = IsRightPaneActive
+            ? _rightPaneControl!.CanPreviewCurrentDocument
+            : _viewModel.LeftPane.Document is { } doc && CanPreviewMarkdown(_viewModel.LeftPane.FilePath, doc.TextLength);
+
+        _markdownViewMenu.IsEnabled = canPreview;
+        _markdownViewMenu.Header = activeViewer is not null ? UiStrings.ShowSource : UiStrings.ShowMarkdown;
+        if (_exportMarkdownPdfMenu is not null)
+            _exportMarkdownPdfMenu.IsEnabled = activeViewer is not null && !_isPdfPreviewOpen;
+        _viewModel.SymbolsPanel.SetMarkdownPreview(activeViewer is not null);
+
+        if (activeViewer is not null && activeTracker is not null)
+        {
+            if (!ReferenceEquals(_markdownContentsViewer, activeViewer))
+                StartMarkdownContents(activeViewer, activeTracker);
+        }
+        else if (_markdownContentsViewer is not null)
+        {
+            ResetMarkdownContents();
+        }
     }
 
     private void ResetMarkdownPreview(bool revealSource)
@@ -263,23 +306,33 @@ internal sealed partial class MainWindow
         _markdownPreviewRequested = false;
         _markdownPreviewFocusRequested = false;
         CloseMarkdownLightbox(restoreFocus: false);
-        ResetMarkdownContents();
-        _viewModel.SymbolsPanel.SetMarkdownPreview(false);
-        if (VisibleMarkdownViewer is { } previous) previous.ClearFind();
+        if (ReferenceEquals(_markdownContentsViewer, LeftVisibleMarkdownViewer))
+            ResetMarkdownContents();
+        if (LeftVisibleMarkdownViewer is { } previous) previous.ClearFind();
         _markdownSurface.IsVisible = false;
         _sourceSurface.IsVisible = revealSource;
         _markdownSurface.Child = null;
+        _leftMarkdownAnchorTracker?.Clear();
+        _leftMarkdownAnchorTracker = null;
         _markdownFind = default;
-        _viewModel.InFileSearch.SetRenderedMarkdown(false);
+        _viewModel.LeftPane.InFileSearch.SetRenderedMarkdown(false);
         _markdownLifetime?.Cancel();
         _markdownLifetime?.Dispose();
         _markdownLifetime = null;
-        _markdownViewMenu.Header = UiStrings.ShowMarkdown;
-        if (_exportMarkdownPdfMenu is not null)
-            _exportMarkdownPdfMenu.IsEnabled = false;
+        UpdateActivePaneMarkdownChrome();
     }
 
     private void ShowMarkdownPreview(bool show)
+    {
+        if (IsRightPaneActive)
+        {
+            _rightPaneControl!.ShowMarkdownPreview(show, persistPreference: false);
+            return;
+        }
+        ShowLeftMarkdownPreview(show);
+    }
+
+    private void ShowLeftMarkdownPreview(bool show)
     {
         var focusRequested = _markdownPreviewFocusRequested;
         if (!show)
@@ -292,18 +345,19 @@ internal sealed partial class MainWindow
         _markdownPreviewFocusRequested = false;
         if (_markdownSurface.IsVisible)
             return;
-        if (_viewModel.Document is not { } document
-            || !CanPreviewMarkdown(_viewModel.FilePath, document.TextLength))
+        if (_viewModel.LeftPane.Document is not { } document
+            || !CanPreviewMarkdown(_viewModel.LeftPane.FilePath, document.TextLength))
         {
             ResetMarkdownPreview(revealSource: true);
             return;
         }
 
-        var focusPreview = ShouldFocusMarkdownPreview(
-            focusRequested,
-            _sourceSurface.IsKeyboardFocusWithin,
-            FocusManager?.GetFocusedElement() is not null);
-        var path = _viewModel.FilePath;
+        var focusPreview = _viewModel.ActivePaneId == EditorPaneId.Left
+            && ShouldFocusMarkdownPreview(
+                focusRequested,
+                _sourceSurface.IsKeyboardFocusWithin,
+                FocusManager?.GetFocusedElement() is not null);
+        var path = _viewModel.LeftPane.FilePath;
         var lifetime = new CancellationTokenSource();
         _markdownLifetime = lifetime;
         var ct = lifetime.Token;
@@ -323,6 +377,7 @@ internal sealed partial class MainWindow
             };
             viewer.Extensions.Add(new LocalMarkdownImages(path));
             var anchorTracker = new MarkdownHeadingAnchorTracker();
+            _leftMarkdownAnchorTracker = anchorTracker;
             viewer.Extensions.Add(anchorTracker);
             viewer.UseTextMateHighlighting();
             viewer.UseMermaid();
@@ -331,10 +386,10 @@ internal sealed partial class MainWindow
             viewer.Markdown = document.Text;
             viewer.PropertyChanged += (_, change) =>
             {
-                if (ReferenceEquals(VisibleMarkdownViewer, viewer)
+                if (ReferenceEquals(LeftVisibleMarkdownViewer, viewer)
                     && (change.Property == MarkdownViewer.FindMatchCountProperty
                         || change.Property == MarkdownViewer.CurrentFindMatchIndexProperty))
-                    _viewModel.InFileSearch.SetMarkdownMatches(viewer.FindMatchCount, viewer.CurrentFindMatchIndex);
+                    _viewModel.LeftPane.InFileSearch.SetMarkdownMatches(viewer.FindMatchCount, viewer.CurrentFindMatchIndex);
             };
             var preview = new MarkdownPreview { Child = viewer };
             viewer.TemplateApplied += (_, args) =>
@@ -345,21 +400,18 @@ internal sealed partial class MainWindow
             _markdownSurface.Child = preview;
             _sourceSurface.IsVisible = false;
             _markdownSurface.IsVisible = true;
-            _viewModel.SymbolsPanel.SetMarkdownPreview(true);
             InitializeMarkdownFont(viewer);
-            StartMarkdownContents(viewer, anchorTracker);
             AttachMarkdownLightboxTriggers(viewer);
             AttachMarkdownContextMenu(viewer);
-            _viewModel.InFileSearch.SetRenderedMarkdown(true);
+            _viewModel.LeftPane.InFileSearch.SetRenderedMarkdown(true);
             RefreshMarkdownFind();
-            _markdownViewMenu.Header = UiStrings.ShowSource;
-            _exportMarkdownPdfMenu.IsEnabled = !_isPdfPreviewOpen;
+            UpdateActivePaneMarkdownChrome();
             if (focusPreview) viewer.Focus();
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or NotSupportedException
             or Avalonia.Markup.Xaml.XamlLoadException or System.IO.IOException)
         {
-            ShowMarkdownPreview(false);
+            ShowLeftMarkdownPreview(false);
         }
     }
 

@@ -370,6 +370,14 @@ WindowsとmacOSで同じAvalonia `Menu` を使用する。☰を押すか、Alt�
   - ファイルツリーを非表示にする際、`FileTreePane.IsKeyboardFocusWithin` が真（`FileTreeList`・`QuickOpenFilterBox`・`QuickOpenResultsList`・ツリーヘッダーボタン等にフォーカスがある場合）であれば、本文エディタ等へフォーカスを復帰する（優先順：`FocusActiveDocument()` による Markdown プレビュー／仮想 Diff／画像／ソース本文 `Editor.TextArea` → `IsWelcomeVisible` 時は `EmptyOpenFolderButton` → 空ワークスペース時は `WorkspaceEmptyOpenFileButton` → フォールバックとして `MainWindow`）。ツリー外にフォーカスがある場合はフォーカスを奪わない。
   - 非表示時は既存の `ConfigureResizablePanels` / `UpdateTree()` により `FileTreePane` と `FileTreeSplitter` を隠して直前幅（初期 280 DIP）を退避し本文領域を全幅へ広げ、再表示時に退避幅を復元する。
 
+### 7.15 左右 2 ペイン限定のエディタ分割（Split View・設計案 #121）
+
+既存の `Presentation`・`Operations` 境界を維持したまま、中央領域を左右 2 ペイン限定（縦分割・3 ペイン以上・ドッキング・設定 JSON 永続化なし）で分割表示する設計を [17 左右 2 ペイン限定のエディタ分割](17-split-view.md) に定める。
+
+- **UI 構造と右ペイン遅延生成・完全解放**: 1 ペイン分の表示部品・状態を `EditorPaneControl` / `EditorPaneViewModel` へ分離し、`MainWindow` の `SplitWorkspaceGrid`（`LeftPaneHost`・`SplitViewSplitter`・`RightPaneHost`）へ配置する。起動時および 1 ペイン時は右ペインの UI・ViewModel インスタンスを生成せず（インスタンス数 `0`）、2 ペイン移行時に遅延生成し、分割解除または片側 0 件による自動 1 ペイン復帰時に `EditorPaneControl.DetachAndDispose()` および `EditorPaneViewModel.Dispose()` で参照・イベント購読を即時解放する。
+- **幅制約・狭幅縮退とショートカット**: ウィンドウ最小幅（`680` DIP）およびサイドバー最小幅（ツリー `160` DIP・右サイドバー `252` DIP）を変更せず、`SplitLayoutMath` により通常幅（`W_center >= 486` DIP）では各ペイン `240` DIP、狭幅時（`W_center < 486` DIP）は `min(240, max(0, floor((W_center - 6) / 2)))` へ動的縮退させる。分割トグルは `Ctrl+\`（Windows）／`Cmd+\`（macOS、US / JIS 配列差吸収付き）、アクティブペイン切替は `F6`（画像ビューア `Ctrl+1` との衝突回避）とする。
+- **アクティブペイン連動と特殊タブ**: タイトルバー・ステータスバー・右サイドバー（シンボル／Markdown 目次／Git 履歴）・Blame・ツリー・検索結果・`F12`/`F1`/`F2`/Reading Trail/`Ctrl+G`/`Ctrl+F` は `ActivePane` へ連動する。狭幅ペイン（`520` DIP 未満）での Diff 初期表示は `Unified` へ自動選択（ユーザー明示切替を優先）し、履歴連動プレビュー Diff 枠は所属ペイン内で差し替える。
+
 ## 8. 例外境界と終了
 
 想定するI/O・不正条件は型付き失敗へ変換し、未知の例外を0件や成功へ変換しない。OperationSessionはTaskの終了を必ず観測する。対応する取消要求の`OperationCanceledException`だけを取消として扱う。

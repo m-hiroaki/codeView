@@ -123,6 +123,7 @@ internal sealed partial class GuiPerformanceProbe
             await CheckIdentifierClicksAsync(Require, ct);
             await CheckEditorContextMenuAsync(Require, ct);
             await CheckGoToLineAsync(unicode, Require, ct);
+            await CheckSplitViewAsync(unicode, Require, ct);
             _editor.TextArea.Focus();
             RaiseSearchKey(_editor.TextArea, new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.LeftAlt, KeyModifiers = KeyModifiers.Alt });
             RaiseSearchKey(_editor.TextArea, new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.LeftAlt, KeyModifiers = KeyModifiers.Alt });
@@ -2769,6 +2770,197 @@ internal sealed partial class GuiPerformanceProbe
         require(openedByShortcut && closedByEscape && reopenedByStatus && closedOnTabChange,
             "go-to-line-shortcut-and-escape");
 
+        _editor.TextArea.ClearSelection();
+        _editor.CaretOffset = 0;
+        _editor.TextArea.Focus();
+        await Frame(ct);
+    }
+
+    private async Task CheckSplitViewAsync(string secondaryPath, Action<bool, string> require, CancellationToken ct)
+    {
+        var modifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+        var splitMenu = _window.FindControl<MenuItem>("SplitEditorMenu")!;
+        var switchMenu = _window.FindControl<MenuItem>("SwitchActivePaneMenu")!;
+        var splitter = _window.FindControl<GridSplitter>("SplitViewSplitter")!;
+        var splitGrid = _window.FindControl<Grid>("SplitWorkspaceGrid")!;
+        var leftActiveBar = _window.FindControl<Border>("LeftPaneActiveBar")!;
+
+        var mainWindow = (MainWindow)_window;
+        // 1. 1 ペイン起動直後は右ペイン UI・ViewModel ともに未生成
+        require(!_viewModel.IsSplit
+            && _viewModel.RightPane is null
+            && mainWindow.RightPaneControl is null
+            && !splitter.IsVisible
+            && !leftActiveBar.IsVisible
+            && splitMenu.IsEnabled
+            && !switchMenu.IsEnabled,
+            "split-view-single-pane-no-right-control");
+
+        // 2. Ctrl+\ / Cmd+\ で右へ分割（同一 TextDocument 共有・右ペイン生成・アクティブ切替）
+        _editor.TextArea.Focus();
+        var splitKey = new KeyEventArgs
+        {
+            RoutedEvent = InputElement.KeyDownEvent,
+            Key = Key.OemPipe,
+            PhysicalKey = PhysicalKey.Backslash,
+            KeyModifiers = modifier
+        };
+        RaiseSearchKey(_editor.TextArea, splitKey);
+        await Frame(ct);
+        await Frame(ct);
+
+        var rightControl = mainWindow.RightPaneControl;
+        require(splitKey.Handled
+            && _viewModel.IsSplit
+            && _viewModel.RightPane is not null
+            && rightControl is not null
+            && !rightControl.IsDetached
+            && _viewModel.ActivePaneId == EditorPaneId.Right
+            && splitter.IsVisible
+            && leftActiveBar.IsVisible
+            && switchMenu.IsEnabled
+            && ReferenceEquals(_editor.Document, rightControl.Editor.Document),
+            "split-view-shortcut-splits-and-shares-document");
+
+        // 3. 独立カーソル位置・TextArea IME 変換中の F6 抑止・F6 によるアクティブペイン往復切替
+        _editor.TextArea.Caret.Location = new AvaloniaEdit.Document.TextLocation(1, 1);
+        rightControl!.Editor.TextArea.Caret.Location = new AvaloniaEdit.Document.TextLocation(3, 1);
+        await Frame(ct);
+
+        // レビュー指摘 #5: 読み取り専用 TextArea は IME クライアントを持たないこと、および IME 入力可能なコントロールで変換中（preedit）の F6 が抑止されること
+        var editorImeRequest = new TextInputMethodClientRequestedEventArgs
+        {
+            RoutedEvent = InputElement.TextInputMethodClientRequestedEvent
+        };
+        rightControl.Editor.TextArea.RaiseEvent(editorImeRequest);
+        var readOnlyAreaHasNoImeClient = editorImeRequest.Client is null;
+
+        rightControl.ShowInFileSearch();
+        await Frame(ct);
+        var rightInFileQuery = rightControl.FindControl<TextBox>("PaneInFileQuery")!;
+        rightInFileQuery.Focus();
+        await Frame(ct);
+        var queryImeRequest = new TextInputMethodClientRequestedEventArgs
+        {
+            RoutedEvent = InputElement.TextInputMethodClientRequestedEvent
+        };
+        rightInFileQuery.RaiseEvent(queryImeRequest);
+        var wrappedByObserver = queryImeRequest.Client is ObservingTextInputMethodClient;
+        var f6BlockedDuringIme = false;
+        if (queryImeRequest.Client is { } activeImeClient)
+        {
+            activeImeClient.SetPreeditText("変換中");
+            var f6DuringIme = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.F6 };
+            RaiseSearchKey(rightInFileQuery, f6DuringIme);
+            await Frame(ct);
+            f6BlockedDuringIme = !f6DuringIme.Handled && _viewModel.ActivePaneId == EditorPaneId.Right;
+            activeImeClient.SetPreeditText(null);
+            await Frame(ct);
+        }
+        rightControl.HideInFileSearch();
+        await Frame(ct);
+        require(readOnlyAreaHasNoImeClient && wrappedByObserver && f6BlockedDuringIme,
+            "split-view-f6-suppressed-during-editor-ime");
+
+        var f6ToLeft = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.F6 };
+        RaiseSearchKey(rightControl.Editor.TextArea, f6ToLeft);
+        await Frame(ct);
+        var switchedToLeft = f6ToLeft.Handled && _viewModel.ActivePaneId == EditorPaneId.Left
+            && _editor.TextArea.Caret.Line == 1 && rightControl.Editor.TextArea.Caret.Line == 3;
+
+        var f6ToRight = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.F6 };
+        RaiseSearchKey(_editor.TextArea, f6ToRight);
+        await Frame(ct);
+        require(switchedToLeft && f6ToRight.Handled && _viewModel.ActivePaneId == EditorPaneId.Right,
+            "split-view-f6-switches-active-pane-and-independent-caret");
+
+        // レビュー指摘 #3: 右ペインをアクティブにして Ctrl+ホイールした際、右ペイン基準でフォント拡大・両ペイン同期されること
+        var initialFontSize = rightControl.Editor.FontSize;
+        var rightSourceSurface = rightControl.FindControl<Grid>("PaneSourceSurface")!;
+        using var wheelPointer = new Pointer(Pointer.GetNextFreeId(), PointerType.Mouse, isPrimary: true);
+        PointerWheelEventArgs RaiseRightWheel(Vector delta)
+        {
+            var rootPoint = rightSourceSurface.TranslatePoint(new Point(12, 12), _window) ?? new Point(12, 12);
+            var args = new PointerWheelEventArgs(
+                rightSourceSurface,
+                wheelPointer,
+                _window,
+                rootPoint,
+                0,
+                new PointerPointProperties(),
+                KeyModifiers.Control,
+                delta);
+            _scriptedRowPointer = args;
+            try { rightSourceSurface.RaiseEvent(args); }
+            finally { _scriptedRowPointer = null; }
+            return args;
+        }
+        var zoomInWheel = RaiseRightWheel(new Vector(0, 1));
+        await Frame(ct);
+        var zoomedRightAndLeft = zoomInWheel.Handled
+            && rightControl.Editor.FontSize > initialFontSize
+            && Math.Abs(_editor.FontSize - rightControl.Editor.FontSize) < 0.01;
+        RaiseRightWheel(new Vector(0, -1));
+        await Frame(ct);
+        require(zoomedRightAndLeft && Math.Abs(rightControl.Editor.FontSize - initialFontSize) < 0.01,
+            "split-view-right-pane-ctrl-wheel-zooms-both-panes");
+
+        // 4. 右ペインで別ファイルを開き、狭幅 680 DIP + 両サイドバーでもオーバーフローせず 2 ペイン維持
+        await _viewModel.OpenPathInRightPaneAsync(CodeView.Contracts.SourcePath.Create(secondaryPath, Path.GetDirectoryName(secondaryPath)!));
+        await _viewModel.PendingWork.WaitAsync(ct);
+        await Frame(ct);
+
+        var savedWidth = _window.Width;
+        var savedSearchVisible = _viewModel.SearchPanel.IsVisible;
+        try
+        {
+            _viewModel.SearchPanel.IsVisible = true;
+            _window.Width = 680;
+            await Frame(ct);
+            await Frame(ct);
+
+            var cols = splitGrid.ColumnDefinitions;
+            var totalCenter = splitGrid.Bounds.Width;
+            require(_viewModel.IsSplit
+                && cols[0].ActualWidth > 0 && cols[2].ActualWidth > 0
+                && cols[0].ActualWidth + cols[1].ActualWidth + cols[2].ActualWidth <= totalCenter + 2.0,
+                "split-view-narrow-680-layout-no-overflow");
+        }
+        finally
+        {
+            _viewModel.SearchPanel.IsVisible = savedSearchVisible;
+            _window.Width = savedWidth;
+            await Frame(ct);
+        }
+
+        // 5. 再度の Ctrl+\ / Cmd+\ で分割解除・右ペイン完全破棄・1 ペイン復帰
+        var unsplitKey = new KeyEventArgs
+        {
+            RoutedEvent = InputElement.KeyDownEvent,
+            Key = Key.OemPipe,
+            PhysicalKey = PhysicalKey.Backslash,
+            KeyModifiers = modifier
+        };
+        RaiseSearchKey(rightControl.Editor.TextArea, unsplitKey);
+        await Frame(ct);
+        await Frame(ct);
+
+        require(unsplitKey.Handled
+            && !_viewModel.IsSplit
+            && _viewModel.RightPane is null
+            && mainWindow.RightPaneControl is null
+            && rightControl.IsDetached
+            && !splitter.IsVisible
+            && !leftActiveBar.IsVisible,
+            "split-view-unsplit-detaches-right-pane");
+
+        // 追加した secondaryPath タブを閉じて後続テスト用に 1 タブ状態へ戻す
+        while (_viewModel.LeftPane.Tabs.Count > 1)
+        {
+            var extra = _viewModel.LeftPane.Tabs.LastOrDefault(t => string.Equals(t.FullPath, secondaryPath, StringComparison.OrdinalIgnoreCase));
+            if (extra is null) break;
+            _viewModel.CloseTab(extra);
+        }
         _editor.TextArea.ClearSelection();
         _editor.CaretOffset = 0;
         _editor.TextArea.Focus();

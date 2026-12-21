@@ -85,7 +85,8 @@ internal static class GoToLineParser
 
 internal sealed partial class MainWindow
 {
-    private bool IsGoToLineVisible => this.FindControl<Border>("GoToLineBar")?.IsVisible == true;
+    private bool IsLeftGoToLineVisible => this.FindControl<Border>("GoToLineBar")?.IsVisible == true;
+    private bool IsGoToLineVisible => IsLeftGoToLineVisible || _rightPaneControl?.IsGoToLineVisible == true;
 
     private void ConfigureGoToLine(KeyModifiers modifier)
     {
@@ -111,17 +112,19 @@ internal sealed partial class MainWindow
                 ClearGoToLineError();
         };
 
-        _viewModel.PropertyChanged += (_, change) =>
+        _viewModel.LeftPane.PropertyChanged += (_, change) =>
         {
-            if (change.PropertyName is nameof(MainWindowViewModel.Document) or nameof(MainWindowViewModel.HasDocument)
-                && IsGoToLineVisible)
-                HideGoToLine(restoreFocus: false);
+            if (change.PropertyName is nameof(EditorPaneViewModel.Document) or nameof(EditorPaneViewModel.HasDocument)
+                && IsLeftGoToLineVisible)
+                HideLeftGoToLine(restoreFocus: false);
         };
     }
 
     private bool HandleGoToLineKey(KeyEventArgs key)
     {
-        if (!IsGoToLineVisible) return false;
+        if (_rightPaneControl is { IsGoToLineVisible: true } rightPane && rightPane.HandleGoToLineKey(key))
+            return true;
+        if (!IsLeftGoToLineVisible) return false;
         var input = this.FindControl<TextBox>("GoToLineInput")!;
         if (key.Key == Key.Enter)
         {
@@ -142,7 +145,7 @@ internal sealed partial class MainWindow
             && !IsComposing(input))
         {
             key.Handled = true;
-            Run(() => HideGoToLine(restoreFocus: true));
+            Run(() => HideLeftGoToLine(restoreFocus: true));
             return true;
         }
         return false;
@@ -150,7 +153,12 @@ internal sealed partial class MainWindow
 
     private void ShowGoToLine()
     {
-        if (_closing || !_viewModel.HasDocument || _viewModel.Document is not { } document
+        if (IsRightPaneActive)
+        {
+            _rightPaneControl!.ShowGoToLine();
+            return;
+        }
+        if (_closing || !_viewModel.LeftPane.HasDocument || _viewModel.LeftPane.Document is not { } document
             || IsProbeProjectionForGoToLine())
             return;
 
@@ -170,25 +178,31 @@ internal sealed partial class MainWindow
 
     private void ToggleGoToLine()
     {
-        if (IsGoToLineVisible)
-            HideGoToLine(restoreFocus: true);
+        if (IsRightPaneActive)
+        {
+            if (_rightPaneControl!.IsGoToLineVisible) _rightPaneControl.HideGoToLine(restoreFocus: true);
+            else _rightPaneControl.ShowGoToLine();
+            return;
+        }
+        if (IsLeftGoToLineVisible)
+            HideLeftGoToLine(restoreFocus: true);
         else
             ShowGoToLine();
     }
 
-    private void HideGoToLine(bool restoreFocus = true)
+    private void HideLeftGoToLine(bool restoreFocus = true)
     {
         ClearGoToLineError();
         var bar = this.FindControl<Border>("GoToLineBar")!;
         bar.IsVisible = false;
-        if (!restoreFocus || _closing || !_viewModel.HasDocument) return;
-        if (VisibleMarkdownViewer is { } preview) preview.Focus();
+        if (!restoreFocus || _closing || !_viewModel.LeftPane.HasDocument) return;
+        if (LeftVisibleMarkdownViewer is { } preview) preview.Focus();
         else this.FindControl<TextEditor>("Editor")!.TextArea.Focus();
     }
 
     private void SubmitGoToLine()
     {
-        if (_closing || !_viewModel.HasDocument || _viewModel.Document is not { } document
+        if (_closing || !_viewModel.LeftPane.HasDocument || _viewModel.LeftPane.Document is not { } document
             || IsProbeProjectionForGoToLine())
             return;
 
@@ -200,7 +214,7 @@ internal sealed partial class MainWindow
         switch (status)
         {
             case GoToLineParseStatus.Valid:
-                HideGoToLine(restoreFocus: false);
+                HideLeftGoToLine(restoreFocus: false);
                 NavigateToLine(editor, document, target.Line, target.Column);
                 break;
             case GoToLineParseStatus.LineOutOfRange:
@@ -217,7 +231,7 @@ internal sealed partial class MainWindow
     private void NavigateToLine(TextEditor editor, TextDocument document, int line, int column)
     {
         var origin = _viewModel.CaptureSymbolJumpOrigin();
-        ShowMarkdownPreview(false);
+        ShowLeftMarkdownPreview(false);
         var (offset, targetLine, clampedColumn) = GoToLineParser.ResolveOffset(document, line, column);
         ExpandBracketFoldsAt(offset);
         editor.Select(offset, 0);
@@ -240,11 +254,11 @@ internal sealed partial class MainWindow
         }
 
         var interaction = _viewModel.InteractionEpoch;
-        var document = _viewModel.Document;
+        var document = _viewModel.LeftPane.Document;
         Dispatcher.UIThread.Post(() =>
         {
             if (!_closing && _viewModel.InteractionEpoch == interaction
-                && IsGoToLineVisible && ReferenceEquals(_viewModel.Document, document)
+                && IsLeftGoToLineVisible && ReferenceEquals(_viewModel.LeftPane.Document, document)
                 && input.Focus())
                 input.SelectAll();
         }, DispatcherPriority.Loaded);
@@ -277,5 +291,5 @@ internal sealed partial class MainWindow
     private void ShowGoToLineClicked(object? sender, RoutedEventArgs e) => Run(ShowGoToLine);
     private void ToggleGoToLineClicked(object? sender, RoutedEventArgs e) => Run(ToggleGoToLine);
     private void SubmitGoToLineClicked(object? sender, RoutedEventArgs e) => Run(SubmitGoToLine);
-    private void HideGoToLineClicked(object? sender, RoutedEventArgs e) => Run(() => HideGoToLine(restoreFocus: true));
+    private void HideGoToLineClicked(object? sender, RoutedEventArgs e) => Run(() => HideLeftGoToLine(restoreFocus: true));
 }

@@ -1,0 +1,901 @@
+[索引](README.md) / 関連：[02 起動・操作・画面状態](02-runtime-ui.md), [04 本文・タブ・表示](04-documents-tabs.md), [11 Git 連携 Phase 3](11-git-diff.md), [12 Git 連携 Phase 4](12-git-branch-switch.md), [16 コール階層表示機能](16-call-hierarchy.md) / 上位：[基本設計 4.5 節](../basic-design.md#45-左右-2-ペイン限定のエディタ分割split-view121設計案), Issue #121, PR #146
+
+# 17. 左右 2 ペイン限定のエディタ分割（Split View）（設計案 #121）
+
+本書は、最大 2 ペイン（左・右の横並び）に限定したエディタ分割表示（Split View）の内部詳細設計を定義する。[基本設計 4.5 節](../basic-design.md#45-左右-2-ペイン限定のエディタ分割split-view121設計案) および PR #146 の基本設計レビュー指摘 4 件・詳細設計レビュー指摘 6 件を反映している。
+
+---
+
+## 1. アーキテクチャ境界・配置・不変条件
+
+### 1.1 配置と依存規則
+
+既存のモジュール構成および依存方向（`ArchUnitNET` ルール：`tests/codeView.Tests/ArchitectureRules/ArchitectureRuleSet.cs`）を変更しない。新規アセンブリ、汎用ドッキングフレームワーク、DI コンテナ、設定 JSON スキーマ変更は導入しない。
+
+| 層・配置先 | 新規／拡張コンポーネント | 責務 |
+| --- | --- | --- |
+| `Operations/` | `TabManager.cs`（拡張） | `EditorPaneId`（`Left`/`Right`）、共有ドキュメント所有層（`SharedDocumentEntry`・参照スロット 2 件）、ペイン別タブリスト、分割／統合／自動 1 ペイン復帰（左 0 件時の昇格含む）、Diff 一意性・移動・履歴プレビュー枠所有、共有画像 LRU（表示中最大 2 枚優先保護）、`ContentEpoch` 同期無効化 |
+| `Operations/` | `AppOperations.cs`（拡張） | アクティブペイン基準の既存入口（`CurrentFile` / `Tabs`）維持、ペイン指定 Open／分割／統合／移動の調整入口、Git Phase 4 排他時の両ペイン再同期優先制御 |
+| `Operations/` | `SearchResultNavigator.cs`（軽微拡張） | 検索結果・定義ジャンプ・参照一覧・コール階層ジャンプの適用先をアクティブペインへ接続 |
+| `Documents/` | `DocumentAdapter.cs`（契約確認・必要時軽微補足） | 読み取り専用 `DocumentHandle` を同一 UI スレッド上の複数 `TextEditor` へ接続する際の `ClaimForDisplay()` 冪等性と参照解放契約の明確化 |
+| `Presentation/` | `EditorPaneViewModel.cs`（新規） | 1 ペイン分の表示状態（`Tabs`・`SelectedTab`・`Document`・`ActiveImage`・`ViewEpoch`・`InFileSearch`・`DiffViewer`・構文ハイライト要求・過去リビジョン／不在タブ状態・表示イベント）をカプセル化 |
+| `Presentation/` | `EditorPaneControl.axaml(.cs)`（新規） | 1 ペイン分の再利用 UI 部品（`TabList`・`VirtualRevisionBanner`・`InFileSearchBar`・`SourceSurface`［`TextEditor`・`StickyScrollHeader`・`IdentifierScrollMarkers`］・`MarkdownSurface`・`DiffSurfaceHost`・`ImageSurface`・`MissingOnBranchOverlay`・`GoToLineBar`）および確実な `DetachAndDispose()` |
+| `Presentation/` | `SplitLayoutMath.cs`（新規・GUI 非依存） | 通常幅／狭幅時の有効ペイン最小幅、サイドバー最大幅との調停、`GridSplitter` ドラッグクランプ、分割比率保存・復元、狭幅 Diff 初期モード判定の純粋計算（単体テスト可能） |
+| `Presentation/` | `MainWindowViewModel.cs` / `MainWindowViewModel.Git.cs` / `MainWindowViewModel.ReadingTrail.cs` / `MainWindowViewModel.CallHierarchy.cs`（拡張） | `LeftPane`（常設）・`RightPane`（遅延生成・解除時破棄）・`ActivePane` の調停、既存プロパティのアクティブペイン委譲、タイトルバー／ステータスバー／右サイドバー／コール階層の連動 |
+| `Presentation/` | `MainWindow.axaml` / `MainWindow.axaml.cs` / 各種 partial（拡張） | 中央領域の 3 列構成（`LeftPaneHost`・`SplitViewSplitter`・`RightPaneHost`）、右ペインの遅延生成・即時破棄、アクティブペイン視覚明示、ショートカット（`Ctrl+\`/`Cmd+\` の配列差吸収、`F6`）、タブ・ツリー・クイックオープン・検索結果のコンテキストメニュー |
+| `Presentation/` | `TabViewModel.cs`（軽微拡張） | 所属ペイン（`Pane`）およびタブコンテキストメニュー用コマンド状態（`CanOpenInOtherPane` / `IsMoveOnlyTab`）の公開 |
+| `App.axaml` | テーマリソース（拡張） | Dark / Light テーマ別のアクティブペイン強調ライン・非アクティブペインディム表現用ブラシ定義 |
+| `Resources/` | `UiStrings.resx`（拡張） | 分割・解除・ペイン切替・右／左ペインで開く／移動するメニュー文言およびアクセシビリティ名 |
+| `Contracts/` / `Files/` / `Search/` / `Navigation/` / `Git/` / `Settings/` | **変更なし** | 既存モジュール・設定 JSON（`schemaVersion = 1`）をそのまま維持する |
+
+```mermaid
+flowchart LR
+    MW["MainWindow<br/>SplitWorkspaceGrid / Splitter"] --> LP["EditorPaneControl (Left)<br/>常設"]
+    MW -. "2ペイン時のみ生成<br/>解除時 DetachAndDispose" .-> RP["EditorPaneControl (Right)<br/>遅延生成"]
+    MW --> MWVM["MainWindowViewModel<br/>ActivePane 調停・周辺UI連動"]
+    MW --> Layout["SplitLayoutMath<br/>幅制約・クランプ純粋関数"]
+    LP --> LPVM["EditorPaneViewModel (Left)"]
+    RP --> RPVM["EditorPaneViewModel (Right)"]
+    MWVM --> LPVM
+    MWVM -. "null (1ペイン時)" .-> RPVM
+    MWVM --> Ops["AppOperations"]
+    LPVM --> Ops
+    RPVM --> Ops
+    Ops --> TM["TabManager<br/>SharedDocumentEntry + Left/Right Tabs"]
+    TM --> Doc["Documents<br/>DocumentHandle (共有読取専用)"]
+```
+
+### 1.2 不変条件
+
+1. **最大 2 ペイン厳守（Simplicity First）**: ペインは `EditorPaneId.Left` と `EditorPaneId.Right` のみとする。縦分割・3 ペイン以上・ネスト・別ウィンドウ分離・設定 JSON への分割状態永続化は導入しない。
+2. **1 ペイン時の右ペイン UI 生成数ゼロ（Q-01 / Q-03）**: 起動時および 1 ペイン利用中は、`RightPane` ViewModel および右ペイン `EditorPaneControl` のインスタンス数を厳密に `0`（`null`）に保つ。
+3. **共有ドキュメントの参照カウント厳守と重複読込ゼロ（Q-03）**: 同一 `TabDocumentKey` の `SharedDocumentEntry` は `TabManager` 内に最大 1 件のみ存在し、左右両ペインで同一ファイルを開く場合は `DocumentHandle`・`LoadedFile.Syntax`・`LoadedImage` を共有する。`DocumentHandle.Dispose()` / `LoadedImage.DisposeHandle()` は左右両ペインの参照が `0` になった時点（または再読込による新世代置換・ブランチ切替無効化時）のみ実行する。
+4. **仮想 Diff タブの全体一意性と履歴プレビュー 1 枠維持**: `Key.IsVirtualDiff == true` のエントリは左右同時に参照を持たない（参照スロット最大 1 件）。履歴連動プレビュー Diff タブ（`IsPreviewTab == true`）は左右合計で最大 1 枠とし、更新時は既存プレビュー枠が属するペイン内で差し替えて当該ペインをアクティブ化する（未存在時のみアクティブペインへ新規作成）。
+5. **表示中画像の最優先保護と 128 MiB 予算回収**: 共有画像 LRU（`MaxResidentImageTabs = 3` / `MaxResidentImageBytes = 128 MiB`）は `SharedDocumentEntry` 単位で計上し（同一画像の二重計上不可）、表示中共有画像（1 ペイン最大 1 枚・2 ペイン最大 2 枚）を最優先保護する。表示中画像のみで 128 MiB を超える場合は非表示キャッシュを 0 件まで解放して表示中分の超過を例外許容し、非表示化契機（タブ切替・閉鎖・分割解除）で即座に `TrimResidentImages()` を実行して 128 MiB 予算内へ回収する。
+6. **狭幅レイアウトの非オーバーフロー保証**: ウィンドウ最小幅（`680` DIP）およびサイドバー最小幅（ツリー `160` DIP・右サイドバー `252` DIP）を変更せず、狭幅時は有効ペイン最小幅を動的縮退させることで `2 * effectiveMin + 6 <= W_center` を常に満たす。
+7. **分割解除時の完全解放**: 分割解除または片側 0 件による自動 1 ペイン復帰時、右ペインの `EditorPaneControl.DetachAndDispose()` と `RightPaneViewModel.Dispose()` を同期完了させ、イベント購読・レンダラー・マージン・`TextEditor.Document`・`MarkdownPreview`・`DiffViewerControl`・`ImageDisplay.Source` の強参照を残さない。
+8. **NativeAOT / Compiled Bindings / ArchUnitNET 準拠**: XAML は `x:DataType` コンパイル済みバインディングのみとし、`Operations` 以下へ Avalonia / AvaloniaEdit / MarkView 型を持ち込まない。
+
+### 1.3 実装段階（Phase 分割案）
+
+| 段階 | 主な実装範囲 | 完了条件 |
+| --- | --- | --- |
+| Phase A | `Operations/TabManager.cs`（`EditorPaneId`・`SharedDocumentEntry`・ペイン別タブ管理・共有参照カウント・Diff 一意性／移動・履歴プレビュー枠・共有画像 LRU・`ContentEpoch` 同期無効化）、`AppOperations.cs`、`DocumentAdapter.cs` 契約検証 | 既存 `TabManager` テスト全通過＋`SV-01`〜`SV-05` 単体試験合格 |
+| Phase B | `Presentation/SplitLayoutMath.cs`、`EditorPaneViewModel.cs`、`TabViewModel.cs`、`MainWindowViewModel` 群の `ActivePane` 調停化（1 ペイン互換維持） | 既存 ViewModel テスト全通過＋`SV-06`, `SV-07` 単体試験合格 |
+| Phase C | `Presentation/EditorPaneControl.axaml(.cs)` 抽出、`MainWindow.axaml(.cs)` の 3 列分割統合・遅延生成／`DetachAndDispose()`、ショートカット（`Ctrl+\`/`Cmd+\` 配列差吸収・`F6`）、コンテキストメニュー、`App.axaml`、`UiStrings.resx` | `SV-08`〜`SV-10` 結合試験＋`ArchUnitNET`＋`dotnet build`（AOT 警告ゼロ）合格 |
+| Phase D | ローカル GUI テスト（`./test-gui-mac.sh` / `test-gui-windows.bat`）、狭幅・大容量画像・分割解除反復リーク検証、現行 `main` ベースラインとの 1 ペイン性能比較、`README.md` 更新 | `SV-11`, `SV-12` および全 GUI・性能受入基準合格 |
+
+---
+
+## 2. 内部契約・データモデルと所有権
+
+### 2.1 `Operations/` 内部契約（C# 風設計表記）
+
+`TabManager` は従来の `_paths: Dictionary<TabDocumentKey, TabState>` を **`_entries: Dictionary<TabDocumentKey, SharedDocumentEntry>`** 1 つへ置き換える。各 `SharedDocumentEntry` が `LeftTab` / `RightTab` の固定 2 スロットを保持することで、1 ペイン利用時に追加の辞書や `HashSet` を増やさず、キー検索・参照カウント計算・ペイン別参照取得をすべて `O(1)` かつ最小メモリで実現する。
+
+```csharp
+namespace CodeView.Operations;
+
+internal enum EditorPaneId
+{
+    Left = 0,
+    Right = 1
+}
+
+/// <summary>
+/// 同一 TabDocumentKey の読み取り専用ドキュメント資源を一元所有する内部エントリ。
+/// 最大 2 ペイン限定のため参照元は固定 2 スロット（LeftTab / RightTab）で管理する。
+/// </summary>
+internal sealed class SharedDocumentEntry(TabDocumentKey key, EncodingChoice choice)
+{
+    public TabDocumentKey Key { get; } = key;
+    public SourcePath Path => Key.Path;
+    public GitRevisionRef? Revision => Key.Revision;
+    public GitDiffRef? Diff => Key.Diff;
+    public bool IsVirtualRevision => Key.IsVirtualRevision;
+    public bool IsVirtualDiff => Key.IsVirtualDiff;
+    public bool IsVirtual => Key.IsVirtual;
+
+    public long LoadEpoch { get; internal set; }
+    public long DocumentVersion { get; internal set; }
+    public TabStatus Status { get; internal set; } = TabStatus.Loading;
+    public LoadedFile? File { get; internal set; }
+    public LoadedImage? Image { get; internal set; }
+    public bool IsImage => !IsVirtual && (Image is not null || ImageFileReader.IsSupportedExtension(Path.FullPath));
+    public GitUnifiedDiffDocument? DiffDocument { get; internal set; }
+    public bool DiffIsStale { get; internal set; }
+    public EncodingChoice EncodingChoice { get; internal set; } = choice;
+    public OperationError? Error { get; internal set; }
+    public bool WasCancelled { get; internal set; }
+    public GitFileDiff? GitDiff { get; internal set; }
+    public GitBlameCache GitBlame { get; } = new();
+    public bool IsMissingOnBranch { get; internal set; }
+    public string? MissingOnBranchName { get; internal set; }
+    public string? MissingOnBranchPreviousBranch { get; internal set; }
+
+    // 参照スロット（最大 2 ペイン。IsVirtualDiff == true の場合は合計最大 1 件を不変条件とする）
+    public TabState? LeftTab { get; internal set; }
+    public TabState? RightTab { get; internal set; }
+    public int ReferenceCount => (LeftTab is not null ? 1 : 0) + (RightTab is not null ? 1 : 0);
+
+    public TabState? GetTab(EditorPaneId pane) => pane == EditorPaneId.Left ? LeftTab : RightTab;
+    public void SetTab(EditorPaneId pane, TabState? tab)
+    {
+        if (pane == EditorPaneId.Left) LeftTab = tab;
+        else RightTab = tab;
+        // 不変条件: Diff タブは左右同時参照を禁止する
+        if (IsVirtualDiff && LeftTab is not null && RightTab is not null)
+            throw new InvalidOperationException("仮想 Diff タブは両ペインで同時に保持できません。");
+    }
+
+    internal void ClearGitState()
+    {
+        GitDiff = null;
+        GitBlame.Clear();
+    }
+
+    internal void ReleaseResources()
+    {
+        File?.Document.Dispose();
+        File = null;
+        Image?.DisposeHandle();
+        Image = null;
+        DiffDocument = null;
+        DiffIsStale = false;
+        ClearGitState();
+        Status = TabStatus.Closed;
+        Error = null;
+    }
+}
+
+/// <summary>
+/// 特定ペインに属する 1 タブの表示状態。
+/// 読み取り専用ドキュメント資源は SharedDocumentEntry へ委譲し、既存呼び出し側の互換を維持する。
+/// </summary>
+internal sealed class TabState(long id, EditorPaneId pane, SharedDocumentEntry entry)
+{
+    public long Id { get; } = id;
+    public EditorPaneId Pane { get; internal set; } = pane;
+    internal SharedDocumentEntry Entry { get; } = entry;
+
+    // 共有ドキュメントへの委譲プロパティ（既存コード・テストとの互換維持）
+    public TabDocumentKey Key => Entry.Key;
+    public SourcePath Path => Entry.Path;
+    public GitRevisionRef? Revision => Entry.Revision;
+    public GitDiffRef? Diff => Entry.Diff;
+    public bool IsVirtualRevision => Entry.IsVirtualRevision;
+    public bool IsVirtualDiff => Entry.IsVirtualDiff;
+    public bool IsVirtual => Entry.IsVirtual;
+    public long LoadEpoch => Entry.LoadEpoch;
+    public long DocumentVersion => Entry.DocumentVersion;
+    public TabStatus Status => Entry.Status;
+    public LoadedFile? File => Entry.File;
+    public LoadedImage? Image => Entry.Image;
+    public bool IsImage => Entry.IsImage;
+    public GitUnifiedDiffDocument? DiffDocument => Entry.DiffDocument;
+    public bool DiffIsStale { get => Entry.DiffIsStale; internal set => Entry.DiffIsStale = value; }
+    public EncodingChoice EncodingChoice => Entry.EncodingChoice;
+    public OperationError? Error => Entry.Error;
+    public bool WasCancelled => Entry.WasCancelled;
+    public GitFileDiff? GitDiff { get => Entry.GitDiff; internal set => Entry.GitDiff = value; }
+    public GitBlameCache GitBlame => Entry.GitBlame;
+    public bool IsMissingOnBranch => Entry.IsMissingOnBranch;
+    public string? MissingOnBranchName => Entry.MissingOnBranchName;
+    public string? MissingOnBranchPreviousBranch => Entry.MissingOnBranchPreviousBranch;
+
+    // ペインごとに独立する表示・操作状態
+    public bool IsPreviewTab { get; internal set; }
+    public TextPosition Position { get; internal set; } = new(1, 1);
+    public double HorizontalOffset { get; internal set; }
+    public double VerticalOffset { get; internal set; }
+    public bool? MarkdownPreviewPreference { get; internal set; } // null=既定, true=プレビュー, false=生ソース
+    public ImageViewState ImageView { get; internal set; } = ImageViewState.Default;
+    public GitDiffViewMode DiffViewMode { get; internal set; } = GitDiffViewMode.SideBySide;
+    public bool DiffViewModeOverriddenByUser { get; internal set; }
+    public GitDiffContextMode DiffContextMode { get; internal set; } = GitDiffContextMode.Compact;
+    public int CurrentDiffHunkIndex { get; internal set; } = -1;
+}
+```
+
+#### `TabManager` の主要操作 API（追加・拡張分）
+
+```csharp
+internal sealed class TabManager : IDisposable
+{
+    public EditorPaneId ActivePane { get; private set; } = EditorPaneId.Left;
+    public bool IsSplit => _rightTabs.Count > 0;
+
+    // 既存互換入口（アクティブペインへ委譲）
+    public ReadOnlyCollection<TabState> Tabs => GetTabs(ActivePane);
+    public TabState? ActiveTab => GetActiveTab(ActivePane);
+
+    // ペイン明示入口
+    public ReadOnlyCollection<TabState> LeftTabs { get; }
+    public ReadOnlyCollection<TabState> RightTabs { get; }
+    public TabState? LeftActiveTab { get; private set; }
+    public TabState? RightActiveTab { get; private set; }
+    public ReadOnlyCollection<TabState> GetTabs(EditorPaneId pane);
+    public TabState? GetActiveTab(EditorPaneId pane);
+    public IEnumerable<TabState> AllTabs { get; } // LeftTabs 連結 RightTabs（重複なし）
+    public IEnumerable<SharedDocumentEntry> Entries { get; }
+
+    public bool SetActivePane(EditorPaneId pane);
+
+    // 既存 OpenAsync / OpenRevisionAsync は targetPane = null（現アクティブペイン）へ委譲
+    public Task<OperationResult<TabState>> OpenAsync(SourcePath path, EncodingChoice choice = EncodingChoice.Auto, EditorPaneId? targetPane = null);
+    public Task<OperationResult<TabState>> OpenRevisionAsync(SourcePath virtualPath, GitRevisionRef revision, EncodingChoice choice = EncodingChoice.Auto, EditorPaneId? targetPane = null);
+
+    // 仮想 Diff タブ（全体一意・移動・履歴プレビュー枠の確定規則を内包）
+    public TabState? OpenDiffTab(SourcePath virtualPath, GitDiffRef diff, bool isPreview, EditorPaneId? targetPane = null);
+    public bool MoveTabToPane(TabState tab, EditorPaneId targetPane);
+
+    // 分割・統合（1 ペイン ↔ 2 ペイン）
+    public bool CanSplitFromActive();
+    public TabState? SplitActiveTabToRight();   // 1 ペイン → 2 ペイン
+    public bool UnsplitToSinglePane();          // 2 ペイン → 1 ペイン（重複統合＋固有タブ移動＋アクティブ維持）
+
+    // ビュー状態の独立保存
+    public bool SaveMarkdownPreviewPreference(TabState tab, bool? showPreview);
+    public bool SaveDiffViewMode(TabState tab, GitDiffViewMode mode, bool overriddenByUser);
+}
+
+/// <summary>
+/// 進行中ファイル読込要求（Request）の所有契約。
+/// 所有者は TabState ではなく SharedDocumentEntry とし、共有待機中に開始元タブだけが閉じられても
+/// 残存ペインのタブが結果を採用できるようにする。
+/// </summary>
+internal sealed class TabLoadRequest(
+    SharedDocumentEntry entry,
+    long epoch,
+    long contentEpoch,
+    EncodingChoice choice)
+{
+    public SharedDocumentEntry Entry { get; } = entry;
+    public long Epoch { get; } = epoch;
+    public long ContentEpoch { get; } = contentEpoch;
+    public EncodingChoice Choice { get; } = choice;
+    public CancellationTokenSource Cancellation { get; } = new();
+    public LinkedListNode<TabLoadRequest>? Node { get; set; }
+    public TaskCompletionSource<OperationResult<SharedDocumentEntry>> Completion { get; } =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+}
+```
+
+#### 共有読込要求の採用条件（`CanAdopt`）とペイン別待機ラッパー契約
+
+- `TabManager` の進行中要求辞書は `_requests: Dictionary<SharedDocumentEntry, TabLoadRequest>`（キーは `SharedDocumentEntry`）とする。
+- `CanAdopt(TabLoadRequest request)` の採用条件を以下で固定する（開始元 `TabState` の生存には依存させない）：
+  ```csharp
+  private bool CanAdopt(TabLoadRequest request) => !_disposed
+      && _entries.TryGetValue(request.Entry.Key, out var current)
+      && ReferenceEquals(current, request.Entry)
+      && request.Entry.ReferenceCount > 0
+      && request.Entry.LoadEpoch == request.Epoch
+      && (request.Entry.IsVirtual || request.ContentEpoch == _contentEpoch)
+      && !request.Cancellation.IsCancellationRequested;
+  ```
+- `OpenAsync` / `OpenRevisionAsync` / `ReloadAsync` は、共通の `Task<OperationResult<SharedDocumentEntry>>` を呼び出し対象ペインの `TabState` へ写像するペイン別待機ラッパー（`WaitForTabAsync(TabState tab, Task<OperationResult<SharedDocumentEntry>> entryTask)`）を介して `Task<OperationResult<TabState>>` を返す：
+  - `entryTask` が `Success` 完了した際、対象 `tab` がまだ生存している（`Contains(tab)`）なら `OperationResult<TabState>.Success(tab)` を返し、`tab` 自身が途中で閉じられていた場合は `OperationResult<TabState>.Cancelled()` を返す。
+  - これにより、左タブから初回読込または `ReloadAsync` を開始し、右タブが同一 `SharedDocumentEntry` を共有待機している途中で左タブだけを閉じた場合でも、`Entry.ReferenceCount == 1` のためリクエストは継続・採用され、左側の待機 Task は `Cancelled`、残存する右タブの待機 Task は `Success(rightTab)` として正常に `Ready` へ遷移する。両ペインから閉じて `ReferenceCount == 0` になった時点で初めてリクエストをキャンセルしエントリを除去・破棄する。
+
+### 2.2 `Presentation/` 内部契約（C# 風設計表記）
+
+```csharp
+namespace CodeView.Presentation;
+
+internal static class SplitLayoutLimits
+{
+    internal const double MinimumTreeWidth = 160.0;
+    internal const double MinimumSidebarWidth = 252.0;
+    internal const double MinimumSingleDocumentWidth = 224.0;
+    internal const double PreferredSplitPaneWidth = 240.0;
+    internal const double SplitSplitterWidth = 6.0;
+    internal const double PreferredSplitCenterWidth = PreferredSplitPaneWidth * 2 + SplitSplitterWidth; // 486.0
+    internal const double NarrowSplitPaneFloor = 120.0;
+    internal const double NarrowDiffWidthThreshold = 520.0;
+    internal const double DefaultLeftRatio = 0.5;
+}
+
+internal readonly record struct SplitPaneWidthConstraints(
+    double EffectiveMinPaneWidth,
+    bool IsNarrowMode,
+    double LeftWidth,
+    double RightWidth);
+
+internal static class SplitLayoutMath
+{
+    /// <summary>
+    /// 中央領域実幅から各ペインの有効最小幅を算出する。
+    /// 常に 2 * EffectiveMinPaneWidth + SplitSplitterWidth <= centerWidth を満たす。
+    /// </summary>
+    internal static double ComputeEffectiveMinPaneWidth(double centerWidth);
+
+    /// <summary>
+    /// ウィンドウ幅・サイドバー表示状態・2ペイン有無からツリーおよび右サイドバーの MaxWidth を算出する。
+    /// 既存サイドバー最小幅（160 / 252 DIP）は常に保護する。
+    /// </summary>
+    internal static (double TreeMaxWidth, double SidebarMaxWidth) ComputeSidebarMaxWidths(
+        double windowWidth, bool treeVisible, bool sidebarVisible, bool isSplit);
+
+    /// <summary>
+    /// 保持比率（0..1）と中央領域幅から左右幅（クランプ済み）を算出する。
+    /// </summary>
+    internal static SplitPaneWidthConstraints ResolvePaneWidths(double centerWidth, double savedLeftRatio);
+
+    /// <summary>
+    /// ドラッグ確定後の実幅から新しい保存比率を算出する。
+    /// 狭幅で調整余地がない場合は既存比率を上書きせず保持する。
+    /// </summary>
+    internal static double UpdateSavedRatio(double centerWidth, double actualLeftWidth, double currentRatio);
+
+    /// <summary>
+    /// 狭幅ペインで Diff タブを開く際の初期表示モードを決定する。
+    /// </summary>
+    internal static GitDiffViewMode ResolveInitialDiffViewMode(double paneWidth, GitDiffViewMode requested, bool overriddenByUser);
+}
+
+internal sealed class EditorPaneViewModel : INotifyPropertyChanged, IDisposable
+{
+    public EditorPaneId PaneId { get; }
+    public bool IsActivePane { get; internal set; }
+    public bool ShowActiveIndicator { get; internal set; } // 2ペイン時のみ true/false を視覚区別、1ペイン時は false
+
+    public AvaloniaList<TabViewModel> Tabs { get; }
+    public TabViewModel? SelectedTab { get; set; }
+    public TextDocument? Document { get; }
+    public bool HasDocument { get; }
+    public LoadedImage? ActiveImage { get; }
+    public bool IsImageActive { get; }
+    public bool IsVirtualRevisionActive { get; }
+    public bool IsVirtualDiffActive { get; }
+    public bool IsActiveTabMissingOnBranch { get; }
+    public long ViewEpoch { get; }
+    public string SyntaxStatus { get; }
+
+    public InFileSearchViewModel InFileSearch { get; }
+    public DiffViewerViewModel DiffViewer { get; } // 遅延生成
+
+    public event Action<SyntaxHighlighting?>? SyntaxChanged;
+    public event Action<int, int>? RestoreCaret;
+    public event Action<double, double, long>? RestoreViewport;
+    public event Action<long, int>? SelectSearchRange;
+    public event Action? ClearSearchSelection;
+    public event Action? RevealSource;
+    public event Action<TabState?, LoadedImage?>? ActiveImageChanged;
+    public event Action<bool, IReadOnlyList<GitDiffHunk>>? GitDiffChanged;
+    public event Action<GitDiffRef?, GitUnifiedDiffDocument?, GitDiffViewMode, int, SyntaxHighlighting?, SyntaxHighlighting?, SyntaxHighlighting?>? DiffSurfaceUpdated;
+    public event Action<SyntaxHighlighting?, SyntaxHighlighting?, SyntaxHighlighting?>? DiffSyntaxUpdated;
+    public event Action<int>? DiffHunkScrollRequested;
+
+    public void Dispose(); // 進行中構文要求・InFileSearch 停止・全イベント参照の切り離し
+}
+
+/// <summary>
+/// ペイン統合・自動昇格時に InFileSearchViewModel 間でタブ単位の検索状態を移管するための転送データ。
+/// 一致リスト（Matches）や進行中スキャンは持ち越さず、移管先で条件復元＋必要時再スキャンする。
+/// </summary>
+internal readonly record struct InFileSearchTransferState(
+    string Query,
+    SearchOptions Options,
+    bool WasVisible);
+
+// InFileSearchViewModel へ追加する移管用内部 API
+// - ExtractTabState(TabState tab): 対象タブの検索条件・表示状態を抽出して内部辞書から取り除く（Stop 前に呼び出す）
+// - ImportTabState(TabState tab, InFileSearchTransferState state, bool restoreVisibilityIfActive):
+//   移管先ペインの辞書へ登録し、対象タブが移管先アクティブタブかつ restoreVisibilityIfActive == true の場合は
+//   検索バー表示状態を復元して既存 _inFileSearchSlot（1 枠）で再スキャンを開始する
+```
+
+### 2.3 所有権・寿命表
+
+| 対象 | 所有者 | 生成契機 | 破棄・クリア契機 |
+| --- | --- | --- | --- |
+| `_entries`（`Dictionary<TabDocumentKey, SharedDocumentEntry>`） | `TabManager` | `TabManager` 生成時 | 個別エントリは `ReferenceCount == 0` 時に即時除去・`ReleaseResources()`、全体は `TabManager.Dispose()` |
+| `_residentImages`（`LinkedList<SharedDocumentEntry>`） | `TabManager` | `TabManager` 生成時 | `TrimResidentImages()` 超過時（非表示のみ）、エントリ解放時、ブランチ切替無効化時 |
+| `LeftPane`（`EditorPaneViewModel`） | `MainWindowViewModel` | `MainWindowViewModel` 生成時（常設） | `MainWindowViewModel.Stop()` |
+| `RightPane`（`EditorPaneViewModel?`） | `MainWindowViewModel` | 1 ペイン → 2 ペイン移行時のみ（1 ペイン時は `null`） | 分割解除・自動 1 ペイン復帰・`Stop()` 時に `Dispose()` して `null` |
+| `LeftPaneControl`（`EditorPaneControl`） | `MainWindow`（`LeftPaneHost`） | `MainWindow` 初期化時（常設） | `MainWindow.Closing` 時に `DetachAndDispose()` |
+| `RightPaneControl`（`EditorPaneControl?`） | `MainWindow`（`RightPaneHost`） | 1 ペイン → 2 ペイン移行時のみ（1 ペイン時は `null`） | 分割解除・自動 1 ペイン復帰・`Closing` 時に `DetachAndDispose()` して `RightPaneHost.Content = null` |
+| `_savedLeftRatio`（`double`・初期 `0.5`） | `MainWindow` | フィールド初期値 | セッション終了（アプリ終了）まで保持。設定 JSON へは保存しない |
+
+---
+
+## 3. 状態遷移・操作ルール詳細
+
+### 3.1 分割・統合・自動 1 ペイン復帰の状態機械
+
+```mermaid
+stateDiagram-v2
+    [*] --> SingleEmpty : 起動（タブ 0 件・右ペイン未生成）
+    SingleEmpty --> SingleActive : ファイル Open（左ペイン）
+    SingleActive --> SingleEmpty : 最後のタブを閉じる
+
+    SingleActive --> SplitActive : Ctrl+\ / Cmd+\（非Diff単独時）\nまたは「右ペインで開く」
+    SplitActive --> SingleActive : Ctrl+\ / Cmd+\（分割解除・重複統合）
+    SplitActive --> SingleActive : 右ペイン最後のタブを閉じる（自動復帰）
+    SplitActive --> SingleActive : 左ペイン最後のタブを閉じる（右タブを左へ昇格・自動復帰）
+
+    note right of SingleActive
+        RightPane VM = null
+        RightPaneControl = null
+    end note
+
+    note right of SplitActive
+        LeftTabs.Count >= 1
+        RightTabs.Count >= 1
+        ActivePane in {Left, Right}
+    end note
+```
+
+各遷移の詳細手順を以下に確定する。
+
+#### A. 分割開始：`SplitActiveTabToRight()`（1 ペイン → 2 ペイン）
+1. 前提検証：`IsSplit == false`、かつ `LeftActiveTab` が存在すること。タブ 0 件なら `null`（無操作）。
+2. **仮想 Diff タブの特別扱い**：
+   - `LeftActiveTab.IsVirtualDiff == true` の場合、同一 Diff タブは二重表示不可（不変条件 4）。
+   - 左ペインに他のタブが 1 件以上ある場合：`LeftActiveTab` を右ペインへ**移動**（`MoveTabToPane`）し、左ペインのアクティブタブは既存の隣接タブ選択規則（右隣、なければ左隣）で切替えたうえで 2 ペインへ移行し、右ペインをアクティブ化する。
+   - 左ペインにその仮想 Diff タブ 1 件しか存在しない場合：空の左ペインが生じるため分割不可とし、`CanSplitFromActive() == false`（メニュー無効・ショートカット無操作）とする。
+3. **通常タブ・過去リビジョンタブ・画像タブの場合**：
+   - 現在の `LeftActiveTab` が参照する `SharedDocumentEntry` に対し、新規 `TabState(nextId, EditorPaneId.Right, entry)` を生成して `entry.RightTab` へ設定する（ディスク再読込・本文複製は行わない）。
+   - 初期ビュー状態として、複製元の `Position`・`HorizontalOffset`・`VerticalOffset`・`ImageView`・`MarkdownPreviewPreference` を初期コピーし、以後は完全に独立更新する。
+   - `_rightTabs.Add(rightTab)`、`RightActiveTab = rightTab`、`ActivePane = EditorPaneId.Right` とする。
+   - UI 層は `RightPane` ViewModel と `RightPaneControl` を遅延生成し、`SplitWorkspaceGrid` の列定義を `SplitLayoutMath.ResolvePaneWidths` で展開する。
+
+#### B. 「右ペインで開く／左ペインで開く」および「右ペインへ移動／左ペインへ移動」
+1. **通常・過去リビジョン・画像ファイルを指定ペインへ開く（`OpenAsync(..., targetPane)` / `OpenRevisionAsync(..., targetPane)`）**：
+   - 対象ペインに同一 `TabDocumentKey` のタブが既にある場合：新規作成せずそのタブを選択し、`ActivePane = targetPane` とする。
+   - 対象ペインにはないが、反対側ペインに同一キーの `SharedDocumentEntry` が既に存在する場合：
+     - 新規 `TabState(nextId, targetPane, entry)` を生成して対象ペイン末尾へ追加・選択し、`ActivePane = targetPane` とする。
+     - `entry` が `Ready` なら即座に `OperationResult<TabState>.Success(tab)` を返す（追加 I/O ゼロ）。
+     - `entry` が `Loading` / `Reloading` で `_requests.TryGetValue(entry, out var req)` がある場合は、その完了待機 Task を `tab` へ写像して共有待機する（二重 I/O ゼロ）。
+     - `entry` が `Failed` の場合は自動再試行せず現在の失敗状態を共有表示する（明示再読込で再試行）。
+   - どちらのペインにも未存在の場合：新規 `SharedDocumentEntry` と `TabState` を作成し、既存 1 枠の FIFO キューへ投入する。
+2. **1 ペイン時に `targetPane == EditorPaneId.Right` で開かれた場合**：
+   - 左ペインにタブが 1 件以上ある場合：右ペインへタブを追加した時点で `IsSplit == true` となり、右ペインを遅延生成してアクティブ化する。
+   - 左ペインがタブ 0 件（Welcome / 空ワークスペース状態）のときにツリー／クイックオープン等から「右ペインで開く」が実行された場合：空の左ペインは作らない不変条件に従い、**左ペイン（1 ペイン）へ開く**（またはコンテキストメニューでタブ 0 件時は「右ペインで開く」を無効化する。本詳細設計では誤操作防止のため**タブ 0 件時はコンテキストメニューの「右ペインで開く」を無効化**し、万一直接呼ばれた場合の防御として左ペインへフォールバックする）。
+
+#### C. 分割解除：`UnsplitToSinglePane()`（2 ペイン → 1 ペイン）
+1. `IsSplit == false` なら `false`（無操作）。
+2. 直前のアクティブタブの識別子 `previousActiveKey = ActiveTab?.Key` および `previousActivePane = ActivePane` を記録する。
+3. `_rightTabs` の各 `rightTab` を先頭から順に処理する：
+   - `rightTab.Entry.LeftTab` が既に存在する場合（同一ファイルが左右両ペインに開いていた場合）：
+     - 重複タブを作らず左ペイン側のタブを維持する。ただし `previousActivePane == Right && ReferenceEquals(rightTab, RightActiveTab)` だった場合は、直前までユーザーが見ていた右ペインのビュー状態（`Position`・`HorizontalOffset`・`VerticalOffset`・`ImageView`・`MarkdownPreviewPreference`）を左ペイン側タブへ引き継ぎ、かつ左ペイン側タブを復帰後のアクティブタブとする。あわせて右ペイン VM 破棄前に `RightPane.InFileSearch.ExtractTabState(rightTab)` で検索状態を抽出し、左ペイン側タブへ `ImportTabState(..., restoreVisibilityIfActive: true)` で移管する。
+     - `rightTab.Entry.RightTab = null`。
+   - `rightTab.Entry.LeftTab` が存在しない場合（右ペイン固有タブ）：
+     - 右ペイン VM 破棄前に `RightPane.InFileSearch.ExtractTabState(rightTab)` で検索状態を抽出し、`LeftPane.InFileSearch.ImportTabState(rightTab, state, restoreVisibilityIfActive: previousActivePane == Right && ReferenceEquals(rightTab, RightActiveTab))` で左ペインへ移管する。
+     - `rightTab.Entry.RightTab = null`、`rightTab.Pane = EditorPaneId.Left`、`rightTab.Entry.LeftTab = rightTab` と付け替え、`_leftTabs.Add(rightTab)` へ末尾移動する。
+4. `_rightTabs.Clear()`、`RightActiveTab = null`、`ActivePane = EditorPaneId.Left` とする。
+5. 復帰後の `LeftActiveTab` は、`previousActiveKey` に対応する左ペインタブ（存在しなければ既存 `LeftActiveTab`、それもなければ末尾）を設定する。
+6. `TrimResidentImages()` を実行し、表示中保護対象が 2 枚→1 枚へ減った分の超過画像を即座に 128 MiB 予算内へ回収する。
+7. UI 層は 7.3 節の手順で右ペイン UI・ViewModel を完全に破棄する。
+
+#### D. タブ閉鎖と自動 1 ペイン復帰：`Close(TabState tab)`
+1. `tab` の所属ペイン（`pane = tab.Pane`）のリストから `tab` を除去し、`tab.Entry.SetTab(pane, null)` とする。
+2. **共有ドキュメントの解放判定**：
+   - `tab.Entry.ReferenceCount == 0` の場合：進行中読込リクエスト（`_requests[tab.Entry]`）があればキャンセルし、`_entries.Remove(tab.Key)`、`RemoveResidentImage(tab.Entry)`、`tab.Entry.ReleaseResources()` を即時実行する。
+   - `tab.Entry.ReferenceCount > 0`（反対側ペインにまだ参照あり）の場合：**読込リクエストも `DocumentHandle` / `LoadedImage` も破棄しない**。2.1 節のとおり `TabLoadRequest` の所有者は `SharedDocumentEntry` であるため、開始元タブ（初回読込・`ReloadAsync` とも）が閉じられても残存ペインのタブへ結果が採用される。
+3. **所属ペインの次アクティブタブ選択**：
+   - 閉じたタブが所属ペインのアクティブタブだった場合、同ペインの右隣（なければ左隣）を新しいアクティブタブとする。
+4. **片側ペイン 0 件時の自動 1 ペイン復帰**：
+   - **ケース 1：`pane == Right` かつ `_rightTabs.Count == 0`**：
+     - `RightActiveTab = null`、`ActivePane = EditorPaneId.Left` とし、`TrimResidentImages()` を実行。UI 層は右ペインを即時破棄して 1 ペインへ復帰し、左ペインへフォーカスを戻す。
+   - **ケース 2：`pane == Left` かつ `_leftTabs.Count == 0` かつ `_rightTabs.Count > 0`（2 ペイン表示中に左ペイン最後のタブを閉じた）**：
+     - **右ペイン VM 破棄前の検索状態移管**：`_rightTabs` の各タブ `rt` について `RightPane.InFileSearch.ExtractTabState(rt)` を実行して `InFileSearchTransferState` を回収しておく（`RightPane.Dispose()` 内の `InFileSearch.Stop()` より前に必ず完了させる）。
+     - 右ペインの全タブを左ペインへ昇格移行する（各 `rt` の `Entry.RightTab = null` → `rt.Pane = Left` → `Entry.LeftTab = rt` → `_leftTabs.Add(rt)`）。
+     - `LeftActiveTab = RightActiveTab`、`RightActiveTab = null`、`_rightTabs.Clear()`、`ActivePane = EditorPaneId.Left` とし、`TrimResidentImages()` を実行。
+     - 回収した各 `InFileSearchTransferState` を `LeftPane.InFileSearch.ImportTabState(rt, state, restoreVisibilityIfActive: ReferenceEquals(rt, LeftActiveTab))` で左ペインへ投入したうえで、7.3 節の手順で右ペインを即時破棄して 1 ペインへ復帰し、左ペインへフォーカスを戻す。
+   - **ケース 3：1 ペイン時に `_leftTabs.Count == 0`**：
+     - `LeftActiveTab = null`（既存の空ワークスペース／Welcome 表示へ遷移）。
+
+### 3.2 仮想 Diff タブの一意性・ペイン間移動・履歴プレビュー枠の確定アルゴリズム
+
+```csharp
+// OpenDiffTab(virtualPath, diff, isPreview, targetPane) の決定論的アルゴリズム
+var key = new TabDocumentKey(virtualPath, Diff: diff);
+var requestedPane = targetPane ?? ActivePane;
+
+// 1. 同一キーの Diff タブが既にウィンドウ内に存在する場合（全体一意）
+if (_entries.TryGetValue(key, out var existingEntry))
+{
+    var existingTab = existingEntry.LeftTab ?? existingEntry.RightTab!;
+    if (!isPreview)
+        existingTab.IsPreviewTab = false;
+
+    // targetPane が明示指定されており、現在別ペインにある場合は複製せずペイン間移動
+    if (targetPane is { } explicitPane && existingTab.Pane != explicitPane)
+    {
+        MoveTabToPane(existingTab, explicitPane);
+    }
+    else
+    {
+        // targetPane 未指定（履歴クリックや再オープン等）はそのタブが属するペインでアクティブ化
+        ActivateInPane(existingTab);
+    }
+    return existingTab;
+}
+
+// 2. 履歴連動プレビュー枠（IsPreviewTab == true）の再利用規則（ウィンドウ全体で最大 1 枠）
+if (isPreview)
+{
+    var existingPreview = FindPreviewDiffTab(); // LeftTabs, RightTabs の順で検索（最大 1 件）
+    if (existingPreview is not null)
+    {
+        // 規則 ①: 既存プレビュー枠が属するペイン内で同インデックスへ差し替え、当該ペインをアクティブ化
+        var ownerPane = existingPreview.Pane;
+        var list = GetMutableTabs(ownerPane);
+        var index = list.IndexOf(existingPreview);
+        ReleaseSingleTabEntry(existingPreview); // 旧 SharedDocumentEntry をキャンセル・破棄
+
+        var entry = new SharedDocumentEntry(key, EncodingChoice.Auto) { Status = TabStatus.Loading };
+        var replacement = new TabState(checked(++_nextId), ownerPane, entry) { IsPreviewTab = true };
+        entry.SetTab(ownerPane, replacement);
+        _entries.Add(key, entry);
+        list[index] = replacement;
+        ActivateInPane(replacement); // ActivePane = ownerPane
+        return replacement;
+    }
+}
+
+// 3. 新規作成（規則 ②: プレビュー枠未存在時は現在のアクティブペイン、または明示指定ペインへ作成）
+var destPane = (requestedPane == EditorPaneId.Right && _leftTabs.Count == 0)
+    ? EditorPaneId.Left
+    : requestedPane;
+var newEntry = new SharedDocumentEntry(key, EncodingChoice.Auto) { Status = TabStatus.Loading };
+var newTab = new TabState(checked(++_nextId), destPane, newEntry) { IsPreviewTab = isPreview };
+newEntry.SetTab(destPane, newTab);
+_entries.Add(key, newEntry);
+GetMutableTabs(destPane).Add(newTab);
+ActivateInPane(newTab);
+return newTab;
+```
+
+- **`MoveTabToPane(TabState tab, EditorPaneId targetPane)` の挙動**：
+  - `tab.Pane == targetPane` なら `ActivateInPane(tab)` のみ。
+  - `tab.IsVirtualDiff == false` で `targetPane` に同一キーのタブが既にある場合：元ペインのタブを閉じて `targetPane` の既存タブをアクティブ化する（重複防止）。
+  - 元ペインから外した結果、元ペインのタブが 0 件になった場合：
+    - 1 ペイン（左に 1 タブのみ）で右へ移動しようとした場合は無操作（`false`）とし、空の左ペインを作らない。
+    - 2 ペイン中に片側の最後の 1 タブを反対側へ移動した場合は、結果的に 1 ペイン（左ペイン）へ統合復帰する。
+
+### 3.3 共有画像 LRU と表示中優先保護アルゴリズム
+
+```csharp
+private void TrimResidentImages()
+{
+    // 呼出時点で実際に左右ペインへ表示中の画像のみを保護する（読込完了時に既に非表示なら即座に回収対象とする）
+    var leftProtected = LeftActiveTab?.Entry;
+    var rightProtected = RightActiveTab?.Entry;
+
+    long totalBytes = 0;
+    foreach (var entry in _residentImages)
+        totalBytes += entry.Image?.DecodedByteEstimate ?? 0;
+
+    // 128 MiB 超過判定は件数条件から独立させる（単一の非表示画像が 128 MiB 超の場合も 0 件まで確実に解放する）
+    while (_residentImages.Count > MaxResidentImageTabs || totalBytes > MaxResidentImageBytes)
+    {
+        SharedDocumentEntry? victim = null;
+        foreach (var candidate in _residentImages)
+        {
+            if (!ReferenceEquals(candidate, leftProtected)
+                && !ReferenceEquals(candidate, rightProtected))
+            {
+                victim = candidate;
+                break;
+            }
+        }
+        // 表示中以外に解放候補がない場合は終了
+        // （表示中 1〜2 枚のみで 128 MiB 超過時は非表示キャッシュを 0 件まで解放したうえで例外許容）
+        if (victim is null) break;
+
+        _residentImages.Remove(victim);
+        totalBytes -= victim.Image?.DecodedByteEstimate ?? 0;
+        victim.Image?.DisposeHandle();
+    }
+}
+```
+
+- **呼び出し契機（重要）**：
+  1. 画像デコード完了時（`RegisterResidentImage(entry)` 内）
+  2. タブ選択変更時（`Select`・`OpenKeyAsync`・`OpenDiffTab` で別タブへ切り替わり旧画像タブが非表示になったとき）
+  3. タブ閉鎖時（`Close`）
+  4. 分割解除・自動 1 ペイン復帰時（`UnsplitToSinglePane`・自動昇格復帰）
+- これにより、左右に 64 MP 画像（各約 256 MiB、計約 512 MiB）を同時表示した直後に片側をテキストタブへ切り替えたり分割解除したりした場合でも、表示対象から外れた方のビットマップハンドルが即座に解放され、128 MiB 予算内へ回収される。
+- LRU から解放された非表示画像タブ（`entry.Image is { HasHandle: false }`）が再度いずれかのペインで表示対象になったときは、既存の自動再デコード経路（`ReloadAsync`）で再取得する。
+
+---
+
+## 4. レイアウト・幅制約・アクティブペイン視覚設計
+
+### 4.1 `MainWindow.axaml` 中央領域の階層構造
+
+`CenterWorkspaceGrid` を以下の 4 行構成へ整理する。
+
+```xml
+<Grid x:Name="CenterWorkspaceGrid" Grid.Column="1" RowDefinitions="Auto,*,0,0">
+    <!-- Row 0: ワークスペース全体通知（Git ブランチ切替通知・全幅） -->
+    <Border x:Name="GitBranchNoticeBar" Grid.Row="0" ... />
+
+    <!-- Row 1: エディタ分割領域（1ペイン時は *,0,0 / 2ペイン時は Left*,6,Right*） -->
+    <Grid x:Name="SplitWorkspaceGrid" Grid.Row="1" ColumnDefinitions="*,0,0">
+        <!-- Col 0: 左ペイン（常設） -->
+        <ContentControl x:Name="LeftPaneHost" Grid.Column="0" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+
+        <!-- Col 1: ペイン境界スプリッタ（1ペイン時は幅0・IsVisible=False） -->
+        <GridSplitter x:Name="SplitViewSplitter" Grid.Column="1" Classes="reading-splitter"
+                      Width="6" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                      ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" Focusable="True"
+                      IsVisible="False"
+                      AutomationProperties.Name="{resources:UiText ResizeSplitView}" />
+
+        <!-- Col 2: 右ペイン（1ペイン時は幅0・Content=null のまま未生成） -->
+        <ContentControl x:Name="RightPaneHost" Grid.Column="2" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+
+        <!-- タブ 0 件時（必ず 1 ペイン）のみ表示する全幅オーバーレイ -->
+        <Border x:Name="WelcomeBackground" Grid.ColumnSpan="3" IsVisible="{Binding IsWelcomeVisible}" ... />
+        <Grid x:Name="WelcomeView" Grid.ColumnSpan="3" IsVisible="{Binding IsWelcomeVisible}" ... />
+        <Grid x:Name="EmptyWorkspaceView" Grid.ColumnSpan="3" IsVisible="{Binding IsEmptyWorkspaceVisible}" ... />
+    </Grid>
+
+    <!-- Row 2-3: コール階層下部ペイン（#126・中央領域全幅） -->
+    <GridSplitter x:Name="CallFlowSplitter" Grid.Row="2" ... />
+    <Border x:Name="CallFlowPanelHost" Grid.Row="3" ... />
+</Grid>
+```
+
+### 4.2 `EditorPaneControl.axaml` の内部構成とアクティブペイン視覚明示
+
+各ペイン（左・右共通）は `EditorPaneControl` として以下の構造を持つ。
+
+- **Row 0：ペインヘッダー（アクティブインジケータ＋`TabList`）**：
+  - 上端に高さ `2` DIP の `Border`（`x:Name="PaneActiveBar"`）を配置する。
+  - **1 ペイン時（`ShowActiveIndicator == false`）**：`PaneActiveBar` は非表示（高さ消費 0・現行外観と完全一致）。
+  - **2 ペイン時（`ShowActiveIndicator == true`）**：
+    - アクティブペイン：`PaneActiveBar` を `{DynamicResource SplitActivePaneBorderBrush}`（`ReadingAccent` 準拠）で点灯し、選択中タブの `Border.tab-indicator` をアクセント色・`TabList` 不透明度 `1.0` で表示する。
+    - 非アクティブペイン：`PaneActiveBar` を `{DynamicResource SplitInactivePaneBorderBrush}`（控えめな境界線色）とし、タブ列に `Classes.inactive-pane` を付与して選択中タブのインジケータを `{DynamicResource SplitInactiveTabIndicatorBrush}`（ディム色）、タブ文字をやや控えめなコントラストに落とす。
+  - ペイン間の視覚境界として、`RightPaneHost` 左端に `1` DIP の縦区切り線（`{DynamicResource SystemControlHighlightListAccentMediumBrush}`、2 ペイン時のみ表示）を配置し、`SplitViewSplitter`（幅 6 DIP、ホバー／フォーカス時のみアクセント色表示）を重ねる。
+- **Row 1**：`VirtualRevisionBanner`（当該ペインのアクティブタブが過去リビジョン時のみ表示）
+- **Row 2**：`InFileSearchBar`（当該ペインの `InFileSearch.IsVisible` が真のときのみ表示）
+- **Row 3**：本文表示面（`SourceSurface`［`TextEditor`・`StickyScrollHeader`・`IdentifierScrollMarkers`］、`MarkdownSurface`、`DiffSurfaceHost`［`DiffViewerControl`］、`ImageSurface`、`MissingOnBranchOverlay`、`GoToLineBar`）
+
+### 4.3 狭幅レイアウト競合解決と `GridSplitter` 制御（`SplitLayoutMath`）
+
+現行のウィンドウ最小幅（`680` DIP）およびサイドバー最小幅（ツリー `160` DIP・右サイドバー `252` DIP）を維持したまま 2 ペイン表示を破綻させないため、以下の決定論的計算を適用する。
+
+```csharp
+internal static double ComputeEffectiveMinPaneWidth(double centerWidth)
+{
+    if (!double.IsFinite(centerWidth) || centerWidth <= SplitLayoutLimits.SplitSplitterWidth)
+        return 0;
+
+    var halfAvailable = Math.Floor((centerWidth - SplitLayoutLimits.SplitSplitterWidth) / 2.0);
+    if (centerWidth >= SplitLayoutLimits.PreferredSplitCenterWidth) // >= 486 DIP
+        return SplitLayoutLimits.PreferredSplitPaneWidth;            // 240 DIP
+
+    // 狭幅時（W_center < 486 DIP）:
+    // 246 <= W_center < 486 では halfAvailable (120..239 DIP) へ動的縮退し、
+    // W_center < 246 でも halfAvailable 上限により 2 * effectiveMin + 6 <= W_center を厳守する。
+    return Math.Max(0, Math.Min(SplitLayoutLimits.PreferredSplitPaneWidth, halfAvailable));
+}
+
+internal static (double TreeMaxWidth, double SidebarMaxWidth) ComputeSidebarMaxWidths(
+    double windowWidth, bool treeVisible, bool sidebarVisible, bool isSplit)
+{
+    var targetCenter = isSplit
+        ? SplitLayoutLimits.PreferredSplitCenterWidth   // 486 DIP（確保可能な範囲で中央 2 ペインを優先）
+        : SplitLayoutLimits.MinimumSingleDocumentWidth; // 224 DIP（現行 1 ペインと同一）
+
+    if (treeVisible && sidebarVisible)
+    {
+        var treeMax = Math.Max(SplitLayoutLimits.MinimumTreeWidth,
+            Math.Min(windowWidth * 0.30, windowWidth - SplitLayoutLimits.MinimumSidebarWidth - targetCenter));
+        var sidebarMax = Math.Max(SplitLayoutLimits.MinimumSidebarWidth,
+            Math.Min(windowWidth * 0.40, windowWidth - treeMax - targetCenter));
+        return (treeMax, sidebarMax);
+    }
+
+    var singleTreeMax = Math.Max(SplitLayoutLimits.MinimumTreeWidth,
+        Math.Min(windowWidth * 0.48, windowWidth - targetCenter));
+    var singleSidebarMax = Math.Max(SplitLayoutLimits.MinimumSidebarWidth,
+        Math.Min(windowWidth * 0.55, windowWidth - targetCenter));
+    return (singleTreeMax, singleSidebarMax);
+}
+```
+
+#### 具体例（代表幅での検証）
+
+| ウィンドウ幅 | ツリー | 右サイドバー | 中央幅 `W_center` | 有効最小幅 / ペイン | 動作 |
+| --- | --- | --- | --- | --- | --- |
+| `1180` DIP（既定） | `280` | 非表示 | `900` DIP | `240` DIP | 左右 447:447 DIP、各 240〜654 DIP で自由ドラッグ可 |
+| `1180` DIP（既定） | `280` | `336` | `564` DIP | `240` DIP | 左右 279:279 DIP、各 240〜318 DIP でドラッグ可 |
+| `800` DIP | `160` | `252` | `388` DIP | `191` DIP | 動的縮退（191+6+191=388）、オーバーフローなし |
+| `680` DIP（最小幅） | `160` | `252` | `268` DIP | `131` DIP | 動的縮退（131+6+131=268）、サイドバー自動閉鎖・分割解除なし、横スクロール可 |
+
+- **ドラッグ時の比率保存と復元**：
+  - `SplitViewSplitter.DragCompleted`（およびキーボードによるリサイズ）時、`centerWidth >= 486` でドラッグ余地がある場合に限り `savedLeftRatio = Clamp(actualLeft / (actualLeft + actualRight), 0.1, 0.9)` を更新する。
+  - 狭幅で動的縮退している間のレイアウト再計算では `savedLeftRatio` を上書きせず、ウィンドウ再拡大時に元の比率（クランプ済み）を復元する。
+  - ウィンドウ `SizeChanged`・ツリー開閉・右サイドバー開閉・2 ペイン切替のすべてで `UpdateLimits()` → `UpdateSplitPaneLimits()` の順に呼び出す。
+
+---
+
+## 5. 共有ドキュメント接続と特殊タブ併用の詳細
+
+### 5.1 同一 `TextDocument` の左右 `TextEditor` 同時接続契約
+
+- **所有とスレッド安全性**：
+  - `DocumentBuilder.Complete()` は構築完了後に `document.SetOwnerThread(null!)` を呼び、`DocumentHandle` へ格納する。
+  - 表示接続時に UI スレッド上で `DocumentHandle.ClaimForDisplay()` を呼ぶと `document.SetOwnerThread(Thread.CurrentThread)` が設定される。左ペインと右ペインは同一の Avalonia UI スレッド上で動作するため、2 番目のペインからの `ClaimForDisplay()` は同一スレッドへの再設定となり安全に共有できる。
+  - 両 `TextEditor` とも `IsReadOnly="True"`・`UndoStack.SizeLimit = 0`・`EnableTextDragDrop="False"` であり、UI 操作から `TextDocument` を変更する経路は存在しない。
+- **ペイン独立の描画・編集補助コンポーネント**：
+  - 共有するもの：`TextDocument` 本体、`LoadedFile.Syntax`（不変の `SyntaxHighlighting` スパン配列・パレット）、`GitFileDiff`（行差分ハンク一覧）。
+  - ペインごとに独立インスタンスを装着するもの：`SyntaxColorizer`、`BracketColorizer`、`BracketFoldingMargin`、`GitDiffMargin`、`InFileMatchRenderer`、`IdentifierScrollMarkers`、`StickyScrollHeader`。
+  - これにより、同一ファイルでも左右で異なる括弧折りたたみ・異なる検索ハイライト・異なる識別子強調・異なるスクロール／カーソル位置を干渉なく維持できる。
+- **再読込・文字コード変更時の両ペイン同期**：
+  - `TabManager.ReloadAsync(tab, choice)` は `tab.Entry` を対象に実行する。完了して `entry.DocumentVersion` が更新されると、`MainWindowViewModel` は `LeftPane` と `RightPane` の双方に対し `SyncIfDisplaying(entry)` を呼ぶ。
+  - 各ペインは独立に新しい `TextDocument` へ再接続し、自身の保存済み `Position` / `HorizontalOffset` / `VerticalOffset` を新本文の有効範囲へクランプ復元し、自身の `InFileSearch`・`SyntaxColorizer`・`MarkdownPreview`・`BracketFoldingMargin` を再同期する。
+  - 再読込失敗・キャンセル時は `entry.File`（旧本文）を維持し、両ペインとも旧表示を保つ。
+
+### 5.2 Markdown プレビュー併用詳細
+
+- **ペイン独立のプレビュー切替**：
+  - `TabState.MarkdownPreviewPreference`（`null`＝既定の自動プレビュー判定、`true`＝プレビュー強制、`false`＝生ソース強制）をタブごとに保持する。
+  - 同一 `.md` ファイルを `Ctrl+\` / `Cmd+\` で分割した場合、初期状態を引き継いだ直後に片側で `Ctrl+Shift+V` / `Cmd+Shift+V` を押すことで、追加の本文読込なしに「左＝生ソース／右＝整形プレビュー」を実現できる。
+  - 共有 Markdown ファイルを手動再読込した場合は、生ソース表示中のペインは `TextEditor` を更新し、プレビュー表示中のペインは `MarkdownPreview` を再レンダリングする。
+- **周辺 UI・PDF 出力との連動**：
+  - 右サイドバーの `MarkdownContentsPane`（目次）およびタイトルバーの `MarkdownContentsButton` は、**アクティブペイン**のアクティブタブが Markdown プレビュー表示中のときのみ有効・連動する。目次の見出しクリックはアクティブペインの `MarkdownViewer` へスクロールする。
+  - `PDF として保存...`（`Ctrl+P` / `Cmd+P`）は、アクティブペインの `VisibleMarkdownViewer is not null` のときのみ有効とし、アクティブペインの本文スナップショットを出力する。
+  - 画像ライトボックスは `MainWindow` 全体のモーダルオーバーレイ（既存実装）とし、クリックされたペインの `MarkdownViewer` の画像を表示する。
+- **分割解除時の破棄**：右ペインの `EditorPaneControl.DetachAndDispose()` で `ShowMarkdownPreview(false)` を呼び、`_markdownLifetime` キャンセル・`MarkdownPreview` ビジュアル破棄・イベント解除を完了する。
+
+### 5.3 Diff タブ併用詳細（狭幅時の挙動含む）
+
+- **ペイン幅に応じた狭幅 Diff 制御**：
+  - 2 ペイン表示中に Diff タブを表示（または他ペインから移動）する際、`SplitLayoutMath.ResolveInitialDiffViewMode(paneWidth, tab.DiffViewMode, tab.DiffViewModeOverriddenByUser)` を評価する。
+  - `tab.DiffViewModeOverriddenByUser == false` かつ `paneWidth > 0 && paneWidth < SplitLayoutLimits.NarrowDiffWidthThreshold`（`520` DIP）の場合、初期表示モードを `GitDiffViewMode.Unified` へ自動選択する（狭いペインでの 4 列相当表示による可読性低下を防止）。
+  - ユーザーが Diff ツールバーの `Side-by-Side` または `Unified` ボタンを押した場合は `DiffViewModeOverriddenByUser = true` を設定し、以後のペイン幅変化でユーザー選択を上書きしない。
+  - 狭幅時にツールバーのボタン群（`↑`/`↓`・`Side-by-Side`/`Unified`・`前後3行`/`全体`）が操作不能にならないよう、`DiffPathText`（`Grid.Column="1"`）に `MinWidth="0"`・`TextTrimming="CharacterEllipsis"` を確保し、比較バッジ・件数・操作ボタンを優先維持する。
+- **Diff 構文ハイライトと `DiffViewerViewModel` の所有**：
+  - `DiffViewerViewModel` は各 `EditorPaneViewModel` が遅延生成で所有する（1 ペイン時は左ペインのみ、右ペインで Diff を開かない限り右ペインの `DiffViewerViewModel` も未生成）。
+  - 異なる 2 つの Diff タブ（例：左＝ファイル A の Diff、右＝ファイル B の Diff）を左右同時に開いた場合も、それぞれ独立した `DiffViewerControl` と `DiffViewerViewModel` で干渉なく表示・ハンク移動できる。
+  - 履歴パネルからのコミット選択連動時は 3.2 節の規則に従い、ウィンドウ全体で 1 枠のプレビュータブを所属ペイン内で差し替え、`AppOperations._gitDiffViewerSlot`（1 枠・150ms デバウンス・後着優先キャンセル）を維持する。
+
+### 5.4 画像タブ併用詳細
+
+- **独立ビュー状態と共有デコードビットマップ**：
+  - 同一画像を左右に開いた場合、`SharedDocumentEntry.Image`（`LoadedImage`・デコード済みビットマップハンドル）を共有し、各 `EditorPaneControl` の `ImageDisplay.Source` へ同一 `Bitmap` 参照をバインドする。
+  - ズーム倍率・フィット状態・パンオフセット・市松背景モードは各 `TabState.ImageView` に独立保存し、左右で「全体表示 vs 200% 拡大」などの並行確認を可能にする。
+- **キーボード操作のルーティング**：
+  - 画像ビューアのショートカット（`+`/`-`/`0`/`1`・`Ctrl/Cmd+0`/`1`・矢印キーパン）は、**アクティブペイン**が画像タブ表示中かつモーダル／入力欄外にフォーカスがあるときのみアクティブペインの `ImageSurface` へ適用する。
+
+---
+
+## 6. 入力・ショートカット・コンテキストメニュー・既存機能連携
+
+### 6.1 ショートカット判定と配列差吸収
+
+| 操作 | 既定ショートカット | 判定・配列差吸収ロジック |
+| --- | --- | --- |
+| 分割トグル（右に分割／分割を解除） | Windows: `Ctrl+\` / macOS: `Cmd+\` | 修飾キーが厳密に `primaryModifier`（Win=`Control`, Mac=`Meta`）かつ、`Key` が `Key.OemPipe`（=`Key.Oem5`）または `Key.OemBackslash`（=`Key.Oem102`）、または `PhysicalKey` が `PhysicalKey.Backslash` / `PhysicalKey.IntlYen` / `PhysicalKey.IntlBackslash` / `PhysicalKey.IntlRo`（JIS 配列「`\ ろ`」キー対応）のいずれかに一致。メニュー `InputGesture` は `new KeyGesture(Key.OemPipe, primaryModifier)` とし、Windows / macOS の JIS 実機で `¥` キー・`\ ろ` キー双方の `Key` / `PhysicalKey` 実値と他ショートカットとの非衝突を確認のうえ確定する（`SV-11`） |
+| アクティブペイン切替 | Windows / macOS 共通: `F6` | `Key == Key.F6 && KeyModifiers == KeyModifiers.None`。2 ペイン表示中（`IsSplit == true`）かつモーダルダイアログ・ブランチ切替ポップアップ非表示・IME 未確定中でないとき有効。切替後は切替先ペインのアクティブ表示面（`Editor.TextArea` / `MarkdownViewer` / `DiffSurface` / `ImageSurface`）へフォーカスを移す |
+| タブ切替 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | `ActivePane` 内のタブ配列を循環 |
+| タブ閉鎖 | Windows: `Ctrl+W` / macOS: `Cmd+W` | `ActivePane` のアクティブタブを閉じる（0 件復帰時は 3.1 D 節に従う） |
+
+### 6.2 コンテキストメニューの拡張
+
+| 対象 UI | 追加メニュー項目 | 有効・表示条件 |
+| --- | --- | --- |
+| タブヘッダー（`TabList` 各項目） | 左ペインのタブ：「右ペインで開く」（仮想 Diff タブでは「右ペインへ移動」）<br/>右ペインのタブ：「左ペインで開く」（仮想 Diff タブでは「左ペインへ移動」） | 対象タブが存在するとき表示。ただし 1 ペイン・仮想 Diff タブ単独 1 件のときは無効（移動元が空になるため） |
+| ファイルツリー（`FileTreeList`） | 「右ペインで開く」 | ファイル行（`row.IsFile == true`）かつ既にタブが 1 件以上開いているとき有効（フォルダ行では非表示、タブ 0 件時は無効） |
+| クイックファイルオープン（`QuickOpenResultsList`） | 「右ペインで開く」 | 候補行が選択されており、かつ既にタブが 1 件以上開いているとき有効 |
+| 共用検索結果パネル（`SearchResultsList`） | 「右ペインで開く」 | ファイルパスを持つ結果行で、かつ既にタブが 1 件以上開いているとき有効（右ペインで対象ファイルを開き該当行・一致範囲へ移動） |
+
+### 6.3 アクティブペイン切替と既存機能連動の詳細
+
+- **クリックによるアクティブペイン切替**：
+  - 左右各 `EditorPaneControl` に `PointerPressedEvent`（`RoutingStrategies.Tunnel`, `handledEventsToo: true`）を登録し、クリック時に `ActivePane != PaneId` であれば `MainWindowViewModel.SetActivePane(PaneId)` を即座に実行する。
+  - これにより、本文・タブバー・マージン・スクロールバー・Markdown・Diff・画像のどの領域をクリックしても、その操作自身（タブ選択・キャレット移動・右クリックメニュー起動など）が処理される前にアクティブペインが切り替わる。
+- **アクティブペイン切替時の周辺 UI 同期（`OnActivePaneChanged`）**：
+  1. タイトルバー（`WindowTitle` / `Breadcrumb` / `BreadcrumbPath`）を更新。
+  2. ステータスバー（`ReadOnlyStatusText`・`Status`・`SyntaxStatus`・`Position`・`EncodingLabel`・`ImageStatusSummary`・`ShowGitBlameToggle`・`GitBlameSummary`）を更新し、Blame が ON であれば新しいアクティブペインの現在行に対してのみデバウンス Blame 取得を再開（旧ペインの進行中 Blame 要求はキャンセル）。
+  3. 右サイドバー（`SymbolsPanel`・`MarkdownContentsPane`・`GitHistoryPanel`［「このファイル」スコープ時、既存 180ms デバウンス＋先行キャンセル適用］）を新しいアクティブペインのドキュメントへ再同期。
+  4. `FileTree` が表示中の場合、F1 / F12 やユーザー設定に影響しない範囲で既存規則に従い必要時 `RevealPathAsync` を更新。
+  5. `MainWindow` メニュー項目（`CanReload`・`CanReopenEncoding`・`CanRevealInFileManager`・`MarkdownViewMenu`・`ExportMarkdownPdfMenu`・`CanShowCallHierarchy` 等）の有効状態を更新。
+- **両ペイン共通反映操作**：
+  - **テーマ切替**：`ApplyTheme` 実行後、`AppOperations.SetSyntaxTheme` で文法キャッシュ・共有 `LoadedFile.Syntax` をクリアし、**左右両ペイン**の表示中ソース／Markdown／Diff／画像背景を再同期する。
+  - **本文文字サイズ（`Ctrl+]` / `Ctrl+[`・`Ctrl`+ホイール）**：`MainWindow` 保持の単一 `DocumentFontSize` を更新し、左右両ペインの `TextEditor`・`StickyScrollHeader`・`MarkdownPreview`・`DiffViewerControl` へ適用する。
+  - **Sticky Scroll トグル**：`StickyScrollEnabled` 変更時に左右両ペインの `StickyScrollHeader` を更新する。
+  - **ファイルドロップ（`OpenDropAsync`）**：ウィンドウ全体へのドロップは現在の `ActivePane` へ開く（ただし右ペイン上へ直接ドロップされた場合も、ドロップ前にアクティブペイン切替しないシンプル設計とし、常に `ActivePane` へ開く）。
+
+---
+
+## 7. 非同期制御・Git Phase 4 排他・右ペイン完全解放シーケンス
+
+### 7.1 処理枠と世代整合
+
+| 処理 | 枠・世代ポリシー | 2 ペイン時の扱い |
+| --- | --- | --- |
+| 本文・画像読込（`TabManager`） | 既存 `_loadSlot = 1`・`SharedDocumentEntry.LoadEpoch`・`WorkspaceState.ContentEpoch` | 共有キー重複読込なし。読込中キーの反対側オープンは同一 `Request` を共有待機 |
+| 構文ハイライト（`AppOperations`） | 既存 `_syntaxSlot = 1`・`SyntaxGrammarCache` 最大 2 文法 | `LoadedFile.Syntax` を共有し同一ファイルは再トークナイズしない。左右異言語は各 `EditorPaneViewModel` の `_syntaxRequest` が既存 1 枠を順に利用 |
+| ファイル内検索（`InFileSearchViewModel`） | 既存 `_inFileSearchSlot = 1` | ペイン別 `InFileSearchViewModel` が既存 1 枠を共有利用 |
+| Git ガター差分（`_gitDocumentSlot = 1`） | `SharedDocumentEntry.GitDiff`＋`SourceStamp`/`DocumentVersion` 二重照合 | 同一ファイルは 1 回取得して両ペインの `GitDiffMargin` へ反映 |
+| Git Blame（`_gitDocumentSlot = 1`） | 250〜350ms デバウンス・最大 32 行キャッシュ | **アクティブペインの現在行のみ**取得（非アクティブペインでは発火させない） |
+| Git Diff ビューア（`_gitDiffViewerSlot = 1`） | 150ms デバウンス・後着優先キャンセル | 履歴連動プレビュー 1 枠を所属ペイン内で更新 |
+| 遅延ビューポート復元（`RestoreViewport`） | ペイン独立の `ViewEpoch`＋`InteractionEpoch` | 分割解除後は右ペインの `ViewEpoch` 無効化＋`_detached = true` により遅延コールバックを全破棄 |
+
+### 7.2 Git ローカルブランチ切替（Phase 4・8 段階排他）との統合
+
+1. **Stage 2〜4（受付停止・キャンセル・完了待機）**：
+   - `TabManager.SetIntakePaused(true)` に加え、ブランチ切替中は分割トグル・右ペインで開く・ペイン間移動も新規受付停止（`IsBranchSwitchInProgress` ガード）。
+   - 左右両ペインの構文要求・`InFileSearch`・Blame・Diff 取得をキャンセルして完了待機する。
+2. **Stage 7〜8（`ContentEpoch` 更新・同期無効化・再読込）**：
+   - `TabManager.InvalidateNormalTabsForBranchSwitch(nextContentEpoch)` が `_entries.Values` の全通常エントリを一括無効化（旧 `LoadedFile` 破棄、`Image` ハンドル破棄、`ClearGitState()`、`Status = Loading`）し、両ペインの `EditorPaneControl` から旧 `TextDocument` / `ImageDisplay.Source` を同期デタッチする。
+   - 切替先の再読込投入順序は **① アクティブペインの表示中通常タブ → ② 非アクティブペインの表示中通常タブ → ③ その他通常タブ** とし、ユーザーが見ている 2 画面を最速で復帰させる。
+   - 切替先に存在しないファイルは `SharedDocumentEntry` 単位で `MarkMissingOnBranch` とし、左右両ペインの該当タブへ消失タブ専用表示を出す。
+   - 仮想 Diff タブ（`WorkingTreeVsHead`）が左右いずれかのアクティブタブとして表示中であれば自動再取得し、非表示なら `DiffIsStale = true` とする。
+
+### 7.3 右ペイン破棄・完全解放シーケンス（`DetachAndDispose`）
+
+分割解除・自動 1 ペイン復帰・アプリ終了時に右ペイン側の参照残留を防ぐため、以下の順序で同期解放する。
+
+```mermaid
+sequenceDiagram
+    participant MWVM as MainWindowViewModel
+    participant RPVM as RightPaneViewModel
+    participant MW as MainWindow
+    participant RPC as RightPaneControl (EditorPaneControl)
+    participant TM as TabManager
+
+    MWVM->>RPVM: ExtractTabState() で移管対象タブの InFileSearch 状態を回収（Dispose 前）
+    MWVM->>RPVM: CancelPendingRequests() (構文 / InFileSearch / ViewEpoch++)
+    MWVM->>TM: UnsplitToSinglePane() / Close()（参照カウント更新・TrimResidentImages）
+    MWVM->>MWVM: LeftPane.InFileSearch.ImportTabState() で回収済み検索状態を左ペインへ移管
+    MWVM-->>MW: RightPaneClosing イベント通知
+    MW->>RPC: DetachAndDispose()
+    Note over RPC: 1. _detached = true<br/>2. Editor.Document = null<br/>3. LineTransformers / BackgroundRenderers / LeftMargins 除去<br/>4. Caret / ScrollOffset / Pointer / ContextMenu イベント全解除<br/>5. ShowMarkdownPreview(false)（MarkView 破棄）<br/>6. DiffSurface.Detach()<br/>7. ImageDisplay.Source = null・画像イベント解除<br/>8. StickyScroll / IdentifierMarkers / GoToLineBar クリア<br/>9. DataContext = null
+    MW->>MW: RightPaneHost.Content = null<br/>SplitViewSplitter.IsVisible = false<br/>SplitWorkspaceGrid 列幅を *,0,0 へ復帰
+    MWVM->>RPVM: Dispose()
+    MWVM->>MWVM: _rightPane = null<br/>ActivePane = LeftPane 同期・フォーカス復帰
+```
+
+---
+
+## 8. 性能ベースライン比較と許容回帰幅
+
+基本設計 4.5.6 および 11.2 に基づき、「右ペイン UI 生成コストゼロ」と「1 ペイン時の管理データ構造増分」を分離して評価する。
+
+### 8.1 計測方法とベースライン基準・判定式
+
+| 対象 | 計測ツール・シナリオ | ベースライン比較基準 | 暫定許容回帰幅（確定判定式） |
+| --- | --- | --- | --- |
+| 1 ペイン右ペイン非生成 | 単体試験＋`GuiProbe`（`MainWindow.RightPaneControl is null && ViewModel.RightPane is null`） | —（不変条件） | 右ペイン UI・ViewModel インスタンス数 `== 0` |
+| 1 ペイン起動時間 | `tools/measure_gui_startup.py`（Release ビルド、10 回以上計測の中央値・最大値） | 同一機材で事前固定した現行 `main` 実測ベースライン（コミット SHA・機材記録必須） | `measured_median_ms <= 1000` **かつ** `measured_median_ms - baseline_median_ms <= max(baseline_median_ms * 0.05, 30)`（ms） |
+| 1 ペイン初期・定常メモリ | `tests/GuiProbe` / `tools/measure_diagnostics.py`（起動直後・1 ファイル表示定常時の管理ヒープおよびプライベートメモリ） | 同一機材で事前固定した現行 `main` 実測ベースライン（コミット SHA・機材記録必須） | 右ペイン UI 数 `0` を前提に `measured_bytes - baseline_bytes <= max(baseline_bytes * 0.02, 2 * 1024 * 1024)`（bytes） |
+| 1 ペインタブ読込・切替 | `tabs-50x5` 性能シナリオ（対象 RID のベースライン JSON 準拠） | `SwitchAllocatedBytes`・`MemoryIncrease`・`BuildMilliseconds` | 既存予算内（`SwitchAllocatedBytes <= 1 MiB` 等）を維持し有意な劣化なし |
+| 2 ペイン同一大容量ファイル共有 | 50 MiB ファイル 1 枚を左で開いた後に `Ctrl+\` で右へ分割 | 1 ペイン 50 MiB 表示時との差分 | 本文・`DocumentHandle` の追加確保なし（読込 I/O 0 回・トークン再計算 0 回） |
+| 2 ペイン大容量画像同時表示 | 高解像度画像（例：64 MP 級または代表大容量画像 2 枚）を左右同時表示→分割解除／タブ閉鎖 | ピークメモリおよび解除後 GC 回収量 | 表示中 2 枚が保護され描画欠損なし。分割解除／切替後に非表示画像ハンドルが即時解放され `128 MiB` 予算内へ回収されること（単一非表示画像の 128 MiB 超過も 0 件へ回収） |
+| 分割／解除反復リーク | 分割→ファイル切替→解除を 100 サイクル以上反復（長時間試験では 1,000 サイクル） | `WeakReference` 追跡＋管理ヒープ推移 | 破棄済み `EditorPaneControl` / `EditorPaneViewModel` が GC 回収可能であり、反復でヒープが単調増加しないこと |
+
+### 8.2 ベースライン未取得プラットフォーム／未測定項目の扱い
+
+- 現時点で `docs/validation/baselines/` に格納済みのベースラインは `macos-arm64-main.json` のみであり、その記録上も `windowsBaseline`（Windows ホスト／CI 待ち）および `nativeGuiStartupAndScroll`（対話型 macOS デスクトップ環境での `tools/measure_gui_startup.py` 計測待ち）は未測定（`notMeasured`）である。
+- 回帰判定を実施する際は、対象 RID（`macos-arm64` / `win-x64` 等）および起動時間シナリオについて、**比較元となる現行 `main` の測定値・コミット SHA・機材情報（OS / CPU / RAM）・ビルド構成（Release）を事前に固定**したうえで同一機材で比較計測する。
+- Windows ベースラインや対話型 GUI 起動計測など、比較元の `main` ベースラインが未取得のプラットフォーム／項目については、基本設計 12 章の方針に従い性能受入を **「未判定（Not Measured）」** として明示記録し、仮の合格扱いとしない。
+
+---
+
+## 9. 検証・試験設計
+
+既存の `tests/codeView.Tests/` および `tests/GuiProbe/` に以下の試験群を追加する。
+
+| ID | 対象層 | 試験区分 | 主な検証観点（正常系・異常系・境界値） |
+| --- | --- | --- | --- |
+| `SV-01` | `Operations`（`TabManager`） | 単体 | 1 ペイン→2 ペイン分割、右／左ペインで開く、同一ペイン重複防止、異ペイン同一キー共存、共有 `SharedDocumentEntry` の重複読込なし・読込中共有待機、`TabLoadRequest` の `SharedDocumentEntry` 所有と開始元タブ閉鎖時の残存ペイン結果採用（初回読込・`ReloadAsync` 双方、開始元 Task は `Cancelled`・残存 Task は `Success`） |
+| `SV-02` | `Operations`（`TabManager`） | 単体 | 参照カウント解放（2→1 非破棄、1→0 即時 `Dispose`）、分割解除時の重複統合＋固有タブ末尾移動＋直前アクティブタブ維持、右ペイン 0 件自動復帰、左ペイン 0 件時の右タブ昇格＋自動復帰 |
+| `SV-03` | `Operations`（`TabManager`） | 単体 | 仮想 Diff タブの全体一意性（二重表示不可）、ペイン間移動（元ペイン 0 件時自動復帰・1 ペイン単独 Diff 分割無効）、履歴プレビュー枠（全体 1 枠・既存枠所属ペイン内差替え＆アクティブ化・未存在時アクティブペイン作成・ピン留め後新規作成） |
+| `SV-04` | `Operations`（`TabManager`） | 単体 | 共有画像 LRU：同一画像の二重非計上、表示中 2 枚最優先保護、表示中 2 枚のみで 128 MiB 超過時の非表示全解放と例外許容、**単一の非表示画像が 128 MiB を超えるケースで LRU 0 件まで解放されること**、タブ切替／閉鎖／分割解除直後の `TrimResidentImages()` による 128 MiB 予算内回収 |
+| `SV-05` | `Operations`（`TabManager` / `AppOperations`） | 単体・結合 | 共有ファイル手動再読込（成功時の両ペイン版更新・失敗時の両ペイン旧本文維持・Reload 中の開始元タブ閉鎖時における残存ペイン採用）、文字コード手動変更、Git ブランチ切替（`ContentEpoch` 更新・同期無効化・アクティブペイン優先再読込・不在ファイル両ペイン専用表示） |
+| `SV-06` | `Presentation`（`SplitLayoutMath`） | 単体 | 通常幅（`>= 486` DIP→`240` DIP）、狭幅（`680` DIP＋両サイドバー＝中央 `268` DIP→`131` DIP）、極端狭幅（`< 246` DIP）で常に `2 * min + 6 <= W_center`、既存サイドバー最小幅（`160`/`252`）保護、狭幅時 `savedLeftRatio` 非破壊・再拡大復元、`NarrowDiffWidthThreshold`（`520` DIP）判定とユーザー明示選択優先 |
+| `SV-07` | `Presentation`（`MainWindowViewModel` / `EditorPaneViewModel`） | 単体 | 1 ペイン時 `RightPane == null`、アクティブペイン切替とタイトルバー・ステータスバー・シンボル・Markdown 目次・Blame（非アクティブペイン非発火）・`CanReload`/`CanShowCallHierarchy` 連動、ペイン独立の `InFileSearch`・`MarkdownPreviewPreference`・`ImageViewState`・`Position`/スクロール、および分割解除・左ペイン 0 件昇格時の `ExtractTabState`→`ImportTabState` による検索状態移管（`RightPane.Dispose()` 後の残存確認） |
+| `SV-08` | `Presentation` / `Documents` | 結合 | 同一 `TextDocument` の左右 `TextEditor` 同時接続・独立カーソル／スクロール／検索ハイライト／折りたたみ、片側 `DetachAndDispose()` 後の反対側継続動作および `WeakReference` による右ペイン GC 回収確認 |
+| `SV-09` | `Presentation`（入力・メニュー） | 単体 | `Ctrl+\` / `Cmd+\` の US / JIS 配列キー判定（`OemPipe`/`OemBackslash`/`PhysicalKey.Backslash`/`IntlYen`/`IntlBackslash`/`IntlRo`）、`F6` 切替（1 ペイン時無操作・IME 変換中抑止・画像 `Ctrl+1` 非衝突）、タブ・ツリー・クイックオープン・検索結果コンテキストメニューの有効条件 |
+| `SV-10` | `ArchitectureRules` | 単体 | 既存 `ArchUnitNET` ルール（`Operations` の UI/Avalonia 非依存等）およびフォルダ／名前空間整合の全通過 |
+| `SV-11` | GUI（`tests/GuiProbe` / 実ウィンドウ） | 結合・受入 | 両 OS 実ウィンドウで 1 ペイン右ペイン未生成確認、2 ペイン分割・`GridSplitter` 最小幅端ドラッグ・`680` DIP＋両サイドバー狭幅レイアウト破綻なし、US / JIS 実機キーボードの `¥`・`\ ろ` キー実値確認、異なるファイル／同一ファイル／Markdown 生+プレビュー／Diff／画像 2 枚併用、`F1`/`F12`/`F2`/`Ctrl+G`/`Ctrl+F`/Trail 連動 |
+| `SV-12` | 性能・リーク | 性能・受入 | 対象 RID ごとの事前固定 `main` ベースライン（コミット SHA・機材記録付き）に対する 8.1 判定式（`max(比率, 絶対値)`）での 1 ペイン起動時間・初期／定常メモリ・`tabs-50x5` 回帰判定（未取得 RID／未測定項目は「未判定」扱い）、大容量画像 2 枚同時表示ピークメモリと解除後回収、分割／解除反復後の右ペイン参照残留なし |

@@ -134,18 +134,20 @@ internal sealed partial class MainWindow
         await _viewModel.RevisitTrailAsync(id);
         if (_closing || !_viewModel.HasDocument || _viewModel.ViewEpoch == epoch) return;
         var targetEpoch = _viewModel.ViewEpoch;
-        var editor = this.FindControl<TextEditor>("Editor")!;
+        var rightActive = IsRightPaneActive;
+        var editor = ActiveTextEditor;
         Dispatcher.UIThread.Post(() =>
         {
             if (_closing || !_viewModel.HasDocument || _viewModel.ViewEpoch != targetEpoch) return;
 #if CODEVIEW_PERFORMANCE_PROBE
-            if (GuiPerformanceProbe.HasInteractiveDocument) return;
+            if (!rightActive && GuiPerformanceProbe.HasInteractiveDocument) return;
 #endif
             var location = editor.TextArea.Caret.Location;
             editor.ScrollTo(location.Line, location.Column);
             editor.TextArea.TextView.EnsureVisualLines();
             editor.TextArea.Caret.BringCaretToView(40);
-            KeepStickyTargetVisible(editor);
+            if (rightActive) _rightPaneControl?.KeepStickyTargetVisible();
+            else KeepStickyTargetVisible(editor);
         }, DispatcherPriority.Loaded);
     }
 

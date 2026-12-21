@@ -65,7 +65,7 @@ internal sealed partial class MainWindow
                 new Rect(hit.Item.Bounds.Size), pointer.GetPosition(hit.Item))) return;
             pointer.Handled = true;
             _symbolsList.SelectedItem = hit.Row;
-            Run(() => JumpToSymbol(editor, hit.Row));
+            Run(() => JumpToSymbol(ActiveTextEditor, hit.Row));
         }, RoutingStrategies.Bubble, handledEventsToo: true);
         _symbolsList.AddHandler(PointerCaptureLostEvent, (_, _) => pressedSymbolTarget = null,
             RoutingStrategies.Bubble, handledEventsToo: true);
@@ -93,7 +93,7 @@ internal sealed partial class MainWindow
             {
                 if ((_symbolsList.SelectedItem as SymbolRow ?? _viewModel.SymbolsPanel.Rows.FirstOrDefault()) is not { } row) return;
                 key.Handled = true;
-                Run(() => JumpToSymbol(editor, row));
+                Run(() => JumpToSymbol(ActiveTextEditor, row));
             }
             else if (key.Key == Key.Escape && key.KeyModifiers == KeyModifiers.None)
             {
@@ -109,7 +109,7 @@ internal sealed partial class MainWindow
             if (key.Key == Key.Enter && _symbolsList.SelectedItem is SymbolRow row)
             {
                 key.Handled = true;
-                Run(() => JumpToSymbol(editor, row));
+                Run(() => JumpToSymbol(ActiveTextEditor, row));
             }
             else if (key.Key == Key.Escape)
             {
@@ -155,7 +155,7 @@ internal sealed partial class MainWindow
         try
         {
             _viewModel.SymbolsPanel.BeginDocument(file?.Path.FullPath ?? _viewModel.FilePath, supported,
-                isLoading: _viewModel.SymbolsPanel.IsRequested && supported && _markdownSurface.IsVisible != true,
+                isLoading: _viewModel.SymbolsPanel.IsRequested && supported && VisibleMarkdownViewer is null,
                 clearFilter: true);
         }
         finally { _syncingSymbols = false; }
@@ -251,7 +251,7 @@ internal sealed partial class MainWindow
                 }, DispatcherPriority.Loaded);
             }
         }
-        else this.FindControl<TextEditor>("Editor")!.TextArea.Focus();
+        else FocusActiveDocument();
     }
 
     private void UpdateSymbolsChrome()
@@ -276,7 +276,13 @@ internal sealed partial class MainWindow
 
         var origin = _viewModel.CaptureSymbolJumpOrigin();
         var start = checked((int)offset);
-        ShowMarkdownPreview(false);
+        if (IsRightPaneActive)
+        {
+            _rightPaneControl!.NavigateToOffset(start, checked((int)length));
+            _viewModel.CommitSymbolJump(origin);
+            return;
+        }
+        ShowLeftMarkdownPreview(false);
         ExpandBracketFoldsAt(start);
         editor.Select(start, checked((int)length));
         editor.CaretOffset = start;

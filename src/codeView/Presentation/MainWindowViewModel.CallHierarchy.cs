@@ -98,11 +98,11 @@ internal sealed partial class MainWindowViewModel
         if (CallFlowPanel.IsMaximized)
             CallFlowPanel.RestoreFromMaximize();
 
-        ViewEpoch = checked(ViewEpoch + 1);
+        ActivePane.AdvanceViewEpoch();
         SetPosition(target.Line, target.Column);
-        RestoreCaret?.Invoke(target.Line, target.Column);
+        ActivePane.EmitRestoreCaret(target.Line, target.Column);
         if (target.Length > 0)
-            SelectSearchRange?.Invoke(target.StartOffset, target.Length);
+            ActivePane.EmitSelectSearchRange(target.StartOffset, target.Length);
 
         if (!target.IsStale && origin is { } from && CaptureJumpLocation() is { } to)
             RecordJump(from, to, TrailKind.Reference);

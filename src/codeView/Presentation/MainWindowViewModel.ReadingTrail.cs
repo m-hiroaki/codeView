@@ -130,7 +130,7 @@ internal sealed partial class MainWindowViewModel
         try
         {
             var hash = await _readingTrailStore.SaveAsync(root, snapshot, _trailHash,
-                _tabManager.Tabs.Select(tab => tab.Path.FullPath).ToArray(), _lifetime.Token);
+                GetAllOpenSourcePaths(), _lifetime.Token);
             if (root != _trailRoot || _stopping) return false;
             _trailHash = hash;
             _trailSavedVersion = savedVersion;
@@ -348,11 +348,11 @@ internal sealed partial class MainWindowViewModel
         if (_document is not { } document) return;
         var line = (int)Math.Min(entry.Position.Line, document.LineCount);
         var column = (int)Math.Min(entry.Position.Column, document.GetLineByNumber(line).Length + 1L);
-        ViewEpoch = checked(ViewEpoch + 1);
-        ClearSearchSelection?.Invoke();
+        ActivePane.AdvanceViewEpoch();
+        ActivePane.EmitClearSearchSelection();
         SetPosition(line, column);
-        RevealSource?.Invoke();
-        RestoreCaret?.Invoke(line, column);
+        ActivePane.EmitRevealSource();
+        ActivePane.EmitRestoreCaret(line, column);
         _trail.SetCurrent(id);
         _unavailableTrailNodes.Remove(id);
         UpdateTrail();

@@ -8,10 +8,11 @@ namespace CodeView.Operations;
 
 internal sealed record SearchResultMove(TabState Tab, long DocumentVersion, long LoadEpoch, long SelectionEpoch, DocumentMove Move);
 
-internal sealed class SearchResultMoveRequest(WorkspaceSearchOperation source, SearchHit hit)
+internal sealed class SearchResultMoveRequest(WorkspaceSearchOperation source, SearchHit hit, EditorPaneId? targetPane = null)
 {
     internal WorkspaceSearchOperation Source { get; } = source;
     internal SearchHit Hit { get; } = hit;
+    internal EditorPaneId? TargetPane { get; } = targetPane;
     internal CancellationTokenSource? Lifetime { get; private set; } = CancellationTokenSource.CreateLinkedTokenSource(source.Workspace.Token);
     internal TaskCompletionSource<TabState?> StartedSource { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal TaskCompletionSource<OperationResult<SearchResultMove>> CompletionSource { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -33,11 +34,11 @@ internal sealed class SearchResultNavigator(TabManager tabs, SearchCoordinator s
     public SearchResultMoveRequest? Current { get; private set; }
     public Task PendingWork => ObserveAsync();
 
-    public SearchResultMoveRequest Start(WorkspaceSearchOperation source, SearchHit hit)
+    public SearchResultMoveRequest Start(WorkspaceSearchOperation source, SearchHit hit, EditorPaneId? targetPane = null)
     {
         if (_disposed || _faulted) throw new ObjectDisposedException(nameof(SearchResultNavigator));
         if (Current is { } old) Cancel(old);
-        var request = new SearchResultMoveRequest(source, hit);
+        var request = new SearchResultMoveRequest(source, hit, targetPane);
         Current = _waiting = request;
         if (!_pumping) _pump = PumpAsync();
         return request;
@@ -94,7 +95,7 @@ internal sealed class SearchResultNavigator(TabManager tabs, SearchCoordinator s
                             continue;
                         }
                     }
-                    var load = tabs.OpenAsync(request.Hit.Path);
+                    var load = tabs.OpenAsync(request.Hit.Path, targetPane: request.TargetPane);
                     var target = tabs.ActiveTab;
                     if (target is null || target.Path.FullPath != request.Hit.Path.FullPath)
                     {

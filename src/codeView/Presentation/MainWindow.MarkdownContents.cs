@@ -141,6 +141,9 @@ internal sealed partial class MainWindow
         }
     }
 
+    internal void OnActivePaneMarkdownScrollViewerReady(MarkdownViewer viewer, ScrollViewer? scrollViewer) =>
+        AttachMarkdownContentsScrollViewer(viewer, scrollViewer);
+
     private void AttachMarkdownContentsScrollViewer(MarkdownViewer viewer, ScrollViewer? scrollViewer)
     {
         if (_closing || !ReferenceEquals(_markdownContentsViewer, viewer))
@@ -312,7 +315,6 @@ internal sealed partial class MainWindow
         _markdownPendingScrollOffset = null;
         DetachMarkdownContentsScrollViewer();
         _markdownContentsViewer = null;
-        _markdownAnchorTracker?.Clear();
         _markdownAnchorTracker = null;
         _markdownContentsSpyState.Reset();
         _markdownContentsItems = [];

@@ -24,7 +24,7 @@ internal sealed partial class MainWindow
                 || !args.GetCurrentPoint(view).Properties.IsLeftButtonPressed) return;
             origin = args.GetPosition(view);
             if (!new Rect(view.Bounds.Size).Contains(origin)) return;
-            epoch = _viewModel.ViewEpoch;
+            epoch = _viewModel.LeftPane.ViewEpoch;
             pressed = args.Pointer;
         }, RoutingStrategies.Tunnel, handledEventsToo: true);
 
@@ -41,8 +41,8 @@ internal sealed partial class MainWindow
             if (!ReferenceEquals(pressed, args.Pointer) || args.InitialPressMouseButton != MouseButton.Left) return;
             pressed = null;
             var point = args.GetPosition(view);
-            if (HasDragged(point) || args.KeyModifiers != KeyModifiers.None || epoch != _viewModel.ViewEpoch
-                || editor.Document is not { } document || !ReferenceEquals(document, _viewModel.Document)) return;
+            if (HasDragged(point) || args.KeyModifiers != KeyModifiers.None || epoch != _viewModel.LeftPane.ViewEpoch
+                || editor.Document is not { } document || !ReferenceEquals(document, _viewModel.LeftPane.Document)) return;
 #if CODEVIEW_PERFORMANCE_PROBE
             if (GuiPerformanceProbe.HasInteractiveDocument || GuiPerformanceProbe.HasContextualRows) return;
 #endif
@@ -53,8 +53,8 @@ internal sealed partial class MainWindow
             if (location is { } position && document.GetLineByNumber(position.Line) is { } line
                 && position.Column <= line.Length)
                 offset = document.GetOffset(new TextLocation(position.Line, position.Column));
-            _viewModel.InFileSearch.HighlightIdentifier(document, offset,
-                Path.GetExtension(_viewModel.FilePath).Equals(".cs", StringComparison.OrdinalIgnoreCase));
+            _viewModel.LeftPane.InFileSearch.HighlightIdentifier(document, offset,
+                Path.GetExtension(_viewModel.LeftPane.FilePath).Equals(".cs", StringComparison.OrdinalIgnoreCase));
         }, RoutingStrategies.Tunnel, handledEventsToo: true);
 
         bool HasDragged(Point point) =>

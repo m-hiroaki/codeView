@@ -75,6 +75,9 @@
                     <SolidColorBrush x:Key="CallFlowNodeHoverBackground" Color="#252E3C" />
                     <SolidColorBrush x:Key="CallFlowNodeBorder" Color="#323B49" />
                     <SolidColorBrush x:Key="CallFlowBadgeBackground" Color="#2A3342" />
+                    <SolidColorBrush x:Key="SplitActivePaneBorderBrush" Color="#91AAFF" />
+                    <SolidColorBrush x:Key="SplitInactivePaneBorderBrush" Color="#262C36" />
+                    <SolidColorBrush x:Key="SplitInactiveTabIndicatorBrush" Color="#596475" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="ReadingBackground" Color="#FFFFFF" />
@@ -145,6 +148,9 @@
                     <SolidColorBrush x:Key="CallFlowNodeHoverBackground" Color="#EDF3FB" />
                     <SolidColorBrush x:Key="CallFlowNodeBorder" Color="#D0D7DE" />
                     <SolidColorBrush x:Key="CallFlowBadgeBackground" Color="#E4EAF1" />
+                    <SolidColorBrush x:Key="SplitActivePaneBorderBrush" Color="#1A73E8" />
+                    <SolidColorBrush x:Key="SplitInactivePaneBorderBrush" Color="#D0D7DE" />
+                    <SolidColorBrush x:Key="SplitInactiveTabIndicatorBrush" Color="#9AA3AE" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>
