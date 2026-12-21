@@ -193,8 +193,8 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
         ClearSyntaxGrammarCache();
         if (_tabs is { } tabs)
         {
-            foreach (var tab in tabs.Tabs)
-                tab.File?.ClearSyntaxCache();
+            foreach (var entry in tabs.Entries)
+                entry.File?.ClearSyntaxCache();
         }
     }
 

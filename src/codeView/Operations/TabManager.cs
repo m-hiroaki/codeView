@@ -7,6 +7,12 @@ namespace CodeView.Operations;
 
 internal enum TabStatus { Loading, Ready, Failed, Reloading, Closed }
 
+internal enum EditorPaneId
+{
+    Left = 0,
+    Right = 1
+}
+
 internal readonly record struct TabDocumentKey(SourcePath Path, GitRevisionRef? Revision = null, GitDiffRef? Diff = null)
 {
     public bool IsVirtualRevision => Revision is not null;
@@ -70,9 +76,12 @@ internal sealed class TabDocumentKeyComparer : IEqualityComparer<TabDocumentKey>
     }
 }
 
-internal sealed class TabState(long id, TabDocumentKey key, EncodingChoice choice)
+/// <summary>
+/// 同一 TabDocumentKey の読み取り専用ドキュメント資源を一元所有する共有エントリ。
+/// 最大 2 ペイン限定のため参照元は固定 2 スロット（LeftTab / RightTab）で管理する。
+/// </summary>
+internal sealed class SharedDocumentEntry(TabDocumentKey key, EncodingChoice choice)
 {
-    public long Id { get; } = id;
     public TabDocumentKey Key { get; } = key;
     public SourcePath Path => Key.Path;
     public GitRevisionRef? Revision => Key.Revision;
@@ -80,39 +89,130 @@ internal sealed class TabState(long id, TabDocumentKey key, EncodingChoice choic
     public bool IsVirtualRevision => Key.IsVirtualRevision;
     public bool IsVirtualDiff => Key.IsVirtualDiff;
     public bool IsVirtual => Key.IsVirtual;
-    public bool IsPreviewTab { get; internal set; }
+
     public long LoadEpoch { get; internal set; }
     public long DocumentVersion { get; internal set; }
     public TabStatus Status { get; internal set; } = TabStatus.Loading;
     public LoadedFile? File { get; internal set; }
     public LoadedImage? Image { get; internal set; }
-    public ImageViewState ImageView { get; internal set; } = ImageViewState.Default;
     public bool IsImage => !IsVirtual && (Image is not null || ImageFileReader.IsSupportedExtension(Path.FullPath));
     public GitUnifiedDiffDocument? DiffDocument { get; internal set; }
-    public GitDiffViewMode DiffViewMode { get; internal set; } = GitDiffViewMode.SideBySide;
-    public GitDiffContextMode DiffContextMode { get; internal set; } = GitDiffContextMode.Compact;
-    public int CurrentDiffHunkIndex { get; internal set; } = -1;
     public bool DiffIsStale { get; internal set; }
     public EncodingChoice EncodingChoice { get; internal set; } = choice;
     public OperationError? Error { get; internal set; }
     public bool WasCancelled { get; internal set; }
-    public TextPosition Position { get; internal set; } = new(1, 1);
-    public double HorizontalOffset { get; internal set; }
-    public double VerticalOffset { get; internal set; }
     public GitFileDiff? GitDiff { get; internal set; }
     public GitBlameCache GitBlame { get; } = new();
     public bool IsMissingOnBranch { get; internal set; }
     public string? MissingOnBranchName { get; internal set; }
     public string? MissingOnBranchPreviousBranch { get; internal set; }
 
+    public TabState? LeftTab { get; internal set; }
+    public TabState? RightTab { get; internal set; }
+    public int ReferenceCount => (LeftTab is not null ? 1 : 0) + (RightTab is not null ? 1 : 0);
+
+    public TabState? GetTab(EditorPaneId pane) => pane == EditorPaneId.Left ? LeftTab : RightTab;
+
+    internal void SetTab(EditorPaneId pane, TabState? tab)
+    {
+        if (pane == EditorPaneId.Left) LeftTab = tab;
+        else RightTab = tab;
+        if (IsVirtualDiff && LeftTab is not null && RightTab is not null)
+            throw new InvalidOperationException("仮想 Diff タブは両ペインで同時に保持できません。");
+    }
+
     internal void ClearGitState()
     {
         GitDiff = null;
         GitBlame.Clear();
     }
+
+    internal void ReleaseResources()
+    {
+        File?.Document.Dispose();
+        File = null;
+        Image?.DisposeHandle();
+        Image = null;
+        DiffDocument = null;
+        DiffIsStale = false;
+        ClearGitState();
+        Status = TabStatus.Closed;
+        Error = null;
+    }
 }
 
-/// <summary>Serialized tab ownership and FIFO loads. Only the load delegate runs on a worker.</summary>
+internal sealed class TabState
+{
+    internal TabState(long id, EditorPaneId pane, SharedDocumentEntry entry)
+    {
+        Id = id;
+        Pane = pane;
+        Entry = entry;
+    }
+
+    // 既存単体テスト互換用（単一ペイン Left に紐づく一時エントリを作成）
+    internal TabState(long id, TabDocumentKey key, EncodingChoice choice)
+        : this(id, EditorPaneId.Left, new SharedDocumentEntry(key, choice))
+    {
+        Entry.LeftTab = this;
+    }
+
+    public long Id { get; }
+    public EditorPaneId Pane { get; internal set; }
+    internal SharedDocumentEntry Entry { get; }
+    public bool IsClosed { get; internal set; }
+
+    public TabDocumentKey Key => Entry.Key;
+    public SourcePath Path => Entry.Path;
+    public GitRevisionRef? Revision => Entry.Revision;
+    public GitDiffRef? Diff => Entry.Diff;
+    public bool IsVirtualRevision => Entry.IsVirtualRevision;
+    public bool IsVirtualDiff => Entry.IsVirtualDiff;
+    public bool IsVirtual => Entry.IsVirtual;
+    public bool IsPreviewTab { get; internal set; }
+    public long LoadEpoch { get => Entry.LoadEpoch; internal set => Entry.LoadEpoch = value; }
+    public long DocumentVersion { get => Entry.DocumentVersion; internal set => Entry.DocumentVersion = value; }
+    public TabStatus Status { get => IsClosed ? TabStatus.Closed : Entry.Status; internal set => Entry.Status = value; }
+    public LoadedFile? File { get => IsClosed ? null : Entry.File; internal set => Entry.File = value; }
+    public LoadedImage? Image { get => IsClosed ? null : Entry.Image; internal set => Entry.Image = value; }
+    public ImageViewState ImageView { get; internal set; } = ImageViewState.Default;
+    public bool IsImage => Entry.IsImage;
+    public GitUnifiedDiffDocument? DiffDocument { get => IsClosed ? null : Entry.DiffDocument; internal set => Entry.DiffDocument = value; }
+    public GitDiffViewMode DiffViewMode { get; internal set; } = GitDiffViewMode.SideBySide;
+    public bool DiffViewModeOverriddenByUser { get; internal set; }
+    public GitDiffContextMode DiffContextMode { get; internal set; } = GitDiffContextMode.Compact;
+    public int CurrentDiffHunkIndex { get; internal set; } = -1;
+    public bool DiffIsStale { get => Entry.DiffIsStale; internal set => Entry.DiffIsStale = value; }
+    public EncodingChoice EncodingChoice { get => Entry.EncodingChoice; internal set => Entry.EncodingChoice = value; }
+    public OperationError? Error { get => IsClosed ? null : Entry.Error; internal set => Entry.Error = value; }
+    public bool WasCancelled { get => Entry.WasCancelled; internal set => Entry.WasCancelled = value; }
+    public TextPosition Position { get; internal set; } = new(1, 1);
+    public double HorizontalOffset { get; internal set; }
+    public double VerticalOffset { get; internal set; }
+    public bool? MarkdownPreviewPreference { get; internal set; }
+    public GitFileDiff? GitDiff { get => IsClosed ? null : Entry.GitDiff; internal set => Entry.GitDiff = value; }
+    public GitBlameCache GitBlame => Entry.GitBlame;
+    public bool IsMissingOnBranch { get => Entry.IsMissingOnBranch; internal set => Entry.IsMissingOnBranch = value; }
+    public string? MissingOnBranchName { get => Entry.MissingOnBranchName; internal set => Entry.MissingOnBranchName = value; }
+    public string? MissingOnBranchPreviousBranch { get => Entry.MissingOnBranchPreviousBranch; internal set => Entry.MissingOnBranchPreviousBranch = value; }
+
+    internal void CopyViewStateFrom(TabState source)
+    {
+        Position = source.Position;
+        HorizontalOffset = source.HorizontalOffset;
+        VerticalOffset = source.VerticalOffset;
+        ImageView = source.ImageView;
+        MarkdownPreviewPreference = source.MarkdownPreviewPreference;
+        DiffViewMode = source.DiffViewMode;
+        DiffViewModeOverriddenByUser = source.DiffViewModeOverriddenByUser;
+        DiffContextMode = source.DiffContextMode;
+        CurrentDiffHunkIndex = source.CurrentDiffHunkIndex;
+    }
+
+    internal void ClearGitState() => Entry.ClearGitState();
+}
+
+/// <summary>Serialized tab ownership, shared read-only document lifecycle, and FIFO loads. Only the load delegate runs on a worker.</summary>
 internal sealed class TabManager : IDisposable
 {
     internal const int MaxResidentImageTabs = 3;
@@ -123,11 +223,12 @@ internal sealed class TabManager : IDisposable
     private readonly Func<SourcePath, CancellationToken, OperationResult<LoadedImage>>? _loadImage;
     private readonly SemaphoreSlim _slot;
     private readonly int _maxWaiting;
-    private readonly List<TabState> _tabs = [];
-    private readonly Dictionary<TabDocumentKey, TabState> _paths = new(TabDocumentKeyComparer.Instance);
-    private readonly Dictionary<TabState, Request> _requests = [];
-    private readonly LinkedList<Request> _queue = [];
-    private readonly LinkedList<TabState> _residentImages = [];
+    private readonly List<TabState> _leftTabs = [];
+    private readonly List<TabState> _rightTabs = [];
+    private readonly Dictionary<TabDocumentKey, SharedDocumentEntry> _entries = new(TabDocumentKeyComparer.Instance);
+    private readonly Dictionary<SharedDocumentEntry, TabLoadRequest> _requests = [];
+    private readonly LinkedList<TabLoadRequest> _queue = [];
+    private readonly LinkedList<SharedDocumentEntry> _residentImages = [];
     private Task _pump = Task.CompletedTask;
     private Task _failure = Task.CompletedTask;
     private bool _pumping;
@@ -137,96 +238,19 @@ internal sealed class TabManager : IDisposable
     private long _contentEpoch;
     private long _nextId;
 
-    public ReadOnlyCollection<TabState> Tabs { get; }
-    public TabState? ActiveTab { get; private set; }
+    public EditorPaneId ActivePane { get; private set; } = EditorPaneId.Left;
+    public bool IsSplit => _rightTabs.Count > 0;
+    public ReadOnlyCollection<TabState> LeftTabs { get; }
+    public ReadOnlyCollection<TabState> RightTabs { get; }
+    public TabState? LeftActiveTab { get; private set; }
+    public TabState? RightActiveTab { get; private set; }
+    public ReadOnlyCollection<TabState> Tabs => GetTabs(ActivePane);
+    public TabState? ActiveTab => GetActiveTab(ActivePane);
+    public IEnumerable<TabState> AllTabs => _rightTabs.Count == 0 ? _leftTabs : EnumerateAllTabs();
+    internal IEnumerable<SharedDocumentEntry> Entries => _entries.Values;
     public long SelectionEpoch { get; private set; }
     internal bool IsFaulted => _faulted;
     public Task PendingWork => ObservePendingAsync();
-
-    internal void SetIntakePaused(bool paused) => _isIntakePaused = paused;
-
-    internal void SetContentEpoch(long contentEpoch) => _contentEpoch = contentEpoch;
-
-    internal bool IsReloading(TabState tab)
-    {
-        ArgumentNullException.ThrowIfNull(tab);
-        return _requests.ContainsKey(tab);
-    }
-
-    internal void CancelAllPendingRequests()
-    {
-        foreach (var tab in _requests.Keys.ToArray())
-            CancelRequest(tab);
-    }
-
-    internal void InvalidateNormalTabsForBranchSwitch(long nextContentEpoch)
-    {
-        _contentEpoch = nextContentEpoch;
-        foreach (var tab in _tabs)
-        {
-            if (tab.IsVirtual)
-            {
-                if (tab.Diff is { TargetKind: GitDiffTargetKind.WorkingTreeVsHead })
-                {
-                    tab.DiffIsStale = true;
-                    if (ReferenceEquals(tab, ActiveTab))
-                    {
-                        tab.DiffDocument = null;
-                        tab.CurrentDiffHunkIndex = -1;
-                        tab.Status = TabStatus.Loading;
-                        tab.Error = null;
-                    }
-                }
-                continue;
-            }
-
-            CancelRequest(tab);
-            tab.LoadEpoch = checked(tab.LoadEpoch + 1);
-            tab.DocumentVersion = checked(tab.DocumentVersion + 1);
-            tab.File?.Document.Dispose();
-            tab.File = null;
-            tab.Image?.DisposeHandle();
-            tab.Image = null;
-            RemoveResidentImage(tab);
-            tab.ImageView = ImageViewState.Default;
-            tab.ClearGitState();
-            ClearMissingOnBranch(tab);
-            tab.Error = null;
-            tab.WasCancelled = false;
-            tab.Status = TabStatus.Loading;
-        }
-    }
-
-    internal void MarkMissingOnBranch(TabState tab, string targetBranch, string? previousBranch)
-    {
-        ArgumentNullException.ThrowIfNull(tab);
-        if (!Contains(tab) || tab.IsVirtual)
-            return;
-
-        CancelRequest(tab);
-        tab.LoadEpoch = checked(tab.LoadEpoch + 1);
-        tab.DocumentVersion = checked(tab.DocumentVersion + 1);
-        tab.File?.Document.Dispose();
-        tab.File = null;
-        tab.Image?.DisposeHandle();
-        tab.Image = null;
-        RemoveResidentImage(tab);
-        tab.ClearGitState();
-        tab.IsMissingOnBranch = true;
-        tab.MissingOnBranchName = targetBranch;
-        tab.MissingOnBranchPreviousBranch = string.IsNullOrWhiteSpace(previousBranch) ? null : previousBranch;
-        tab.Status = TabStatus.Failed;
-        tab.Error = new(ErrorCode.NotFound, tab.Path.DisplayPath);
-        tab.WasCancelled = false;
-    }
-
-    internal void ClearMissingOnBranch(TabState tab)
-    {
-        ArgumentNullException.ThrowIfNull(tab);
-        tab.IsMissingOnBranch = false;
-        tab.MissingOnBranchName = null;
-        tab.MissingOnBranchPreviousBranch = null;
-    }
 
     public TabManager(Func<SourcePath, EncodingChoice, CancellationToken, OperationResult<LoadedFile>> load,
         SemaphoreSlim slot, int maxWaiting = StartupOpenQueue.MaxPaths,
@@ -237,24 +261,159 @@ internal sealed class TabManager : IDisposable
         ArgumentNullException.ThrowIfNull(slot);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxWaiting, 1);
         (_load, _loadRevision, _loadImage, _slot, _maxWaiting) = (load, loadRevision, loadImage, slot, maxWaiting);
-        Tabs = _tabs.AsReadOnly();
+        LeftTabs = _leftTabs.AsReadOnly();
+        RightTabs = _rightTabs.AsReadOnly();
     }
 
-    public Task<OperationResult<TabState>> OpenAsync(SourcePath path, EncodingChoice choice = EncodingChoice.Auto)
+    public ReadOnlyCollection<TabState> GetTabs(EditorPaneId pane) => pane == EditorPaneId.Left ? LeftTabs : RightTabs;
+
+    public TabState? GetActiveTab(EditorPaneId pane) => pane == EditorPaneId.Left ? LeftActiveTab : RightActiveTab;
+
+    public bool SetActivePane(EditorPaneId pane)
+    {
+        if (_disposed || _faulted) return false;
+        if (pane == EditorPaneId.Right && !IsSplit) return false;
+        if (ActivePane == pane) return false;
+        ActivePane = pane;
+        SelectionEpoch = checked(SelectionEpoch + 1);
+        if (ActiveTab is { Image.HasHandle: true } active)
+            TouchResidentImage(active.Entry);
+        return true;
+    }
+
+    internal void SetIntakePaused(bool paused) => _isIntakePaused = paused;
+
+    internal void SetContentEpoch(long contentEpoch) => _contentEpoch = contentEpoch;
+
+    internal bool IsReloading(TabState tab)
+    {
+        ArgumentNullException.ThrowIfNull(tab);
+        return !tab.IsClosed && _requests.ContainsKey(tab.Entry);
+    }
+
+    internal void CancelAllPendingRequests()
+    {
+        foreach (var entry in _requests.Keys.ToArray())
+            CancelRequest(entry);
+    }
+
+    internal IReadOnlyList<TabState> GetNormalTabsInReloadPriority()
+    {
+        var result = new List<TabState>();
+        var seen = new HashSet<SharedDocumentEntry>();
+
+        void TryAdd(TabState? tab)
+        {
+            if (tab is null || tab.IsClosed || tab.IsVirtual) return;
+            if (seen.Add(tab.Entry))
+                result.Add(tab);
+        }
+
+        // 1. アクティブペインの表示中通常タブを最優先
+        TryAdd(ActiveTab);
+        // 2. 非アクティブペインの表示中通常タブを 2 番目
+        var otherPane = ActivePane == EditorPaneId.Left ? EditorPaneId.Right : EditorPaneId.Left;
+        TryAdd(GetActiveTab(otherPane));
+        // 3. 残りの通常タブ
+        foreach (var tab in _leftTabs) TryAdd(tab);
+        foreach (var tab in _rightTabs) TryAdd(tab);
+        return result;
+    }
+
+    internal void InvalidateNormalTabsForBranchSwitch(long nextContentEpoch)
+    {
+        _contentEpoch = nextContentEpoch;
+        foreach (var entry in _entries.Values)
+        {
+            if (entry.IsVirtual)
+            {
+                if (entry.Diff is { TargetKind: GitDiffTargetKind.WorkingTreeVsHead })
+                {
+                    entry.DiffIsStale = true;
+                    var isDisplayed = ReferenceEquals(entry.LeftTab, LeftActiveTab) && LeftActiveTab is not null
+                        || ReferenceEquals(entry.RightTab, RightActiveTab) && RightActiveTab is not null;
+                    if (isDisplayed)
+                    {
+                        entry.DiffDocument = null;
+                        if (entry.LeftTab is { } lt) lt.CurrentDiffHunkIndex = -1;
+                        if (entry.RightTab is { } rt) rt.CurrentDiffHunkIndex = -1;
+                        entry.Status = TabStatus.Loading;
+                        entry.Error = null;
+                    }
+                }
+                continue;
+            }
+
+            CancelRequest(entry);
+            entry.LoadEpoch = checked(entry.LoadEpoch + 1);
+            entry.DocumentVersion = checked(entry.DocumentVersion + 1);
+            entry.File?.Document.Dispose();
+            entry.File = null;
+            entry.Image?.DisposeHandle();
+            entry.Image = null;
+            RemoveResidentImage(entry);
+            if (entry.LeftTab is { } leftTab) leftTab.ImageView = ImageViewState.Default;
+            if (entry.RightTab is { } rightTab) rightTab.ImageView = ImageViewState.Default;
+            entry.ClearGitState();
+            ClearMissingOnBranch(entry);
+            entry.Error = null;
+            entry.WasCancelled = false;
+            entry.Status = TabStatus.Loading;
+        }
+    }
+
+    internal void MarkMissingOnBranch(TabState tab, string targetBranch, string? previousBranch)
+    {
+        ArgumentNullException.ThrowIfNull(tab);
+        if (!Contains(tab) || tab.IsVirtual)
+            return;
+
+        var entry = tab.Entry;
+        CancelRequest(entry);
+        entry.LoadEpoch = checked(entry.LoadEpoch + 1);
+        entry.DocumentVersion = checked(entry.DocumentVersion + 1);
+        entry.File?.Document.Dispose();
+        entry.File = null;
+        entry.Image?.DisposeHandle();
+        entry.Image = null;
+        RemoveResidentImage(entry);
+        entry.ClearGitState();
+        entry.IsMissingOnBranch = true;
+        entry.MissingOnBranchName = targetBranch;
+        entry.MissingOnBranchPreviousBranch = string.IsNullOrWhiteSpace(previousBranch) ? null : previousBranch;
+        entry.Status = TabStatus.Failed;
+        entry.Error = new(ErrorCode.NotFound, entry.Path.DisplayPath);
+        entry.WasCancelled = false;
+    }
+
+    internal void ClearMissingOnBranch(TabState tab)
+    {
+        ArgumentNullException.ThrowIfNull(tab);
+        ClearMissingOnBranch(tab.Entry);
+    }
+
+    private static void ClearMissingOnBranch(SharedDocumentEntry entry)
+    {
+        entry.IsMissingOnBranch = false;
+        entry.MissingOnBranchName = null;
+        entry.MissingOnBranchPreviousBranch = null;
+    }
+
+    public Task<OperationResult<TabState>> OpenAsync(SourcePath path, EncodingChoice choice = EncodingChoice.Auto, EditorPaneId? targetPane = null)
     {
         ArgumentNullException.ThrowIfNull(path);
-        return OpenKeyAsync(new TabDocumentKey(path), choice);
+        return OpenKeyAsync(new TabDocumentKey(path), choice, targetPane);
     }
 
     public Task<OperationResult<TabState>> OpenRevisionAsync(SourcePath virtualPath, GitRevisionRef revision,
-        EncodingChoice choice = EncodingChoice.Auto)
+        EncodingChoice choice = EncodingChoice.Auto, EditorPaneId? targetPane = null)
     {
         ArgumentNullException.ThrowIfNull(virtualPath);
         ArgumentNullException.ThrowIfNull(revision);
-        return OpenKeyAsync(new TabDocumentKey(virtualPath, Revision: revision), choice);
+        return OpenKeyAsync(new TabDocumentKey(virtualPath, Revision: revision), choice, targetPane);
     }
 
-    public TabState? OpenDiffTab(SourcePath virtualPath, GitDiffRef diff, bool isPreview)
+    public TabState? OpenDiffTab(SourcePath virtualPath, GitDiffRef diff, bool isPreview, EditorPaneId? targetPane = null)
     {
         ArgumentNullException.ThrowIfNull(virtualPath);
         ArgumentNullException.ThrowIfNull(diff);
@@ -262,53 +421,201 @@ internal sealed class TabManager : IDisposable
             return null;
 
         var key = new TabDocumentKey(virtualPath, Diff: diff);
-        if (_paths.TryGetValue(key, out var existing))
+
+        // 1. 同一キーの仮想 Diff タブが既にウィンドウ内に存在する場合（全体一意）
+        if (_entries.TryGetValue(key, out var existingEntry))
         {
+            var existingTab = existingEntry.LeftTab ?? existingEntry.RightTab!;
             if (!isPreview)
-                existing.IsPreviewTab = false;
-            Activate(existing);
-            return existing;
+                existingTab.IsPreviewTab = false;
+
+            if (targetPane is { } explicitPane && existingTab.Pane != explicitPane)
+            {
+                if (!MoveTabToPane(existingTab, explicitPane))
+                    ActivateInPane(existingTab);
+            }
+            else
+            {
+                ActivateInPane(existingTab);
+            }
+            return existingTab;
         }
 
+        // 2. 履歴連動プレビュー枠（ウィンドウ全体で最大 1 枠・所属ペイン内差し替え＆アクティブ化）
         if (isPreview)
         {
-            var previewIndex = _tabs.FindIndex(static t => t.IsVirtualDiff && t.IsPreviewTab);
-            if (previewIndex >= 0)
+            var existingPreview = FindPreviewDiffTab();
+            if (existingPreview is not null)
             {
-                var oldPreview = _tabs[previewIndex];
-                oldPreview.LoadEpoch = checked(oldPreview.LoadEpoch + 1);
-                CancelRequest(oldPreview);
-                _paths.Remove(oldPreview.Key);
-                oldPreview.File?.Document.Dispose();
-                oldPreview.File = null;
-                oldPreview.ClearGitState();
-                oldPreview.DiffDocument = null;
-                oldPreview.DiffIsStale = false;
-                oldPreview.CurrentDiffHunkIndex = -1;
-                oldPreview.Status = TabStatus.Closed;
-                oldPreview.Error = null;
+                var ownerPane = existingPreview.Pane;
+                var list = GetMutableTabs(ownerPane);
+                var previewIndex = list.IndexOf(existingPreview);
+                ReleaseSingleTabEntry(existingPreview);
 
-                var replacement = new TabState(checked(++_nextId), key, EncodingChoice.Auto)
-                {
-                    IsPreviewTab = true,
-                    Status = TabStatus.Loading
-                };
-                _tabs[previewIndex] = replacement;
-                _paths.Add(key, replacement);
-                Activate(replacement);
+                var replacementEntry = new SharedDocumentEntry(key, EncodingChoice.Auto) { Status = TabStatus.Loading };
+                var replacement = new TabState(checked(++_nextId), ownerPane, replacementEntry) { IsPreviewTab = true };
+                replacementEntry.SetTab(ownerPane, replacement);
+                _entries.Add(key, replacementEntry);
+                list[previewIndex] = replacement;
+                ActivateInPane(replacement);
                 return replacement;
             }
         }
 
-        var tab = new TabState(checked(++_nextId), key, EncodingChoice.Auto)
-        {
-            IsPreviewTab = isPreview,
-            Status = TabStatus.Loading
-        };
-        _tabs.Add(tab);
-        _paths.Add(key, tab);
-        Activate(tab);
+        // 3. 新規作成（未存在時は指定ペインまたは現在のアクティブペインへ作成。左が空なら左へフォールバック）
+        var requestedPane = targetPane ?? ActivePane;
+        var destPane = ResolveDestinationPane(requestedPane);
+        var entry = new SharedDocumentEntry(key, EncodingChoice.Auto) { Status = TabStatus.Loading };
+        var tab = new TabState(checked(++_nextId), destPane, entry) { IsPreviewTab = isPreview };
+        entry.SetTab(destPane, tab);
+        _entries.Add(key, entry);
+        GetMutableTabs(destPane).Add(tab);
+        ActivateInPane(tab);
         return tab;
+    }
+
+    public bool CanSplitFromActive()
+    {
+        if (_disposed || _faulted || _isIntakePaused || IsSplit) return false;
+        if (LeftActiveTab is not { } active) return false;
+        if (active.IsVirtualDiff) return _leftTabs.Count > 1;
+        return true;
+    }
+
+    public TabState? SplitActiveTabToRight()
+    {
+        if (!CanSplitFromActive() || LeftActiveTab is not { } active)
+            return null;
+
+        if (active.IsVirtualDiff)
+        {
+            return MoveTabToPane(active, EditorPaneId.Right) ? active : null;
+        }
+
+        var entry = active.Entry;
+        var rightTab = new TabState(checked(++_nextId), EditorPaneId.Right, entry);
+        rightTab.CopyViewStateFrom(active);
+        entry.SetTab(EditorPaneId.Right, rightTab);
+        _rightTabs.Add(rightTab);
+        ActivateInPane(rightTab);
+        return rightTab;
+    }
+
+    public bool UnsplitToSinglePane()
+    {
+        if (_disposed || _faulted || !IsSplit) return false;
+
+        var previousActive = ActiveTab;
+        var previousActiveKey = previousActive?.Key;
+        var wasRightActive = ActivePane == EditorPaneId.Right;
+
+        foreach (var rightTab in _rightTabs.ToArray())
+        {
+            var entry = rightTab.Entry;
+            if (entry.LeftTab is { } leftTab)
+            {
+                if (wasRightActive && ReferenceEquals(rightTab, RightActiveTab))
+                    leftTab.CopyViewStateFrom(rightTab);
+
+                entry.SetTab(EditorPaneId.Right, null);
+                rightTab.IsClosed = true;
+                if (_requests.TryGetValue(entry, out var req))
+                    req.CancelWaiter(EditorPaneId.Right);
+            }
+            else
+            {
+                entry.SetTab(EditorPaneId.Right, null);
+                rightTab.Pane = EditorPaneId.Left;
+                entry.SetTab(EditorPaneId.Left, rightTab);
+                _leftTabs.Add(rightTab);
+                if (_requests.TryGetValue(entry, out var req))
+                    req.PromoteRightWaiterToLeft(rightTab);
+            }
+        }
+
+        _rightTabs.Clear();
+        RightActiveTab = null;
+        ActivePane = EditorPaneId.Left;
+
+        TabState? targetActive = null;
+        if (previousActiveKey is { } key && _entries.TryGetValue(key, out var activeEntry))
+            targetActive = activeEntry.LeftTab;
+        targetActive ??= LeftActiveTab ?? (_leftTabs.Count > 0 ? _leftTabs[^1] : null);
+
+        LeftActiveTab = targetActive;
+        SelectionEpoch = checked(SelectionEpoch + 1);
+        if (targetActive is { Image.HasHandle: true })
+            TouchResidentImage(targetActive.Entry);
+        else
+            TrimResidentImages();
+
+        return true;
+    }
+
+    public bool MoveTabToPane(TabState tab, EditorPaneId targetPane)
+    {
+        ArgumentNullException.ThrowIfNull(tab);
+        if (_disposed || _faulted || _isIntakePaused || !Contains(tab)) return false;
+
+        if (tab.Pane == targetPane)
+        {
+            ActivateInPane(tab);
+            return true;
+        }
+
+        var sourcePane = tab.Pane;
+        var sourceList = GetMutableTabs(sourcePane);
+
+        // 1 ペイン（左に 1 タブのみ）で右へ移動しようとした場合は空の左ペインを作らない
+        if (sourcePane == EditorPaneId.Left && targetPane == EditorPaneId.Right && sourceList.Count <= 1)
+            return false;
+
+        var entry = tab.Entry;
+        // 移動先に同一キーのタブが既にある場合（通常／過去リビジョン／画像）は元タブを閉じて既存タブを選択
+        if (entry.GetTab(targetPane) is { } existingInTarget)
+        {
+            Close(tab);
+            if (Contains(existingInTarget))
+                ActivateInPane(existingInTarget);
+            return true;
+        }
+
+        var sourceIndex = sourceList.IndexOf(tab);
+        sourceList.RemoveAt(sourceIndex);
+        entry.SetTab(sourcePane, null);
+
+        tab.Pane = targetPane;
+        entry.SetTab(targetPane, tab);
+        var targetList = GetMutableTabs(targetPane);
+        targetList.Add(tab);
+
+        if (_requests.TryGetValue(entry, out var req))
+            req.MoveWaiter(sourcePane, targetPane, tab);
+
+        // 移動元ペインのアクティブタブを更新
+        if (ReferenceEquals(GetActiveTab(sourcePane), tab))
+        {
+            var nextSource = sourceList.Count == 0 ? null : sourceList[Math.Min(sourceIndex, sourceList.Count - 1)];
+            SetPaneActiveTab(sourcePane, nextSource);
+        }
+
+        // 移動元ペインが 0 件になった場合の自動 1 ペイン復帰
+        if (sourcePane == EditorPaneId.Right && _rightTabs.Count == 0)
+        {
+            RightActiveTab = null;
+            ActivePane = EditorPaneId.Left;
+            ActivateInPane(tab);
+            return true;
+        }
+
+        if (sourcePane == EditorPaneId.Left && _leftTabs.Count == 0 && _rightTabs.Count > 0)
+        {
+            PromoteRightPaneToLeft(preferredActive: tab);
+            return true;
+        }
+
+        ActivateInPane(tab);
+        return true;
     }
 
     public bool PinTab(TabState tab)
@@ -325,52 +632,77 @@ internal sealed class TabManager : IDisposable
         if (_disposed || !Contains(tab) || !tab.IsVirtualDiff)
             return false;
 
-        tab.DiffDocument = document;
+        var entry = tab.Entry;
+        entry.DiffDocument = document;
         tab.DiffContextMode = contextMode;
-        tab.DiffIsStale = isStale;
+        entry.DiffIsStale = isStale;
         tab.CurrentDiffHunkIndex = document.Hunks.Count > 0 ? 0 : -1;
-        tab.DocumentVersion = checked(tab.DocumentVersion + 1);
-        tab.Error = null;
-        tab.WasCancelled = false;
-        tab.Status = TabStatus.Ready;
+        entry.DocumentVersion = checked(entry.DocumentVersion + 1);
+        entry.Error = null;
+        entry.WasCancelled = false;
+        entry.Status = TabStatus.Ready;
         return true;
     }
 
-    private Task<OperationResult<TabState>> OpenKeyAsync(TabDocumentKey key, EncodingChoice choice)
+    private Task<OperationResult<TabState>> OpenKeyAsync(TabDocumentKey key, EncodingChoice choice, EditorPaneId? targetPane)
     {
         if (_disposed || _faulted || _isIntakePaused) return Cancelled();
         if (!Enum.IsDefined(choice)) throw new ArgumentOutOfRangeException(nameof(choice));
-        if (_paths.TryGetValue(key, out var existing))
+
+        var requestedPane = targetPane ?? ActivePane;
+        var destPane = ResolveDestinationPane(requestedPane);
+
+        if (_entries.TryGetValue(key, out var existingEntry))
         {
-            Activate(existing);
-            if (_requests.TryGetValue(existing, out var request)) return request.Completion.Task;
-            return Task.FromResult((existing.File is not null || existing.Image is not null) ? OperationResult<TabState>.Success(existing)
-                : existing.WasCancelled ? OperationResult<TabState>.Cancelled()
-                : OperationResult<TabState>.Failure(existing.Error!));
+            // 対象ペインに同一キーのタブが既にある場合：重複作成せずアクティブ化
+            if (existingEntry.GetTab(destPane) is { } existingTab)
+            {
+                ActivateInPane(existingTab);
+                if (_requests.TryGetValue(existingEntry, out var activeRequest))
+                    return activeRequest.GetOrCreateWaiter(existingTab);
+                return Task.FromResult(CompletedResult(existingTab));
+            }
+
+            // 反対側ペインに同一キーが存在する場合：共有ドキュメントを参照して新規タブ作成（再読込ゼロ）
+            var sharedTab = new TabState(checked(++_nextId), destPane, existingEntry);
+            var oppositeTab = existingEntry.GetTab(destPane == EditorPaneId.Left ? EditorPaneId.Right : EditorPaneId.Left);
+            if (oppositeTab is not null)
+                sharedTab.CopyViewStateFrom(oppositeTab);
+            existingEntry.SetTab(destPane, sharedTab);
+            GetMutableTabs(destPane).Add(sharedTab);
+            ActivateInPane(sharedTab);
+
+            if (_requests.TryGetValue(existingEntry, out var sharedRequest))
+                return sharedRequest.GetOrCreateWaiter(sharedTab);
+            return Task.FromResult(CompletedResult(sharedTab));
         }
+
         if (_queue.Count >= _maxWaiting) return QueueFull(key.Path);
-        var tab = new TabState(checked(++_nextId), key, choice);
-        _tabs.Add(tab);
-        _paths.Add(key, tab);
-        Activate(tab);
-        return Enqueue(tab, choice);
+        var entry = new SharedDocumentEntry(key, choice);
+        var tab = new TabState(checked(++_nextId), destPane, entry);
+        entry.SetTab(destPane, tab);
+        GetMutableTabs(destPane).Add(tab);
+        _entries.Add(key, entry);
+        ActivateInPane(tab);
+        return Enqueue(entry, choice, tab);
     }
 
     public Task<OperationResult<TabState>> ReloadAsync(TabState tab, EncodingChoice? choice = null)
     {
         if (_disposed || _faulted || _isIntakePaused || !Contains(tab)) return Cancelled();
-        var selected = choice ?? tab.EncodingChoice;
+        var entry = tab.Entry;
+        var selected = choice ?? entry.EncodingChoice;
         if (!Enum.IsDefined(selected)) throw new ArgumentOutOfRangeException(nameof(choice));
-        var replacesWaiting = _requests.TryGetValue(tab, out var previous) && previous.Node is not null;
+        var replacesWaiting = _requests.TryGetValue(entry, out var previous) && previous.Node is not null;
         if (_queue.Count - (replacesWaiting ? 1 : 0) >= _maxWaiting) return QueueFull(tab.Path);
-        CancelRequest(tab);
-        return Enqueue(tab, selected);
+        CancelRequest(entry);
+        return Enqueue(entry, selected, tab);
     }
 
     public bool Select(TabState tab)
     {
         if (_disposed || _faulted || !Contains(tab)) return false;
-        Activate(tab);
+        ActivateInPane(tab);
         return true;
     }
 
@@ -395,68 +727,195 @@ internal sealed class TabManager : IDisposable
         return true;
     }
 
+    public bool SaveMarkdownPreviewPreference(TabState tab, bool? showPreview)
+    {
+        if (_disposed || !Contains(tab)) return false;
+        tab.MarkdownPreviewPreference = showPreview;
+        return true;
+    }
+
+    public bool SaveDiffViewMode(TabState tab, GitDiffViewMode mode, bool overriddenByUser)
+    {
+        if (_disposed || !Contains(tab) || !tab.IsVirtualDiff) return false;
+        tab.DiffViewMode = mode;
+        tab.DiffViewModeOverriddenByUser = overriddenByUser;
+        return true;
+    }
+
     public bool Close(TabState tab)
     {
         if (!Contains(tab)) return false;
-        tab.LoadEpoch = checked(tab.LoadEpoch + 1);
-        try { CancelRequest(tab); }
+
+        var pane = tab.Pane;
+        var entry = tab.Entry;
+        var list = GetMutableTabs(pane);
+        var index = list.IndexOf(tab);
+        var isLastReference = entry.ReferenceCount <= 1;
+
+        if (isLastReference)
+            entry.LoadEpoch = checked(entry.LoadEpoch + 1);
+
+        try
+        {
+            if (isLastReference)
+                CancelRequest(entry);
+            else if (_requests.TryGetValue(entry, out var sharedReq))
+                sharedReq.CancelWaiter(pane);
+        }
         finally
         {
-            var index = _tabs.IndexOf(tab);
-            _tabs.RemoveAt(index);
-            _paths.Remove(tab.Key);
-            tab.File?.Document.Dispose();
-            tab.File = null;
-            tab.Image?.DisposeHandle();
-            tab.Image = null;
-            RemoveResidentImage(tab);
-            tab.ClearGitState();
-            tab.DiffDocument = null;
-            tab.DiffIsStale = false;
+            list.RemoveAt(index);
+            entry.SetTab(pane, null);
+            tab.IsClosed = true;
             tab.CurrentDiffHunkIndex = -1;
-            tab.Status = TabStatus.Closed;
-            tab.Error = null;
-            if (ReferenceEquals(ActiveTab, tab)) Activate(_tabs.Count == 0 ? null : _tabs[Math.Min(index, _tabs.Count - 1)]);
+
+            if (entry.ReferenceCount == 0)
+            {
+                _entries.Remove(entry.Key);
+                RemoveResidentImage(entry);
+                entry.ReleaseResources();
+            }
+
+            if (ReferenceEquals(GetActiveTab(pane), tab))
+            {
+                var next = list.Count == 0 ? null : list[Math.Min(index, list.Count - 1)];
+                SetPaneActiveTab(pane, next);
+            }
+
+            // 片側ペイン 0 件時の自動 1 ペイン復帰
+            if (pane == EditorPaneId.Right && _rightTabs.Count == 0)
+            {
+                RightActiveTab = null;
+                ActivePane = EditorPaneId.Left;
+                SelectionEpoch = checked(SelectionEpoch + 1);
+                if (LeftActiveTab is { Image.HasHandle: true })
+                    TouchResidentImage(LeftActiveTab.Entry);
+                else
+                    TrimResidentImages();
+            }
+            else if (pane == EditorPaneId.Left && _leftTabs.Count == 0 && _rightTabs.Count > 0)
+            {
+                PromoteRightPaneToLeft(preferredActive: RightActiveTab);
+            }
+            else
+            {
+                SelectionEpoch = checked(SelectionEpoch + 1);
+                if (ActiveTab is { Image.HasHandle: true } active)
+                    TouchResidentImage(active.Entry);
+                else
+                    TrimResidentImages();
+            }
         }
         return true;
     }
 
-    private void Activate(TabState? tab)
+    private void PromoteRightPaneToLeft(TabState? preferredActive)
     {
+        foreach (var rightTab in _rightTabs)
+        {
+            var entry = rightTab.Entry;
+            entry.SetTab(EditorPaneId.Right, null);
+            rightTab.Pane = EditorPaneId.Left;
+            entry.SetTab(EditorPaneId.Left, rightTab);
+            _leftTabs.Add(rightTab);
+            if (_requests.TryGetValue(entry, out var req))
+                req.PromoteRightWaiterToLeft(rightTab);
+        }
+
+        _rightTabs.Clear();
+        RightActiveTab = null;
+        ActivePane = EditorPaneId.Left;
+        LeftActiveTab = preferredActive is not null && _leftTabs.Contains(preferredActive)
+            ? preferredActive
+            : (_leftTabs.Count > 0 ? _leftTabs[0] : null);
         SelectionEpoch = checked(SelectionEpoch + 1);
-        ActiveTab = tab;
+
+        if (LeftActiveTab is { Image.HasHandle: true })
+            TouchResidentImage(LeftActiveTab.Entry);
+        else
+            TrimResidentImages();
+    }
+
+    private void ReleaseSingleTabEntry(TabState tab)
+    {
+        var entry = tab.Entry;
+        entry.LoadEpoch = checked(entry.LoadEpoch + 1);
+        CancelRequest(entry);
+        entry.SetTab(tab.Pane, null);
+        tab.IsClosed = true;
+        tab.CurrentDiffHunkIndex = -1;
+        _entries.Remove(entry.Key);
+        RemoveResidentImage(entry);
+        entry.ReleaseResources();
+    }
+
+    private TabState? FindPreviewDiffTab()
+    {
+        foreach (var tab in _leftTabs)
+            if (tab.IsVirtualDiff && tab.IsPreviewTab) return tab;
+        foreach (var tab in _rightTabs)
+            if (tab.IsVirtualDiff && tab.IsPreviewTab) return tab;
+        return null;
+    }
+
+    private EditorPaneId ResolveDestinationPane(EditorPaneId requestedPane) =>
+        requestedPane == EditorPaneId.Right && _leftTabs.Count == 0
+            ? EditorPaneId.Left
+            : requestedPane;
+
+    private List<TabState> GetMutableTabs(EditorPaneId pane) => pane == EditorPaneId.Left ? _leftTabs : _rightTabs;
+
+    private void SetPaneActiveTab(EditorPaneId pane, TabState? tab)
+    {
+        if (pane == EditorPaneId.Left) LeftActiveTab = tab;
+        else RightActiveTab = tab;
+    }
+
+    private void ActivateInPane(TabState tab)
+    {
+        SetPaneActiveTab(tab.Pane, tab);
+        ActivePane = tab.Pane;
+        SelectionEpoch = checked(SelectionEpoch + 1);
         if (tab is { Image.HasHandle: true })
-            TouchResidentImage(tab);
+            TouchResidentImage(tab.Entry);
+        else
+            TrimResidentImages();
     }
 
-    private void RegisterResidentImage(TabState tab)
+    private void RegisterResidentImage(SharedDocumentEntry entry)
     {
-        _residentImages.Remove(tab);
-        _residentImages.AddLast(tab);
-        EvictExcessResidentImages(protect: tab);
+        _residentImages.Remove(entry);
+        _residentImages.AddLast(entry);
+        TrimResidentImages(explicitProtect: entry);
     }
 
-    private void TouchResidentImage(TabState tab)
+    private void TouchResidentImage(SharedDocumentEntry entry)
     {
-        _residentImages.Remove(tab);
-        _residentImages.AddLast(tab);
-        EvictExcessResidentImages(protect: tab);
+        _residentImages.Remove(entry);
+        _residentImages.AddLast(entry);
+        TrimResidentImages(explicitProtect: entry);
     }
 
-    private void RemoveResidentImage(TabState tab) => _residentImages.Remove(tab);
+    private void RemoveResidentImage(SharedDocumentEntry entry) => _residentImages.Remove(entry);
 
-    private void EvictExcessResidentImages(TabState? protect)
+    private void TrimResidentImages(SharedDocumentEntry? explicitProtect = null)
     {
+        var leftProtected = LeftActiveTab?.Entry;
+        var rightProtected = RightActiveTab?.Entry;
+
         long totalBytes = 0;
         foreach (var resident in _residentImages)
             totalBytes += resident.Image?.DecodedByteEstimate ?? 0;
 
-        while (_residentImages.Count > MaxResidentImageTabs || (_residentImages.Count > 1 && totalBytes > MaxResidentImageBytes))
+        // 128 MiB 超過判定は件数条件から独立させ、単一の非表示画像が 128 MiB 超の場合も 0 件まで解放する
+        while (_residentImages.Count > MaxResidentImageTabs || totalBytes > MaxResidentImageBytes)
         {
-            TabState? victim = null;
+            SharedDocumentEntry? victim = null;
             foreach (var candidate in _residentImages)
             {
-                if (!ReferenceEquals(candidate, protect) && !ReferenceEquals(candidate, ActiveTab))
+                if (!ReferenceEquals(candidate, explicitProtect)
+                    && !ReferenceEquals(candidate, leftProtected)
+                    && !ReferenceEquals(candidate, rightProtected))
                 {
                     victim = candidate;
                     break;
@@ -470,10 +929,19 @@ internal sealed class TabManager : IDisposable
         }
     }
 
-    private bool Contains(TabState tab)
+    internal bool Contains(TabState tab)
     {
         ArgumentNullException.ThrowIfNull(tab);
-        return _paths.TryGetValue(tab.Key, out var current) && ReferenceEquals(tab, current);
+        if (tab.IsClosed) return false;
+        return _entries.TryGetValue(tab.Key, out var current)
+            && ReferenceEquals(current, tab.Entry)
+            && ReferenceEquals(current.GetTab(tab.Pane), tab);
+    }
+
+    private IEnumerable<TabState> EnumerateAllTabs()
+    {
+        foreach (var tab in _leftTabs) yield return tab;
+        foreach (var tab in _rightTabs) yield return tab;
     }
 
     private async Task ObservePendingAsync()
@@ -482,17 +950,18 @@ internal sealed class TabManager : IDisposable
         await _failure;
     }
 
-    private Task<OperationResult<TabState>> Enqueue(TabState tab, EncodingChoice choice)
+    private Task<OperationResult<TabState>> Enqueue(SharedDocumentEntry entry, EncodingChoice choice, TabState requester)
     {
-        tab.LoadEpoch = checked(tab.LoadEpoch + 1);
-        tab.Status = tab.File is null && tab.Image is null ? TabStatus.Loading : TabStatus.Reloading;
-        tab.Error = null;
-        tab.WasCancelled = false;
-        var request = new Request(tab, tab.LoadEpoch, _contentEpoch, choice);
+        entry.LoadEpoch = checked(entry.LoadEpoch + 1);
+        entry.Status = entry.File is null && entry.Image is null ? TabStatus.Loading : TabStatus.Reloading;
+        entry.Error = null;
+        entry.WasCancelled = false;
+        var request = new TabLoadRequest(entry, entry.LoadEpoch, _contentEpoch, choice);
+        var task = request.GetOrCreateWaiter(requester);
         request.Node = _queue.AddLast(request);
-        _requests[tab] = request;
+        _requests[entry] = request;
         if (!_pumping) _pump = PumpAsync();
-        return request.Completion.Task;
+        return task;
     }
 
     private async Task PumpAsync()
@@ -512,106 +981,113 @@ internal sealed class TabManager : IDisposable
                 {
                     await _slot.WaitAsync(request.Cancellation.Token);
                     entered = true;
-                    if (!request.Tab.IsVirtual && _loadImage is not null && ImageFileReader.IsSupportedExtension(request.Tab.Path.FullPath))
+                    var entry = request.Entry;
+
+                    if (!entry.IsVirtual && _loadImage is not null && ImageFileReader.IsSupportedExtension(entry.Path.FullPath))
                     {
-                        var loadedImage = await Task.Run(() => _loadImage(request.Tab.Path, request.Cancellation.Token), request.Cancellation.Token);
+                        var loadedImage = await Task.Run(() => _loadImage(entry.Path, request.Cancellation.Token), request.Cancellation.Token);
                         if (loadedImage.Status == OperationStatus.Success) unadoptedImage = loadedImage.Value;
                         if (!CanAdopt(request))
                         {
-                            request.Completion.TrySetResult(OperationResult<TabState>.Cancelled());
+                            request.CompleteAllCancelled();
                             continue;
                         }
-                        var imageTab = request.Tab;
+
                         if (loadedImage.Status == OperationStatus.Success)
                         {
-                            var nextVersion = checked(imageTab.DocumentVersion + 1);
-                            var oldFile = imageTab.File;
-                            var oldImage = imageTab.Image;
-                            imageTab.File = null;
-                            imageTab.Image = loadedImage.Value;
-                            imageTab.DocumentVersion = nextVersion;
-                            imageTab.ClearGitState();
-                            ClearMissingOnBranch(imageTab);
-                            imageTab.Status = TabStatus.Ready;
+                            var nextVersion = checked(entry.DocumentVersion + 1);
+                            var oldFile = entry.File;
+                            var oldImage = entry.Image;
+                            entry.File = null;
+                            entry.Image = loadedImage.Value;
+                            entry.DocumentVersion = nextVersion;
+                            entry.ClearGitState();
+                            ClearMissingOnBranch(entry);
+                            entry.Status = TabStatus.Ready;
                             unadoptedImage = null;
                             oldFile?.Document.Dispose();
-                            if (!ReferenceEquals(oldImage, imageTab.Image))
+                            if (!ReferenceEquals(oldImage, entry.Image))
                                 oldImage?.DisposeHandle();
-                            RegisterResidentImage(imageTab);
-                            request.Completion.TrySetResult(OperationResult<TabState>.Success(imageTab));
+                            RegisterResidentImage(entry);
+                            request.CompleteAllSuccess(entry);
                         }
                         else
                         {
-                            if (imageTab.Image is { HasHandle: false })
+                            if (entry.Image is { HasHandle: false })
                             {
-                                imageTab.Image = null;
-                                RemoveResidentImage(imageTab);
+                                entry.Image = null;
+                                RemoveResidentImage(entry);
                             }
-                            Fail(imageTab, loadedImage.Error, loadedImage.Status == OperationStatus.Cancelled);
-                            request.Completion.TrySetResult(loadedImage.Status == OperationStatus.Cancelled
-                                ? OperationResult<TabState>.Cancelled() : OperationResult<TabState>.Failure(loadedImage.Error!));
+                            Fail(entry, loadedImage.Error, loadedImage.Status == OperationStatus.Cancelled);
+                            if (loadedImage.Status == OperationStatus.Cancelled)
+                                request.CompleteAllCancelled();
+                            else
+                                request.CompleteAllFailure(loadedImage.Error!);
                         }
                         continue;
                     }
 
                     OperationResult<LoadedFile> loaded;
-                    if (request.Tab.IsVirtualRevision)
+                    if (entry.IsVirtualRevision)
                     {
                         if (_loadRevision is null)
                             throw new InvalidOperationException("過去リビジョン読込ハンドラーが設定されていません。");
-                        loaded = await _loadRevision(request.Tab.Key, request.Choice, request.Cancellation.Token);
+                        loaded = await _loadRevision(entry.Key, request.Choice, request.Cancellation.Token);
                     }
                     else
                     {
-                        loaded = await Task.Run(() => _load(request.Tab.Path, request.Choice, request.Cancellation.Token), request.Cancellation.Token);
+                        loaded = await Task.Run(() => _load(entry.Path, request.Choice, request.Cancellation.Token), request.Cancellation.Token);
                     }
                     if (loaded.Status == OperationStatus.Success) unadopted = loaded.Value;
                     if (!CanAdopt(request))
                     {
-                        request.Completion.TrySetResult(OperationResult<TabState>.Cancelled());
+                        request.CompleteAllCancelled();
                         continue;
                     }
-                    var tab = request.Tab;
+
                     if (loaded.Status == OperationStatus.Success)
                     {
-                        var nextVersion = checked(tab.DocumentVersion + 1);
-                        var old = tab.File;
-                        var oldImage = tab.Image;
-                        tab.File = loaded.Value;
-                        tab.Image = null;
-                        RemoveResidentImage(tab);
-                        tab.EncodingChoice = request.Choice;
-                        tab.DocumentVersion = nextVersion;
-                        tab.ClearGitState();
-                        ClearMissingOnBranch(tab);
-                        tab.Status = TabStatus.Ready;
+                        var nextVersion = checked(entry.DocumentVersion + 1);
+                        var old = entry.File;
+                        var oldImage = entry.Image;
+                        entry.File = loaded.Value;
+                        entry.Image = null;
+                        RemoveResidentImage(entry);
+                        entry.EncodingChoice = request.Choice;
+                        entry.DocumentVersion = nextVersion;
+                        entry.ClearGitState();
+                        ClearMissingOnBranch(entry);
+                        entry.Status = TabStatus.Ready;
                         unadopted = null;
                         old?.Document.Dispose();
                         oldImage?.DisposeHandle();
-                        request.Completion.TrySetResult(OperationResult<TabState>.Success(tab));
+                        request.CompleteAllSuccess(entry);
                     }
                     else
                     {
-                        Fail(tab, loaded.Error, loaded.Status == OperationStatus.Cancelled);
-                        request.Completion.TrySetResult(loaded.Status == OperationStatus.Cancelled
-                            ? OperationResult<TabState>.Cancelled() : OperationResult<TabState>.Failure(loaded.Error!));
+                        Fail(entry, loaded.Error, loaded.Status == OperationStatus.Cancelled);
+                        if (loaded.Status == OperationStatus.Cancelled)
+                            request.CompleteAllCancelled();
+                        else
+                            request.CompleteAllFailure(loaded.Error!);
                     }
                 }
                 catch (OperationCanceledException) when (request.Cancellation.IsCancellationRequested)
-                { request.Completion.TrySetResult(OperationResult<TabState>.Cancelled()); }
+                { request.CompleteAllCancelled(); }
                 catch (Exception error)
                 {
-                    if (CanAdopt(request)) Fail(request.Tab, new(ErrorCode.Unexpected, request.Tab.Path.DisplayPath), false);
+                    if (CanAdopt(request)) Fail(request.Entry, new(ErrorCode.Unexpected, request.Entry.Path.DisplayPath), false);
                     _faulted = true;
                     _failure = Task.FromException(error);
-                    request.Completion.TrySetException(error);
-                    foreach (var waiting in _queue.ToArray()) CancelRequest(waiting.Tab);
+                    request.CompleteAllException(error);
+                    foreach (var waiting in _queue.ToArray()) CancelRequest(waiting.Entry);
                 }
                 finally
                 {
                     unadopted?.Document.Dispose();
                     unadoptedImage?.DisposeHandle();
-                    if (_requests.TryGetValue(request.Tab, out var current) && ReferenceEquals(current, request)) _requests.Remove(request.Tab);
+                    if (_requests.TryGetValue(request.Entry, out var current) && ReferenceEquals(current, request))
+                        _requests.Remove(request.Entry);
                     request.Cancellation.Dispose();
                     if (entered) _slot.Release();
                 }
@@ -620,21 +1096,29 @@ internal sealed class TabManager : IDisposable
         finally { _pumping = false; }
     }
 
-    private bool CanAdopt(Request request) => !_disposed && Contains(request.Tab)
-        && request.Tab.LoadEpoch == request.Epoch
-        && (request.Tab.IsVirtual || request.ContentEpoch == _contentEpoch)
+    private bool CanAdopt(TabLoadRequest request) => !_disposed
+        && _entries.TryGetValue(request.Entry.Key, out var current)
+        && ReferenceEquals(current, request.Entry)
+        && request.Entry.ReferenceCount > 0
+        && request.Entry.LoadEpoch == request.Epoch
+        && (request.Entry.IsVirtual || request.ContentEpoch == _contentEpoch)
         && !request.Cancellation.IsCancellationRequested;
 
-    private static void Fail(TabState tab, OperationError? error, bool cancelled)
+    private static OperationResult<TabState> CompletedResult(TabState tab) =>
+        (tab.File is not null || tab.Image is not null) ? OperationResult<TabState>.Success(tab)
+            : tab.WasCancelled ? OperationResult<TabState>.Cancelled()
+            : OperationResult<TabState>.Failure(tab.Error!);
+
+    private static void Fail(SharedDocumentEntry entry, OperationError? error, bool cancelled)
     {
-        tab.Status = tab.File is null && tab.Image is null ? TabStatus.Failed : TabStatus.Ready;
-        tab.Error = error;
-        tab.WasCancelled = cancelled;
+        entry.Status = entry.File is null && entry.Image is null ? TabStatus.Failed : TabStatus.Ready;
+        entry.Error = error;
+        entry.WasCancelled = cancelled;
     }
 
-    private void CancelRequest(TabState tab)
+    private void CancelRequest(SharedDocumentEntry entry)
     {
-        if (!_requests.Remove(tab, out var request)) return;
+        if (!_requests.Remove(entry, out var request)) return;
         try { request.Cancellation.Cancel(); }
         finally
         {
@@ -642,7 +1126,7 @@ internal sealed class TabManager : IDisposable
             {
                 _queue.Remove(queued);
                 request.Node = null;
-                request.Completion.TrySetResult(OperationResult<TabState>.Cancelled());
+                request.CompleteAllCancelled();
                 request.Cancellation.Dispose();
             }
         }
@@ -656,7 +1140,7 @@ internal sealed class TabManager : IDisposable
         if (_disposed) return;
         _disposed = true;
         List<Exception>? failures = null;
-        foreach (var tab in _tabs.ToArray())
+        foreach (var tab in AllTabs.ToArray())
         {
             try { Close(tab); }
             catch (Exception error) { (failures ??= []).Add(error); }
@@ -664,14 +1148,119 @@ internal sealed class TabManager : IDisposable
         if (failures is not null) throw new AggregateException(failures);
     }
 
-    private sealed class Request(TabState tab, long epoch, long contentEpoch, EncodingChoice choice)
+    private sealed class TabLoadRequest(SharedDocumentEntry entry, long epoch, long contentEpoch, EncodingChoice choice)
     {
-        public TabState Tab { get; } = tab;
+        public SharedDocumentEntry Entry { get; } = entry;
         public long Epoch { get; } = epoch;
         public long ContentEpoch { get; } = contentEpoch;
         public EncodingChoice Choice { get; } = choice;
         public CancellationTokenSource Cancellation { get; } = new();
-        public LinkedListNode<Request>? Node { get; set; }
-        public TaskCompletionSource<OperationResult<TabState>> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public LinkedListNode<TabLoadRequest>? Node { get; set; }
+
+        private TaskCompletionSource<OperationResult<TabState>>? _leftWaiter;
+        private TabState? _leftTab;
+        private TaskCompletionSource<OperationResult<TabState>>? _rightWaiter;
+        private TabState? _rightTab;
+
+        public Task<OperationResult<TabState>> GetOrCreateWaiter(TabState tab)
+        {
+            if (tab.Pane == EditorPaneId.Left)
+            {
+                if (_leftWaiter is not null && ReferenceEquals(_leftTab, tab))
+                    return _leftWaiter.Task;
+                _leftWaiter?.TrySetResult(OperationResult<TabState>.Cancelled());
+                _leftTab = tab;
+                _leftWaiter = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                return _leftWaiter.Task;
+            }
+            else
+            {
+                if (_rightWaiter is not null && ReferenceEquals(_rightTab, tab))
+                    return _rightWaiter.Task;
+                _rightWaiter?.TrySetResult(OperationResult<TabState>.Cancelled());
+                _rightTab = tab;
+                _rightWaiter = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                return _rightWaiter.Task;
+            }
+        }
+
+        public void CancelWaiter(EditorPaneId pane)
+        {
+            if (pane == EditorPaneId.Left)
+            {
+                _leftWaiter?.TrySetResult(OperationResult<TabState>.Cancelled());
+                _leftWaiter = null;
+                _leftTab = null;
+            }
+            else
+            {
+                _rightWaiter?.TrySetResult(OperationResult<TabState>.Cancelled());
+                _rightWaiter = null;
+                _rightTab = null;
+            }
+        }
+
+        public void PromoteRightWaiterToLeft(TabState promotedTab)
+        {
+            if (_rightWaiter is null) return;
+            _leftWaiter?.TrySetResult(OperationResult<TabState>.Cancelled());
+            _leftWaiter = _rightWaiter;
+            _leftTab = promotedTab;
+            _rightWaiter = null;
+            _rightTab = null;
+        }
+
+        public void MoveWaiter(EditorPaneId from, EditorPaneId to, TabState movedTab)
+        {
+            if (from == to) return;
+            if (from == EditorPaneId.Right && to == EditorPaneId.Left)
+            {
+                PromoteRightWaiterToLeft(movedTab);
+                return;
+            }
+
+            if (_leftWaiter is null) return;
+            _rightWaiter?.TrySetResult(OperationResult<TabState>.Cancelled());
+            _rightWaiter = _leftWaiter;
+            _rightTab = movedTab;
+            _leftWaiter = null;
+            _leftTab = null;
+        }
+
+        public void CompleteAllSuccess(SharedDocumentEntry entry)
+        {
+            if (_leftWaiter is { } lw)
+            {
+                if (entry.LeftTab is { IsClosed: false } lt && ReferenceEquals(lt, _leftTab))
+                    lw.TrySetResult(OperationResult<TabState>.Success(lt));
+                else
+                    lw.TrySetResult(OperationResult<TabState>.Cancelled());
+            }
+            if (_rightWaiter is { } rw)
+            {
+                if (entry.RightTab is { IsClosed: false } rt && ReferenceEquals(rt, _rightTab))
+                    rw.TrySetResult(OperationResult<TabState>.Success(rt));
+                else
+                    rw.TrySetResult(OperationResult<TabState>.Cancelled());
+            }
+        }
+
+        public void CompleteAllCancelled()
+        {
+            _leftWaiter?.TrySetResult(OperationResult<TabState>.Cancelled());
+            _rightWaiter?.TrySetResult(OperationResult<TabState>.Cancelled());
+        }
+
+        public void CompleteAllFailure(OperationError error)
+        {
+            _leftWaiter?.TrySetResult(OperationResult<TabState>.Failure(error));
+            _rightWaiter?.TrySetResult(OperationResult<TabState>.Failure(error));
+        }
+
+        public void CompleteAllException(Exception error)
+        {
+            _leftWaiter?.TrySetException(error);
+            _rightWaiter?.TrySetException(error);
+        }
     }
 }

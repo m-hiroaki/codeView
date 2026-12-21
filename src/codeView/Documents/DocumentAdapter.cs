@@ -97,6 +97,7 @@ internal sealed class DocumentHandle : IDisposable
     public bool IsReleased { get { lock (_gate) return _document is null; } }
 
     // This concrete type stays within Documents and Presentation; Operations uses the handle only.
+    // Idempotent when called on the same UI thread (e.g., shared read-only TextDocument across left/right split panes).
     public TextDocument ClaimForDisplay()
     {
         lock (_gate)
