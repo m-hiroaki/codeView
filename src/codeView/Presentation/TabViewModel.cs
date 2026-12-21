@@ -8,10 +8,19 @@ namespace CodeView.Presentation;
 internal sealed class TabViewModel(TabState state) : INotifyPropertyChanged
 {
     public TabState State { get; } = state;
+    public EditorPaneId Pane => State.Pane;
     public bool IsVirtualRevision => State.IsVirtualRevision;
     public bool IsVirtualDiff => State.IsVirtualDiff;
     public bool IsVirtual => State.IsVirtual;
     public bool IsPreviewTab => State.IsPreviewTab;
+    public bool IsMoveOnlyTab => State.IsVirtualDiff;
+    public string OpenInOtherPaneMenuLabel => (State.Pane, State.IsVirtualDiff) switch
+    {
+        (EditorPaneId.Left, true) => UiStrings.MoveToRightPaneMenu,
+        (EditorPaneId.Left, false) => UiStrings.OpenInRightPaneMenu,
+        (EditorPaneId.Right, true) => UiStrings.MoveToLeftPaneMenu,
+        _ => UiStrings.OpenInLeftPaneMenu
+    };
     public string Name => Path.GetFileName(State.Path.FullPath);
     public string FullPath => State.Path.FullPath;
     public string Label { get; private set; } = FormatLabel(state, duplicateName: false);
@@ -35,6 +44,8 @@ internal sealed class TabViewModel(TabState state) : INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new(nameof(Tooltip)));
         PropertyChanged?.Invoke(this, new(nameof(StatusText)));
         PropertyChanged?.Invoke(this, new(nameof(IsPreviewTab)));
+        PropertyChanged?.Invoke(this, new(nameof(Pane)));
+        PropertyChanged?.Invoke(this, new(nameof(OpenInOtherPaneMenuLabel)));
     }
 
     private static string FormatLabel(TabState state, bool duplicateName)

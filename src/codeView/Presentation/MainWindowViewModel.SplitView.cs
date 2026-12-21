@@ -1,0 +1,448 @@
+using CodeView.Contracts;
+using CodeView.Documents;
+using CodeView.Files;
+using CodeView.Git;
+using CodeView.Operations;
+using CodeView.Resources;
+
+namespace CodeView.Presentation;
+
+internal sealed partial class MainWindowViewModel
+{
+    private EditorPaneViewModel? _leftPane;
+    private EditorPaneViewModel? _rightPane;
+
+    public EditorPaneViewModel LeftPane => _leftPane ??= CreatePane(EditorPaneId.Left);
+    public EditorPaneViewModel? RightPane => _rightPane;
+    public EditorPaneViewModel ActivePane =>
+        _tabManager.ActivePane == EditorPaneId.Right && _rightPane is not null ? _rightPane : LeftPane;
+    public bool IsSplit => _tabManager.IsSplit;
+    public EditorPaneId ActivePaneId => _tabManager.ActivePane;
+    public bool HasAnyTabs => _tabManager.LeftTabs.Count > 0 || _tabManager.RightTabs.Count > 0;
+    public bool CanToggleSplit => !_stopping && !IsBranchSwitchInProgress && (IsSplit || _tabManager.CanSplitFromActive());
+    public bool CanSwitchActivePane => !_stopping && IsSplit;
+    public bool CanOpenInRightPane => !_stopping && !IsBranchSwitchInProgress && HasAnyTabs;
+    public string SplitToggleMenuLabel => IsSplit ? UiStrings.UnsplitEditorMenu : UiStrings.SplitEditorRightMenu;
+
+    internal event Action<EditorPaneViewModel>? RightPaneCreated;
+    internal event Action<EditorPaneViewModel>? RightPaneClosing;
+    internal event Action<EditorPaneId>? ActivePaneChanged;
+
+    private EditorPaneViewModel CreatePane(EditorPaneId paneId)
+    {
+        var pane = new EditorPaneViewModel(
+            paneId,
+            operations,
+            OnPaneTabSelected,
+            HandleSyntaxFailure,
+            TrackManualAsync,
+            () => IsBranchSwitchInProgress,
+            p => ReferenceEquals(ActivePane, p) && SyntaxChanged is not null,
+            (p, highlighting) =>
+            {
+                if (!ReferenceEquals(ActivePane, p)) return;
+                Changed(nameof(SyntaxStatus));
+                SyntaxChanged?.Invoke(highlighting);
+            });
+
+        pane.RestoreCaret += (line, column) =>
+        {
+            if (ReferenceEquals(ActivePane, pane)) RestoreCaret?.Invoke(line, column);
+        };
+        pane.RestoreViewport += (horizontal, vertical, epoch) =>
+        {
+            if (ReferenceEquals(ActivePane, pane)) RestoreViewport?.Invoke(horizontal, vertical, epoch);
+        };
+        pane.SelectSearchRange += (offset, length) =>
+        {
+            if (ReferenceEquals(ActivePane, pane)) SelectSearchRange?.Invoke(offset, length);
+        };
+        pane.ClearSearchSelection += () =>
+        {
+            if (ReferenceEquals(ActivePane, pane)) ClearSearchSelection?.Invoke();
+        };
+        pane.RevealSource += () =>
+        {
+            if (ReferenceEquals(ActivePane, pane)) RevealSource?.Invoke();
+        };
+        pane.ActiveImageChanged += (tab, image) =>
+        {
+            if (ReferenceEquals(ActivePane, pane)) ActiveImageChanged?.Invoke(tab, image);
+        };
+        pane.GitDiffChanged += (visible, hunks) =>
+        {
+            if (ReferenceEquals(ActivePane, pane)) GitDiffChanged?.Invoke(visible, hunks);
+        };
+        pane.DiffSurfaceUpdated += (diffRef, doc, mode, hunkIndex, leftSyntax, rightSyntax, unifiedSyntax) =>
+        {
+            if (ReferenceEquals(ActivePane, pane))
+                DiffSurfaceUpdated?.Invoke(diffRef, doc, mode, hunkIndex, leftSyntax, rightSyntax, unifiedSyntax);
+        };
+        pane.DiffSyntaxUpdated += (leftSyntax, rightSyntax, unifiedSyntax) =>
+        {
+            if (ReferenceEquals(ActivePane, pane))
+                DiffSyntaxUpdated?.Invoke(leftSyntax, rightSyntax, unifiedSyntax);
+        };
+        pane.DiffHunkScrollRequested += hunkIndex =>
+        {
+            if (ReferenceEquals(ActivePane, pane)) DiffHunkScrollRequested?.Invoke(hunkIndex);
+        };
+        pane.InFileSearch.FatalFailure += () =>
+        {
+            if (!_stopping) FatalFailure?.Invoke();
+        };
+
+        return pane;
+    }
+
+    private void OnPaneTabSelected(EditorPaneViewModel pane, TabViewModel tabRow)
+    {
+        if (_stopping) return;
+        var previousPane = _tabManager.ActivePane;
+        if (_tabManager.Select(tabRow.State))
+        {
+            SyncTabs();
+            DisplayActiveTab();
+            ShowTrailCurrent(null, back: false);
+            if (previousPane != _tabManager.ActivePane)
+                ActivePaneChanged?.Invoke(_tabManager.ActivePane);
+        }
+    }
+
+    internal EditorPaneViewModel GetPane(EditorPaneId paneId) =>
+        paneId == EditorPaneId.Right && _rightPane is not null ? _rightPane : LeftPane;
+
+    private void EnsureRightPaneLifecycle()
+    {
+        if (IsSplit && _rightPane is null)
+        {
+            _rightPane = CreatePane(EditorPaneId.Right);
+            Changed(nameof(RightPane), nameof(IsSplit), nameof(CanSwitchActivePane), nameof(SplitToggleMenuLabel));
+            RightPaneCreated?.Invoke(_rightPane);
+        }
+        else if (!IsSplit && _rightPane is { } right)
+        {
+            RightPaneClosing?.Invoke(right);
+            right.Dispose();
+            _rightPane = null;
+            Changed(nameof(RightPane), nameof(IsSplit), nameof(CanSwitchActivePane), nameof(SplitToggleMenuLabel));
+        }
+    }
+
+    public bool ToggleSplit() => IsSplit ? Unsplit() : SplitToRight();
+
+    public bool SplitToRight()
+    {
+        if (_stopping || IsBranchSwitchInProgress || IsSplit) return false;
+        if (_tabManager.SplitActiveTabToRight() is null) return false;
+
+        SyncTabs();
+        DisplayActiveTab();
+        ActivePaneChanged?.Invoke(ActivePaneId);
+        return true;
+    }
+
+    public bool Unsplit()
+    {
+        if (_stopping || !IsSplit) return false;
+
+        // RightPane.Dispose()（InFileSearch.Stop()）より前に移管対象タブの検索状態を回収する
+        var transfers = CollectInFileSearchTransfersForUnsplit();
+        _rightPane?.CancelPendingWork();
+
+        if (!_tabManager.UnsplitToSinglePane()) return false;
+
+        ApplyInFileSearchTransfersToLeft(transfers);
+        SyncTabs();
+        DisplayActiveTab();
+        ActivePaneChanged?.Invoke(ActivePaneId);
+        return true;
+    }
+
+    public bool SetActivePane(EditorPaneId paneId)
+    {
+        if (_stopping || !_tabManager.SetActivePane(paneId)) return false;
+
+        SyncTabs();
+        DisplayActiveTab(updateStatus: false, activePaneSwitched: true);
+        ActivePaneChanged?.Invoke(ActivePaneId);
+        return true;
+    }
+
+    public bool SwitchActivePane()
+    {
+        if (!IsSplit) return false;
+        var next = ActivePaneId == EditorPaneId.Left ? EditorPaneId.Right : EditorPaneId.Left;
+        return SetActivePane(next);
+    }
+
+    public bool CanOpenTabInOtherPane(TabViewModel? tabRow)
+    {
+        if (_stopping || IsBranchSwitchInProgress || tabRow is null) return false;
+        var tab = tabRow.State;
+        if (tab.IsClosed) return false;
+        if (tab.IsVirtualDiff && !IsSplit && _tabManager.LeftTabs.Count <= 1) return false;
+        return true;
+    }
+
+    public Task OpenTabInOtherPaneAsync(TabViewModel? tabRow)
+    {
+        if (!CanOpenTabInOtherPane(tabRow)) return Task.CompletedTask;
+        var tab = tabRow!.State;
+        var targetPane = tab.Pane == EditorPaneId.Left ? EditorPaneId.Right : EditorPaneId.Left;
+        if (tab.IsVirtualDiff)
+        {
+            MoveTabToPane(tab, targetPane);
+            return Task.CompletedTask;
+        }
+        if (tab.IsVirtualRevision && tab.Revision is { } rev)
+            return TrackManualAsync(OpenRevisionInPaneAsync(tab.Path, rev, targetPane));
+        return TrackManualAsync(OpenPathInPaneCoreAsync(tab.Path, targetPane));
+    }
+
+    public Task OpenPathInRightPaneAsync(SourcePath path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        if (_stopping || IsBranchSwitchInProgress) return Task.CompletedTask;
+        return TrackManualAsync(OpenPathInPaneCoreAsync(path, EditorPaneId.Right));
+    }
+
+    public Task OpenTreeRowInRightPaneAsync(FileTreeRow? row)
+    {
+        if (_stopping || IsBranchSwitchInProgress || row is null || !row.IsFile || !HasAnyTabs)
+            return Task.CompletedTask;
+        _treeRevealGeneration = checked(_treeRevealGeneration + 1);
+        return OpenPathInRightPaneAsync(row.Node.Entry.Path);
+    }
+
+    public Task OpenQuickOpenRowInRightPaneAsync(QuickFileOpenRow? row)
+    {
+        if (_stopping || IsBranchSwitchInProgress || !QuickFileOpen.CanOpenRow(row) || !HasAnyTabs)
+            return Task.CompletedTask;
+        _treeRevealGeneration = checked(_treeRevealGeneration + 1);
+        return OpenPathInRightPaneAsync(row!.Path);
+    }
+
+    public Task ActivateSearchResultInRightPaneAsync(SearchResultRow? row)
+    {
+        if (_stopping || IsBranchSwitchInProgress || row is null || !HasAnyTabs)
+            return Task.CompletedTask;
+        return TrackManualAsync(ActivateSearchResultCoreAsync(row, EditorPaneId.Right));
+    }
+
+    public bool MoveTabToPane(TabState tab, EditorPaneId targetPane)
+    {
+        ArgumentNullException.ThrowIfNull(tab);
+        if (_stopping || IsBranchSwitchInProgress) return false;
+
+        List<(TabState Target, InFileSearchTransferState State)>? transfers = null;
+        if (IsSplit && tab.Pane == EditorPaneId.Right && targetPane == EditorPaneId.Left && _rightPane is not null)
+        {
+            if (_rightPane.InFileSearch.ExtractTabState(tab) is { } state)
+                transfers = [(tab, state)];
+        }
+        else if (IsSplit && tab.Pane == EditorPaneId.Left && targetPane == EditorPaneId.Right
+            && _tabManager.LeftTabs.Count == 1 && _rightPane is not null)
+        {
+            // 左最後の 1 タブを右へ移すと結果的に全右タブが左へ昇格する
+            transfers = CollectAllRightPaneInFileSearchTransfers();
+        }
+
+        if (!_tabManager.MoveTabToPane(tab, targetPane)) return false;
+
+        if (transfers is not null)
+            ApplyInFileSearchTransfersToLeft(transfers);
+        SyncTabs();
+        DisplayActiveTab();
+        ActivePaneChanged?.Invoke(ActivePaneId);
+        return true;
+    }
+
+    private async Task OpenPathInPaneCoreAsync(SourcePath path, EditorPaneId targetPane)
+    {
+        var previousPane = _tabManager.ActivePane;
+        var failure = await LoadAsync(path, opened: null, discardFailedTab: false, targetPane: targetPane);
+        if (!_stopping && failure is not null)
+            SetStatus(failure);
+        if (!_stopping && previousPane != _tabManager.ActivePane)
+            ActivePaneChanged?.Invoke(_tabManager.ActivePane);
+    }
+
+    private async Task OpenRevisionInPaneAsync(SourcePath virtualPath, GitRevisionRef revision, EditorPaneId targetPane)
+    {
+        var previousPane = _tabManager.ActivePane;
+        var work = _tabManager.OpenRevisionAsync(virtualPath, revision, targetPane: targetPane);
+        SyncTabs();
+        DisplayActiveTab();
+        var result = await work;
+        if (_stopping) return;
+        SyncTabs();
+        DisplayActiveTab();
+        if (result.Status == OperationStatus.Failure && result.Error is { } error)
+            SetStatus(FileErrorText(error.Code));
+        if (previousPane != _tabManager.ActivePane)
+            ActivePaneChanged?.Invoke(_tabManager.ActivePane);
+    }
+
+    private List<(TabState Target, InFileSearchTransferState State)> CollectInFileSearchTransfersForUnsplit()
+    {
+        var result = new List<(TabState, InFileSearchTransferState)>();
+        if (_rightPane is null) return result;
+
+        var wasRightActive = ActivePaneId == EditorPaneId.Right;
+        var rightActive = _tabManager.RightActiveTab;
+        foreach (var rt in _tabManager.RightTabs)
+        {
+            if (rt.Entry.LeftTab is { } lt)
+            {
+                if (wasRightActive && ReferenceEquals(rt, rightActive)
+                    && _rightPane.InFileSearch.ExtractTabState(rt) is { } state)
+                {
+                    result.Add((lt, state));
+                }
+            }
+            else if (_rightPane.InFileSearch.ExtractTabState(rt) is { } uniqueState)
+            {
+                result.Add((rt, uniqueState));
+            }
+        }
+        return result;
+    }
+
+    private List<(TabState Target, InFileSearchTransferState State)> CollectAllRightPaneInFileSearchTransfers()
+    {
+        var result = new List<(TabState, InFileSearchTransferState)>();
+        if (_rightPane is null) return result;
+        foreach (var rt in _tabManager.RightTabs)
+        {
+            if (_rightPane.InFileSearch.ExtractTabState(rt) is { } state)
+                result.Add((rt, state));
+        }
+        return result;
+    }
+
+    private void ApplyInFileSearchTransfersToLeft(List<(TabState Target, InFileSearchTransferState State)> transfers)
+    {
+        if (transfers.Count == 0) return;
+        var leftActive = _tabManager.LeftActiveTab;
+        foreach (var (target, state) in transfers)
+            LeftPane.InFileSearch.ImportTabState(target, state, restoreVisibilityIfActive: ReferenceEquals(target, leftActive));
+    }
+
+    public void SavePanePosition(EditorPaneId paneId, int line, int column)
+    {
+        var pane = GetPane(paneId);
+        var useProbe = paneId == EditorPaneId.Left && !IsSplit;
+        if (!pane.UpdateCaretPosition(line, column, _tabManager, _stopping, useProbe, out var previousLine))
+            return;
+
+        if (ReferenceEquals(ActivePane, pane))
+        {
+            Changed(nameof(Position));
+            if (pane.HasDocument && pane.CaretLine != previousLine)
+                OnGitCaretLineChanged(pane.CaretLine);
+        }
+    }
+
+    public void SavePaneViewport(EditorPaneId paneId, double horizontal, double vertical) =>
+        GetPane(paneId).SaveViewport(horizontal, vertical, _tabManager, _stopping);
+
+    public void SavePaneImageView(EditorPaneId paneId, ImageViewState viewState) =>
+        GetPane(paneId).SaveImageView(viewState, _tabManager, _stopping);
+
+    public void SavePaneMarkdownPreviewPreference(EditorPaneId paneId, bool? showPreview)
+    {
+        var pane = GetPane(paneId);
+        if (!_stopping && pane.DisplayedTab is { } tab)
+            _tabManager.SaveMarkdownPreviewPreference(tab, showPreview);
+    }
+
+    public void SetPaneWidth(EditorPaneId paneId, double width)
+    {
+        var pane = GetPane(paneId);
+        pane.PaneWidth = width;
+    }
+
+    public void SetPaneDiffViewMode(EditorPaneId paneId, GitDiffViewMode mode, bool overriddenByUser = true)
+    {
+        var pane = GetPane(paneId);
+        if (_stopping || pane.DisplayedTab is not { IsVirtualDiff: true } tab)
+            return;
+        if (tab.DiffViewMode == mode && tab.DiffViewModeOverriddenByUser == overriddenByUser)
+            return;
+
+        _tabManager.SaveDiffViewMode(tab, mode, overriddenByUser);
+        pane.UpdateDiffSurface(_stopping, IsSplit, _diffFullContextDisallowedTabIds, _lifetime.Token, TrackPresentationGitWork);
+    }
+
+    public void NavigatePaneDiffHunk(EditorPaneId paneId, int delta)
+    {
+        var pane = GetPane(paneId);
+        if (_stopping || pane.DisplayedTab is not { IsVirtualDiff: true, DiffDocument: { ContentKind: GitDiffContentKind.Diff } doc } tab
+            || doc.Hunks.Count == 0)
+        {
+            return;
+        }
+
+        var current = tab.CurrentDiffHunkIndex < 0 ? 0 : tab.CurrentDiffHunkIndex;
+        var next = Math.Clamp(current + delta, 0, doc.Hunks.Count - 1);
+        tab.CurrentDiffHunkIndex = next;
+        pane.UpdateDiffViewerState(tab, _diffFullContextDisallowedTabIds);
+        pane.EmitDiffHunkScroll(next);
+    }
+
+    public void PinPaneDiffTab(EditorPaneId paneId)
+    {
+        var pane = GetPane(paneId);
+        if (_stopping || pane.DisplayedTab is not { IsVirtualDiff: true } tab)
+            return;
+        if (_tabManager.PinTab(tab))
+        {
+            SyncTabs();
+            pane.UpdateDiffViewerState(tab, _diffFullContextDisallowedTabIds);
+        }
+    }
+
+    public Task RefreshPaneDiffTabAsync(EditorPaneId paneId)
+    {
+        var pane = GetPane(paneId);
+        if (_stopping || pane.DisplayedTab is not { IsVirtualDiff: true, Diff: { } diffRef } tab
+            || operations.Workspace is not { Status: WorkspaceStatus.Ready } workspace)
+        {
+            return Task.CompletedTask;
+        }
+
+        var workingTreePath = diffRef.TargetKind == GitDiffTargetKind.WorkingTreeVsHead ? tab.Path : null;
+        return TrackManualAsync(FetchDiffForTabCoreAsync(workspace, tab, diffRef, tab.DiffContextMode, workingTreePath, expectedWorkingTreeStamp: null));
+    }
+
+    public Task SetPaneDiffContextModeAsync(EditorPaneId paneId, GitDiffContextMode mode)
+    {
+        if (paneId != ActivePaneId)
+            SetActivePane(paneId);
+        return SetDiffContextModeAsync(mode);
+    }
+
+    public Task OpenWorkingTreeForPaneDiffAsync(EditorPaneId paneId)
+    {
+        if (paneId != ActivePaneId)
+            SetActivePane(paneId);
+        return OpenWorkingTreeForActiveDiffAsync();
+    }
+
+    public Task SwitchBackFromMissingTabInPaneAsync(EditorPaneId paneId)
+    {
+        var pane = GetPane(paneId);
+        if (pane.DisplayedTab is { IsMissingOnBranch: true, MissingOnBranchPreviousBranch: { } previous })
+            return SwitchLocalBranchAsync(previous);
+        return Task.CompletedTask;
+    }
+
+    public void CloseMissingTabInPane(EditorPaneId paneId)
+    {
+        var pane = GetPane(paneId);
+        if (_stopping || pane.DisplayedTab is not { IsMissingOnBranch: true } tab)
+            return;
+        CloseTabState(tab);
+    }
+}

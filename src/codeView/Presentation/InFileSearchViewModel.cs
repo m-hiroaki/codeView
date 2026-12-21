@@ -10,6 +10,11 @@ using CodeView.Resources;
 
 namespace CodeView.Presentation;
 
+internal readonly record struct InFileSearchTransferState(
+    string Query,
+    SearchOptions Options,
+    bool WasVisible);
+
 internal sealed class InFileSearchViewModel(AppOperations operations) : INotifyPropertyChanged
 {
     private readonly Dictionary<TabState, State> _tabs = [];
@@ -500,6 +505,63 @@ internal sealed class InFileSearchViewModel(AppOperations operations) : INotifyP
     {
         Cancel();
         SuspendIdentifier();
+    }
+
+    internal InFileSearchTransferState? ExtractTabState(TabState tab)
+    {
+        ArgumentNullException.ThrowIfNull(tab);
+        if (!_tabs.TryGetValue(tab, out var state))
+            return null;
+
+        var wasActive = ReferenceEquals(_active, state);
+        var wasVisible = wasActive && _visible;
+        _tabs.Remove(tab);
+        if (wasActive)
+        {
+            ClearIdentifier();
+            Cancel();
+            _active = null;
+            Notify();
+        }
+
+        return state.Query.Length == 0 && state.Options == default && !wasVisible
+            ? null
+            : new InFileSearchTransferState(state.Query, state.Options, wasVisible);
+    }
+
+    internal void ImportTabState(TabState tab, InFileSearchTransferState state, bool restoreVisibilityIfActive)
+    {
+        ArgumentNullException.ThrowIfNull(tab);
+        if (_stopped) return;
+
+        var document = tab.Status != TabStatus.Reloading ? tab.File?.Document : null;
+        if (!_tabs.TryGetValue(tab, out var target))
+        {
+            target = new State(document);
+            _tabs[tab] = target;
+        }
+        else
+        {
+            target.Document = document;
+        }
+
+        target.Query = state.Query;
+        target.Options = state.Options;
+        target.Matches.Clear();
+        target.Scan = null;
+        target.Current = null;
+
+        if (ReferenceEquals(_active, target))
+        {
+            if (restoreVisibilityIfActive)
+                _visible = state.WasVisible;
+            Reset(target);
+        }
+        else if (restoreVisibilityIfActive && state.WasVisible)
+        {
+            _visible = true;
+            Notify();
+        }
     }
 
     private async void Track(Task task, bool notifyFailure)

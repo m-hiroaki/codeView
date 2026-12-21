@@ -348,11 +348,11 @@ internal sealed partial class MainWindowViewModel
         if (_document is not { } document) return;
         var line = (int)Math.Min(entry.Position.Line, document.LineCount);
         var column = (int)Math.Min(entry.Position.Column, document.GetLineByNumber(line).Length + 1L);
-        ViewEpoch = checked(ViewEpoch + 1);
-        ClearSearchSelection?.Invoke();
+        ActivePane.AdvanceViewEpoch();
+        ActivePane.EmitClearSearchSelection();
         SetPosition(line, column);
-        RevealSource?.Invoke();
-        RestoreCaret?.Invoke(line, column);
+        ActivePane.EmitRevealSource();
+        ActivePane.EmitRestoreCaret(line, column);
         _trail.SetCurrent(id);
         _unavailableTrailNodes.Remove(id);
         UpdateTrail();

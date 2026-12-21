@@ -1725,4 +1725,34 @@
   <data name="CallHierarchyResize" xml:space="preserve">
     <value>コール階層パネルの高さを変更</value>
   </data>
+  <data name="SplitEditorRightMenu" xml:space="preserve">
+    <value>右に分割</value>
+  </data>
+  <data name="UnsplitEditorMenu" xml:space="preserve">
+    <value>分割を解除</value>
+  </data>
+  <data name="SwitchActivePaneMenu" xml:space="preserve">
+    <value>アクティブペインを切替</value>
+  </data>
+  <data name="OpenInRightPaneMenu" xml:space="preserve">
+    <value>右ペインで開く</value>
+  </data>
+  <data name="OpenInLeftPaneMenu" xml:space="preserve">
+    <value>左ペインで開く</value>
+  </data>
+  <data name="MoveToRightPaneMenu" xml:space="preserve">
+    <value>右ペインへ移動</value>
+  </data>
+  <data name="MoveToLeftPaneMenu" xml:space="preserve">
+    <value>左ペインへ移動</value>
+  </data>
+  <data name="ResizeSplitView" xml:space="preserve">
+    <value>左右ペインの幅を変更</value>
+  </data>
+  <data name="LeftEditorPaneName" xml:space="preserve">
+    <value>左エディタペイン</value>
+  </data>
+  <data name="RightEditorPaneName" xml:space="preserve">
+    <value>右エディタペイン</value>
+  </data>
 </root>

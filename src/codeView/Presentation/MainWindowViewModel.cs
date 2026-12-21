@@ -20,28 +20,20 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     AppTheme initialTheme = AppTheme.Dark) : INotifyPropertyChanged
 {
     private readonly ReadingTrailStore? _readingTrailStore = readingTrailStore;
-    private static readonly CompositeFormat CursorPositionFormat = CompositeFormat.Parse(UiStrings.CursorPosition);
     private readonly string _baseDirectory = Environment.CurrentDirectory;
     private readonly CancellationTokenSource _lifetime = new();
-    private TextDocument? _document;
-    private LoadedImage? _activeImage;
     private string _status = UiStrings.WelcomeStatus;
-    private string _filePath = "";
     private string _encodingName = "";
-    private string _position = "";
     private readonly TabManager _tabManager = operations.Tabs;
-    private TabViewModel? _selectedTab;
-    private TabState? _displayedTab;
-    private DocumentHandle? _displayedHandle;
-    private long _displayedDiffVersion;
-    private long _displayedImageVersion;
-    private bool _originalSourceOffsetsAvailable = true;
-    private CancellationTokenSource? _syntaxRequest;
+    private TextDocument? _document => ActivePane.Document;
+    private LoadedImage? _activeImage => ActivePane.ActiveImage;
+    private TabViewModel? _selectedTab => ActivePane.SelectedTab;
+    private TabState? _displayedTab => ActivePane.DisplayedTab;
+    private DocumentHandle? _displayedHandle => ActivePane.DisplayedHandle;
+    private bool _originalSourceOffsetsAvailable => ActivePane.OriginalSourceOffsetsAvailable;
+    private int _line => ActivePane.CaretLine;
+    private int _column => ActivePane.CaretColumn;
     private CancellationTokenSource? _cppIndexRequest;
-    private bool _syncingTabs;
-    private bool _attaching;
-    private int _line = 1;
-    private int _column = 1;
     private bool _pumping;
     private bool _stopping;
     private bool _initialized;
@@ -132,9 +124,9 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         FileManagerLauncher.RevealAsync;
     public bool CanJumpBack => !_stopping && !_restoringJump && _jumpIndex > 0;
     public bool CanJumpForward => !_stopping && !_restoringJump && _jumpIndex < (_jumps?.Count ?? 0);
-    public bool HasTabs => Tabs.Count > 0;
-    public bool IsWelcomeVisible => !HasTabs && !HasWorkspace;
-    public bool IsEmptyWorkspaceVisible => !HasDocument && !HasImage && !IsVirtualDiffActive && !IsActiveTabMissingOnBranch && !IsWelcomeVisible;
+    public bool HasTabs => HasAnyTabs;
+    public bool IsWelcomeVisible => !HasAnyTabs && !HasWorkspace;
+    public bool IsEmptyWorkspaceVisible => !IsSplit && !HasDocument && !HasImage && !IsVirtualDiffActive && !IsActiveTabMissingOnBranch && !IsWelcomeVisible;
     public string OpenFolderShortcutLabel => OperatingSystem.IsMacOS() ? "⌘⇧O" : "Ctrl+Shift+O";
     public string OpenFileShortcutLabel => OperatingSystem.IsMacOS() ? "⌘O" : "Ctrl+O";
     public string SearchWorkspaceShortcutLabel => OperatingSystem.IsMacOS() ? "⌘⇧F" : "Ctrl+Shift+F";
@@ -146,23 +138,14 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     public bool HasRecentFiles => RecentFiles.Count > 0;
     internal Task RecentWork => _recentWork;
     public bool CanSaveSettings => !_stopping && !_pumping && !_savingSettings && _settingsForSave is { CanSave: true };
-    public AvaloniaList<TabViewModel> Tabs { get; } = [];
-    public long ViewEpoch { get; private set; }
+    public AvaloniaList<TabViewModel> Tabs => ActivePane.Tabs;
+    public long ViewEpoch => ActivePane.ViewEpoch;
     public TabViewModel? SelectedTab
     {
-        get => _selectedTab;
-        set
-        {
-            if (_stopping || _syncingTabs || value is null || ReferenceEquals(_selectedTab, value)) return;
-            if (_tabManager.Select(value.State))
-            {
-                SyncTabs();
-                DisplayActiveTab();
-                ShowTrailCurrent(null, back: false);
-            }
-        }
+        get => ActivePane.SelectedTab;
+        set => ActivePane.SelectedTab = value;
     }
-    public string FilePath => _filePath;
+    public string FilePath => ActivePane.FilePath;
     public string WindowTitle => FilePath.Length == 0 ? "codeView"
         : _displayedTab?.Diff is { } diff
             ? string.Format(UiStrings.WindowFileTitle, $"{FilePath} (Diff: {diff.ShortLabel})")
@@ -198,7 +181,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         : _displayedTab is { IsVirtualDiff: true, DiffDocument.DetectedEncodingName: { Length: > 0 } enc }
             ? FormatEncodingDisplayName(enc)
             : UiStrings.SpecifyEncoding;
-    public string Position => _position;
+    public string Position => ActivePane.PositionText;
     public bool HasWorkspace => operations.Workspace is not null;
     public bool CanSearchWorkspace => operations.Workspace?.CanSearch == true;
     public bool CanUpdateCppIndex => !_stopping && CanSearchWorkspace && !IsUpdatingCppIndex;
@@ -217,13 +200,14 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         ? string.Format(UiStrings.OpenParentWorkspaceTooltip, parent)
         : UiStrings.OpenParentWorkspace;
     internal long? WorkspaceEpoch => operations.Workspace?.Epoch;
-    public InFileSearchViewModel InFileSearch { get; } = new(operations);
-    public string SyntaxStatus { get; private set; } = "";
+    public InFileSearchViewModel InFileSearch => ActivePane.InFileSearch;
+    public string SyntaxStatus => ActivePane.SyntaxStatus;
     public event Action<SyntaxHighlighting?>? SyntaxChanged;
     public Task PendingWork => Task.WhenAll(new[] { _pump, _lateSettings, _syntaxFailure, _recentWork, _settingsWrite,
         _stickySettingsWrite, _themeSettingsWrite, operations.PendingTreeWork, operations.PendingTabWork, operations.PendingSearchWork,
         operations.PendingQuickFileOpenWork, operations.PendingResultMoveWork, operations.PendingGitWork, operations.PendingSyntheticDbWork,
-        PendingPresentationGitWork, SearchPanel.PendingWork, QuickFileOpen.PendingWork, InFileSearch.PendingWork }.Concat(_manualWork));
+        PendingPresentationGitWork, SearchPanel.PendingWork, QuickFileOpen.PendingWork, LeftPane.PendingWork,
+        _rightPane?.PendingWork ?? Task.CompletedTask }.Concat(_manualWork));
     public event PropertyChangedEventHandler? PropertyChanged;
     public event Action? FatalFailure;
     public event Action<int, int>? RestoreCaret;
@@ -388,7 +372,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
 
     public Task ActivateSearchResultAsync(SearchResultRow row) => TrackManualAsync(ActivateSearchResultCoreAsync(row));
 
-    private async Task ActivateSearchResultCoreAsync(SearchResultRow row, bool hidePanelOnSuccess = false)
+    private async Task ActivateSearchResultCoreAsync(SearchResultRow row, EditorPaneId? targetPane = null, bool hidePanelOnSuccess = false)
     {
         if (_stopping || _savingSettings || !SearchPanel.CanActivate(row) || SearchPanel.CurrentOperation is not { } source) return;
         var tagGeneration = row.Hit.CppIndexGeneration;
@@ -399,9 +383,9 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         }
         var interaction = _interactionEpoch;
         var origin = CaptureJumpLocation();
-        ClearSearchSelection?.Invoke();
+        ActivePane.EmitClearSearchSelection();
         var navigator = operations.ResultNavigator;
-        var request = navigator.Start(source, row.Hit);
+        var request = navigator.Start(source, row.Hit, targetPane);
         var moveStatus = UiStrings.ResultMoveQueued;
         SetStatus(moveStatus);
         if (await request.Started is not null && !_stopping)
@@ -436,12 +420,12 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         if (hidePanelOnSuccess && move.Warning == DocumentMoveWarning.None && SearchPanel.IsVisible)
             SearchPanel.IsVisible = false;
         (_selectionRow, _selectionRequest, _selectionMove, _selectionInteractionEpoch) = (row, request, result.Value, interaction);
-        ViewEpoch = checked(ViewEpoch + 1); // Supersede a deferred viewport restoration from document attachment.
+        ActivePane.AdvanceViewEpoch(); // Supersede a deferred viewport restoration from document attachment.
         SetPosition(checked((int)move.Position.Line), checked((int)move.Position.Column));
         // A synchronous position notification can still describe the old/projected caret.
         // Restore from the confirmed move, never from notification-mutated view fields.
-        RestoreCaret?.Invoke(checked((int)move.Position.Line), checked((int)move.Position.Column));
-        SelectSearchRange?.Invoke(move.Offset, move.SelectionLength);
+        ActivePane.EmitRestoreCaret(checked((int)move.Position.Line), checked((int)move.Position.Column));
+        ActivePane.EmitSelectSearchRange(move.Offset, move.SelectionLength);
         if (move.Warning == DocumentMoveWarning.None && origin is { } from && CaptureJumpLocation() is { } to)
             RecordJump(from, to with { Position = move.Position,
                 TrailLocation = to.TrailLocation is { } location
@@ -559,14 +543,14 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
                 return;
             }
 
-            ViewEpoch = checked(ViewEpoch + 1);
+            ActivePane.AdvanceViewEpoch();
             var position = destination.Position;
-            ClearSearchSelection?.Invoke();
+            ActivePane.EmitClearSearchSelection();
             SetPosition((int)Math.Min(position.Line, int.MaxValue), (int)Math.Min(position.Column, int.MaxValue));
-            RevealSource?.Invoke();
-            RestoreCaret?.Invoke(_line, _column);
+            ActivePane.EmitRevealSource();
+            ActivePane.EmitRestoreCaret(_line, _column);
             SetViewport(destination.Horizontal, destination.Vertical);
-            RestoreViewport?.Invoke(destination.Horizontal, destination.Vertical, ViewEpoch);
+            ActivePane.EmitRestoreViewport(destination.Horizontal, destination.Vertical, ViewEpoch);
             var departure = back ? jump.To : jump.From;
             if (leaving is { } location && location.Path.FullPath == departure.Path.FullPath)
                 _jumps[index] = back ? (jump.From, location, jump.Trail) : (location, jump.To, jump.Trail);
@@ -996,20 +980,22 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         operations.SetSyntaxTheme(theme == AppTheme.Light);
         Changed(nameof(Theme), nameof(IsDarkTheme), nameof(IsLightTheme),
             nameof(ThemeToggleGlyph), nameof(ThemeToggleTooltip));
-        if (_displayedTab?.File is { } activeFile && _document is not null)
+        RefreshPaneSyntaxAfterThemeChange(LeftPane);
+        if (_rightPane is { } rightPane)
+            RefreshPaneSyntaxAfterThemeChange(rightPane);
+    }
+
+    private void RefreshPaneSyntaxAfterThemeChange(EditorPaneViewModel pane)
+    {
+        pane.InvalidateDiffSyntaxCache();
+        if (pane.DisplayedTab?.File is { } activeFile && pane.Document is not null)
         {
-            InvalidateDiffSyntaxCache();
-            CancelSyntax();
-            RefreshSyntax(activeFile);
+            pane.CancelSyntax();
+            pane.RefreshSyntax(activeFile, _stopping, usePerformanceProbe: pane.PaneId == EditorPaneId.Left && !IsSplit);
         }
-        else if (_displayedTab is { IsVirtualDiff: true })
+        else if (pane.DisplayedTab is { IsVirtualDiff: true })
         {
-            InvalidateDiffSyntaxCache();
-            RefreshActiveDiffSyntax();
-        }
-        else
-        {
-            InvalidateDiffSyntaxCache();
+            pane.RefreshDiffSyntaxOnly(_stopping, _lifetime.Token, TrackPresentationGitWork);
         }
     }
 
@@ -1070,7 +1056,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         try
         {
             Changed(nameof(CanSaveSettings));
-            var openSources = _tabManager.Tabs.Select(tab => tab.Path.FullPath).ToArray();
+            var openSources = _tabManager.AllTabs.Select(tab => tab.Path.FullPath).ToArray();
             var saved = await Task.Run(() => settingsStore.SaveAsync(loaded, snapshot, openSources, _lifetime.Token));
             if (_stopping) return;
             if (saved.Status == OperationStatus.Success)
@@ -1226,8 +1212,10 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         var result = await work;
         if (_stopping) return;
         SyncTabs();
-        var isActive = ReferenceEquals(_tabManager.ActiveTab, tab);
-        if (isActive) DisplayActiveTab();
+        // 共有エントリ単位で更新されるため両ペインを同期する
+        DisplayActiveTab();
+        var isActive = ReferenceEquals(_tabManager.ActiveTab, tab)
+            || (_tabManager.ActiveTab is { } active && ReferenceEquals(active.Entry, tab.Entry));
         if (isActive && tab.IsMissingOnBranch)
             Changed(nameof(IsActiveTabMissingOnBranch), nameof(MissingOnBranchTitle), nameof(MissingOnBranchFilePath),
                 nameof(CanSwitchBackToPreviousBranch), nameof(MissingOnBranchSwitchBackLabel), nameof(IsImageActive), nameof(ShowEncodingButton));
@@ -1252,14 +1240,15 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         }
     }
 
-    private async Task<string?> LoadAsync(SourcePath path, List<RecentItem>? opened, bool discardFailedTab)
+    private async Task<string?> LoadAsync(SourcePath path, List<RecentItem>? opened, bool discardFailedTab, EditorPaneId? targetPane = null)
     {
         if (_stopping) return null;
         var previous = _tabManager.ActiveTab;
-        var tabCount = _tabManager.Tabs.Count;
-        var work = _tabManager.OpenAsync(path);
+        var destPane = targetPane ?? _tabManager.ActivePane;
+        var tabCount = _tabManager.GetTabs(destPane).Count;
+        var work = _tabManager.OpenAsync(path, targetPane: targetPane);
         var target = _tabManager.ActiveTab;
-        var created = _tabManager.Tabs.Count > tabCount;
+        var created = _tabManager.GetTabs(target?.Pane ?? destPane).Count > tabCount;
         SyncTabs();
         DisplayActiveTab();
         var result = await work;
@@ -1271,7 +1260,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             if (targetIsActive && previous is not null) _tabManager.Select(previous);
         }
         SyncTabs();
-        if (targetIsActive) DisplayActiveTab();
+        DisplayActiveTab();
         if (result.Status != OperationStatus.Failure)
         {
             if (result.Status == OperationStatus.Success)
@@ -1296,134 +1285,129 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
 
     private void SyncTabs()
     {
-        _syncingTabs = true;
-        try
-        {
-            foreach (var row in Tabs.Where(row => !_tabManager.Tabs.Contains(row.State)).ToArray()) Tabs.Remove(row);
-            foreach (var tab in _tabManager.Tabs)
-                if (!Tabs.Any(row => ReferenceEquals(row.State, tab))) Tabs.Add(new(tab));
-            var duplicateNames = Tabs
-                .GroupBy(row => (
-                    Name: row.Name.ToUpperInvariant(),
-                    IsVirtualRev: row.IsVirtualRevision,
-                    IsVirtualDiff: row.IsVirtualDiff,
-                    DiffKind: row.State.Diff?.TargetKind ?? default,
-                    ShortHash: (row.State.Revision?.ShortHash ?? row.State.Diff?.ShortLabel ?? "").ToUpperInvariant()))
-                .Where(group => group.Count() > 1
-                    && group.Select(row => Path.GetDirectoryName(row.FullPath)).Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1)
-                .Select(group => group.Key)
-                .ToHashSet();
-            foreach (var row in Tabs)
-            {
-                var dupKey = (
-                    Name: row.Name.ToUpperInvariant(),
-                    IsVirtualRev: row.IsVirtualRevision,
-                    IsVirtualDiff: row.IsVirtualDiff,
-                    DiffKind: row.State.Diff?.TargetKind ?? default,
-                    ShortHash: (row.State.Revision?.ShortHash ?? row.State.Diff?.ShortLabel ?? "").ToUpperInvariant());
-                row.Refresh(duplicateNames.Contains(dupKey));
-            }
-            _selectedTab = Tabs.FirstOrDefault(row => ReferenceEquals(row.State, _tabManager.ActiveTab));
-            Changed(nameof(SelectedTab), nameof(HasTabs), nameof(IsWelcomeVisible), nameof(IsEmptyWorkspaceVisible), nameof(CanReload),
-                nameof(CanRevealInFileManager), nameof(CanReopenEncoding), nameof(IsImageActive), nameof(ShowEncodingButton));
-        }
-        finally { _syncingTabs = false; }
+        EnsureRightPaneLifecycle();
+        LeftPane.SyncTabs(_tabManager.LeftTabs, _tabManager.LeftActiveTab, IsSplit, ActivePaneId == EditorPaneId.Left);
+        _rightPane?.SyncTabs(_tabManager.RightTabs, _tabManager.RightActiveTab, IsSplit, ActivePaneId == EditorPaneId.Right);
+        Changed(
+            nameof(Tabs),
+            nameof(SelectedTab),
+            nameof(HasTabs),
+            nameof(HasAnyTabs),
+            nameof(IsSplit),
+            nameof(ActivePaneId),
+            nameof(ActivePane),
+            nameof(CanToggleSplit),
+            nameof(CanSwitchActivePane),
+            nameof(CanOpenInRightPane),
+            nameof(SplitToggleMenuLabel),
+            nameof(IsWelcomeVisible),
+            nameof(IsEmptyWorkspaceVisible),
+            nameof(CanReload),
+            nameof(CanRevealInFileManager),
+            nameof(CanReopenEncoding),
+            nameof(IsImageActive),
+            nameof(ShowEncodingButton));
     }
 
-    private void DisplayActiveTab(bool updateStatus = true)
+    private void DisplayActiveTab(bool updateStatus = true, bool activePaneSwitched = false)
     {
+        var activePane = ActivePane;
+        var leftChange = LeftPane.ApplyDisplayTab(
+            _tabManager.LeftActiveTab,
+            _tabManager.LeftTabs,
+            _stopping,
+            usePerformanceProbe: !IsSplit,
+            tab => _ = TrackManualAsync(ReloadTabAsync(tab, null)),
+            (line, col) => SavePanePosition(EditorPaneId.Left, line, col),
+            onAttachingPropertyChanged: ReferenceEquals(activePane, LeftPane)
+                ? (changedDoc, changedImg) => NotifyActiveAttachmentProperties(changedDoc, changedImg, activePaneSwitched)
+                : null);
+
+        EditorPaneViewModel.DisplayChange rightChange = default;
+        if (_rightPane is { } rightPane)
+        {
+            rightChange = rightPane.ApplyDisplayTab(
+                _tabManager.RightActiveTab,
+                _tabManager.RightTabs,
+                _stopping,
+                usePerformanceProbe: false,
+                tab => _ = TrackManualAsync(ReloadTabAsync(tab, null)),
+                (line, col) => SavePanePosition(EditorPaneId.Right, line, col),
+                onAttachingPropertyChanged: ReferenceEquals(activePane, rightPane)
+                    ? (changedDoc, changedImg) => NotifyActiveAttachmentProperties(changedDoc, changedImg, activePaneSwitched)
+                    : null);
+        }
+
+        var activeChange = ReferenceEquals(activePane, LeftPane) ? leftChange : rightChange;
         var tab = _tabManager.ActiveTab;
         var file = tab?.File;
-        var image = tab?.Image;
-        var changedDocument = !ReferenceEquals(_displayedTab, tab)
-            || !ReferenceEquals(_displayedHandle, file?.Document)
-            || (tab?.IsVirtualDiff == true && _displayedDiffVersion != tab.DocumentVersion);
-        var changedImage = !ReferenceEquals(_displayedTab, tab)
-            || !ReferenceEquals(_activeImage, image)
-            || _displayedImageVersion != (tab?.DocumentVersion ?? 0);
-        var position = tab?.Position ?? new TextPosition(1, 1);
-        var horizontal = tab?.HorizontalOffset ?? 0;
-        var vertical = tab?.VerticalOffset ?? 0;
-        _attaching = true;
-        try
+
+        _encodingName = FormatEncodingDisplayName(file?.EncodingName);
+        if (updateStatus)
         {
-            if (changedDocument || changedImage)
-            {
-                CancelSyntax();
-                SetSyntax(null, "");
-                ViewEpoch = checked(ViewEpoch + 1);
-#if CODEVIEW_PERFORMANCE_PROBE
-                if (file is not null) GuiPerformanceProbe.BeginDocumentAttachment();
-#endif
-                _document = file?.Document.ClaimForDisplay();
-#if CODEVIEW_PERFORMANCE_PROBE
-                if (file is not null)
+            SetStatus(tab is null ? UiStrings.WelcomeStatus : tab.IsVirtualDiff
+                ? (tab.Status == TabStatus.Loading ? UiStrings.GitDiffLoading : "")
+                : tab.Status switch
                 {
-                    var source = _document;
-                    _document = GuiPerformanceProbe.SelectDisplayDocument(file.Document, source!, position);
-                    _originalSourceOffsetsAvailable = ReferenceEquals(source, _document);
-                }
-                else GuiPerformanceProbe.ClearDocument();
-#endif
-                _activeImage = image;
-                _displayedTab = tab;
-                _displayedHandle = file?.Document;
-                _displayedDiffVersion = tab?.IsVirtualDiff == true ? tab.DocumentVersion : 0;
-                _displayedImageVersion = tab?.DocumentVersion ?? 0;
-            }
-            _filePath = tab?.Path.FullPath ?? "";
-            _encodingName = FormatEncodingDisplayName(file?.EncodingName);
-            if (updateStatus)
-                SetStatus(tab is null ? UiStrings.WelcomeStatus : tab.IsVirtualDiff
-                    ? (tab.Status == TabStatus.Loading ? UiStrings.GitDiffLoading : "")
-                    : tab.Status switch
-                    {
-                        TabStatus.Loading => string.Format(UiStrings.FileLoading, tab.Path.DisplayPath),
-                        TabStatus.Reloading => string.Format(UiStrings.FileReloading, tab.Path.DisplayPath),
-                        _ when tab.Error is not null => FileErrorText(tab.Error.Code, isImage: tab.IsImage),
-                        _ when tab.WasCancelled => UiStrings.FileReadCancelled,
-                        _ => ""
-                    });
-            if (changedDocument) Changed(nameof(Document), nameof(HasDocument));
-            if (changedImage)
-            {
-                Changed(nameof(ActiveImage), nameof(HasImage),
-                    nameof(ImageFormatLabel), nameof(ImageDimensionsLabel),
-                    nameof(ImageFileSizeLabel), nameof(ImageStatusSummary));
-            }
-            Changed(nameof(IsEmptyWorkspaceVisible), nameof(IsImageActive), nameof(ShowEncodingButton),
-                nameof(IsActiveTabMissingOnBranch), nameof(MissingOnBranchTitle), nameof(MissingOnBranchFilePath),
-                nameof(CanSwitchBackToPreviousBranch), nameof(MissingOnBranchSwitchBackLabel));
-            Changed(nameof(FilePath), nameof(WindowTitle), nameof(Breadcrumb), nameof(BreadcrumbPath), nameof(EncodingName), nameof(EncodingLabel), nameof(CanReopenEncoding),
-                nameof(CanRevealInFileManager), nameof(DefinitionMenuLabel), nameof(ReferencesMenuLabel));
-            NotifyGitBranchAndBlameProperties();
-            RefreshSyntheticClangdUiState();
+                    TabStatus.Loading => string.Format(UiStrings.FileLoading, tab.Path.DisplayPath),
+                    TabStatus.Reloading => string.Format(UiStrings.FileReloading, tab.Path.DisplayPath),
+                    _ when tab.Error is not null => FileErrorText(tab.Error.Code, isImage: tab.IsImage),
+                    _ when tab.WasCancelled => UiStrings.FileReadCancelled,
+                    _ => ""
+                });
         }
-        finally { _attaching = false; }
-        if (changedImage || changedDocument)
-            ActiveImageChanged?.Invoke(tab, _activeImage);
-        if (!_stopping && tab is { Status: TabStatus.Ready, Error: null, Image: { HasHandle: false } } && !_tabManager.IsReloading(tab))
-            _ = TrackManualAsync(ReloadTabAsync(tab, null));
-        var canSearchOriginal = _originalSourceOffsetsAvailable;
-#if CODEVIEW_PERFORMANCE_PROBE
-        canSearchOriginal |= GuiPerformanceProbe.HasContextualRows;
-#endif
-        InFileSearch.Attach(tab, _tabManager.Tabs, canSearchOriginal);
-        if (changedDocument || changedImage)
+
+        Changed(
+            nameof(IsEmptyWorkspaceVisible),
+            nameof(IsImageActive),
+            nameof(ShowEncodingButton),
+            nameof(IsActiveTabMissingOnBranch),
+            nameof(MissingOnBranchTitle),
+            nameof(MissingOnBranchFilePath),
+            nameof(CanSwitchBackToPreviousBranch),
+            nameof(MissingOnBranchSwitchBackLabel),
+            nameof(FilePath),
+            nameof(WindowTitle),
+            nameof(Breadcrumb),
+            nameof(BreadcrumbPath),
+            nameof(EncodingName),
+            nameof(EncodingLabel),
+            nameof(CanReopenEncoding),
+            nameof(CanRevealInFileManager),
+            nameof(DefinitionMenuLabel),
+            nameof(ReferencesMenuLabel));
+        NotifyGitBranchAndBlameProperties();
+        RefreshSyntheticClangdUiState();
+
+        // 非アクティブペインの Diff / Git ガター更新（Blame は起動しない）
+        if (IsSplit)
         {
-            RefreshSyntax(file);
-            SetPosition((int)Math.Min(int.MaxValue, position.Line), (int)Math.Min(int.MaxValue, position.Column));
+            var inactivePane = ReferenceEquals(activePane, LeftPane) ? _rightPane : LeftPane;
+            var inactiveChange = ReferenceEquals(inactivePane, LeftPane) ? leftChange : rightChange;
+            if (inactivePane is not null && (inactiveChange.ChangedDocument || inactiveChange.ChangedImage))
+            {
+                RefreshInactivePaneGitDiff(inactivePane);
+                inactivePane.UpdateDiffSurface(_stopping, IsSplit, _diffFullContextDisallowedTabIds, _lifetime.Token, TrackPresentationGitWork);
+            }
+        }
+
+        if (activeChange.ChangedDocument || activeChange.ChangedImage || activePaneSwitched)
+        {
             RefreshActiveTabGit();
             RefreshActiveDiffSurface();
             OnActiveTabChangedForGitHistory(tab);
-            if (_document is not null)
-            {
-                RestoreCaret?.Invoke(_line, _column);
-                RestoreViewport?.Invoke(horizontal, vertical, ViewEpoch);
-            }
-#if CODEVIEW_PERFORMANCE_PROBE
-            if (file is not null) GuiPerformanceProbe.EndDocumentAttachment();
-#endif
+        }
+    }
+
+    private void NotifyActiveAttachmentProperties(bool changedDocument, bool changedImage, bool activePaneSwitched)
+    {
+        if (changedDocument || activePaneSwitched)
+            Changed(nameof(Document), nameof(HasDocument), nameof(InFileSearch), nameof(DiffViewer), nameof(SyntaxStatus), nameof(ViewEpoch), nameof(Position));
+        if (changedImage || activePaneSwitched)
+        {
+            Changed(nameof(ActiveImage), nameof(HasImage),
+                nameof(ImageFormatLabel), nameof(ImageDimensionsLabel),
+                nameof(ImageFileSizeLabel), nameof(ImageStatusSummary));
         }
     }
 
@@ -1460,56 +1444,54 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         return string.Create(CultureInfo.InvariantCulture, $"{bytes / (1024.0 * 1024.0):0.#} MB");
     }
 
-    public void SaveImageView(ImageViewState viewState)
-    {
-        if (!_attaching && !_stopping && _displayedTab is { } tab && tab.Image is not null)
-            _tabManager.SaveImageView(tab, viewState);
-    }
+    public void SaveImageView(ImageViewState viewState) => SavePaneImageView(ActivePaneId, viewState);
 
     public void CycleTab(int direction)
     {
-        if (_stopping || Tabs.Count == 0) return;
-        var index = Tabs.IndexOf(_selectedTab!);
-        SelectedTab = Tabs[(index + (direction < 0 ? Tabs.Count - 1 : 1)) % Tabs.Count];
+        var pane = ActivePane;
+        if (_stopping || pane.Tabs.Count == 0 || pane.SelectedTab is null) return;
+        var index = pane.Tabs.IndexOf(pane.SelectedTab);
+        pane.SelectedTab = pane.Tabs[(index + (direction < 0 ? pane.Tabs.Count - 1 : 1)) % pane.Tabs.Count];
     }
 
-    public void CloseTab(TabViewModel tab)
+    public void CloseTab(TabViewModel tab) => CloseTabState(tab.State);
+
+    private void CloseTabState(TabState tab)
     {
-        if (_stopping || !_tabManager.Close(tab.State)) return;
-        _diffFullContextDisallowedTabIds.Remove(tab.State.Id);
-        if (_tabManager.Tabs.Count == 0) operations.ClearSyntaxGrammarCache();
+        if (_stopping) return;
+
+        // 左ペイン最後のタブ閉鎖による右→左自動昇格が発生する場合、RightPane.Dispose() 前に検索状態を回収する
+        List<(TabState Target, InFileSearchTransferState State)>? promotedTransfers = null;
+        var willPromoteRightToLeft = IsSplit
+            && tab.Pane == EditorPaneId.Left
+            && _tabManager.LeftTabs.Count == 1
+            && _tabManager.RightTabs.Count > 0;
+        if (willPromoteRightToLeft)
+            promotedTransfers = CollectAllRightPaneInFileSearchTransfers();
+
+        var previousPane = ActivePaneId;
+        if (!_tabManager.Close(tab)) return;
+        _diffFullContextDisallowedTabIds.Remove(tab.Id);
+        if (promotedTransfers is not null)
+            ApplyInFileSearchTransfersToLeft(promotedTransfers);
+
+        if (!HasAnyTabs) operations.ClearSyntaxGrammarCache();
         SyncTabs();
         DisplayActiveTab();
+        if (previousPane != ActivePaneId)
+            ActivePaneChanged?.Invoke(ActivePaneId);
     }
 
-    public void SetViewport(double horizontal, double vertical)
-    {
-        if (!_attaching && !_stopping && _displayedTab is { } tab && _document is not null)
-            _tabManager.SaveView(tab, new(_line, _column), horizontal, vertical);
-    }
+    public void SetViewport(double horizontal, double vertical) => SavePaneViewport(ActivePaneId, horizontal, vertical);
 
-    public void SetPosition(int line, int column)
-    {
-        if (_attaching) return;
-        var document = _document;
-#if CODEVIEW_PERFORMANCE_PROBE
-        if (GuiPerformanceProbe.TryGetOriginalPosition(out var original, out var source))
-        { document = source; line = checked((int)original.Line); column = checked((int)original.Column); }
-#endif
-        var previousLine = _line;
-        _line = document is null ? 1 : Math.Clamp(line, 1, document.LineCount);
-        _column = document is null ? 1 : Math.Clamp(column, 1, document.GetLineByNumber(_line).Length + 1);
-        _position = HasDocument ? string.Format(null, CursorPositionFormat, _line, _column) : "";
-        if (!_stopping && _displayedTab is { } tab && _document is not null)
-            _tabManager.SaveView(tab, new(_line, _column), tab.HorizontalOffset, tab.VerticalOffset);
-        Changed(nameof(Position));
-        if (HasDocument && _line != previousLine)
-            OnGitCaretLineChanged(_line);
-    }
+    public void SetPosition(int line, int column) => SavePanePosition(ActivePaneId, line, column);
 
-    internal DocumentSelectionCopy? BeginCopy(int offset, int length)
+    internal DocumentSelectionCopy? BeginCopy(int offset, int length) => BeginCopyForPane(ActivePaneId, offset, length);
+
+    internal DocumentSelectionCopy? BeginCopyForPane(EditorPaneId paneId, int offset, int length)
     {
-        if (_stopping || !_originalSourceOffsetsAvailable || length == 0 || _displayedHandle is not { } document)
+        var pane = GetPane(paneId);
+        if (_stopping || !pane.OriginalSourceOffsetsAvailable || length == 0 || pane.DisplayedHandle is not { } document)
             return null;
         if (offset < 0 || length < 0 || (long)offset + length > document.Length) return null;
         return new DocumentSelectionCopy(document.AcquireReadView(), offset, length);
@@ -1518,36 +1500,6 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     public void CloseFile()
     {
         if (_selectedTab is { } tab) CloseTab(tab);
-    }
-
-    private void RefreshSyntax(LoadedFile? file)
-    {
-        var canColorize = _originalSourceOffsetsAvailable;
-#if CODEVIEW_PERFORMANCE_PROBE
-        canColorize |= GuiPerformanceProbe.HasContextualRows;
-#endif
-        if (_stopping || !canColorize || file is null
-            || SyntaxChanged is null || BundledGrammars.ScopeForPath(file.Path.FullPath) is not { } scope) return;
-        if (file.Syntax is { } cached)
-        {
-            ApplySyntaxSafely(cached.Highlighting, cached.Status);
-            if (cached.IsComplete) return;
-        }
-        var request = new CancellationTokenSource();
-        _syntaxRequest = request;
-        _ = ObserveSyntaxAsync(file, scope, request);
-    }
-
-    private async Task ObserveSyntaxAsync(LoadedFile file, string scope, CancellationTokenSource request)
-    {
-        try { await TrackManualAsync(HighlightAsync(file, scope, request)); }
-        catch (Exception error) { HandleSyntaxFailure(error); }
-    }
-
-    private void ApplySyntaxSafely(SyntaxHighlighting? highlighting, string status)
-    {
-        try { SetSyntax(highlighting, status); }
-        catch (Exception error) { HandleSyntaxFailure(error); }
     }
 
     private void HandleSyntaxFailure(Exception error)
@@ -1570,42 +1522,6 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         _ = _syntaxFailure.Exception;
     }
 
-    private async Task HighlightAsync(LoadedFile file, string scope, CancellationTokenSource request)
-    {
-        try
-        {
-            var continuation = file.TakeSyntaxContinuation();
-            var result = await operations.HighlightAsync(file.Document, scope, continuation, request.Token);
-            file.CacheSyntax(new(result.Highlighting, result.Status, IsComplete: true));
-            if (ReferenceEquals(_syntaxRequest, request) && !request.IsCancellationRequested)
-                SetSyntax(result.Highlighting, result.Status);
-        }
-        catch (OperationCanceledException error) when (request.IsCancellationRequested && error.CancellationToken == request.Token) { }
-        finally
-        {
-            if (ReferenceEquals(_syntaxRequest, request)) _syntaxRequest = null;
-            request.Dispose();
-        }
-    }
-
-    private void CancelSyntax()
-    {
-        var request = _syntaxRequest;
-        _syntaxRequest = null;
-        request?.Cancel();
-    }
-
-    private void SetSyntax(SyntaxHighlighting? highlighting, string status)
-    {
-        if (SyntaxStatus != status)
-        {
-            SyntaxStatus = status;
-            Changed(nameof(SyntaxStatus));
-        }
-
-        SyntaxChanged?.Invoke(highlighting);
-    }
-
     public void Stop()
     {
         if (_stopping) return;
@@ -1614,10 +1530,20 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         _selectionRequest = null;
         _selectionMove = null;
         List<Exception>? failures = null;
-        Attempt(CancelSyntax);
+        Attempt(() => LeftPane.CancelSyntax());
+        Attempt(() => _rightPane?.CancelSyntax());
         Attempt(CancelGitPresentationWork);
         Attempt(ClearCallHierarchyOnWorkspaceOrBranchChange);
-        Attempt(InFileSearch.Stop);
+        Attempt(() => LeftPane.InFileSearch.Stop());
+        Attempt(() =>
+        {
+            if (_rightPane is { } right)
+            {
+                RightPaneClosing?.Invoke(right);
+                right.Dispose();
+                _rightPane = null;
+            }
+        });
         Attempt(SearchPanel.Stop);
         Attempt(() => QuickFileOpen.CancelPendingAndStop(stopping: true));
         Attempt(_lifetime.Cancel);
