@@ -2,7 +2,7 @@
 
 # 17. 左右 2 ペイン限定のエディタ分割（Split View）（設計案 #121）
 
-本書は、最大 2 ペイン（左・右の横並び）に限定したエディタ分割表示（Split View）の内部詳細設計を定義する。[基本設計 4.5 節](../basic-design.md#45-左右-2-ペイン限定のエディタ分割split-view121設計案) および PR #146 の基本設計レビュー指摘 4 件（画像 LRU 優先順位、狭幅レイアウト競合、Diff タブ所有・履歴プレビュー更新規則、1 ペイン時の許容回帰幅）を反映している。
+本書は、最大 2 ペイン（左・右の横並び）に限定したエディタ分割表示（Split View）の内部詳細設計を定義する。[基本設計 4.5 節](../basic-design.md#45-左右-2-ペイン限定のエディタ分割split-view121設計案) および PR #146 の基本設計レビュー指摘 4 件・詳細設計レビュー指摘 6 件を反映している。
 
 ---
 
@@ -238,7 +238,45 @@ internal sealed class TabManager : IDisposable
     public bool SaveMarkdownPreviewPreference(TabState tab, bool? showPreview);
     public bool SaveDiffViewMode(TabState tab, GitDiffViewMode mode, bool overriddenByUser);
 }
+
+/// <summary>
+/// 進行中ファイル読込要求（Request）の所有契約。
+/// 所有者は TabState ではなく SharedDocumentEntry とし、共有待機中に開始元タブだけが閉じられても
+/// 残存ペインのタブが結果を採用できるようにする。
+/// </summary>
+internal sealed class TabLoadRequest(
+    SharedDocumentEntry entry,
+    long epoch,
+    long contentEpoch,
+    EncodingChoice choice)
+{
+    public SharedDocumentEntry Entry { get; } = entry;
+    public long Epoch { get; } = epoch;
+    public long ContentEpoch { get; } = contentEpoch;
+    public EncodingChoice Choice { get; } = choice;
+    public CancellationTokenSource Cancellation { get; } = new();
+    public LinkedListNode<TabLoadRequest>? Node { get; set; }
+    public TaskCompletionSource<OperationResult<SharedDocumentEntry>> Completion { get; } =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+}
 ```
+
+#### 共有読込要求の採用条件（`CanAdopt`）とペイン別待機ラッパー契約
+
+- `TabManager` の進行中要求辞書は `_requests: Dictionary<SharedDocumentEntry, TabLoadRequest>`（キーは `SharedDocumentEntry`）とする。
+- `CanAdopt(TabLoadRequest request)` の採用条件を以下で固定する（開始元 `TabState` の生存には依存させない）：
+  ```csharp
+  private bool CanAdopt(TabLoadRequest request) => !_disposed
+      && _entries.TryGetValue(request.Entry.Key, out var current)
+      && ReferenceEquals(current, request.Entry)
+      && request.Entry.ReferenceCount > 0
+      && request.Entry.LoadEpoch == request.Epoch
+      && (request.Entry.IsVirtual || request.ContentEpoch == _contentEpoch)
+      && !request.Cancellation.IsCancellationRequested;
+  ```
+- `OpenAsync` / `OpenRevisionAsync` / `ReloadAsync` は、共通の `Task<OperationResult<SharedDocumentEntry>>` を呼び出し対象ペインの `TabState` へ写像するペイン別待機ラッパー（`WaitForTabAsync(TabState tab, Task<OperationResult<SharedDocumentEntry>> entryTask)`）を介して `Task<OperationResult<TabState>>` を返す：
+  - `entryTask` が `Success` 完了した際、対象 `tab` がまだ生存している（`Contains(tab)`）なら `OperationResult<TabState>.Success(tab)` を返し、`tab` 自身が途中で閉じられていた場合は `OperationResult<TabState>.Cancelled()` を返す。
+  - これにより、左タブから初回読込または `ReloadAsync` を開始し、右タブが同一 `SharedDocumentEntry` を共有待機している途中で左タブだけを閉じた場合でも、`Entry.ReferenceCount == 1` のためリクエストは継続・採用され、左側の待機 Task は `Cancelled`、残存する右タブの待機 Task は `Success(rightTab)` として正常に `Ready` へ遷移する。両ペインから閉じて `ReferenceCount == 0` になった時点で初めてリクエストをキャンセルしエントリを除去・破棄する。
 
 ### 2.2 `Presentation/` 内部契約（C# 風設計表記）
 
@@ -331,6 +369,21 @@ internal sealed class EditorPaneViewModel : INotifyPropertyChanged, IDisposable
 
     public void Dispose(); // 進行中構文要求・InFileSearch 停止・全イベント参照の切り離し
 }
+
+/// <summary>
+/// ペイン統合・自動昇格時に InFileSearchViewModel 間でタブ単位の検索状態を移管するための転送データ。
+/// 一致リスト（Matches）や進行中スキャンは持ち越さず、移管先で条件復元＋必要時再スキャンする。
+/// </summary>
+internal readonly record struct InFileSearchTransferState(
+    string Query,
+    SearchOptions Options,
+    bool WasVisible);
+
+// InFileSearchViewModel へ追加する移管用内部 API
+// - ExtractTabState(TabState tab): 対象タブの検索条件・表示状態を抽出して内部辞書から取り除く（Stop 前に呼び出す）
+// - ImportTabState(TabState tab, InFileSearchTransferState state, bool restoreVisibilityIfActive):
+//   移管先ペインの辞書へ登録し、対象タブが移管先アクティブタブかつ restoreVisibilityIfActive == true の場合は
+//   検索バー表示状態を復元して既存 _inFileSearchSlot（1 枠）で再スキャンを開始する
 ```
 
 ### 2.3 所有権・寿命表
@@ -406,9 +459,10 @@ stateDiagram-v2
 2. 直前のアクティブタブの識別子 `previousActiveKey = ActiveTab?.Key` および `previousActivePane = ActivePane` を記録する。
 3. `_rightTabs` の各 `rightTab` を先頭から順に処理する：
    - `rightTab.Entry.LeftTab` が既に存在する場合（同一ファイルが左右両ペインに開いていた場合）：
-     - 重複タブを作らず左ペイン側のタブを維持する。ただし `previousActivePane == Right && ReferenceEquals(rightTab, RightActiveTab)` だった場合は、直前までユーザーが見ていた右ペインのビュー状態（`Position`・`HorizontalOffset`・`VerticalOffset`・`ImageView`・`MarkdownPreviewPreference`）を左ペイン側タブへ引き継ぎ、かつ左ペイン側タブを復帰後のアクティブタブとする。
+     - 重複タブを作らず左ペイン側のタブを維持する。ただし `previousActivePane == Right && ReferenceEquals(rightTab, RightActiveTab)` だった場合は、直前までユーザーが見ていた右ペインのビュー状態（`Position`・`HorizontalOffset`・`VerticalOffset`・`ImageView`・`MarkdownPreviewPreference`）を左ペイン側タブへ引き継ぎ、かつ左ペイン側タブを復帰後のアクティブタブとする。あわせて右ペイン VM 破棄前に `RightPane.InFileSearch.ExtractTabState(rightTab)` で検索状態を抽出し、左ペイン側タブへ `ImportTabState(..., restoreVisibilityIfActive: true)` で移管する。
      - `rightTab.Entry.RightTab = null`。
    - `rightTab.Entry.LeftTab` が存在しない場合（右ペイン固有タブ）：
+     - 右ペイン VM 破棄前に `RightPane.InFileSearch.ExtractTabState(rightTab)` で検索状態を抽出し、`LeftPane.InFileSearch.ImportTabState(rightTab, state, restoreVisibilityIfActive: previousActivePane == Right && ReferenceEquals(rightTab, RightActiveTab))` で左ペインへ移管する。
      - `rightTab.Entry.RightTab = null`、`rightTab.Pane = EditorPaneId.Left`、`rightTab.Entry.LeftTab = rightTab` と付け替え、`_leftTabs.Add(rightTab)` へ末尾移動する。
 4. `_rightTabs.Clear()`、`RightActiveTab = null`、`ActivePane = EditorPaneId.Left` とする。
 5. 復帰後の `LeftActiveTab` は、`previousActiveKey` に対応する左ペインタブ（存在しなければ既存 `LeftActiveTab`、それもなければ末尾）を設定する。
@@ -418,17 +472,18 @@ stateDiagram-v2
 #### D. タブ閉鎖と自動 1 ペイン復帰：`Close(TabState tab)`
 1. `tab` の所属ペイン（`pane = tab.Pane`）のリストから `tab` を除去し、`tab.Entry.SetTab(pane, null)` とする。
 2. **共有ドキュメントの解放判定**：
-   - `tab.Entry.ReferenceCount == 0` の場合：進行中読込リクエストがあればキャンセルし、`_entries.Remove(tab.Key)`、`RemoveResidentImage(tab.Entry)`、`tab.Entry.ReleaseResources()` を即時実行する。
-   - `tab.Entry.ReferenceCount > 0`（反対側ペインにまだ参照あり）の場合：**読込リクエストも `DocumentHandle` / `LoadedImage` も破棄しない**。
+   - `tab.Entry.ReferenceCount == 0` の場合：進行中読込リクエスト（`_requests[tab.Entry]`）があればキャンセルし、`_entries.Remove(tab.Key)`、`RemoveResidentImage(tab.Entry)`、`tab.Entry.ReleaseResources()` を即時実行する。
+   - `tab.Entry.ReferenceCount > 0`（反対側ペインにまだ参照あり）の場合：**読込リクエストも `DocumentHandle` / `LoadedImage` も破棄しない**。2.1 節のとおり `TabLoadRequest` の所有者は `SharedDocumentEntry` であるため、開始元タブ（初回読込・`ReloadAsync` とも）が閉じられても残存ペインのタブへ結果が採用される。
 3. **所属ペインの次アクティブタブ選択**：
    - 閉じたタブが所属ペインのアクティブタブだった場合、同ペインの右隣（なければ左隣）を新しいアクティブタブとする。
 4. **片側ペイン 0 件時の自動 1 ペイン復帰**：
    - **ケース 1：`pane == Right` かつ `_rightTabs.Count == 0`**：
      - `RightActiveTab = null`、`ActivePane = EditorPaneId.Left` とし、`TrimResidentImages()` を実行。UI 層は右ペインを即時破棄して 1 ペインへ復帰し、左ペインへフォーカスを戻す。
    - **ケース 2：`pane == Left` かつ `_leftTabs.Count == 0` かつ `_rightTabs.Count > 0`（2 ペイン表示中に左ペイン最後のタブを閉じた）**：
+     - **右ペイン VM 破棄前の検索状態移管**：`_rightTabs` の各タブ `rt` について `RightPane.InFileSearch.ExtractTabState(rt)` を実行して `InFileSearchTransferState` を回収しておく（`RightPane.Dispose()` 内の `InFileSearch.Stop()` より前に必ず完了させる）。
      - 右ペインの全タブを左ペインへ昇格移行する（各 `rt` の `Entry.RightTab = null` → `rt.Pane = Left` → `Entry.LeftTab = rt` → `_leftTabs.Add(rt)`）。
      - `LeftActiveTab = RightActiveTab`、`RightActiveTab = null`、`_rightTabs.Clear()`、`ActivePane = EditorPaneId.Left` とし、`TrimResidentImages()` を実行。
-     - 左ペインの `EditorPaneViewModel` へ昇格したタブのビュー状態（および `InFileSearch` のタブ検索状態）を引き継ぎ、右ペインを即時破棄して 1 ペインへ復帰、左ペインへフォーカスを戻す。
+     - 回収した各 `InFileSearchTransferState` を `LeftPane.InFileSearch.ImportTabState(rt, state, restoreVisibilityIfActive: ReferenceEquals(rt, LeftActiveTab))` で左ペインへ投入したうえで、7.3 節の手順で右ペインを即時破棄して 1 ペインへ復帰し、左ペインへフォーカスを戻す。
    - **ケース 3：1 ペイン時に `_leftTabs.Count == 0`**：
      - `LeftActiveTab = null`（既存の空ワークスペース／Welcome 表示へ遷移）。
 
@@ -513,8 +568,8 @@ private void TrimResidentImages(SharedDocumentEntry? explicitProtect = null)
     foreach (var entry in _residentImages)
         totalBytes += entry.Image?.DecodedByteEstimate ?? 0;
 
-    while (_residentImages.Count > MaxResidentImageTabs
-        || (_residentImages.Count > 1 && totalBytes > MaxResidentImageBytes))
+    // 128 MiB 超過判定は件数条件から独立させる（単一の非表示画像が 128 MiB 超の場合も 0 件まで確実に解放する）
+    while (_residentImages.Count > MaxResidentImageTabs || totalBytes > MaxResidentImageBytes)
     {
         SharedDocumentEntry? victim = null;
         foreach (var candidate in _residentImages)
@@ -527,8 +582,8 @@ private void TrimResidentImages(SharedDocumentEntry? explicitProtect = null)
                 break;
             }
         }
-        // 表示中画像（最大 2 枚）以外に解放可能候補がない場合は終了
-        // （表示中 2 枚のみで 128 MiB 超過時は非表示キャッシュを 0 件まで解放したうえで例外許容）
+        // 表示中・明示保護対象以外に解放候補がない場合は終了
+        // （表示中 1〜2 枚のみで 128 MiB 超過時は非表示キャッシュを 0 件まで解放したうえで例外許容）
         if (victim is null) break;
 
         _residentImages.Remove(victim);
@@ -718,7 +773,7 @@ internal static (double TreeMaxWidth, double SidebarMaxWidth) ComputeSidebarMaxW
 
 | 操作 | 既定ショートカット | 判定・配列差吸収ロジック |
 | --- | --- | --- |
-| 分割トグル（右に分割／分割を解除） | Windows: `Ctrl+\` / macOS: `Cmd+\` | 修飾キーが厳密に `primaryModifier`（Win=`Control`, Mac=`Meta`）かつ、`Key` が `Key.OemPipe`（=`Key.Oem5`）または `Key.OemBackslash`（=`Key.Oem102`）、または `PhysicalKey` が `PhysicalKey.Backslash` / `PhysicalKey.IntlYen` / `PhysicalKey.IntlBackslash` のいずれかに一致。メニュー `InputGesture` は `new KeyGesture(Key.OemPipe, primaryModifier)` |
+| 分割トグル（右に分割／分割を解除） | Windows: `Ctrl+\` / macOS: `Cmd+\` | 修飾キーが厳密に `primaryModifier`（Win=`Control`, Mac=`Meta`）かつ、`Key` が `Key.OemPipe`（=`Key.Oem5`）または `Key.OemBackslash`（=`Key.Oem102`）、または `PhysicalKey` が `PhysicalKey.Backslash` / `PhysicalKey.IntlYen` / `PhysicalKey.IntlBackslash` / `PhysicalKey.IntlRo`（JIS 配列「`\ ろ`」キー対応）のいずれかに一致。メニュー `InputGesture` は `new KeyGesture(Key.OemPipe, primaryModifier)` とし、Windows / macOS の JIS 実機で `¥` キー・`\ ろ` キー双方の `Key` / `PhysicalKey` 実値と他ショートカットとの非衝突を確認のうえ確定する（`SV-11`） |
 | アクティブペイン切替 | Windows / macOS 共通: `F6` | `Key == Key.F6 && KeyModifiers == KeyModifiers.None`。2 ペイン表示中（`IsSplit == true`）かつモーダルダイアログ・ブランチ切替ポップアップ非表示・IME 未確定中でないとき有効。切替後は切替先ペインのアクティブ表示面（`Editor.TextArea` / `MarkdownViewer` / `DiffSurface` / `ImageSurface`）へフォーカスを移す |
 | タブ切替 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | `ActivePane` 内のタブ配列を循環 |
 | タブ閉鎖 | Windows: `Ctrl+W` / macOS: `Cmd+W` | `ActivePane` のアクティブタブを閉じる（0 件復帰時は 3.1 D 節に従う） |
@@ -788,8 +843,10 @@ sequenceDiagram
     participant RPC as RightPaneControl (EditorPaneControl)
     participant TM as TabManager
 
+    MWVM->>RPVM: ExtractTabState() で移管対象タブの InFileSearch 状態を回収（Dispose 前）
     MWVM->>RPVM: CancelPendingRequests() (構文 / InFileSearch / ViewEpoch++)
     MWVM->>TM: UnsplitToSinglePane() / Close()（参照カウント更新・TrimResidentImages）
+    MWVM->>MWVM: LeftPane.InFileSearch.ImportTabState() で回収済み検索状態を左ペインへ移管
     MWVM-->>MW: RightPaneClosing イベント通知
     MW->>RPC: DetachAndDispose()
     Note over RPC: 1. _detached = true<br/>2. Editor.Document = null<br/>3. LineTransformers / BackgroundRenderers / LeftMargins 除去<br/>4. Caret / ScrollOffset / Pointer / ContextMenu イベント全解除<br/>5. ShowMarkdownPreview(false)（MarkView 破棄）<br/>6. DiffSurface.Detach()<br/>7. ImageDisplay.Source = null・画像イベント解除<br/>8. StickyScroll / IdentifierMarkers / GoToLineBar クリア<br/>9. DataContext = null
@@ -804,17 +861,23 @@ sequenceDiagram
 
 基本設計 4.5.6 および 11.2 に基づき、「右ペイン UI 生成コストゼロ」と「1 ペイン時の管理データ構造増分」を分離して評価する。
 
-### 8.1 計測方法とベースライン基準
+### 8.1 計測方法とベースライン基準・判定式
 
-| 対象 | 計測ツール・シナリオ | ベースライン比較基準 | 暫定許容回帰幅（受入基準） |
+| 対象 | 計測ツール・シナリオ | ベースライン比較基準 | 暫定許容回帰幅（確定判定式） |
 | --- | --- | --- | --- |
-| 1 ペイン右ペイン非生成 | 単体試験＋`GuiProbe`（`MainWindow.RightPaneControl is null && ViewModel.RightPane is null`） | —（不変条件） | 右ペイン UI・ViewModel インスタンス数 **`0`** |
-| 1 ペイン起動時間 | `tools/measure_gui_startup.py`（Release ビルド、10 回以上計測の中央値・最大値） | 現行 `main` 同一機材ベースライン | 要件目標 `<= 1,000ms` 維持、かつ現行 `main` 中央値比 **`+5%` または `+30ms` 以内** |
-| 1 ペイン初期・定常メモリ | `tests/GuiProbe` / `tools/measure_diagnostics.py`（起動直後・1 ファイル表示定常時の管理ヒープおよびプライベートメモリ） | 現行 `main` 同一機材ベースライン | 現行 `main` 比 **`+2 MiB` または `+2%` 以内** |
-| 1 ペインタブ読込・切替 | `tabs-50x5` 性能シナリオ（`docs/validation/baselines/macos-arm64-main.json` 準拠） | `SwitchAllocatedBytes`・`MemoryIncrease`・`BuildMilliseconds` | 既存予算内（`SwitchAllocatedBytes <= 1 MiB` 等）を維持し有意な劣化なし |
+| 1 ペイン右ペイン非生成 | 単体試験＋`GuiProbe`（`MainWindow.RightPaneControl is null && ViewModel.RightPane is null`） | —（不変条件） | 右ペイン UI・ViewModel インスタンス数 `== 0` |
+| 1 ペイン起動時間 | `tools/measure_gui_startup.py`（Release ビルド、10 回以上計測の中央値・最大値） | 同一機材で事前固定した現行 `main` 実測ベースライン（コミット SHA・機材記録必須） | `measured_median_ms <= 1000` **かつ** `measured_median_ms - baseline_median_ms <= max(baseline_median_ms * 0.05, 30)`（ms） |
+| 1 ペイン初期・定常メモリ | `tests/GuiProbe` / `tools/measure_diagnostics.py`（起動直後・1 ファイル表示定常時の管理ヒープおよびプライベートメモリ） | 同一機材で事前固定した現行 `main` 実測ベースライン（コミット SHA・機材記録必須） | 右ペイン UI 数 `0` を前提に `measured_bytes - baseline_bytes <= max(baseline_bytes * 0.02, 2 * 1024 * 1024)`（bytes） |
+| 1 ペインタブ読込・切替 | `tabs-50x5` 性能シナリオ（対象 RID のベースライン JSON 準拠） | `SwitchAllocatedBytes`・`MemoryIncrease`・`BuildMilliseconds` | 既存予算内（`SwitchAllocatedBytes <= 1 MiB` 等）を維持し有意な劣化なし |
 | 2 ペイン同一大容量ファイル共有 | 50 MiB ファイル 1 枚を左で開いた後に `Ctrl+\` で右へ分割 | 1 ペイン 50 MiB 表示時との差分 | 本文・`DocumentHandle` の追加確保なし（読込 I/O 0 回・トークン再計算 0 回） |
-| 2 ペイン大容量画像同時表示 | 高解像度画像（例：64 MP 級または代表大容量画像 2 枚）を左右同時表示→分割解除／タブ閉鎖 | ピークメモリおよび解除後 GC 回収量 | 表示中 2 枚が保護され描画欠損なし。分割解除／切替後に非表示画像ハンドルが即時解放され `128 MiB` 予算内へ回収されること |
+| 2 ペイン大容量画像同時表示 | 高解像度画像（例：64 MP 級または代表大容量画像 2 枚）を左右同時表示→分割解除／タブ閉鎖 | ピークメモリおよび解除後 GC 回収量 | 表示中 2 枚が保護され描画欠損なし。分割解除／切替後に非表示画像ハンドルが即時解放され `128 MiB` 予算内へ回収されること（単一非表示画像の 128 MiB 超過も 0 件へ回収） |
 | 分割／解除反復リーク | 分割→ファイル切替→解除を 100 サイクル以上反復（長時間試験では 1,000 サイクル） | `WeakReference` 追跡＋管理ヒープ推移 | 破棄済み `EditorPaneControl` / `EditorPaneViewModel` が GC 回収可能であり、反復でヒープが単調増加しないこと |
+
+### 8.2 ベースライン未取得プラットフォーム／未測定項目の扱い
+
+- 現時点で `docs/validation/baselines/` に格納済みのベースラインは `macos-arm64-main.json` のみであり、その記録上も `windowsBaseline`（Windows ホスト／CI 待ち）および `nativeGuiStartupAndScroll`（対話型 macOS デスクトップ環境での `tools/measure_gui_startup.py` 計測待ち）は未測定（`notMeasured`）である。
+- 回帰判定を実施する際は、対象 RID（`macos-arm64` / `win-x64` 等）および起動時間シナリオについて、**比較元となる現行 `main` の測定値・コミット SHA・機材情報（OS / CPU / RAM）・ビルド構成（Release）を事前に固定**したうえで同一機材で比較計測する。
+- Windows ベースラインや対話型 GUI 起動計測など、比較元の `main` ベースラインが未取得のプラットフォーム／項目については、基本設計 12 章の方針に従い性能受入を **「未判定（Not Measured）」** として明示記録し、仮の合格扱いとしない。
 
 ---
 
@@ -824,15 +887,15 @@ sequenceDiagram
 
 | ID | 対象層 | 試験区分 | 主な検証観点（正常系・異常系・境界値） |
 | --- | --- | --- | --- |
-| `SV-01` | `Operations`（`TabManager`） | 単体 | 1 ペイン→2 ペイン分割、右／左ペインで開く、同一ペイン重複防止、異ペイン同一キー共存、共有 `SharedDocumentEntry` の重複読込なし・読込中共有待機 |
+| `SV-01` | `Operations`（`TabManager`） | 単体 | 1 ペイン→2 ペイン分割、右／左ペインで開く、同一ペイン重複防止、異ペイン同一キー共存、共有 `SharedDocumentEntry` の重複読込なし・読込中共有待機、`TabLoadRequest` の `SharedDocumentEntry` 所有と開始元タブ閉鎖時の残存ペイン結果採用（初回読込・`ReloadAsync` 双方、開始元 Task は `Cancelled`・残存 Task は `Success`） |
 | `SV-02` | `Operations`（`TabManager`） | 単体 | 参照カウント解放（2→1 非破棄、1→0 即時 `Dispose`）、分割解除時の重複統合＋固有タブ末尾移動＋直前アクティブタブ維持、右ペイン 0 件自動復帰、左ペイン 0 件時の右タブ昇格＋自動復帰 |
 | `SV-03` | `Operations`（`TabManager`） | 単体 | 仮想 Diff タブの全体一意性（二重表示不可）、ペイン間移動（元ペイン 0 件時自動復帰・1 ペイン単独 Diff 分割無効）、履歴プレビュー枠（全体 1 枠・既存枠所属ペイン内差替え＆アクティブ化・未存在時アクティブペイン作成・ピン留め後新規作成） |
-| `SV-04` | `Operations`（`TabManager`） | 単体 | 共有画像 LRU：同一画像の二重非計上、表示中 2 枚最優先保護、表示中 2 枚のみで 128 MiB 超過時の非表示全解放と例外許容、タブ切替／閉鎖／分割解除直後の `TrimResidentImages()` による 128 MiB 予算内回収 |
-| `SV-05` | `Operations`（`TabManager` / `AppOperations`） | 単体・結合 | 共有ファイル手動再読込（成功時の両ペイン版更新・失敗時の両ペイン旧本文維持）、文字コード手動変更、Git ブランチ切替（`ContentEpoch` 更新・同期無効化・アクティブペイン優先再読込・不在ファイル両ペイン専用表示） |
+| `SV-04` | `Operations`（`TabManager`） | 単体 | 共有画像 LRU：同一画像の二重非計上、表示中 2 枚最優先保護、表示中 2 枚のみで 128 MiB 超過時の非表示全解放と例外許容、**単一の非表示画像が 128 MiB を超えるケースで LRU 0 件まで解放されること**、タブ切替／閉鎖／分割解除直後の `TrimResidentImages()` による 128 MiB 予算内回収 |
+| `SV-05` | `Operations`（`TabManager` / `AppOperations`） | 単体・結合 | 共有ファイル手動再読込（成功時の両ペイン版更新・失敗時の両ペイン旧本文維持・Reload 中の開始元タブ閉鎖時における残存ペイン採用）、文字コード手動変更、Git ブランチ切替（`ContentEpoch` 更新・同期無効化・アクティブペイン優先再読込・不在ファイル両ペイン専用表示） |
 | `SV-06` | `Presentation`（`SplitLayoutMath`） | 単体 | 通常幅（`>= 486` DIP→`240` DIP）、狭幅（`680` DIP＋両サイドバー＝中央 `268` DIP→`131` DIP）、極端狭幅（`< 246` DIP）で常に `2 * min + 6 <= W_center`、既存サイドバー最小幅（`160`/`252`）保護、狭幅時 `savedLeftRatio` 非破壊・再拡大復元、`NarrowDiffWidthThreshold`（`520` DIP）判定とユーザー明示選択優先 |
-| `SV-07` | `Presentation`（`MainWindowViewModel` / `EditorPaneViewModel`） | 単体 | 1 ペイン時 `RightPane == null`、アクティブペイン切替とタイトルバー・ステータスバー・シンボル・Markdown 目次・Blame（非アクティブペイン非発火）・`CanReload`/`CanShowCallHierarchy` 連動、ペイン独立の `InFileSearch`・`MarkdownPreviewPreference`・`ImageViewState`・`Position`/スクロール |
+| `SV-07` | `Presentation`（`MainWindowViewModel` / `EditorPaneViewModel`） | 単体 | 1 ペイン時 `RightPane == null`、アクティブペイン切替とタイトルバー・ステータスバー・シンボル・Markdown 目次・Blame（非アクティブペイン非発火）・`CanReload`/`CanShowCallHierarchy` 連動、ペイン独立の `InFileSearch`・`MarkdownPreviewPreference`・`ImageViewState`・`Position`/スクロール、および分割解除・左ペイン 0 件昇格時の `ExtractTabState`→`ImportTabState` による検索状態移管（`RightPane.Dispose()` 後の残存確認） |
 | `SV-08` | `Presentation` / `Documents` | 結合 | 同一 `TextDocument` の左右 `TextEditor` 同時接続・独立カーソル／スクロール／検索ハイライト／折りたたみ、片側 `DetachAndDispose()` 後の反対側継続動作および `WeakReference` による右ペイン GC 回収確認 |
-| `SV-09` | `Presentation`（入力・メニュー） | 単体 | `Ctrl+\` / `Cmd+\` の US / JIS 配列キー判定（`OemPipe`/`OemBackslash`/`PhysicalKey`）、`F6` 切替（1 ペイン時無操作・IME 変換中抑止・画像 `Ctrl+1` 非衝突）、タブ・ツリー・クイックオープン・検索結果コンテキストメニューの有効条件 |
+| `SV-09` | `Presentation`（入力・メニュー） | 単体 | `Ctrl+\` / `Cmd+\` の US / JIS 配列キー判定（`OemPipe`/`OemBackslash`/`PhysicalKey.Backslash`/`IntlYen`/`IntlBackslash`/`IntlRo`）、`F6` 切替（1 ペイン時無操作・IME 変換中抑止・画像 `Ctrl+1` 非衝突）、タブ・ツリー・クイックオープン・検索結果コンテキストメニューの有効条件 |
 | `SV-10` | `ArchitectureRules` | 単体 | 既存 `ArchUnitNET` ルール（`Operations` の UI/Avalonia 非依存等）およびフォルダ／名前空間整合の全通過 |
-| `SV-11` | GUI（`tests/GuiProbe` / 実ウィンドウ） | 結合・受入 | 両 OS 実ウィンドウで 1 ペイン右ペイン未生成確認、2 ペイン分割・`GridSplitter` 最小幅端ドラッグ・`680` DIP＋両サイドバー狭幅レイアウト破綻なし、異なるファイル／同一ファイル／Markdown 生+プレビュー／Diff／画像 2 枚併用、`F1`/`F12`/`F2`/`Ctrl+G`/`Ctrl+F`/Trail 連動 |
-| `SV-12` | 性能・リーク | 性能・受入 | 現行 `main` ベースライン比較（1 ペイン起動時間・初期／定常メモリ・`tabs-50x5` が 8.1 許容回帰幅内）、大容量画像 2 枚同時表示ピークメモリと解除後回収、分割／解除反復後の右ペイン参照残留なし |
+| `SV-11` | GUI（`tests/GuiProbe` / 実ウィンドウ） | 結合・受入 | 両 OS 実ウィンドウで 1 ペイン右ペイン未生成確認、2 ペイン分割・`GridSplitter` 最小幅端ドラッグ・`680` DIP＋両サイドバー狭幅レイアウト破綻なし、US / JIS 実機キーボードの `¥`・`\ ろ` キー実値確認、異なるファイル／同一ファイル／Markdown 生+プレビュー／Diff／画像 2 枚併用、`F1`/`F12`/`F2`/`Ctrl+G`/`Ctrl+F`/Trail 連動 |
+| `SV-12` | 性能・リーク | 性能・受入 | 対象 RID ごとの事前固定 `main` ベースライン（コミット SHA・機材記録付き）に対する 8.1 判定式（`max(比率, 絶対値)`）での 1 ペイン起動時間・初期／定常メモリ・`tabs-50x5` 回帰判定（未取得 RID／未測定項目は「未判定」扱い）、大容量画像 2 枚同時表示ピークメモリと解除後回収、分割／解除反復後の右ペイン参照残留なし |
