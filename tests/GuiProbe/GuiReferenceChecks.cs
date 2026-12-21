@@ -2877,30 +2877,30 @@ internal sealed partial class GuiPerformanceProbe
         // レビュー指摘 #3: 右ペインをアクティブにして Ctrl+ホイールした際、右ペイン基準でフォント拡大・両ペイン同期されること
         var initialFontSize = rightControl.Editor.FontSize;
         var rightSourceSurface = rightControl.FindControl<Grid>("PaneSourceSurface")!;
-        var zoomInWheel = new PointerWheelEventArgs(
-            rightSourceSurface,
-            new Pointer(Pointer.GetNextFreeId(), PointerType.Mouse, isPrimary: true),
-            rightSourceSurface,
-            new Point(10, 10),
-            0,
-            new PointerPointProperties(RawInputModifiers.Control, PointerUpdateKind.Other),
-            KeyModifiers.Control,
-            new Vector(0, 1));
-        rightSourceSurface.RaiseEvent(zoomInWheel);
+        using var wheelPointer = new Pointer(Pointer.GetNextFreeId(), PointerType.Mouse, isPrimary: true);
+        PointerWheelEventArgs RaiseRightWheel(Vector delta)
+        {
+            var rootPoint = rightSourceSurface.TranslatePoint(new Point(12, 12), _window) ?? new Point(12, 12);
+            var args = new PointerWheelEventArgs(
+                rightSourceSurface,
+                wheelPointer,
+                _window,
+                rootPoint,
+                0,
+                new PointerPointProperties(),
+                KeyModifiers.Control,
+                delta);
+            _scriptedRowPointer = args;
+            try { rightSourceSurface.RaiseEvent(args); }
+            finally { _scriptedRowPointer = null; }
+            return args;
+        }
+        var zoomInWheel = RaiseRightWheel(new Vector(0, 1));
         await Frame(ct);
         var zoomedRightAndLeft = zoomInWheel.Handled
             && rightControl.Editor.FontSize > initialFontSize
             && Math.Abs(_editor.FontSize - rightControl.Editor.FontSize) < 0.01;
-        var zoomOutWheel = new PointerWheelEventArgs(
-            rightSourceSurface,
-            new Pointer(Pointer.GetNextFreeId(), PointerType.Mouse, isPrimary: true),
-            rightSourceSurface,
-            new Point(10, 10),
-            0,
-            new PointerPointProperties(RawInputModifiers.Control, PointerUpdateKind.Other),
-            KeyModifiers.Control,
-            new Vector(0, -1));
-        rightSourceSurface.RaiseEvent(zoomOutWheel);
+        RaiseRightWheel(new Vector(0, -1));
         await Frame(ct);
         require(zoomedRightAndLeft && Math.Abs(rightControl.Editor.FontSize - initialFontSize) < 0.01,
             "split-view-right-pane-ctrl-wheel-zooms-both-panes");
