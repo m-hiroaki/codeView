@@ -29,6 +29,7 @@
 | [クイックファイルオープン（実装済 #112）](14-quick-file-open.md) | `FileTreePane` 上部インクリメンタル絞り込み、部分一致＋空白区切り AND・5 段階ランキング・有界 Top-K、`DirectoryReader.WalkFiles`＋有界パスキャッシュ（50,000 件）、`Ctrl+K`/`Cmd+K`・IME・Git Phase 4 排他統合（#112） |
 | [仮想 compile_commands.json 自動生成（Tier 1 実装済 #127）](15-synthetic-compile-commands.md) | `.sln`/`.vcxproj`・`c_cpp_properties.json`・`compile_flags.txt`・`#include` 逆算ハイブリッド、ゼロ Open コスト＆1-Click 有効化、専用キャッシュ分離・公式 DB 自動昇格、macOS スタブ回避・ヘッダオンリー対応、Git Phase 4 排他統合（#127） |
 | [コール階層表示機能（Phase 1 設計案 #126）](16-call-hierarchy.md) | 下部ペイン・サンキー風コールフロー（±1 階層・Avalonia 12 ネイティブ描画）、`CallHierarchyItem` 不透明 `data` 保持・安定識別子、Roslyn `_vs_getProjectContexts`・受け入れゲート、方向別 `fromRanges` URI、LSP 応答上限打ち切り、F12/F1 優先 `_gate` 調停、Git Phase 4 排他統合（#126） |
+| [左右 2 ペイン限定のエディタ分割（Split View 設計案 #121）](17-split-view.md) | 最大 2 ペイン（左右横並び）、`SharedDocumentEntry`＋ペイン別タブ管理（参照カウント解放・重複読込なし）、Diff 全体一意／ペイン間移動・履歴プレビュー枠所属ペイン更新、画像 LRU 表示中最大 2 枚優先保護、狭幅動的最小幅縮退（`SplitLayoutMath`）、右ペイン遅延生成・`DetachAndDispose()`、1 ペイン許容回帰幅（#121） |
 
 ## 2. 上位設計との関係
 
@@ -92,5 +93,6 @@ Operationsの将来のCoordinator分割やDocumentNavigatorの分離は実施し
 | クイックファイルオープン（実装済 #112） | 14・02・03・05 | `FileTreePane` 上部絞り込み、`Ctrl+K`/`Cmd+K`、専用 1 枠・120ms デバウンス、50,000 件有界パスキャッシュ＆有界 Top-K フォールバック、Git Phase 4 排他統合 |
 | 仮想 compile_commands.json 自動生成（Tier 1 実装済 #127） | 15・02・03・06・07・12 | 優先順位パイプライン＋ハイブリッド `#include` 逆算、専用 1 枠・キャッシュ分離・公式 DB 自動昇格、1-Click 有効化＆`clangd（推定設定）` 表示、Git Phase 4 排他統合 |
 | コール階層表示機能（Phase 1 設計案 #126） | 16・02・06・12・15 | 下部ペイン・サンキー風コールフロー（±1 階層・Avalonia 12 ネイティブ描画）、`CallHierarchyItem` 不透明 `data`・安定識別子・方向別 `fromRanges` URI、LSP 応答上限打ち切り、F12/F1 優先 `_gate` 調停、Roslyn 固定フィクスチャ受け入れゲート、Git Phase 4 排他統合 |
+| 左右 2 ペイン限定のエディタ分割（Split View 設計案 #121） | 17・02・04・11・12 | 左右 2 ペイン限定・`EditorPaneControl` / `EditorPaneViewModel`・右ペイン遅延生成／`DetachAndDispose()`、`SharedDocumentEntry` 参照カウント共有、Diff 全体一意・履歴プレビュー所属ペイン更新、画像 LRU 表示中最大 2 枚優先保護、狭幅動的最小幅縮退、`Ctrl+\`/`Cmd+\` 配列差吸収・`F6` 切替 |
 
 詳細設計だけで性能・精度の達成を宣言しない。各文書のテストIDは[試験設計](08-validation.md)で実装・実行状態を追跡する。
