@@ -43,12 +43,12 @@ internal sealed partial class MainWindowViewModel
                 if (!ReferenceEquals(ActivePane, p)) return;
                 Changed(nameof(SyntaxStatus));
                 SyntaxChanged?.Invoke(highlighting);
+            },
+            (p, line, column) =>
+            {
+                if (ReferenceEquals(ActivePane, p)) RestoreCaret?.Invoke(line, column);
             });
 
-        pane.RestoreCaret += (line, column) =>
-        {
-            if (ReferenceEquals(ActivePane, pane)) RestoreCaret?.Invoke(line, column);
-        };
         pane.RestoreViewport += (horizontal, vertical, epoch) =>
         {
             if (ReferenceEquals(ActivePane, pane)) RestoreViewport?.Invoke(horizontal, vertical, epoch);

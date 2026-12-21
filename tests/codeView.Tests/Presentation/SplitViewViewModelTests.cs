@@ -300,4 +300,27 @@ internal sealed class SplitViewViewModelTests
             await vm.PendingWork;
         }
     });
+
+    // CI 回帰防止: Pane の RestoreCaret ハンドラ（View/Probe 側）が MainWindowViewModel.RestoreCaret より先に実行されること
+    [Test]
+    public void SV07_PaneRestoreCaretRunsBeforeWindowViewModelRestoreCaret() => SingleThreadTestContext.Run(async () =>
+    {
+        var fileA = WriteFile("Order.cs", "line1\nline2\n");
+        var vm = CreateViewModel(out var operations);
+        using (operations)
+        {
+            var order = new List<string>();
+            vm.LeftPane.RestoreCaret += (_, _) => order.Add("pane");
+            vm.RestoreCaret += (_, _) => order.Add("window");
+
+            await vm.InitializeAsync([]);
+            await vm.OpenFilesAsync([fileA], OpenOrigin.Menu);
+            await vm.PendingWork;
+
+            Assert.That(order, Is.EqualTo(new[] { "pane", "window" }));
+
+            vm.Stop();
+            await vm.PendingWork;
+        }
+    });
 }

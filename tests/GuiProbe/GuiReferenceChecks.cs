@@ -2827,25 +2827,39 @@ internal sealed partial class GuiPerformanceProbe
         rightControl!.Editor.TextArea.Caret.Location = new AvaloniaEdit.Document.TextLocation(3, 1);
         await Frame(ct);
 
-        // レビュー指摘 #5: AvaloniaEdit TextArea 上で IME 変換中（preedit 設定中）の F6 はアクティブペイン切替を抑止する
+        // レビュー指摘 #5: 読み取り専用 TextArea は IME クライアントを持たないこと、および IME 入力可能なコントロールで変換中（preedit）の F6 が抑止されること
         var editorImeRequest = new TextInputMethodClientRequestedEventArgs
         {
             RoutedEvent = InputElement.TextInputMethodClientRequestedEvent
         };
         rightControl.Editor.TextArea.RaiseEvent(editorImeRequest);
-        var hasEditorImeClient = editorImeRequest.Client is not null;
-        var f6BlockedDuringEditorIme = false;
-        if (editorImeRequest.Client is { } editorImeClient)
+        var readOnlyAreaHasNoImeClient = editorImeRequest.Client is null;
+
+        rightControl.ShowInFileSearch();
+        await Frame(ct);
+        var rightInFileQuery = rightControl.FindControl<TextBox>("PaneInFileQuery")!;
+        rightInFileQuery.Focus();
+        await Frame(ct);
+        var queryImeRequest = new TextInputMethodClientRequestedEventArgs
         {
-            editorImeClient.SetPreeditText("変換中");
+            RoutedEvent = InputElement.TextInputMethodClientRequestedEvent
+        };
+        rightInFileQuery.RaiseEvent(queryImeRequest);
+        var wrappedByObserver = queryImeRequest.Client is ObservingTextInputMethodClient;
+        var f6BlockedDuringIme = false;
+        if (queryImeRequest.Client is { } activeImeClient)
+        {
+            activeImeClient.SetPreeditText("変換中");
             var f6DuringIme = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.F6 };
-            RaiseSearchKey(rightControl.Editor.TextArea, f6DuringIme);
+            RaiseSearchKey(rightInFileQuery, f6DuringIme);
             await Frame(ct);
-            f6BlockedDuringEditorIme = !f6DuringIme.Handled && _viewModel.ActivePaneId == EditorPaneId.Right;
-            editorImeClient.SetPreeditText(null);
+            f6BlockedDuringIme = !f6DuringIme.Handled && _viewModel.ActivePaneId == EditorPaneId.Right;
+            activeImeClient.SetPreeditText(null);
             await Frame(ct);
         }
-        require(hasEditorImeClient && f6BlockedDuringEditorIme,
+        rightControl.HideInFileSearch();
+        await Frame(ct);
+        require(readOnlyAreaHasNoImeClient && wrappedByObserver && f6BlockedDuringIme,
             "split-view-f6-suppressed-during-editor-ime");
 
         var f6ToLeft = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.F6 };

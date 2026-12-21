@@ -27,6 +27,7 @@ internal sealed class EditorPaneViewModel : INotifyPropertyChanged, IDisposable
     private readonly Func<bool> _isBranchSwitchInProgress;
     private readonly Func<EditorPaneViewModel, bool> _hasExternalSyntaxListeners;
     private readonly Action<EditorPaneViewModel, SyntaxHighlighting?> _onSyntaxUpdated;
+    private readonly Action<EditorPaneViewModel, int, int> _onRestoreCaret;
 
     private TextDocument? _document;
     private LoadedImage? _activeImage;
@@ -64,7 +65,8 @@ internal sealed class EditorPaneViewModel : INotifyPropertyChanged, IDisposable
         Func<Task, Task> trackManualAsync,
         Func<bool> isBranchSwitchInProgress,
         Func<EditorPaneViewModel, bool> hasExternalSyntaxListeners,
-        Action<EditorPaneViewModel, SyntaxHighlighting?> onSyntaxUpdated)
+        Action<EditorPaneViewModel, SyntaxHighlighting?> onSyntaxUpdated,
+        Action<EditorPaneViewModel, int, int> onRestoreCaret)
     {
         PaneId = paneId;
         _operations = operations;
@@ -74,6 +76,7 @@ internal sealed class EditorPaneViewModel : INotifyPropertyChanged, IDisposable
         _isBranchSwitchInProgress = isBranchSwitchInProgress;
         _hasExternalSyntaxListeners = hasExternalSyntaxListeners;
         _onSyntaxUpdated = onSyntaxUpdated;
+        _onRestoreCaret = onRestoreCaret;
         _isActivePane = paneId == EditorPaneId.Left;
         InFileSearch = new InFileSearchViewModel(operations);
     }
@@ -348,7 +351,7 @@ internal sealed class EditorPaneViewModel : INotifyPropertyChanged, IDisposable
             onPositionInitialized((int)Math.Min(int.MaxValue, position.Line), (int)Math.Min(int.MaxValue, position.Column));
             if (_document is not null)
             {
-                RestoreCaret?.Invoke(_line, _column);
+                EmitRestoreCaret(_line, _column);
                 RestoreViewport?.Invoke(horizontal, vertical, ViewEpoch);
             }
 #if CODEVIEW_PERFORMANCE_PROBE
@@ -394,7 +397,11 @@ internal sealed class EditorPaneViewModel : INotifyPropertyChanged, IDisposable
             nameof(CanSwitchBackToPreviousBranch), nameof(MissingOnBranchSwitchBackLabel), nameof(IsImageActive));
 
     internal void AdvanceViewEpoch() => ViewEpoch = checked(ViewEpoch + 1);
-    internal void EmitRestoreCaret(int line, int column) => RestoreCaret?.Invoke(line, column);
+    internal void EmitRestoreCaret(int line, int column)
+    {
+        RestoreCaret?.Invoke(line, column);
+        _onRestoreCaret(this, line, column);
+    }
     internal void EmitRestoreViewport(double horizontal, double vertical, long epoch) => RestoreViewport?.Invoke(horizontal, vertical, epoch);
     internal void EmitSelectSearchRange(long offset, int length) => SelectSearchRange?.Invoke(offset, length);
     internal void EmitClearSearchSelection() => ClearSearchSelection?.Invoke();
