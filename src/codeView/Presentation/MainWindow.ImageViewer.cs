@@ -83,7 +83,7 @@ internal sealed partial class MainWindow
 
         _imageStage.PointerPressed += (_, pointer) =>
         {
-            if (!_viewModel.IsImageActive || !pointer.GetCurrentPoint(_imageStage).Properties.IsLeftButtonPressed)
+            if (!_viewModel.LeftPane.IsImageActive || !pointer.GetCurrentPoint(_imageStage).Properties.IsLeftButtonPressed)
                 return;
             pointer.Handled = true;
             _viewerPointerPressed = true;
@@ -94,7 +94,7 @@ internal sealed partial class MainWindow
 
         _imageStage.PointerMoved += (_, pointer) =>
         {
-            if (!_viewModel.IsImageActive || !_viewerPointerPressed) return;
+            if (!_viewModel.LeftPane.IsImageActive || !_viewerPointerPressed) return;
             var current = pointer.GetPosition(_imageStage);
             if (!_viewerDragging && Point.Distance(current, _viewerPressOrigin) > ImageViewportMath.ClickDragThreshold)
             {
@@ -122,7 +122,7 @@ internal sealed partial class MainWindow
 
         _imageStage.DoubleTapped += (_, tapped) =>
         {
-            if (!_viewModel.IsImageActive) return;
+            if (!_viewModel.LeftPane.IsImageActive) return;
             tapped.Handled = true;
             var anchor = tapped.GetPosition(_imageStage);
             var target = ImageViewportMath.ComputeDoubleClickTargetZoom(_viewerFitZoom, _viewerIsFitted);
@@ -131,7 +131,7 @@ internal sealed partial class MainWindow
 
         _imageStage.AddHandler(PointerWheelChangedEvent, (_, wheel) =>
         {
-            if (!_viewModel.IsImageActive) return;
+            if (!_viewModel.LeftPane.IsImageActive) return;
             wheel.Handled = true;
             if (ImageViewportMath.IsZoomWheelModifier(wheel.KeyModifiers, OperatingSystem.IsMacOS()))
             {
@@ -147,7 +147,7 @@ internal sealed partial class MainWindow
 
         _imageStage.AddHandler(PinchEvent, (_, pinch) =>
         {
-            if (!_viewModel.IsImageActive) return;
+            if (!_viewModel.LeftPane.IsImageActive) return;
             _viewerPinchStartZoom ??= _viewerZoom;
             var anchor = new Point(_imageStage.Bounds.Width / 2.0, _imageStage.Bounds.Height / 2.0);
             ZoomImageViewerTo(_viewerPinchStartZoom.Value * pinch.Scale, anchor, fitMode: false);
@@ -158,7 +158,7 @@ internal sealed partial class MainWindow
 
         _imageStage.AddHandler(PointerTouchPadGestureMagnifyEvent, (_, magnify) =>
         {
-            if (!_viewModel.IsImageActive) return;
+            if (!_viewModel.LeftPane.IsImageActive) return;
             var factor = 1.0 + magnify.Delta.X;
             if (!double.IsFinite(factor) || factor <= 0.1) return;
             ZoomImageViewerTo(_viewerZoom * factor, magnify.GetPosition(_imageStage), fitMode: false);
@@ -167,7 +167,7 @@ internal sealed partial class MainWindow
 
         _imageStage.SizeChanged += (_, _) =>
         {
-            if (_closing || !_viewModel.IsImageActive || _viewerImageSize is not { Width: > 0, Height: > 0 })
+            if (_closing || !_viewModel.LeftPane.IsImageActive || _viewerImageSize is not { Width: > 0, Height: > 0 })
                 return;
             if (_viewerIsFitted)
                 FitImageViewerToViewport(save: false);
@@ -178,6 +178,11 @@ internal sealed partial class MainWindow
         AddHandler(KeyDownEvent, (_, key) =>
         {
             if (_closing || !_viewModel.IsImageActive || _lightboxOverlay.IsVisible) return;
+            if (IsRightPaneActive)
+            {
+                _rightPaneControl!.HandleImageKeyDown(key, modifier);
+                return;
+            }
             var focusedInTextBox = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is TextBox;
             if (focusedInTextBox) return;
 
@@ -220,7 +225,7 @@ internal sealed partial class MainWindow
             }
         }, RoutingStrategies.Tunnel);
 
-        _viewModel.ActiveImageChanged += OnActiveImageChanged;
+        _viewModel.LeftPane.ActiveImageChanged += OnActiveImageChanged;
         Closed += (_, _) => DetachImageViewer();
     }
 
@@ -269,9 +274,9 @@ internal sealed partial class MainWindow
         Dispatcher.UIThread.Post(() =>
         {
             _viewerFitPending = false;
-            if (_closing || !_viewModel.IsImageActive || _viewerImageSize is not { Width: > 0, Height: > 0 })
+            if (_closing || !_viewModel.LeftPane.IsImageActive || _viewerImageSize is not { Width: > 0, Height: > 0 })
                 return;
-            if (!ReferenceEquals(_viewModel.ActiveImage, targetTab.Image) || !_viewerIsFitted)
+            if (!ReferenceEquals(_viewModel.LeftPane.ActiveImage, targetTab.Image) || !_viewerIsFitted)
                 return;
             _viewerAttaching = true;
             try { FitImageViewerToViewport(save: false); }
@@ -295,7 +300,7 @@ internal sealed partial class MainWindow
 
     private void ToggleImageViewerBackground()
     {
-        if (_closing || !_viewModel.IsImageActive) return;
+        if (_closing || !_viewModel.LeftPane.IsImageActive) return;
         _viewerBackgroundMode = _viewerBackgroundMode == ImageBackgroundMode.Checkerboard
             ? ImageBackgroundMode.Default
             : ImageBackgroundMode.Checkerboard;
@@ -350,7 +355,7 @@ internal sealed partial class MainWindow
 
     private void FitImageViewerToViewport(bool save)
     {
-        if (!_viewModel.IsImageActive || _viewerImageSize is not { Width: > 0, Height: > 0 }) return;
+        if (!_viewModel.LeftPane.IsImageActive || _viewerImageSize is not { Width: > 0, Height: > 0 }) return;
         var viewport = GetImageViewerViewportSize();
         _viewerFitZoom = ImageViewportMath.ComputeFitZoom(
             _viewerImageSize, viewport, cardPadding: 0, ImageViewportMargins.TabViewer, minFitZoom: 0.02);
@@ -369,7 +374,7 @@ internal sealed partial class MainWindow
 
     private void ZoomImageViewerTo(double targetZoom, Point anchorInViewport, bool fitMode)
     {
-        if (!_viewModel.IsImageActive || _viewerImageSize is not { Width: > 0, Height: > 0 }) return;
+        if (!_viewModel.LeftPane.IsImageActive || _viewerImageSize is not { Width: > 0, Height: > 0 }) return;
         var viewport = GetImageViewerViewportSize();
         _viewerFitZoom = ImageViewportMath.ComputeFitZoom(
             _viewerImageSize, viewport, cardPadding: 0, ImageViewportMargins.TabViewer, minFitZoom: 0.02);
@@ -384,7 +389,7 @@ internal sealed partial class MainWindow
 
     private void PanImageViewerBy(Vector delta)
     {
-        if (!_viewModel.IsImageActive || _viewerImageSize is not { Width: > 0, Height: > 0 }) return;
+        if (!_viewModel.LeftPane.IsImageActive || _viewerImageSize is not { Width: > 0, Height: > 0 }) return;
         var viewport = GetImageViewerViewportSize();
         var cardSize = ImageViewportMath.ComputeCardSize(_viewerImageSize, _viewerZoom, cardPadding: 0);
         _viewerOffset = ImageViewportMath.ClampOffset(
@@ -414,8 +419,8 @@ internal sealed partial class MainWindow
 
     private void PersistImageViewerState()
     {
-        if (_viewerAttaching || _closing || !_viewModel.IsImageActive) return;
-        _viewModel.SaveImageView(new ImageViewState(
+        if (_viewerAttaching || _closing || !_viewModel.LeftPane.IsImageActive) return;
+        _viewModel.SavePaneImageView(EditorPaneId.Left, new ImageViewState(
             _viewerZoom,
             _viewerIsFitted,
             _viewerOffset.X,

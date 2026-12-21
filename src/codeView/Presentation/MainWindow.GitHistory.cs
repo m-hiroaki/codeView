@@ -5,6 +5,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using CodeView.Git;
+using CodeView.Operations;
 using CodeView.Resources;
 
 namespace CodeView.Presentation;
@@ -28,17 +29,17 @@ internal sealed partial class MainWindow
         _gitHistoryMenu = this.FindControl<MenuItem>("GitHistoryMenu")!;
         _gitHistorySplitGrid = this.FindControl<Grid>("GitHistorySplitGrid")!;
         _diffSurface = this.FindControl<DiffViewerControl>("DiffSurface")!;
-        _viewModel.DiffSurfaceUpdated += (diffRef, doc, viewMode, hunkIndex, leftSyn, rightSyn, unifiedSyn) =>
+        _viewModel.LeftPane.DiffSurfaceUpdated += (diffRef, doc, viewMode, hunkIndex, leftSyn, rightSyn, unifiedSyn) =>
             _diffSurface.Attach(diffRef, doc, viewMode, leftSyn, rightSyn, unifiedSyn, hunkIndex);
-        _viewModel.DiffSyntaxUpdated += (leftSyn, rightSyn, unifiedSyn) =>
+        _viewModel.LeftPane.DiffSyntaxUpdated += (leftSyn, rightSyn, unifiedSyn) =>
             _diffSurface.UpdateSyntaxOnly(leftSyn, rightSyn, unifiedSyn);
-        _viewModel.DiffHunkScrollRequested += idx => _diffSurface.ScrollToHunk(idx);
-        _diffSurface.NavigateHunkRequested += delta => Run(() => _viewModel.NavigateDiffHunk(delta));
-        _diffSurface.ViewModeRequested += mode => Run(() => _viewModel.SetDiffViewMode(mode));
-        _diffSurface.ContextModeRequested += async mode => await RunAsync(() => _viewModel.SetDiffContextModeAsync(mode));
-        _diffSurface.PinTabRequested += () => Run(_viewModel.PinActiveDiffTab);
-        _diffSurface.OpenSourceRequested += async () => await RunAsync(_viewModel.OpenWorkingTreeForActiveDiffAsync);
-        _diffSurface.RefreshRequested += async () => await RunAsync(_viewModel.RefreshActiveDiffTabAsync);
+        _viewModel.LeftPane.DiffHunkScrollRequested += idx => _diffSurface.ScrollToHunk(idx);
+        _diffSurface.NavigateHunkRequested += delta => Run(() => _viewModel.NavigatePaneDiffHunk(EditorPaneId.Left, delta));
+        _diffSurface.ViewModeRequested += mode => Run(() => _viewModel.SetPaneDiffViewMode(EditorPaneId.Left, mode));
+        _diffSurface.ContextModeRequested += async mode => await RunAsync(() => _viewModel.SetPaneDiffContextModeAsync(EditorPaneId.Left, mode));
+        _diffSurface.PinTabRequested += () => Run(() => _viewModel.PinPaneDiffTab(EditorPaneId.Left));
+        _diffSurface.OpenSourceRequested += async () => await RunAsync(() => _viewModel.OpenWorkingTreeForPaneDiffAsync(EditorPaneId.Left));
+        _diffSurface.RefreshRequested += async () => await RunAsync(() => _viewModel.RefreshPaneDiffTabAsync(EditorPaneId.Left));
 
         var refreshButton = this.FindControl<Button>("RefreshGitHistoryButton")!;
         var hideButton = this.FindControl<Button>("HideGitHistoryButton")!;
@@ -52,6 +53,7 @@ internal sealed partial class MainWindow
         var filesOpenRevisionMenuItem = this.FindControl<MenuItem>("GitHistoryOpenFileMenuItem")!;
         var fileTreeList = this.FindControl<ListBox>("FileTreeList")!;
         var fileTreeContextMenu = this.FindControl<ContextMenu>("FileTreeContextMenu")!;
+        var fileTreeOpenRightMenuItem = this.FindControl<MenuItem>("FileTreeContextOpenInRightPane")!;
         var fileTreeHeadDiffMenuItem = this.FindControl<MenuItem>("FileTreeContextShowHeadDiff")!;
         var openWorkingTreeButton = this.FindControl<Button>("OpenWorkingTreeButton")!;
         var contentsPane = this.FindControl<Border>("MarkdownContentsPane")!;
@@ -69,7 +71,7 @@ internal sealed partial class MainWindow
         scopeFileButton.Click += (_, _) => Run(() => _viewModel.SetGitHistoryScope(GitHistoryScope.CurrentFile));
         scopeWorkspaceButton.Click += (_, _) => Run(() => _viewModel.SetGitHistoryScope(GitHistoryScope.Workspace));
         loadMoreButton.Click += async (_, _) => await RunAsync(_viewModel.LoadMoreGitHistoryAsync);
-        openWorkingTreeButton.Click += async (_, _) => await RunAsync(_viewModel.OpenWorkingTreeForActiveRevisionAsync);
+        openWorkingTreeButton.Click += async (_, _) => await RunAsync(() => _viewModel.OpenWorkingTreeForPaneRevisionAsync(EditorPaneId.Left));
 
         AddHandler(KeyDownEvent, (_, key) =>
         {
@@ -176,9 +178,14 @@ internal sealed partial class MainWindow
         }, RoutingStrategies.Tunnel, handledEventsToo: true);
         fileTreeContextMenu.Opening += (_, args) =>
         {
-            var canDiff = !_closing && _viewModel.CanShowHeadDiffForTreeRow(_viewModel.FileTree.SelectedRow);
+            var row = _viewModel.FileTree.SelectedRow;
+            var isFileRow = row is { IsFile: true };
+            var canOpenRight = !_closing && _viewModel.CanOpenTreeRowInRightPane(row);
+            var canDiff = !_closing && _viewModel.CanShowHeadDiffForTreeRow(row);
+            fileTreeOpenRightMenuItem.IsVisible = isFileRow;
+            fileTreeOpenRightMenuItem.IsEnabled = canOpenRight;
             fileTreeHeadDiffMenuItem.IsEnabled = canDiff;
-            if (!canDiff && args is System.ComponentModel.CancelEventArgs cancel)
+            if (!canOpenRight && !canDiff && args is System.ComponentModel.CancelEventArgs cancel)
                 cancel.Cancel = true;
         };
 

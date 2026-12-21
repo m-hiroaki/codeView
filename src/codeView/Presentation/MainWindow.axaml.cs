@@ -48,8 +48,9 @@ internal sealed partial class MainWindow : Window
         ApplyTheme(viewModel.Theme);
         ConfigureChrome();
         ConfigureMainMenu();
-        ConfigureResizablePanels(viewModel);
         var modifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+        ConfigureSplitView(modifier);
+        ConfigureResizablePanels(viewModel);
         ConfigureReadingTrail(modifier);
         this.FindControl<MenuItem>("OpenMenu")!.InputGesture = new KeyGesture(Key.O, modifier);
         this.FindControl<MenuItem>("OpenFolderMenu")!.InputGesture = new KeyGesture(Key.O, modifier | KeyModifiers.Shift);
@@ -167,8 +168,8 @@ internal sealed partial class MainWindow : Window
         AddHandler(KeyDownEvent, (_, key) =>
         {
             if (key.Key == Key.Escape && key.KeyModifiers == KeyModifiers.None && editor.TextArea.IsKeyboardFocusWithin
-                && editor.TextArea.Selection.IsEmpty && !viewModel.InFileSearch.IsVisible && !IsGoToLineVisible
-                && viewModel.InFileSearch.ClearIdentifier())
+                && editor.TextArea.Selection.IsEmpty && !viewModel.LeftPane.InFileSearch.IsVisible && !IsLeftGoToLineVisible
+                && viewModel.LeftPane.InFileSearch.ClearIdentifier())
                 key.Handled = true;
         }, RoutingStrategies.Tunnel);
         var leftMargins = editor.TextArea.LeftMargins;
@@ -176,7 +177,7 @@ internal sealed partial class MainWindow : Window
         leftMargins.OfType<LineNumberMargin>().Single().Margin = new Thickness(0, 0, 16, 0);
         var gitDiffMargin = new GitDiffMargin();
         leftMargins.Add(gitDiffMargin);
-        viewModel.GitDiffChanged += (active, hunks) =>
+        viewModel.LeftPane.GitDiffChanged += (active, hunks) =>
         {
             gitDiffMargin.Update(active, hunks);
             UpdateStickyHeader(editor);
@@ -189,7 +190,7 @@ internal sealed partial class MainWindow : Window
             if (GuiPerformanceProbe.HasInteractiveDocument) return;
 #endif
             key.Handled = true;
-            await RunAsync(() => CopySourceAsync(editor));
+            await RunAsync(() => CopySourceAsync(editor, EditorPaneId.Left));
         }, RoutingStrategies.Tunnel);
         viewModel.PropertyChanged += (_, change) =>
         {
@@ -197,7 +198,7 @@ internal sealed partial class MainWindow : Window
         };
         SyntaxColorizer? syntaxColorizer = null;
         BracketColorizer? bracketColorizer = null;
-        viewModel.SyntaxChanged += highlighting =>
+        viewModel.LeftPane.SyntaxChanged += highlighting =>
         {
 #if CODEVIEW_PERFORMANCE_PROBE
             if (GuiPerformanceProbe.TryApplyContextualSyntax(highlighting)) return;
@@ -212,10 +213,10 @@ internal sealed partial class MainWindow : Window
                 textView.BackgroundRenderers.Remove(bracketColorizer);
                 bracketColorizer = null;
             }
-            syntaxColorizer = highlighting is not null && viewModel.Document is { } document
+            syntaxColorizer = highlighting is not null && viewModel.LeftPane.Document is { } document
                 ? new(document, highlighting) : null;
             if (syntaxColorizer is not null) textView.LineTransformers.Add(syntaxColorizer);
-            if (highlighting is not null && viewModel.Document is { } bracketDocument)
+            if (highlighting is not null && viewModel.LeftPane.Document is { } bracketDocument)
             {
                 bracketColorizer = new(bracketDocument, highlighting.Brackets, viewModel.IsLightTheme);
                 textView.LineTransformers.Add(bracketColorizer);
@@ -226,29 +227,28 @@ internal sealed partial class MainWindow : Window
         };
         InFileMatchRenderer? searchRenderer = null;
         var identifierMarkers = this.FindControl<IdentifierScrollMarkers>("IdentifierMarkers")!;
-        var identifierStatus = this.FindControl<TextBlock>("IdentifierStatus")!;
-        viewModel.InFileSearch.IdentifierMatchesChanged += () =>
+        viewModel.LeftPane.InFileSearch.IdentifierMatchesChanged += () =>
         {
-            var matches = viewModel.InFileSearch.IdentifierMatches;
-            identifierMarkers.Update(editor, viewModel.Document, matches);
-            identifierStatus.IsVisible = matches.Count == Search.SearchLimits.ResultLimit;
+            var matches = viewModel.LeftPane.InFileSearch.IdentifierMatches;
+            identifierMarkers.Update(editor, viewModel.LeftPane.Document, matches);
+            UpdateIdentifierLimitStatus();
             UpdateSearchRenderer();
         };
-        viewModel.InFileSearch.MatchesChanged += () =>
+        viewModel.LeftPane.InFileSearch.MatchesChanged += () =>
         {
 #if CODEVIEW_PERFORMANCE_PROBE
-            if (GuiPerformanceProbe.TryApplyContextualMatches(viewModel.InFileSearch)) return;
+            if (GuiPerformanceProbe.TryApplyContextualMatches(viewModel.LeftPane.InFileSearch)) return;
 #endif
             UpdateSearchRenderer();
         };
         void UpdateSearchRenderer()
         {
             var textView = editor.TextArea.TextView;
-            if (viewModel.InFileSearch.IsVisible || viewModel.InFileSearch.IdentifierMatches.Count != 0)
+            if (viewModel.LeftPane.InFileSearch.IsVisible || viewModel.LeftPane.InFileSearch.IdentifierMatches.Count != 0)
             {
                 if (searchRenderer is null)
                 {
-                    searchRenderer = new(viewModel.InFileSearch);
+                    searchRenderer = new(viewModel.LeftPane.InFileSearch);
                     textView.BackgroundRenderers.Add(searchRenderer);
                 }
                 textView.InvalidateLayer(searchRenderer.Layer);
@@ -272,8 +272,9 @@ internal sealed partial class MainWindow : Window
             ApplyLightboxCardTheme();
             RefreshImageViewerTheme();
             _diffSurface.RefreshTheme();
+            _rightPaneControl?.RefreshTheme();
         };
-        viewModel.InFileSearch.FatalFailure += FailAndClose;
+        viewModel.LeftPane.InFileSearch.FatalFailure += FailAndClose;
         // Text drag/drop is disabled in editor options. Its detach handler sets a local false,
         // so explicitly allow file drops to bubble from the text area to this window.
         DragDrop.SetAllowDrop(this, true);
@@ -287,9 +288,9 @@ internal sealed partial class MainWindow : Window
         GuiPerformanceProbe.Attach(this, editor, viewModel, args.Length > 0);
         GuiPerformanceProbe.Checkpoint("probe-attach-end");
 #endif
-        editor.TextArea.Caret.PositionChanged += (_, _) => viewModel.SetPosition(editor.TextArea.Caret.Line, editor.TextArea.Caret.Column);
-        editor.TextArea.TextView.ScrollOffsetChanged += (_, _) => viewModel.SetViewport(editor.TextArea.TextView.HorizontalOffset, editor.TextArea.TextView.VerticalOffset);
-        viewModel.RestoreCaret += (line, column) =>
+        editor.TextArea.Caret.PositionChanged += (_, _) => viewModel.SavePanePosition(EditorPaneId.Left, editor.TextArea.Caret.Line, editor.TextArea.Caret.Column);
+        editor.TextArea.TextView.ScrollOffsetChanged += (_, _) => viewModel.SavePaneViewport(EditorPaneId.Left, editor.TextArea.TextView.HorizontalOffset, editor.TextArea.TextView.VerticalOffset);
+        viewModel.LeftPane.RestoreCaret += (line, column) =>
         {
 #if CODEVIEW_PERFORMANCE_PROBE
             if (GuiPerformanceProbe.TryRestoreOriginal(line, column)) return;
@@ -299,7 +300,7 @@ internal sealed partial class MainWindow : Window
             editor.TextArea.Caret.Location = new TextLocation(line, column);
             editor.ScrollTo(line, column);
         };
-        viewModel.RestoreViewport += (horizontal, vertical, epoch) =>
+        viewModel.LeftPane.RestoreViewport += (horizontal, vertical, epoch) =>
         {
             var view = editor.TextArea.TextView;
             if (!NeedsDeferredViewportRestore(view.HorizontalOffset, view.VerticalOffset, horizontal, vertical))
@@ -310,8 +311,8 @@ internal sealed partial class MainWindow : Window
             var interaction = viewModel.InteractionEpoch;
             Dispatcher.UIThread.Post(() =>
             {
-                if (!ShouldRestorePendingViewport(_closing, viewModel.HasDocument, _sourceSurface.IsVisible,
-                    epoch, viewModel.ViewEpoch, interaction, viewModel.InteractionEpoch)) return;
+                if (!ShouldRestorePendingViewport(_closing, viewModel.LeftPane.HasDocument, _sourceSurface.IsVisible,
+                    epoch, viewModel.LeftPane.ViewEpoch, interaction, viewModel.InteractionEpoch)) return;
 #if CODEVIEW_PERFORMANCE_PROBE
                 if (GuiPerformanceProbe.HasInteractiveDocument) return;
 #endif
@@ -321,17 +322,17 @@ internal sealed partial class MainWindow : Window
                 KeepStickyTargetVisible(editor);
             }, DispatcherPriority.Loaded);
         };
-        viewModel.SelectSearchRange += (offset, length) =>
+        viewModel.LeftPane.SelectSearchRange += (offset, length) =>
         {
-            ShowMarkdownPreview(false);
-            var epoch = viewModel.ViewEpoch;
+            ShowLeftMarkdownPreview(false);
+            var epoch = viewModel.LeftPane.ViewEpoch;
             Dispatcher.UIThread.Post(() =>
             {
-                if (_closing || !viewModel.CanApplyResultSelection(epoch)) return;
+                if (_closing || !viewModel.CanApplyResultSelectionForPane(EditorPaneId.Left, epoch)) return;
 #if CODEVIEW_PERFORMANCE_PROBE
                 if (GuiPerformanceProbe.TrySelectOriginal(offset, length)) { editor.TextArea.Focus(); return; }
 #endif
-                ShowMarkdownPreview(false);
+                ShowLeftMarkdownPreview(false);
                 ExpandBracketFoldsAt(checked((int)offset));
                 editor.Select(checked((int)offset), length);
                 editor.CaretOffset = checked((int)offset);
@@ -344,12 +345,12 @@ internal sealed partial class MainWindow : Window
                 editor.TextArea.Focus();
             }, DispatcherPriority.Loaded);
         };
-        viewModel.ClearSearchSelection += () =>
+        viewModel.LeftPane.ClearSearchSelection += () =>
         {
 #if CODEVIEW_PERFORMANCE_PROBE
             if (GuiPerformanceProbe.TrySelectOriginal(0, 0, clear: true)) return;
 #endif
-            if (viewModel.HasDocument) editor.Select(editor.CaretOffset, 0);
+            if (viewModel.LeftPane.HasDocument) editor.Select(editor.CaretOffset, 0);
         };
         viewModel.TreeRowRevealed += row =>
         {
@@ -387,6 +388,9 @@ internal sealed partial class MainWindow : Window
             checkingTrailClose = false;
             if (!canClose) return;
             _closing = true;
+            _rightPaneControl?.DetachAndDispose();
+            _rightPaneControl = null;
+            _rightPaneHost.Content = null;
             CancelFontViewportRestore(editor);
             HideFileDropOverlay();
             SetBracketFoldings(editor, null);
@@ -458,7 +462,7 @@ internal sealed partial class MainWindow : Window
         catch (Exception) { markFailed(); }
     }
 
-    private async Task CopySourceAsync(TextEditor editor)
+    private async Task CopySourceAsync(TextEditor editor, EditorPaneId? paneId = null)
     {
         var offset = editor.SelectionStart;
         var length = editor.SelectionLength;
@@ -469,7 +473,7 @@ internal sealed partial class MainWindow : Window
             length = line.TotalLength;
         }
 
-        if (_viewModel.BeginCopy(offset, length) is not { } selection) return;
+        if (_viewModel.BeginCopyForPane(paneId ?? _viewModel.ActivePaneId, offset, length) is not { } selection) return;
         _copies ??= new ClipboardCopyCoordinator(WriteSourceClipboardAsync);
         ClipboardCopyRequest request;
         try { request = _copies.Start(selection); }
@@ -604,9 +608,8 @@ internal sealed partial class MainWindow : Window
 
     private void ConfigureResizablePanels(MainWindowViewModel viewModel)
     {
-        const double MinimumTreeWidth = 160;
-        const double MinimumSidebarWidth = 252;
-        const double MinimumDocumentWidth = 224;
+        const double MinimumTreeWidth = SplitLayoutLimits.MinimumTreeWidth;
+        const double MinimumSidebarWidth = SplitLayoutLimits.MinimumSidebarWidth;
         var columns = this.FindControl<Grid>("DocumentLayout")!.ColumnDefinitions;
         var sidebarRows = this.FindControl<Grid>("RightSidebar")!.RowDefinitions;
         var trailRows = this.FindControl<Grid>("RightSidebarLayout")!.RowDefinitions;
@@ -628,17 +631,13 @@ internal sealed partial class MainWindow : Window
         void UpdateLimits()
         {
             var width = Bounds.Width > 0 ? Bounds.Width : Width;
-            if (viewModel.IsTreeVisible && SidebarVisible())
-            {
-                tree.MaxWidth = Math.Max(MinimumTreeWidth, Math.Min(width * 0.30, width - MinimumSidebarWidth - MinimumDocumentWidth));
-                sidebar.MaxWidth = Math.Max(MinimumSidebarWidth, Math.Min(width * 0.40, width - tree.MaxWidth - MinimumDocumentWidth));
-            }
-            else
-            {
-                tree.MaxWidth = Math.Max(MinimumTreeWidth, width * 0.48);
-                sidebar.MaxWidth = Math.Max(MinimumSidebarWidth, width * 0.55);
-            }
+            var (treeMax, sidebarMax) = SplitLayoutMath.ComputeSidebarMaxWidths(
+                width, viewModel.IsTreeVisible, SidebarVisible(), viewModel.IsSplit);
+            tree.MaxWidth = treeMax;
+            sidebar.MaxWidth = sidebarMax;
+            UpdateSplitPaneLimits();
         }
+        _refreshPanelLimits = UpdateLimits;
 
         void UpdateTree()
         {
@@ -724,15 +723,18 @@ internal sealed partial class MainWindow : Window
 
     private async Task<bool> HandleSearchKeyAsync(KeyEventArgs key)
     {
+        if (_rightPaneControl is { } rightControl && await rightControl.HandleSearchKeyAsync(key))
+            return true;
+
         var inFileInput = this.FindControl<TextBox>("InFileQuery")!;
         var folderInput = this.FindControl<TextBox>("SearchQuery")!;
         if (key.Key == Key.Enter)
         {
-            if (_viewModel.InFileSearch.IsVisible && inFileInput.IsFocused
+            if (_viewModel.LeftPane.InFileSearch.IsVisible && inFileInput.IsFocused
                 && key.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift && !IsComposing(inFileInput))
             {
                 key.Handled = true;
-                await RunAsync(() => MoveInFileAsync(key.KeyModifiers == KeyModifiers.Shift));
+                await RunAsync(() => MoveLeftInFileAsync(key.KeyModifiers == KeyModifiers.Shift));
                 return true;
             }
 
@@ -759,15 +761,15 @@ internal sealed partial class MainWindow : Window
 
         var bar = this.FindControl<Border>("InFileSearchBar")!;
         var editor = this.FindControl<TextEditor>("Editor")!;
-        if (_viewModel.InFileSearch.IsVisible && (bar.IsKeyboardFocusWithin || editor.TextArea.IsKeyboardFocusWithin
+        if (_viewModel.LeftPane.InFileSearch.IsVisible && (bar.IsKeyboardFocusWithin || editor.TextArea.IsKeyboardFocusWithin
                 || _markdownSurface.IsKeyboardFocusWithin)
             && !IsComposing(inFileInput))
         {
             key.Handled = true;
-            Run(HideInFileSearch);
+            Run(HideLeftInFileSearch);
             return true;
         }
-        if (editor.TextArea.IsKeyboardFocusWithin && _viewModel.InFileSearch.ClearIdentifier())
+        if (editor.TextArea.IsKeyboardFocusWithin && _viewModel.LeftPane.InFileSearch.ClearIdentifier())
         {
             key.Handled = true;
             return true;
@@ -796,36 +798,41 @@ internal sealed partial class MainWindow : Window
 
     private void ShowInFileSearch()
     {
-        if (!_viewModel.InFileSearch.CanOpen) return;
+        if (IsRightPaneActive)
+        {
+            _rightPaneControl!.ShowInFileSearch();
+            return;
+        }
+        if (!_viewModel.LeftPane.InFileSearch.CanOpen) return;
         var interaction = _viewModel.InteractionEpoch;
-        _viewModel.InFileSearch.IsVisible = true;
+        _viewModel.LeftPane.InFileSearch.IsVisible = true;
         var input = this.FindControl<TextBox>("InFileQuery")!;
         if (input.Focus())
         {
             input.SelectAll();
             return;
         }
-        var revision = _viewModel.InFileSearch.Revision;
+        var revision = _viewModel.LeftPane.InFileSearch.Revision;
         Dispatcher.UIThread.Post(() =>
         {
             if (!_closing && _viewModel.InteractionEpoch == interaction
-                && _viewModel.InFileSearch.IsVisible && _viewModel.InFileSearch.Revision == revision
+                && _viewModel.LeftPane.InFileSearch.IsVisible && _viewModel.LeftPane.InFileSearch.Revision == revision
                 && input.Focus())
                 input.SelectAll();
         }, DispatcherPriority.Loaded);
     }
 
-    private void HideInFileSearch()
+    private void HideLeftInFileSearch()
     {
-        _viewModel.InFileSearch.IsVisible = false;
-        if (VisibleMarkdownViewer is { } preview) preview.Focus();
-        else if (_viewModel.IsImageActive) _imageSurface.Focus();
+        _viewModel.LeftPane.InFileSearch.IsVisible = false;
+        if (LeftVisibleMarkdownViewer is { } preview) preview.Focus();
+        else if (_viewModel.LeftPane.IsImageActive) _imageSurface.Focus();
         else this.FindControl<TextEditor>("Editor")!.TextArea.Focus();
     }
 
-    private async Task MoveInFileAsync(bool previous)
+    private async Task MoveLeftInFileAsync(bool previous)
     {
-        if (VisibleMarkdownViewer is { } preview)
+        if (LeftVisibleMarkdownViewer is { } preview)
         {
             RefreshMarkdownFind();
             if (previous) preview.FindPrevious();
@@ -834,12 +841,12 @@ internal sealed partial class MainWindow : Window
         }
         var editor = this.FindControl<TextEditor>("Editor")!;
         var document = editor.Document;
-        var epoch = _viewModel.ViewEpoch;
+        var epoch = _viewModel.LeftPane.ViewEpoch;
         var interaction = _viewModel.InteractionEpoch;
         var caret = editor.CaretOffset;
         var start = editor.SelectionStart;
         var length = editor.SelectionLength;
-        var search = _viewModel.InFileSearch;
+        var search = _viewModel.LeftPane.InFileSearch;
 #if CODEVIEW_PERFORMANCE_PROBE
         var projected = GuiPerformanceProbe.TryReadContextualSelection(out var original);
         if (projected) (caret, start, length) = original;
@@ -847,7 +854,7 @@ internal sealed partial class MainWindow : Window
         var work = search.MoveAsync(caret, start, length, previous);
         var revision = search.Revision;
         var target = await work;
-        if (_closing || target is not { } match || _viewModel.ViewEpoch != epoch
+        if (_closing || target is not { } match || _viewModel.LeftPane.ViewEpoch != epoch
             || _viewModel.InteractionEpoch != interaction || search.Revision != revision) return;
 #if CODEVIEW_PERFORMANCE_PROBE
         if (projected)
@@ -872,15 +879,16 @@ internal sealed partial class MainWindow : Window
     }
 
     private void ShowInFileSearchClicked(object? sender, RoutedEventArgs args) => Run(ShowInFileSearch);
-    private void HideInFileSearchClicked(object? sender, RoutedEventArgs args) => Run(HideInFileSearch);
-    private async void InFilePreviousClicked(object? sender, RoutedEventArgs args) => await RunAsync(() => MoveInFileAsync(true));
-    private async void InFileNextClicked(object? sender, RoutedEventArgs args) => await RunAsync(() => MoveInFileAsync(false));
+    private void HideInFileSearchClicked(object? sender, RoutedEventArgs args) => Run(HideLeftInFileSearch);
+    private async void InFilePreviousClicked(object? sender, RoutedEventArgs args) => await RunAsync(() => MoveLeftInFileAsync(true));
+    private async void InFileNextClicked(object? sender, RoutedEventArgs args) => await RunAsync(() => MoveLeftInFileAsync(false));
 
-    private Task FindSymbolAsync(bool definitions)
+    private Task FindSymbolAsync(bool definitions) => FindSymbolCoreAsync(ActiveTextEditor, definitions);
+
+    private Task FindSymbolCoreAsync(TextEditor editor, bool definitions)
     {
-        var editor = this.FindControl<TextEditor>("Editor")!;
 #if CODEVIEW_PERFORMANCE_PROBE
-        if (GuiPerformanceProbe.TryReadContextualSelection(out var original))
+        if (!IsRightPaneActive && GuiPerformanceProbe.TryReadContextualSelection(out var original))
             return Find(original.Caret, original.Start, original.Length);
 #endif
         if (!ReferenceEquals(editor.Document, _viewModel.Document))
@@ -905,7 +913,7 @@ internal sealed partial class MainWindow : Window
         var epoch = _viewModel.ViewEpoch;
         await (back ? _viewModel.JumpBackAsync() : _viewModel.JumpForwardAsync());
         if (!_closing && _viewModel.HasDocument && _viewModel.ViewEpoch != epoch)
-            this.FindControl<TextEditor>("Editor")!.TextArea.Focus();
+            ActiveTextEditor.TextArea.Focus();
     }
 
     internal static KeyGesture CreateFileTreeToggleGesture(KeyModifiers modifier) => new(Key.B, modifier);
@@ -954,8 +962,7 @@ internal sealed partial class MainWindow : Window
     private void HideSearch()
     {
         _viewModel.SearchPanel.IsVisible = false;
-        if (VisibleMarkdownViewer is { } preview) preview.Focus();
-        else if (_viewModel.HasDocument) this.FindControl<TextEditor>("Editor")!.TextArea.Focus();
+        if (_viewModel.HasDocument || _viewModel.IsVirtualDiffActive || _viewModel.IsImageActive) FocusActiveDocument();
         else if (_viewModel.IsWelcomeVisible) this.FindControl<Button>("EmptyOpenFolderButton")!.Focus();
         else this.FindControl<Button>("WorkspaceEmptyOpenFileButton")!.Focus();
     }

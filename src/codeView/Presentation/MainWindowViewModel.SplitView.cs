@@ -207,27 +207,36 @@ internal sealed partial class MainWindowViewModel
         return TrackManualAsync(OpenPathInPaneCoreAsync(path, EditorPaneId.Right));
     }
 
+    public bool CanOpenTreeRowInRightPane(FileTreeRow? row) =>
+        !_stopping && !IsBranchSwitchInProgress && HasAnyTabs && row is { IsFile: true };
+
     public Task OpenTreeRowInRightPaneAsync(FileTreeRow? row)
     {
-        if (_stopping || IsBranchSwitchInProgress || row is null || !row.IsFile || !HasAnyTabs)
+        if (!CanOpenTreeRowInRightPane(row))
             return Task.CompletedTask;
         _treeRevealGeneration = checked(_treeRevealGeneration + 1);
-        return OpenPathInRightPaneAsync(row.Node.Entry.Path);
+        return OpenPathInRightPaneAsync(row!.Node.Entry.Path);
     }
+
+    public bool CanOpenQuickOpenRowInRightPane(QuickFileOpenRow? row) =>
+        !_stopping && !IsBranchSwitchInProgress && HasAnyTabs && QuickFileOpen.CanOpenRow(row);
 
     public Task OpenQuickOpenRowInRightPaneAsync(QuickFileOpenRow? row)
     {
-        if (_stopping || IsBranchSwitchInProgress || !QuickFileOpen.CanOpenRow(row) || !HasAnyTabs)
+        if (!CanOpenQuickOpenRowInRightPane(row))
             return Task.CompletedTask;
         _treeRevealGeneration = checked(_treeRevealGeneration + 1);
         return OpenPathInRightPaneAsync(row!.Path);
     }
 
+    public bool CanActivateSearchResultInRightPane(SearchResultRow? row) =>
+        !_stopping && !IsBranchSwitchInProgress && HasAnyTabs && row is not null && SearchPanel.CanActivate(row);
+
     public Task ActivateSearchResultInRightPaneAsync(SearchResultRow? row)
     {
-        if (_stopping || IsBranchSwitchInProgress || row is null || !HasAnyTabs)
+        if (!CanActivateSearchResultInRightPane(row))
             return Task.CompletedTask;
-        return TrackManualAsync(ActivateSearchResultCoreAsync(row, EditorPaneId.Right));
+        return TrackManualAsync(ActivateSearchResultCoreAsync(row!, EditorPaneId.Right));
     }
 
     public bool MoveTabToPane(TabState tab, EditorPaneId targetPane)
@@ -428,6 +437,22 @@ internal sealed partial class MainWindowViewModel
         if (paneId != ActivePaneId)
             SetActivePane(paneId);
         return OpenWorkingTreeForActiveDiffAsync();
+    }
+
+    public Task OpenWorkingTreeForPaneRevisionAsync(EditorPaneId paneId)
+    {
+        if (paneId != ActivePaneId)
+            SetActivePane(paneId);
+        return OpenWorkingTreeForActiveRevisionAsync();
+    }
+
+    internal bool CanApplyResultSelectionForPane(EditorPaneId paneId, long epoch)
+    {
+        var pane = GetPane(paneId);
+        return !_stopping && pane.HasDocument && pane.ViewEpoch == epoch
+            && _interactionEpoch == _selectionInteractionEpoch && _selectionRow is { } row && SearchPanel.CanActivate(row)
+            && (row.Hit.CppIndexGeneration is not { } generation || operations.IsCppIndexCurrent(generation))
+            && _selectionRequest is { } request && _selectionMove is { } move && operations.ResultNavigator.CanAdopt(request, move);
     }
 
     public Task SwitchBackFromMissingTabInPaneAsync(EditorPaneId paneId)

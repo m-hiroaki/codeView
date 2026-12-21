@@ -39,12 +39,12 @@ internal sealed partial class MainWindow
     private void ApplyCallFlowPanelLayout()
     {
         var grid = this.FindControl<Grid>("CenterWorkspaceGrid");
-        if (grid is null || grid.RowDefinitions.Count < 7)
+        if (grid is null || grid.RowDefinitions.Count < 4)
             return;
 
-        var editorRow = grid.RowDefinitions[4];
-        var splitterRow = grid.RowDefinitions[5];
-        var panelRow = grid.RowDefinitions[6];
+        var editorRow = grid.RowDefinitions[1];
+        var splitterRow = grid.RowDefinitions[2];
+        var panelRow = grid.RowDefinitions[3];
         var panel = _viewModel.CallFlowPanel;
 
         if (!panel.IsOpen)
@@ -104,8 +104,7 @@ internal sealed partial class MainWindow
     private Task ShowCallHierarchyFromEditorAsync()
     {
         if (_closing) return Task.CompletedTask;
-        var editor = this.FindControl<TextEditor>("Editor")!;
-        return _viewModel.ShowCallHierarchyAtCaretAsync(editor.CaretOffset);
+        return _viewModel.ShowCallHierarchyAtCaretAsync(ActiveTextEditor.CaretOffset);
     }
 
     private async void CallFlowBackClicked(object? sender, RoutedEventArgs args) =>

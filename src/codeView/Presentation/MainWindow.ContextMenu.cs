@@ -8,6 +8,7 @@ using AvaloniaEdit;
 using AvaloniaEdit.Document;
 using AvaloniaEdit.Editing;
 using CodeView.Navigation;
+using CodeView.Operations;
 using CodeView.Resources;
 
 namespace CodeView.Presentation;
@@ -164,8 +165,8 @@ internal sealed partial class MainWindow
         editor.AddHandler(InputElement.ContextRequestedEvent, (_, args) =>
         {
             pointerBlankHit = false;
-            if (_closing || !_viewModel.HasDocument || editor.Document is not { } document
-                || !ReferenceEquals(document, _viewModel.Document))
+            if (_closing || !_viewModel.LeftPane.HasDocument || editor.Document is not { } document
+                || !ReferenceEquals(document, _viewModel.LeftPane.Document))
             {
                 args.Handled = true;
                 return;
@@ -215,17 +216,17 @@ internal sealed partial class MainWindow
         {
             var blankHit = pointerBlankHit;
             pointerBlankHit = false;
-            var canEvaluate = !_closing && _viewModel.HasDocument && editor.Document is { } document
-                && ReferenceEquals(document, _viewModel.Document);
+            var canEvaluate = !_closing && _viewModel.LeftPane.HasDocument && editor.Document is { } document
+                && ReferenceEquals(document, _viewModel.LeftPane.Document);
 #if CODEVIEW_PERFORMANCE_PROBE
             canEvaluate &= !GuiPerformanceProbe.HasInteractiveDocument && !GuiPerformanceProbe.HasContextualRows;
 #endif
             var state = canEvaluate
                 ? EditorContextMenuLogic.Evaluate(
                     hasDocument: true,
-                    canSearchWorkspace: _viewModel.CanSearchWorkspace && !_viewModel.IsVirtualActive,
+                    canSearchWorkspace: _viewModel.CanSearchWorkspace && !_viewModel.LeftPane.IsVirtualActive,
                     canRevealInFileManager: _viewModel.CanRevealInFileManager,
-                    filePath: _viewModel.FilePath,
+                    filePath: _viewModel.LeftPane.FilePath,
                     document: blankHit ? null : editor.Document,
                     caret: blankHit ? 0 : editor.CaretOffset,
                     selectionStart: blankHit ? 0 : editor.SelectionStart,
@@ -258,7 +259,7 @@ internal sealed partial class MainWindow
     {
         if (_closing || editor.TextArea.Selection is RectangleSelection || editor.TextArea.Selection.IsEmpty)
             return Task.CompletedTask;
-        return CopySourceAsync(editor);
+        return CopySourceAsync(editor, EditorPaneId.Left);
     }
 
     private async void SearchSelectionOnWebClicked(object? sender, RoutedEventArgs args)

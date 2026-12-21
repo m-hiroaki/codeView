@@ -1,0 +1,246 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:CodeView.Presentation"
+             xmlns:resources="using:CodeView.Resources"
+             xmlns:editor="clr-namespace:AvaloniaEdit;assembly=AvaloniaEdit"
+             x:Class="CodeView.Presentation.EditorPaneControl"
+             x:DataType="vm:EditorPaneViewModel">
+    <Grid x:Name="PaneRootGrid" RowDefinitions="Auto,Auto,Auto,*">
+        <StackPanel Grid.Row="0">
+            <Border x:Name="PaneActiveBar" Classes="pane-active-bar"
+                    Classes.inactive-pane="{Binding IsInactiveInSplit}"
+                    Height="2" IsVisible="{Binding ShowActiveIndicator}" IsHitTestVisible="False" />
+            <ListBox x:Name="PaneTabList" Classes="pane-tab-list"
+                     Classes.inactive-pane="{Binding IsInactiveInSplit}"
+                     Foreground="{DynamicResource MutedForeground}" MinHeight="28"
+                     IsVisible="{Binding HasTabs}" ItemsSource="{Binding Tabs}"
+                     SelectedItem="{Binding SelectedTab, Mode=TwoWay}" SelectionMode="Single"
+                     Background="Transparent" BorderThickness="0" Padding="0"
+                     ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                     ScrollViewer.AllowAutoHide="False"
+                     AutomationProperties.Name="{Binding AccessiblePaneName}">
+                <ListBox.Resources>
+                    <SolidColorBrush x:Key="SystemControlHighlightListAccentLowBrush" Color="Transparent" />
+                    <x:Double x:Key="ScrollBarSize">8</x:Double>
+                    <x:Double x:Key="ScrollBarButtonArrowIconFontSize">6</x:Double>
+                </ListBox.Resources>
+                <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel Orientation="Horizontal" /></ItemsPanelTemplate></ListBox.ItemsPanel>
+                <ListBox.Styles>
+                    <Style Selector="ListBoxItem">
+                        <Setter Property="MinHeight" Value="28" />
+                        <Setter Property="Padding" Value="10,0" />
+                    </Style>
+                    <Style Selector="ListBoxItem:selected Border.tab-indicator">
+                        <Setter Property="IsVisible" Value="True" />
+                    </Style>
+                    <Style Selector="ListBoxItem:not(:selected) Border.tab-indicator">
+                        <Setter Property="IsVisible" Value="False" />
+                    </Style>
+                    <Style Selector="TextBlock.preview">
+                        <Setter Property="FontStyle" Value="Italic" />
+                    </Style>
+                </ListBox.Styles>
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:TabViewModel">
+                        <Grid ColumnDefinitions="*,Auto,Auto" ToolTip.Tip="{Binding Tooltip}" MinHeight="28">
+                            <Grid.ContextMenu>
+                                <ContextMenu Opening="TabContextMenuOpening">
+                                    <MenuItem x:Name="PaneTabContextOpenInOtherPane"
+                                              Header="{Binding OpenInOtherPaneMenuLabel}"
+                                              Click="TabOpenInOtherPaneClicked" />
+                                </ContextMenu>
+                            </Grid.ContextMenu>
+                            <TextBlock Classes.preview="{Binding IsPreviewTab}" Text="{Binding Label}" MaxWidth="230" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="12" />
+                            <TextBlock Grid.Column="1" Text="{Binding StatusText}" Margin="6,0" Foreground="{DynamicResource WarningForeground}" FontSize="10" VerticalAlignment="Center" />
+                            <Button Classes="ink quiet icon" Grid.Column="2" Content="×" Click="CloseTabClicked" Focusable="False"
+                                    Width="24" Height="24"
+                                    AutomationProperties.Name="{resources:UiText CloseTab}" />
+                            <Border Classes="tab-indicator" Grid.ColumnSpan="3" Height="2" VerticalAlignment="Bottom"
+                                    IsHitTestVisible="False" Background="{DynamicResource ReadingAccent}" />
+                        </Grid>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </StackPanel>
+        <Border x:Name="PaneVirtualRevisionBanner" Grid.Row="1" IsVisible="{Binding IsVirtualRevisionActive}"
+                Background="{DynamicResource PanelBackground}"
+                BorderBrush="{DynamicResource SystemControlHighlightListAccentMediumBrush}" BorderThickness="0,0,0,1"
+                Padding="10,4">
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                <TextBlock Text="{Binding VirtualRevisionBannerText}"
+                           FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource ReadingAccent}"
+                           VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1"
+                           Text="{Binding VirtualRevisionBannerSubject}"
+                           IsVisible="{Binding HasVirtualRevisionSubject}"
+                           ToolTip.Tip="{Binding VirtualRevisionBannerSubject}"
+                           FontSize="11" Foreground="{DynamicResource MutedForeground}"
+                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                <Button x:Name="PaneOpenWorkingTreeButton" Grid.Column="2" Classes="ink"
+                        Content="{resources:UiText GitOpenWorkingTree}"
+                        FontSize="11" MinHeight="22" Padding="8,2" />
+            </Grid>
+        </Border>
+        <Border x:Name="PaneInFileSearchBar" Grid.Row="2" Background="{DynamicResource PanelBackground}" Padding="8,5" IsVisible="{Binding InFileSearch.IsVisible}">
+            <StackPanel Spacing="4">
+                <Grid ColumnDefinitions="*,Auto,Auto,Auto">
+                    <TextBox x:Name="PaneInFileQuery" Text="{Binding InFileSearch.Query, Mode=TwoWay}"
+                             PlaceholderText="{resources:UiText SearchInFile}" AutomationProperties.Name="{resources:UiText InFileQueryName}" />
+                    <Button x:Name="PaneInFilePrev" Classes="ink" Grid.Column="1" Content="{resources:UiText Previous}" Margin="6,0,0,0" />
+                    <Button x:Name="PaneInFileNext" Classes="ink" Grid.Column="2" Content="{resources:UiText Next}" Margin="6,0,0,0" />
+                    <Button x:Name="PaneInFileClose" Classes="ink" Grid.Column="3" Content="{resources:UiText Close}" Margin="6,0,0,0" />
+                </Grid>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <CheckBox Content="{resources:UiText MatchCase}" IsChecked="{Binding InFileSearch.MatchCase, Mode=TwoWay}" />
+                    <CheckBox Content="{resources:UiText WholeWord}" IsChecked="{Binding InFileSearch.WholeWord, Mode=TwoWay}" />
+                    <CheckBox Content="{resources:UiText Regex}" IsVisible="{Binding InFileSearch.CanUseRegex}"
+                              IsChecked="{Binding InFileSearch.UseRegex, Mode=TwoWay}" />
+                </StackPanel>
+                <TextBlock Text="{x:Static vm:SearchMessages.RegexLimits}" IsVisible="{Binding InFileSearch.ShowRegexLimits}"
+                           Foreground="{DynamicResource WarningForeground}" FontSize="10" TextWrapping="Wrap" />
+                <TextBlock Text="{Binding InFileSearch.Summary}" TextWrapping="Wrap" />
+            </StackPanel>
+        </Border>
+        <Grid x:Name="PaneSourceSurface" Grid.Row="3">
+            <editor:TextEditor x:Name="PaneEditor"
+                               IsVisible="{Binding HasDocument}"
+                               Document="{Binding Document}" IsReadOnly="True" ShowLineNumbers="True"
+                               WordWrap="False" FontFamily="Menlo,Consolas,monospace" FontSize="{x:Static vm:MainWindow.DefaultDocumentFontSize}"
+                               Background="{DynamicResource ReadingBackground}" Foreground="{DynamicResource ReadingForeground}" LineNumbersForeground="{DynamicResource MutedForeground}"
+                               HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+                <editor:TextEditor.Options>
+                    <editor:TextEditorOptions EnableHyperlinks="False" EnableEmailHyperlinks="False" EnableTextDragDrop="False" HighlightCurrentLine="True" />
+                </editor:TextEditor.Options>
+                <editor:TextEditor.ContextMenu>
+                    <ContextMenu x:Name="PaneEditorContextMenu">
+                        <MenuItem x:Name="PaneEditorContextDefinitions" />
+                        <MenuItem x:Name="PaneEditorContextReferences" />
+                        <MenuItem x:Name="PaneEditorContextCallHierarchy" Header="{resources:UiText ShowCallHierarchyMenu}" />
+                        <Separator />
+                        <MenuItem x:Name="PaneEditorContextWebSearch" Header="{resources:UiText SearchSelectionOnWeb}" />
+                        <MenuItem x:Name="PaneEditorContextCopy" Header="{resources:UiText Copy}" />
+                        <Separator />
+                        <MenuItem x:Name="PaneEditorContextShowHeadDiff" Header="{resources:UiText GitDiffShowHeadMenu}" />
+                        <MenuItem x:Name="PaneEditorContextRevealInFileManager" />
+                    </ContextMenu>
+                </editor:TextEditor.ContextMenu>
+            </editor:TextEditor>
+            <Border x:Name="PaneStickyScrollHeader" IsVisible="False" IsHitTestVisible="False"
+                    VerticalAlignment="Top" ClipToBounds="True" Background="{DynamicResource PanelBackground}">
+                <StackPanel>
+                    <Grid x:Name="PaneStickyScrollTypeRow" ColumnDefinitions="0,*">
+                        <TextBlock x:Name="PaneStickyScrollTypeNumber" Margin="0,0,16,0" TextAlignment="Right" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource MutedForeground}" />
+                        <TextBlock x:Name="PaneStickyScrollTypeCode" Grid.Column="1" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource ReadingForeground}" TextTrimming="CharacterEllipsis" />
+                    </Grid>
+                    <Grid x:Name="PaneStickyScrollMethodRow" ColumnDefinitions="0,*">
+                        <TextBlock x:Name="PaneStickyScrollMethodNumber" Margin="0,0,16,0" TextAlignment="Right" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource MutedForeground}" />
+                        <TextBlock x:Name="PaneStickyScrollMethodCode" Grid.Column="1" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource ReadingForeground}" TextTrimming="CharacterEllipsis" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+            <vm:IdentifierScrollMarkers x:Name="PaneIdentifierMarkers" IsHitTestVisible="False" />
+        </Grid>
+        <Border x:Name="PaneMarkdownSurface" Grid.Row="3" IsVisible="False" Background="Transparent" />
+        <Border x:Name="PaneDiffSurfaceHost" Grid.Row="3" IsVisible="{Binding IsVirtualDiffActive}">
+            <vm:DiffViewerControl x:Name="PaneDiffSurface" DataContext="{Binding DiffViewer}" />
+        </Border>
+        <Grid x:Name="PaneImageSurface" Grid.Row="3" IsVisible="{Binding IsImageActive}"
+              Background="{DynamicResource ReadingBackground}" Focusable="True" ClipToBounds="True"
+              AutomationProperties.Name="{resources:UiText ImageViewerName}">
+            <Canvas x:Name="PaneImageStage" Background="Transparent" ClipToBounds="True">
+                <Canvas.ContextMenu>
+                    <ContextMenu x:Name="PaneImageContextMenu">
+                        <MenuItem x:Name="PaneImageContextZoomIn" Header="{resources:UiText ImageZoomIn}" />
+                        <MenuItem x:Name="PaneImageContextZoomOut" Header="{resources:UiText ImageZoomOut}" />
+                        <MenuItem x:Name="PaneImageContextZoomFit" Header="{resources:UiText ImageZoomFit}" />
+                        <MenuItem x:Name="PaneImageContextZoomActual" Header="{resources:UiText ImageZoomActual}" />
+                        <MenuItem x:Name="PaneImageContextToggleBackground" Header="{resources:UiText ImageBackgroundToggle}" />
+                        <Separator />
+                        <MenuItem x:Name="PaneImageContextReload" Header="{resources:UiText ReloadFile}" />
+                        <MenuItem x:Name="PaneImageContextRevealInFileManager" />
+                    </ContextMenu>
+                </Canvas.ContextMenu>
+                <Border x:Name="PaneImageFrame">
+                    <Image x:Name="PaneImageDisplay" Stretch="Fill" />
+                </Border>
+            </Canvas>
+            <Border x:Name="PaneImageToolbar" HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                    Margin="0,0,0,16" Padding="8,5" CornerRadius="999"
+                    Background="{DynamicResource LightboxToolbarBackground}" BorderBrush="{DynamicResource LightboxToolbarBorder}" BorderThickness="1"
+                    BoxShadow="{DynamicResource PopupShadow}">
+                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <Button x:Name="PaneImageZoomOutButton" Classes="ink quiet" Content="−"
+                            MinWidth="28" Padding="8,3"
+                            ToolTip.Tip="{resources:UiText ImageZoomOut}"
+                            AutomationProperties.Name="{resources:UiText ImageZoomOut}" />
+                    <TextBlock x:Name="PaneImageZoomLabel" Text="100%" MinWidth="46"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center"
+                               FontSize="12" Foreground="{DynamicResource ReadingForeground}" />
+                    <Button x:Name="PaneImageZoomInButton" Classes="ink quiet" Content="+"
+                            MinWidth="28" Padding="8,3"
+                            ToolTip.Tip="{resources:UiText ImageZoomIn}"
+                            AutomationProperties.Name="{resources:UiText ImageZoomIn}" />
+                    <Button x:Name="PaneImageZoomActualButton" Classes="ink quiet" Content="1:1"
+                            MinHeight="24" Padding="8,3"
+                            ToolTip.Tip="{resources:UiText ImageZoomActual}"
+                            AutomationProperties.Name="{resources:UiText ImageZoomActual}" />
+                    <Button x:Name="PaneImageZoomFitButton" Classes="ink quiet" Content="{resources:UiText ImageZoomFitShort}"
+                            MinHeight="24" Padding="10,3"
+                            ToolTip.Tip="{resources:UiText ImageZoomFit}"
+                            AutomationProperties.Name="{resources:UiText ImageZoomFit}" />
+                    <Button x:Name="PaneImageBackgroundButton" Classes="ink quiet" Content="{resources:UiText ImageBackgroundToggleShort}"
+                            MinHeight="24" Padding="10,3"
+                            ToolTip.Tip="{resources:UiText ImageBackgroundToggle}"
+                            AutomationProperties.Name="{resources:UiText ImageBackgroundToggle}" />
+                </StackPanel>
+            </Border>
+        </Grid>
+        <Border x:Name="PaneMissingOnBranchOverlay" Grid.Row="3"
+                IsVisible="{Binding IsActiveTabMissingOnBranch}"
+                Background="{DynamicResource ReadingBackground}">
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="460" Margin="32,20" Spacing="14">
+                <TextBlock Text="{Binding MissingOnBranchTitle}"
+                           FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource ReadingForeground}"
+                           TextWrapping="Wrap" HorizontalAlignment="Center" TextAlignment="Center" />
+                <TextBlock Text="{Binding MissingOnBranchFilePath}"
+                           FontSize="11" FontFamily="Menlo,Consolas,monospace" Foreground="{DynamicResource MutedForeground}"
+                           TextWrapping="Wrap" HorizontalAlignment="Center" TextAlignment="Center" />
+                <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center">
+                    <Button x:Name="PaneMissingOnBranchSwitchBackButton" Classes="ink primary"
+                            Content="{Binding MissingOnBranchSwitchBackLabel}"
+                            IsVisible="{Binding CanSwitchBackToPreviousBranch}" />
+                    <Button x:Name="PaneMissingOnBranchCloseTabButton" Classes="ink"
+                            Content="{resources:UiText GitBranchCloseTabAction}" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+        <Border x:Name="PaneGoToLineBar" Grid.Row="3" IsVisible="False"
+                HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,12,8" Width="284"
+                Padding="10,8" CornerRadius="8"
+                Background="{DynamicResource PanelBackground}"
+                BorderBrush="{DynamicResource SystemControlHighlightListAccentMediumBrush}" BorderThickness="1"
+                BoxShadow="{DynamicResource PopupShadow}">
+            <StackPanel Spacing="6">
+                <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock x:Name="PaneGoToLineHint" FontSize="11" Foreground="{DynamicResource MutedForeground}"
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    <Button x:Name="PaneGoToLineClose" Grid.Column="1" Classes="ink quiet icon" Content="×"
+                            Width="24" Height="24"
+                            AutomationProperties.Name="{resources:UiText Close}" />
+                </Grid>
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                    <TextBox x:Name="PaneGoToLineInput" PlaceholderText="{resources:UiText GoToLinePlaceholder}"
+                             AutomationProperties.Name="{resources:UiText GoToLine}" />
+                    <Button x:Name="PaneGoToLineSubmit" Grid.Column="1" Classes="ink primary"
+                            Content="{resources:UiText GoToLineAction}" />
+                </Grid>
+                <TextBlock x:Name="PaneGoToLineError" IsVisible="False" FontSize="11"
+                           Foreground="{DynamicResource WarningForeground}" TextWrapping="Wrap" />
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

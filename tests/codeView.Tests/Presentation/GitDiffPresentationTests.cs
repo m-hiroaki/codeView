@@ -327,8 +327,8 @@ internal sealed class GitDiffPresentationTests
         {
             Assert.That(mainNames, Does.Contain("DiffSurfaceHost"));
             Assert.That(mainNames, Does.Contain("DiffSurface"));
-            Assert.That((string?)diffHost.Attribute("IsVisible"), Is.EqualTo("{Binding IsVirtualDiffActive}"));
-            Assert.That((string?)diffSurfaceInHost.Attribute("DataContext"), Is.EqualTo("{Binding DiffViewer}"));
+            Assert.That((string?)diffHost.Attribute("IsVisible"), Is.EqualTo("{Binding LeftPane.IsVirtualDiffActive}"));
+            Assert.That((string?)diffSurfaceInHost.Attribute("DataContext"), Is.EqualTo("{Binding LeftPane.DiffViewer}"));
             Assert.That(mainNames, Does.Contain("SourceSurface"));
             Assert.That(sourceSurface.Attribute("IsVisible"), Is.Null);
             Assert.That(mainNames, Does.Contain("FileTreeContextMenu"));

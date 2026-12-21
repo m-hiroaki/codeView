@@ -6,6 +6,7 @@ using AvaloniaEdit.Document;
 using CodeView.Contracts;
 using CodeView.Documents;
 using CodeView.Git;
+using CodeView.Navigation;
 using CodeView.Operations;
 using CodeView.Resources;
 
@@ -164,6 +165,11 @@ internal sealed class EditorPaneViewModel : INotifyPropertyChanged, IDisposable
     internal bool IsAttaching => _attaching;
     internal bool IsDisposed => _disposed;
     internal double PaneWidth { get => _paneWidth; set => _paneWidth = value; }
+    internal bool? MarkdownPreviewPreference => _displayedTab?.MarkdownPreviewPreference;
+    internal LoadedFile? StickyFile => _originalSourceOffsetsAvailable && _displayedTab?.File is { } file
+        && file.Document.Length <= StickyScopeRanges.MaximumChars
+        && (Path.GetExtension(file.Path.FullPath).Equals(".cs", StringComparison.OrdinalIgnoreCase)
+            || CppDeclarationScanner.IncludesPath(file.Path.FullPath)) ? file : null;
     internal Task PendingWork => InFileSearch.PendingWork;
 
     public event PropertyChangedEventHandler? PropertyChanged;

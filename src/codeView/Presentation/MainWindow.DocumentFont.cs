@@ -82,13 +82,14 @@ internal sealed partial class MainWindow
         _fontWheelRemainder = 0;
         var next = LimitDocumentFontSize(size);
         if (next == _documentFontSize) return;
-        if (VisibleMarkdownViewer is null && _viewModel.HasDocument) KeepSourcePositionOnFontChange(editor);
+        if (LeftVisibleMarkdownViewer is null && _viewModel.LeftPane.HasDocument) KeepSourcePositionOnFontChange(editor);
         _documentFontSize = editor.FontSize = next;
         _stickyType.Number.FontSize = _stickyType.Code.FontSize = next;
         _stickyMethod.Number.FontSize = _stickyMethod.Code.FontSize = next;
         _diffSurface.ApplyFontSize(next);
-        if (VisibleMarkdownViewer is null && _viewModel.HasDocument) editor.TextArea.TextView.InvalidateMeasure();
-        if (VisibleMarkdownViewer is { } viewer) ApplyMarkdownFont(viewer);
+        if (LeftVisibleMarkdownViewer is null && _viewModel.LeftPane.HasDocument) editor.TextArea.TextView.InvalidateMeasure();
+        if (LeftVisibleMarkdownViewer is { } viewer) ApplyMarkdownFont(viewer);
+        _rightPaneControl?.ApplyFontSize(next);
     }
 
     internal static bool IsFontViewportLayoutReady(bool measureValid, bool arrangeValid) =>
@@ -112,7 +113,7 @@ internal sealed partial class MainWindow
     private void KeepSourcePositionOnFontChange(TextEditor editor)
     {
         var view = editor.TextArea.TextView;
-        var epoch = _viewModel.ViewEpoch;
+        var epoch = _viewModel.LeftPane.ViewEpoch;
         var interaction = _viewModel.InteractionEpoch;
         if (_fontViewport is { } pending && pending.View == epoch && ReferenceEquals(pending.Document, editor.Document))
         {
@@ -129,8 +130,8 @@ internal sealed partial class MainWindow
             if (!_closing && !IsFontViewportLayoutReady(view.IsMeasureValid, view.IsArrangeValid)) return;
             var saved = _fontViewport;
             CancelFontViewportRestore(editor);
-            if (saved is not { } anchor || !ShouldRestoreFontViewport(_closing, VisibleMarkdownViewer is not null,
-                ReferenceEquals(anchor.Document, editor.Document), anchor.View, _viewModel.ViewEpoch,
+            if (saved is not { } anchor || !ShouldRestoreFontViewport(_closing, LeftVisibleMarkdownViewer is not null,
+                ReferenceEquals(anchor.Document, editor.Document), anchor.View, _viewModel.LeftPane.ViewEpoch,
                 anchor.Interaction, _viewModel.InteractionEpoch)) return;
             view.EnsureVisualLines();
             var scrollable = (IScrollable)view;
