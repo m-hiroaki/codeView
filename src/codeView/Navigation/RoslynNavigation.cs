@@ -5,7 +5,7 @@ using CodeView.Resources;
 
 namespace CodeView.Navigation;
 
-internal sealed class RoslynNavigation(string root, string project)
+internal sealed class RoslynNavigation(string root, string project, Action<bool>? onProjectLoadingChanged = null)
 {
     private const int MaxErrorMessagesPerSession = 100;
     private const int MaxWarnMessagesPerSession = 100;
@@ -13,17 +13,29 @@ internal sealed class RoslynNavigation(string root, string project)
 
     private TaskCompletionSource _ready = NewReadiness();
     private int _loadIssue;
+    private int _projectLoading;
     private bool _projectScopePartial;
     private int _errorLogCount;
     private int _warnLogCount;
     private int _debugLogCount;
     private Stopwatch? _openProjectWatch;
 
+    internal bool IsProjectLoading => Volatile.Read(ref _projectLoading) == 1;
+
+    internal void ResetProgress() => SetProjectLoading(false);
+
+    private void SetProjectLoading(bool loading)
+    {
+        var next = loading ? 1 : 0;
+        if (Interlocked.Exchange(ref _projectLoading, next) != next)
+            onProjectLoadingChanged?.Invoke(loading);
+    }
+
     internal static bool SupportsProject(string path) =>
         Path.GetExtension(path).ToLowerInvariant() is ".sln" or ".slnx" or ".csproj";
 
     internal LanguageServerSession CreateSession(string executable) =>
-        new(executable, ["--stdio", "--telemetryLevel", "off"], root, Observe, afterInitialized: OpenProjectAsync, serverLabel: "roslyn");
+        new(executable, ["--stdio", "--telemetryLevel", "off"], root, Observe, afterInitialized: OpenProjectAsync, serverLabel: "roslyn", onReset: ResetProgress);
 
     internal async Task<SemanticReply> SearchAsync(LanguageServerSession session, SemanticOperation operation, string uri,
         long revision, string text, Func<string, LspPosition> position, CancellationToken ct) =>
@@ -56,7 +68,7 @@ internal sealed class RoslynNavigation(string root, string project)
             return new SemanticReply(locations, session.PositionEncoding, label ?? Path.GetFileName(project), status is not null, status);
         }, ct).ConfigureAwait(false);
 
-    private async Task OpenProjectAsync(LspTransport transport, CancellationToken ct)
+    internal async Task OpenProjectAsync(LspTransport transport, CancellationToken ct)
     {
         Volatile.Write(ref _ready, NewReadiness());
         Volatile.Write(ref _loadIssue, 0);
@@ -67,37 +79,47 @@ internal sealed class RoslynNavigation(string root, string project)
         _openProjectWatch = AppLog.IsEnabled(LogLevels.Info) ? Stopwatch.StartNew() : null;
         if (!SupportsProject(project) || !Path.IsPathFullyQualified(project) || !File.Exists(project))
             throw new IOException("C#のソリューションまたはプロジェクトを指定してください。");
-        if (Path.GetExtension(project).Equals(".csproj", StringComparison.OrdinalIgnoreCase))
+        SetProjectLoading(true);
+        try
         {
-            var graphWatch = AppLog.IsEnabled(LogLevels.Info) ? Stopwatch.StartNew() : null;
-            var graph = await RoslynProjectGraph.ResolveAsync(root, project, ct).ConfigureAwait(false);
-            _projectScopePartial = !graph.Complete;
-            AppLog.Info("Semantic.Roslyn", $"project/open project=\"{LogSanitizer.SanitizeSingleLine(project)}\" projects={graph.Projects.Count} complete={graph.Complete} elapsedMs={graphWatch?.ElapsedMilliseconds ?? 0}");
-            await transport.SendNotificationAsync("project/open", writer =>
+            if (Path.GetExtension(project).Equals(".csproj", StringComparison.OrdinalIgnoreCase))
+            {
+                var graphWatch = AppLog.IsEnabled(LogLevels.Info) ? Stopwatch.StartNew() : null;
+                var graph = await RoslynProjectGraph.ResolveAsync(root, project, ct).ConfigureAwait(false);
+                _projectScopePartial = !graph.Complete;
+                AppLog.Info("Semantic.Roslyn", $"project/open project=\"{LogSanitizer.SanitizeSingleLine(project)}\" projects={graph.Projects.Count} complete={graph.Complete} elapsedMs={graphWatch?.ElapsedMilliseconds ?? 0}");
+                await transport.SendNotificationAsync("project/open", writer =>
+                {
+                    writer.WriteStartObject();
+                    writer.WriteStartArray("projects");
+                    foreach (var file in graph.Projects) writer.WriteStringValue(new Uri(file).AbsoluteUri);
+                    writer.WriteEndArray();
+                    writer.WriteEndObject();
+                }, ct).ConfigureAwait(false);
+                return;
+            }
+
+            AppLog.Info("Semantic.Roslyn", $"solution/open project=\"{LogSanitizer.SanitizeSingleLine(project)}\"");
+            await transport.SendNotificationAsync("solution/open", writer =>
             {
                 writer.WriteStartObject();
-                writer.WriteStartArray("projects");
-                foreach (var file in graph.Projects) writer.WriteStringValue(new Uri(file).AbsoluteUri);
-                writer.WriteEndArray();
+                writer.WriteString("solution", new Uri(project).AbsoluteUri);
                 writer.WriteEndObject();
             }, ct).ConfigureAwait(false);
-            return;
         }
-
-        AppLog.Info("Semantic.Roslyn", $"solution/open project=\"{LogSanitizer.SanitizeSingleLine(project)}\"");
-        await transport.SendNotificationAsync("solution/open", writer =>
+        catch
         {
-            writer.WriteStartObject();
-            writer.WriteString("solution", new Uri(project).AbsoluteUri);
-            writer.WriteEndObject();
-        }, ct).ConfigureAwait(false);
+            SetProjectLoading(false);
+            throw;
+        }
     }
 
-    private void Observe(string method, JsonElement parameters)
+    internal void Observe(string method, JsonElement parameters)
     {
         if (method == "workspace/projectInitializationComplete")
         {
             Volatile.Read(ref _ready).TrySetResult();
+            SetProjectLoading(false);
             AppLog.Info("Semantic.Roslyn", $"project initialization complete elapsedMs={Volatile.Read(ref _openProjectWatch)?.ElapsedMilliseconds ?? 0}");
             return;
         }

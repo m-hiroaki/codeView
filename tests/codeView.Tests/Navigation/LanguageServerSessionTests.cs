@@ -105,6 +105,27 @@ internal sealed class LanguageServerSessionTests
     }
 
     [Test]
+    public async Task OnResetHookRunsOnRestartTimeoutAndDispose()
+    {
+        using var fixture = await ServerFixture.CreateAsync();
+        var resets = 0;
+        await using var server = fixture.SessionWithTimeout(TimeSpan.FromSeconds(1), onReset: () => Interlocked.Increment(ref resets));
+        _ = (await Request(server, "pid")).GetInt32();
+        Assert.That(Volatile.Read(ref resets), Is.EqualTo(0));
+
+        await server.RestartAsync(CancellationToken.None);
+        Assert.That(Volatile.Read(ref resets), Is.EqualTo(1));
+
+        _ = (await Request(server, "pid")).GetInt32();
+        Assert.ThrowsAsync<TimeoutException>(async () => await Request(server, "hold"));
+        Assert.That(Volatile.Read(ref resets), Is.GreaterThanOrEqualTo(2));
+
+        var beforeDispose = Volatile.Read(ref resets);
+        await server.DisposeAsync();
+        Assert.That(Volatile.Read(ref resets), Is.GreaterThan(beforeDispose));
+    }
+
+    [Test]
     public async Task SwitchingWorkspaceAndAppShutdownReleaseOwnedServers()
     {
         using var first = await ServerFixture.CreateAsync();
@@ -222,8 +243,8 @@ internal sealed class LanguageServerSessionTests
         public LanguageServerSession Session(params string[] arguments) =>
             new(python, [Path.Combine(Root.FullName, "server.py"), .. arguments], Root.FullName, (_, _) => { });
 
-        public LanguageServerSession SessionWithTimeout(TimeSpan timeout) =>
-            new(python, [Path.Combine(Root.FullName, "server.py")], Root.FullName, (_, _) => { }, requestTimeout: timeout);
+        public LanguageServerSession SessionWithTimeout(TimeSpan timeout, Action? onReset = null) =>
+            new(python, [Path.Combine(Root.FullName, "server.py")], Root.FullName, (_, _) => { }, requestTimeout: timeout, onReset: onReset);
 
         public void Dispose() => Root.Delete(recursive: true);
     }

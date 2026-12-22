@@ -570,6 +570,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     {
         if (_initialized || _stopping) return;
         _initialized = true;
+        AttachSemanticActivity();
         var initWatch = AppLog.IsEnabled(LogLevels.Info) ? Stopwatch.StartNew() : null;
         if (recentHistory is not null)
             _recentWork = UpdateRecentAsync(recentStartupGate ?? Task.CompletedTask,
@@ -1545,6 +1546,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         _selectionRequest = null;
         _selectionMove = null;
         List<Exception>? failures = null;
+        Attempt(DetachSemanticActivity);
         Attempt(() => LeftPane.CancelSyntax());
         Attempt(() => _rightPane?.CancelSyntax());
         Attempt(CancelGitPresentationWork);

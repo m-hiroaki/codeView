@@ -1758,4 +1758,19 @@
   <data name="RightEditorPaneName" xml:space="preserve">
     <value>右エディタペイン</value>
   </data>
+  <data name="StatusSemanticClangdIndexing" xml:space="preserve">
+    <value>clangd 索引作成中...</value>
+  </data>
+  <data name="StatusSemanticRoslynLoading" xml:space="preserve">
+    <value>Roslyn プロジェクト読込中...</value>
+  </data>
+  <data name="StatusSemanticBothActive" xml:space="preserve">
+    <value>clangd 索引作成中・Roslyn プロジェクト読込中...</value>
+  </data>
+  <data name="StatusSemanticClangdIndexingToolTip" xml:space="preserve">
+    <value>clangd のバックグラウンド索引を作成しています。完了前の定義・参照検索は部分結果になることがあります。</value>
+  </data>
+  <data name="StatusSemanticRoslynLoadingToolTip" xml:space="preserve">
+    <value>Roslyn がプロジェクト／ソリューションを読み込んでいます。完了前の定義・参照検索は部分結果になることがあります。</value>
+  </data>
 </root>

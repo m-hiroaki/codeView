@@ -31,6 +31,11 @@ internal sealed record LoadedFile(SourcePath Path, SourceStamp Stamp, string Enc
     }
 }
 
+internal readonly record struct SemanticActivitySnapshot(bool IsClangdIndexing, bool IsRoslynProjectLoading)
+{
+    internal bool HasActivity => IsClangdIndexing || IsRoslynProjectLoading;
+}
+
 internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter documents, DirectoryReader directories,
     string? semanticCacheDirectory = null, string? semanticAppDirectory = null, string? cppCacheDirectory = null,
     GitClient? gitClient = null, TimeProvider? timeProvider = null,
@@ -101,6 +106,18 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
     private Task _roslynPreparation = Task.CompletedTask;
     private RoslynNavigation? _roslyn;
     private ClangdNavigation? _clangd;
+    private readonly object _semanticActivityLock = new();
+    private bool _isClangdIndexing;
+    private bool _isRoslynProjectLoading;
+    internal event Action<SemanticActivitySnapshot>? SemanticActivityChanged;
+    internal SemanticActivitySnapshot CurrentSemanticActivity
+    {
+        get
+        {
+            lock (_semanticActivityLock)
+                return new(_isClangdIndexing, _isRoslynProjectLoading);
+        }
+    }
     private CppDefinitionIndex? _cppIndex;
     private Task _cppRestore = Task.CompletedTask;
     private readonly SemaphoreSlim _syntheticDbSlot = new(1, 1);
@@ -388,6 +405,12 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
     {
         var servers = _languageServers;
         _languageServers = null;
+        lock (_semanticActivityLock)
+        {
+            _roslyn = null;
+            _clangd = null;
+        }
+        ClearSemanticActivity();
         if (servers is not null)
             _retiredLanguageServers = Task.WhenAll(
                 servers.Values.Select(server => server.DisposeAsync().AsTask())
@@ -397,6 +420,12 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
 
     internal void RetireLanguageServer(SemanticLanguage language)
     {
+        lock (_semanticActivityLock)
+        {
+            if (language == SemanticLanguage.CSharp) _roslyn = null;
+            else if (language == SemanticLanguage.Cpp) _clangd = null;
+        }
+        ClearSemanticActivity(language);
         if (_languageServers is null || !_languageServers.Remove(language, out var server)) return;
         var retired = server.DisposeAsync().AsTask();
         _retiredLanguageServers = _retiredLanguageServers.IsCompletedSuccessfully
@@ -405,11 +434,83 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
             _roslynPreparation = Task.CompletedTask;
     }
 
+    internal RoslynNavigation GetOrCreateRoslyn(WorkspaceState owner, string rootPath, string project)
+    {
+        lock (_semanticActivityLock)
+        {
+            if (_roslyn is { } existing) return existing;
+            var epoch = owner.Epoch;
+            RoslynNavigation? created = null;
+            created = new(rootPath, project, isLoading => OnRoslynProjectLoadingChanged(created!, epoch, isLoading));
+            _roslyn = created;
+            return created;
+        }
+    }
+
+    internal ClangdNavigation GetOrCreateClangd(WorkspaceState owner, string rootPath, string? officialDatabase,
+        string? syntheticPath, SyntheticDbMetadata? syntheticMeta)
+    {
+        lock (_semanticActivityLock)
+        {
+            if (_clangd is { } existing) return existing;
+            var epoch = owner.Epoch;
+            ClangdNavigation? created = null;
+            created = new(rootPath, officialDatabase, SemanticCacheRoot, syntheticPath, syntheticMeta,
+                isIndexing => OnClangdIndexingChanged(created!, epoch, isIndexing));
+            _clangd = created;
+            return created;
+        }
+    }
+
+    private void OnClangdIndexingChanged(ClangdNavigation source, long epoch, bool isIndexing)
+    {
+        SemanticActivitySnapshot? changed = null;
+        lock (_semanticActivityLock)
+        {
+            if (_stopping || !ReferenceEquals(_clangd, source) || Workspace?.Epoch != epoch)
+                return;
+            if (_isClangdIndexing == isIndexing)
+                return;
+            _isClangdIndexing = isIndexing;
+            changed = new(_isClangdIndexing, _isRoslynProjectLoading);
+        }
+        SemanticActivityChanged?.Invoke(changed.Value);
+    }
+
+    private void OnRoslynProjectLoadingChanged(RoslynNavigation source, long epoch, bool isLoading)
+    {
+        SemanticActivitySnapshot? changed = null;
+        lock (_semanticActivityLock)
+        {
+            if (_stopping || !ReferenceEquals(_roslyn, source) || Workspace?.Epoch != epoch)
+                return;
+            if (_isRoslynProjectLoading == isLoading)
+                return;
+            _isRoslynProjectLoading = isLoading;
+            changed = new(_isClangdIndexing, _isRoslynProjectLoading);
+        }
+        SemanticActivityChanged?.Invoke(changed.Value);
+    }
+
+    private void ClearSemanticActivity(SemanticLanguage? language = null)
+    {
+        SemanticActivitySnapshot? changed = null;
+        lock (_semanticActivityLock)
+        {
+            var nextClangd = language == SemanticLanguage.CSharp ? _isClangdIndexing : false;
+            var nextRoslyn = language == SemanticLanguage.Cpp ? _isRoslynProjectLoading : false;
+            if (_isClangdIndexing == nextClangd && _isRoslynProjectLoading == nextRoslyn)
+                return;
+            _isClangdIndexing = nextClangd;
+            _isRoslynProjectLoading = nextRoslyn;
+            changed = new(_isClangdIndexing, _isRoslynProjectLoading);
+        }
+        SemanticActivityChanged?.Invoke(changed.Value);
+    }
+
     internal void ConfigureSemanticNavigation(SemanticWorkspaceOptions? options)
     {
         RetireLanguageServers();
-        _roslyn = null;
-        _clangd = null;
         SemanticOptions = options;
     }
 
@@ -470,7 +571,7 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
                 AppLog.Debug("Semantic.Search", "fallback to simple search: no unique C# solution or project");
                 return null;
             }
-            var roslyn = _roslyn ??= new(root.FullPath, project);
+            var roslyn = GetOrCreateRoslyn(owner, root.FullPath, project);
             var session = GetLanguageServer(owner, language, () => roslyn.CreateSession(executable));
             var preparation = _roslynPreparation;
             query = async (text, position, ct) =>
@@ -483,8 +584,8 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
         {
             var syntheticMeta = owner.SyntheticDb is { Enabled: true } meta ? meta : null;
             var syntheticPath = syntheticMeta is not null ? owner.SyntheticDatabasePath : null;
-            var clangd = _clangd ??= new(root.FullPath, options.CompilationDatabase,
-                SemanticCacheRoot, syntheticPath, syntheticMeta);
+            var clangd = GetOrCreateClangd(owner, root.FullPath, options.CompilationDatabase,
+                syntheticPath, syntheticMeta);
             var session = GetLanguageServer(owner, language, () => clangd.CreateSession(executable));
             var languageId = Path.GetExtension(file.Path.FullPath) is ".c" or ".i" ? "c" : "cpp";
             query = (text, position, ct) => clangd.SearchAsync(session, operation, uri, languageId, revision, text, position, ct,
@@ -549,7 +650,7 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
 
         AppLog.Info("Semantic.Search", $"automatic C# Roslyn configured project=\"{LogSanitizer.SanitizeSingleLine(project)}\" clangdPresent={bundled.Clangd is not null}");
         ConfigureSemanticNavigation(new(executable, project, null, null));
-        var roslyn = _roslyn = new(listing.Path.FullPath, project);
+        var roslyn = GetOrCreateRoslyn(workspace, listing.Path.FullPath, project);
         var session = GetLanguageServer(workspace, SemanticLanguage.CSharp, () => roslyn.CreateSession(executable));
         var cancellation = workspace.Token;
         _roslynPreparation = Task.Run(async () =>

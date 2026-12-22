@@ -6,7 +6,8 @@ using CodeView.Resources;
 namespace CodeView.Navigation;
 
 internal sealed class ClangdNavigation(string root, string? database, string cacheRoot,
-    string? syntheticDatabase = null, SyntheticDbMetadata? syntheticMetadata = null)
+    string? syntheticDatabase = null, SyntheticDbMetadata? syntheticMetadata = null,
+    Action<bool>? onIndexingChanged = null)
 {
     private const int MaxDiagnosticLogsPerSession = 50;
     private const int MaxDiagnosticSamplesPerNotification = 3;
@@ -28,7 +29,7 @@ internal sealed class ClangdNavigation(string root, string? database, string cac
             _arguments.Add("--resource-dir=" + resources);
         _arguments.Add(""); // The active compilation database is selected on first search.
         AppLog.Info("Semantic.Clangd", $"session configured logArg={logArg} resourceDir=\"{LogSanitizer.SanitizeSingleLine(resources)}\"");
-        return new(executable, _arguments, LspFilePath.Resolve(root), Observe, WriteInitialization, serverLabel: "clangd");
+        return new(executable, _arguments, LspFilePath.Resolve(root), Observe, WriteInitialization, serverLabel: "clangd", onReset: ResetProgress);
     }
 
     public async Task<SemanticReply> SearchAsync(LanguageServerSession session, SemanticOperation operation, string uri,
@@ -66,6 +67,13 @@ internal sealed class ClangdNavigation(string root, string? database, string cac
 
     internal ClangdCompilationDatabase Compilation => _compilation;
     internal bool IsIndexReady => Volatile.Read(ref _indexState) == 2;
+    internal bool IsIndexing => Volatile.Read(ref _indexState) == 1;
+
+    internal void ResetProgress()
+    {
+        if (Interlocked.Exchange(ref _indexState, 0) == 1)
+            onIndexingChanged?.Invoke(false);
+    }
 
     internal async Task RefreshCompilationForSessionAsync(LanguageServerSession session, CancellationToken ct)
     {
@@ -100,16 +108,17 @@ internal sealed class ClangdNavigation(string root, string? database, string cac
         Volatile.Read(ref _lastDiagnostics) is { HasErrors: true } diagnostics
         && diagnostics.Uri == uri && diagnostics.Version == version;
 
-    private void WriteInitialization(Utf8JsonWriter writer)
+    internal void WriteInitialization(Utf8JsonWriter writer)
     {
-        Volatile.Write(ref _indexState, 0);
+        if (Interlocked.Exchange(ref _indexState, 0) == 1)
+            onIndexingChanged?.Invoke(false);
         Volatile.Write(ref _diagnosticLogCount, 0);
         Volatile.Write(ref _lastDiagnostics, null);
         writer.WriteStartObject();
         writer.WriteEndObject();
     }
 
-    private void Observe(string method, JsonElement parameters)
+    internal void Observe(string method, JsonElement parameters)
     {
         if (parameters.ValueKind != JsonValueKind.Object) return;
         if (method == "$/progress" && parameters.TryGetProperty("token", out var token)
@@ -122,6 +131,10 @@ internal sealed class ClangdNavigation(string root, string? database, string cac
             var previousState = Interlocked.Exchange(ref _indexState, nextState);
             if (kindText == "begin" || (kindText == "end" && previousState != 2))
                 AppLog.Info("Semantic.Clangd", $"backgroundIndexProgress kind={kindText}");
+            if (nextState == 1 && previousState != 1)
+                onIndexingChanged?.Invoke(true);
+            else if (nextState == 2 && previousState == 1)
+                onIndexingChanged?.Invoke(false);
             return;
         }
         if (method == "textDocument/publishDiagnostics" && parameters.TryGetProperty("uri", out var uri)
