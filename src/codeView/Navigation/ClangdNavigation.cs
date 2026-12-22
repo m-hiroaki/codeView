@@ -5,9 +5,16 @@ using CodeView.Resources;
 
 namespace CodeView.Navigation;
 
+internal enum ClangdActivityState
+{
+    Idle = 0,
+    Preparing = 1,
+    Indexing = 2
+}
+
 internal sealed class ClangdNavigation(string root, string? database, string cacheRoot,
     string? syntheticDatabase = null, SyntheticDbMetadata? syntheticMetadata = null,
-    Action<bool>? onIndexingChanged = null)
+    Action<ClangdActivityState>? onActivityChanged = null)
 {
     private const int MaxDiagnosticLogsPerSession = 50;
     private const int MaxDiagnosticSamplesPerNotification = 3;
@@ -21,8 +28,9 @@ internal sealed class ClangdNavigation(string root, string? database, string cac
     private enum IndexState
     {
         NotStarted = 0,
-        Indexing = 1,
-        Ready = 2
+        Preparing = 1,
+        Indexing = 2,
+        Ready = 3
     }
 
     private sealed record Diagnostics(string Uri, int Version, bool HasErrors);
@@ -74,18 +82,33 @@ internal sealed class ClangdNavigation(string root, string? database, string cac
 
     internal ClangdCompilationDatabase Compilation => _compilation;
     internal bool IsIndexReady => ReadIndexState() == IndexState.Ready;
+    internal bool IsIndexPreparing => ReadIndexState() == IndexState.Preparing;
     internal bool IsIndexing => ReadIndexState() == IndexState.Indexing;
+    internal ClangdActivityState ActivityState => ToActivityState(ReadIndexState());
 
     private IndexState ReadIndexState() => (IndexState)Volatile.Read(ref _indexState);
 
     private IndexState ExchangeIndexState(IndexState nextState) =>
         (IndexState)Interlocked.Exchange(ref _indexState, (int)nextState);
 
-    internal void ResetProgress()
+    private static ClangdActivityState ToActivityState(IndexState state) => state switch
     {
-        if (ExchangeIndexState(IndexState.NotStarted) == IndexState.Indexing)
-            onIndexingChanged?.Invoke(false);
+        IndexState.Preparing => ClangdActivityState.Preparing,
+        IndexState.Indexing => ClangdActivityState.Indexing,
+        _ => ClangdActivityState.Idle
+    };
+
+    private IndexState TransitionIndexState(IndexState nextState)
+    {
+        var previousState = ExchangeIndexState(nextState);
+        var previousActivity = ToActivityState(previousState);
+        var nextActivity = ToActivityState(nextState);
+        if (previousActivity != nextActivity)
+            onActivityChanged?.Invoke(nextActivity);
+        return previousState;
     }
+
+    internal void ResetProgress() => TransitionIndexState(IndexState.NotStarted);
 
     internal async Task RefreshCompilationForSessionAsync(LanguageServerSession session, CancellationToken ct)
     {
@@ -122,8 +145,7 @@ internal sealed class ClangdNavigation(string root, string? database, string cac
 
     internal void WriteInitialization(Utf8JsonWriter writer)
     {
-        if (ExchangeIndexState(IndexState.NotStarted) == IndexState.Indexing)
-            onIndexingChanged?.Invoke(false);
+        TransitionIndexState(IndexState.Preparing);
         Volatile.Write(ref _diagnosticLogCount, 0);
         Volatile.Write(ref _lastDiagnostics, null);
         writer.WriteStartObject();
@@ -140,13 +162,9 @@ internal sealed class ClangdNavigation(string root, string? database, string cac
         {
             var kindText = kind.GetString();
             var nextState = kindText == "end" ? IndexState.Ready : IndexState.Indexing;
-            var previousState = ExchangeIndexState(nextState);
+            var previousState = TransitionIndexState(nextState);
             if (kindText == "begin" || (kindText == "end" && previousState != IndexState.Ready))
                 AppLog.Info("Semantic.Clangd", $"backgroundIndexProgress kind={kindText}");
-            if (nextState == IndexState.Indexing && previousState != IndexState.Indexing)
-                onIndexingChanged?.Invoke(true);
-            else if (nextState == IndexState.Ready && previousState == IndexState.Indexing)
-                onIndexingChanged?.Invoke(false);
             return;
         }
         if (method == "textDocument/publishDiagnostics" && parameters.TryGetProperty("uri", out var uri)

@@ -31,9 +31,11 @@ internal sealed record LoadedFile(SourcePath Path, SourceStamp Stamp, string Enc
     }
 }
 
-internal readonly record struct SemanticActivitySnapshot(bool IsClangdIndexing, bool IsRoslynProjectLoading)
+internal readonly record struct SemanticActivitySnapshot(ClangdActivityState ClangdState, bool IsRoslynProjectLoading)
 {
-    internal bool HasActivity => IsClangdIndexing || IsRoslynProjectLoading;
+    internal bool IsClangdPreparing => ClangdState == ClangdActivityState.Preparing;
+    internal bool IsClangdIndexing => ClangdState == ClangdActivityState.Indexing;
+    internal bool HasActivity => ClangdState != ClangdActivityState.Idle || IsRoslynProjectLoading;
 }
 
 internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter documents, DirectoryReader directories,
@@ -107,7 +109,7 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
     private RoslynNavigation? _roslyn;
     private ClangdNavigation? _clangd;
     private readonly object _semanticActivityLock = new();
-    private bool _isClangdIndexing;
+    private ClangdActivityState _clangdActivityState;
     private bool _isRoslynProjectLoading;
     internal event Action<SemanticActivitySnapshot>? SemanticActivityChanged;
     internal SemanticActivitySnapshot CurrentSemanticActivity
@@ -115,7 +117,7 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
         get
         {
             lock (_semanticActivityLock)
-                return new(_isClangdIndexing, _isRoslynProjectLoading);
+                return new(_clangdActivityState, _isRoslynProjectLoading);
         }
     }
     private CppDefinitionIndex? _cppIndex;
@@ -456,23 +458,23 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
             var epoch = owner.Epoch;
             ClangdNavigation? created = null;
             created = new(rootPath, officialDatabase, SemanticCacheRoot, syntheticPath, syntheticMeta,
-                isIndexing => OnClangdIndexingChanged(created!, epoch, isIndexing));
+                state => OnClangdActivityChanged(created!, epoch, state));
             _clangd = created;
             return created;
         }
     }
 
-    private void OnClangdIndexingChanged(ClangdNavigation source, long epoch, bool isIndexing)
+    private void OnClangdActivityChanged(ClangdNavigation source, long epoch, ClangdActivityState state)
     {
         SemanticActivitySnapshot? changed = null;
         lock (_semanticActivityLock)
         {
             if (_stopping || !ReferenceEquals(_clangd, source) || Workspace?.Epoch != epoch)
                 return;
-            if (_isClangdIndexing == isIndexing)
+            if (_clangdActivityState == state)
                 return;
-            _isClangdIndexing = isIndexing;
-            changed = new(_isClangdIndexing, _isRoslynProjectLoading);
+            _clangdActivityState = state;
+            changed = new(_clangdActivityState, _isRoslynProjectLoading);
         }
         SemanticActivityChanged?.Invoke(changed.Value);
     }
@@ -487,7 +489,7 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
             if (_isRoslynProjectLoading == isLoading)
                 return;
             _isRoslynProjectLoading = isLoading;
-            changed = new(_isClangdIndexing, _isRoslynProjectLoading);
+            changed = new(_clangdActivityState, _isRoslynProjectLoading);
         }
         SemanticActivityChanged?.Invoke(changed.Value);
     }
@@ -497,13 +499,13 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
         SemanticActivitySnapshot? changed = null;
         lock (_semanticActivityLock)
         {
-            var nextClangd = language == SemanticLanguage.CSharp ? _isClangdIndexing : false;
+            var nextClangd = language == SemanticLanguage.CSharp ? _clangdActivityState : ClangdActivityState.Idle;
             var nextRoslyn = language == SemanticLanguage.Cpp ? _isRoslynProjectLoading : false;
-            if (_isClangdIndexing == nextClangd && _isRoslynProjectLoading == nextRoslyn)
+            if (_clangdActivityState == nextClangd && _isRoslynProjectLoading == nextRoslyn)
                 return;
-            _isClangdIndexing = nextClangd;
+            _clangdActivityState = nextClangd;
             _isRoslynProjectLoading = nextRoslyn;
-            changed = new(_isClangdIndexing, _isRoslynProjectLoading);
+            changed = new(_clangdActivityState, _isRoslynProjectLoading);
         }
         SemanticActivityChanged?.Invoke(changed.Value);
     }

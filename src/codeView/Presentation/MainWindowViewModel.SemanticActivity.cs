@@ -1,3 +1,4 @@
+using CodeView.Navigation;
 using CodeView.Operations;
 using CodeView.Resources;
 
@@ -11,19 +12,23 @@ internal sealed partial class MainWindowViewModel
 
     public bool HasSemanticActivity => _semanticActivity.HasActivity;
 
-    public string SemanticActivityText => (_semanticActivity.IsClangdIndexing, _semanticActivity.IsRoslynProjectLoading) switch
+    public string SemanticActivityText => (_semanticActivity.ClangdState, _semanticActivity.IsRoslynProjectLoading) switch
     {
-        (true, true) => UiStrings.StatusSemanticBothActive,
-        (true, false) => UiStrings.StatusSemanticClangdIndexing,
-        (false, true) => UiStrings.StatusSemanticRoslynLoading,
+        (ClangdActivityState.Indexing, true) => UiStrings.StatusSemanticBothActive,
+        (ClangdActivityState.Preparing, true) => UiStrings.StatusSemanticClangdPreparingAndRoslynLoading,
+        (ClangdActivityState.Indexing, false) => UiStrings.StatusSemanticClangdIndexing,
+        (ClangdActivityState.Preparing, false) => UiStrings.StatusSemanticClangdPreparing,
+        (ClangdActivityState.Idle, true) => UiStrings.StatusSemanticRoslynLoading,
         _ => ""
     };
 
-    public string SemanticActivityToolTip => (_semanticActivity.IsClangdIndexing, _semanticActivity.IsRoslynProjectLoading) switch
+    public string SemanticActivityToolTip => (_semanticActivity.ClangdState, _semanticActivity.IsRoslynProjectLoading) switch
     {
-        (true, true) => $"{UiStrings.StatusSemanticClangdIndexingToolTip}\n{UiStrings.StatusSemanticRoslynLoadingToolTip}",
-        (true, false) => UiStrings.StatusSemanticClangdIndexingToolTip,
-        (false, true) => UiStrings.StatusSemanticRoslynLoadingToolTip,
+        (ClangdActivityState.Indexing, true) => $"{UiStrings.StatusSemanticClangdIndexingToolTip}\n{UiStrings.StatusSemanticRoslynLoadingToolTip}",
+        (ClangdActivityState.Preparing, true) => $"{UiStrings.StatusSemanticClangdPreparingToolTip}\n{UiStrings.StatusSemanticRoslynLoadingToolTip}",
+        (ClangdActivityState.Indexing, false) => UiStrings.StatusSemanticClangdIndexingToolTip,
+        (ClangdActivityState.Preparing, false) => UiStrings.StatusSemanticClangdPreparingToolTip,
+        (ClangdActivityState.Idle, true) => UiStrings.StatusSemanticRoslynLoadingToolTip,
         _ => ""
     };
 

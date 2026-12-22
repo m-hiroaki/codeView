@@ -13,45 +13,74 @@ namespace CodeView.Tests.Navigation;
 internal sealed class SemanticProgressStatusTests
 {
     [Test]
-    public void ClangdNavigationEmitsIndexingTransitionsAndDeduplicatesReports()
+    public void ClangdNavigationEmitsPreparingIndexingAndReadyTransitions()
     {
-        var events = new List<bool>();
-        var clangd = new ClangdNavigation("/tmp", null, "/tmp/cache", onIndexingChanged: events.Add);
+        var events = new List<ClangdActivityState>();
+        var clangd = new ClangdNavigation("/tmp", null, "/tmp/cache", onActivityChanged: events.Add);
+
+        Assert.That(clangd.ActivityState, Is.EqualTo(ClangdActivityState.Idle));
+
+        WriteInit(clangd);
+        Assert.That(clangd.IsIndexPreparing, Is.True);
+        Assert.That(clangd.IsIndexing, Is.False);
+        Assert.That(clangd.IsIndexReady, Is.False);
+        Assert.That(clangd.ActivityState, Is.EqualTo(ClangdActivityState.Preparing));
 
         clangd.Observe("$/progress", Parse("""{"token":"backgroundIndexProgress","value":{"kind":"begin"}}"""));
         clangd.Observe("$/progress", Parse("""{"token":"backgroundIndexProgress","value":{"kind":"report","percentage":25}}"""));
         clangd.Observe("$/progress", Parse("""{"token":"backgroundIndexProgress","value":{"kind":"report","percentage":75}}"""));
+        Assert.That(clangd.IsIndexPreparing, Is.False);
         Assert.That(clangd.IsIndexing, Is.True);
-        Assert.That(events, Is.EqualTo(new[] { true }));
+        Assert.That(clangd.ActivityState, Is.EqualTo(ClangdActivityState.Indexing));
+        Assert.That(events, Is.EqualTo(new[] { ClangdActivityState.Preparing, ClangdActivityState.Indexing }));
 
         clangd.Observe("$/progress", Parse("""{"token":"backgroundIndexProgress","value":{"kind":"end"}}"""));
         clangd.Observe("$/progress", Parse("""{"token":"backgroundIndexProgress","value":{"kind":"end"}}"""));
         Assert.That(clangd.IsIndexing, Is.False);
         Assert.That(clangd.IsIndexReady, Is.True);
-        Assert.That(events, Is.EqualTo(new[] { true, false }));
+        Assert.That(clangd.ActivityState, Is.EqualTo(ClangdActivityState.Idle));
+        Assert.That(events, Is.EqualTo(new[]
+        {
+            ClangdActivityState.Preparing,
+            ClangdActivityState.Indexing,
+            ClangdActivityState.Idle
+        }));
     }
 
     [Test]
-    public void ClangdNavigationHandlesReportWithoutBeginAndResetsOnInitOrReset()
+    public void ClangdNavigationHandlesReportWithoutBeginDirectEndAndReset()
     {
-        var events = new List<bool>();
-        var clangd = new ClangdNavigation("/tmp", null, "/tmp/cache", onIndexingChanged: events.Add);
+        var events = new List<ClangdActivityState>();
+        var clangd = new ClangdNavigation("/tmp", null, "/tmp/cache", onActivityChanged: events.Add);
 
         clangd.Observe("$/progress", Parse("""{"token":"backgroundIndexProgress","value":{"kind":"report"}}"""));
         Assert.That(clangd.IsIndexing, Is.True);
-        Assert.That(events, Is.EqualTo(new[] { true }));
+        Assert.That(events, Is.EqualTo(new[] { ClangdActivityState.Indexing }));
 
         clangd.ResetProgress();
         clangd.ResetProgress();
-        Assert.That(clangd.IsIndexing, Is.False);
-        Assert.That(events, Is.EqualTo(new[] { true, false }));
+        Assert.That(clangd.ActivityState, Is.EqualTo(ClangdActivityState.Idle));
 
-        clangd.Observe("$/progress", Parse("""{"token":"backgroundIndexProgress","value":{"kind":"begin"}}"""));
-        using (var stream = new MemoryStream())
-        using (var writer = new Utf8JsonWriter(stream))
-            clangd.WriteInitialization(writer);
-        Assert.That(clangd.IsIndexing, Is.False);
-        Assert.That(events, Is.EqualTo(new[] { true, false, true, false }));
+        WriteInit(clangd);
+        Assert.That(clangd.IsIndexPreparing, Is.True);
+        clangd.ResetProgress();
+        Assert.That(clangd.ActivityState, Is.EqualTo(ClangdActivityState.Idle));
+
+        // Direct end without begin clears Preparing and marks index ready.
+        WriteInit(clangd);
+        clangd.Observe("$/progress", Parse("""{"token":"backgroundIndexProgress","value":{"kind":"end"}}"""));
+        Assert.That(clangd.IsIndexReady, Is.True);
+        Assert.That(clangd.ActivityState, Is.EqualTo(ClangdActivityState.Idle));
+
+        Assert.That(events, Is.EqualTo(new[]
+        {
+            ClangdActivityState.Indexing,
+            ClangdActivityState.Idle,
+            ClangdActivityState.Preparing,
+            ClangdActivityState.Idle,
+            ClangdActivityState.Preparing,
+            ClangdActivityState.Idle
+        }));
     }
 
     [Test]
@@ -116,36 +145,47 @@ internal sealed class SemanticProgressStatusTests
             var clangd = operations.GetOrCreateClangd(first, firstDir.FullName, null, null, null);
             var roslyn = operations.GetOrCreateRoslyn(first, firstDir.FullName, slnPath);
 
+            WriteInit(clangd);
+            Assert.That(operations.CurrentSemanticActivity,
+                Is.EqualTo(new SemanticActivitySnapshot(ClangdActivityState.Preparing, false)));
+
             clangd.Observe("$/progress", Parse("""{"token":"backgroundIndexProgress","value":{"kind":"begin"}}"""));
-            Assert.That(operations.CurrentSemanticActivity, Is.EqualTo(new SemanticActivitySnapshot(true, false)));
+            Assert.That(operations.CurrentSemanticActivity,
+                Is.EqualTo(new SemanticActivitySnapshot(ClangdActivityState.Indexing, false)));
 
             using var input = new BlockingReadStream();
             using var output = new MemoryStream();
             await using var transport = new LspTransport(input, output, (_, _) => { }, (_, _) => null);
             await roslyn.OpenProjectAsync(transport, CancellationToken.None);
-            Assert.That(operations.CurrentSemanticActivity, Is.EqualTo(new SemanticActivitySnapshot(true, true)));
+            Assert.That(operations.CurrentSemanticActivity,
+                Is.EqualTo(new SemanticActivitySnapshot(ClangdActivityState.Indexing, true)));
 
             // Retiring only Cpp clears clangd while keeping Roslyn active.
             operations.RetireLanguageServer(SemanticLanguage.Cpp);
-            Assert.That(operations.CurrentSemanticActivity, Is.EqualTo(new SemanticActivitySnapshot(false, true)));
+            Assert.That(operations.CurrentSemanticActivity,
+                Is.EqualTo(new SemanticActivitySnapshot(ClangdActivityState.Idle, true)));
 
             // Late notification from retired clangd instance is ignored.
             clangd.Observe("$/progress", Parse("""{"token":"backgroundIndexProgress","value":{"kind":"begin"}}"""));
-            Assert.That(operations.CurrentSemanticActivity, Is.EqualTo(new SemanticActivitySnapshot(false, true)));
+            Assert.That(operations.CurrentSemanticActivity,
+                Is.EqualTo(new SemanticActivitySnapshot(ClangdActivityState.Idle, true)));
 
             // Switching workspace clears remaining Roslyn state and rejects stale notifications.
             _ = await operations.OpenFolderAsync(
                 SourcePath.Create(secondDir.FullName, secondDir.FullName), SettingsSnapshot.Default);
-            Assert.That(operations.CurrentSemanticActivity, Is.EqualTo(new SemanticActivitySnapshot(false, false)));
+            Assert.That(operations.CurrentSemanticActivity,
+                Is.EqualTo(new SemanticActivitySnapshot(ClangdActivityState.Idle, false)));
 
             await roslyn.OpenProjectAsync(transport, CancellationToken.None);
-            Assert.That(operations.CurrentSemanticActivity, Is.EqualTo(new SemanticActivitySnapshot(false, false)));
+            Assert.That(operations.CurrentSemanticActivity,
+                Is.EqualTo(new SemanticActivitySnapshot(ClangdActivityState.Idle, false)));
             Assert.That(snapshots, Is.EqualTo(new[]
             {
-                new SemanticActivitySnapshot(true, false),
-                new SemanticActivitySnapshot(true, true),
-                new SemanticActivitySnapshot(false, true),
-                new SemanticActivitySnapshot(false, false)
+                new SemanticActivitySnapshot(ClangdActivityState.Preparing, false),
+                new SemanticActivitySnapshot(ClangdActivityState.Indexing, false),
+                new SemanticActivitySnapshot(ClangdActivityState.Indexing, true),
+                new SemanticActivitySnapshot(ClangdActivityState.Idle, true),
+                new SemanticActivitySnapshot(ClangdActivityState.Idle, false)
             }));
         }
         finally
@@ -178,7 +218,15 @@ internal sealed class SemanticProgressStatusTests
                         Assert.That(vm.SemanticActivityToolTip, Is.EqualTo(""));
                     });
 
-                    vm.ApplySemanticActivity(new(true, false));
+                    vm.ApplySemanticActivity(new(ClangdActivityState.Preparing, false));
+                    Assert.Multiple(() =>
+                    {
+                        Assert.That(vm.HasSemanticActivity, Is.True);
+                        Assert.That(vm.SemanticActivityText, Is.EqualTo(UiStrings.StatusSemanticClangdPreparing));
+                        Assert.That(vm.SemanticActivityToolTip, Is.EqualTo(UiStrings.StatusSemanticClangdPreparingToolTip));
+                    });
+
+                    vm.ApplySemanticActivity(new(ClangdActivityState.Indexing, false));
                     Assert.Multiple(() =>
                     {
                         Assert.That(vm.HasSemanticActivity, Is.True);
@@ -186,7 +234,7 @@ internal sealed class SemanticProgressStatusTests
                         Assert.That(vm.SemanticActivityToolTip, Is.EqualTo(UiStrings.StatusSemanticClangdIndexingToolTip));
                     });
 
-                    vm.ApplySemanticActivity(new(false, true));
+                    vm.ApplySemanticActivity(new(ClangdActivityState.Idle, true));
                     Assert.Multiple(() =>
                     {
                         Assert.That(vm.HasSemanticActivity, Is.True);
@@ -194,7 +242,16 @@ internal sealed class SemanticProgressStatusTests
                         Assert.That(vm.SemanticActivityToolTip, Is.EqualTo(UiStrings.StatusSemanticRoslynLoadingToolTip));
                     });
 
-                    vm.ApplySemanticActivity(new(true, true));
+                    vm.ApplySemanticActivity(new(ClangdActivityState.Preparing, true));
+                    Assert.Multiple(() =>
+                    {
+                        Assert.That(vm.HasSemanticActivity, Is.True);
+                        Assert.That(vm.SemanticActivityText, Is.EqualTo(UiStrings.StatusSemanticClangdPreparingAndRoslynLoading));
+                        Assert.That(vm.SemanticActivityToolTip, Does.Contain(UiStrings.StatusSemanticClangdPreparingToolTip));
+                        Assert.That(vm.SemanticActivityToolTip, Does.Contain(UiStrings.StatusSemanticRoslynLoadingToolTip));
+                    });
+
+                    vm.ApplySemanticActivity(new(ClangdActivityState.Indexing, true));
                     Assert.Multiple(() =>
                     {
                         Assert.That(vm.HasSemanticActivity, Is.True);
@@ -216,6 +273,13 @@ internal sealed class SemanticProgressStatusTests
             }
             finally { temp.Delete(recursive: true); }
         });
+
+    private static void WriteInit(ClangdNavigation clangd)
+    {
+        using var stream = new MemoryStream();
+        using var writer = new Utf8JsonWriter(stream);
+        clangd.WriteInitialization(writer);
+    }
 
     private static JsonElement Parse(string json)
     {

@@ -17,7 +17,7 @@
 
 | 区分 | 内容 |
 | --- | --- |
-| **対象（Phase 1）** | `clangd` のバックグラウンド索引作成中（`clangd 索引作成中...`）、`Roslyn` のプロジェクト読込中（`Roslyn プロジェクト読込中...`）の軽量テキスト表示と完了・中断・切替時の自動非表示 |
+| **対象（Phase 1）** | `clangd` の索引準備中（`clangd 索引準備中...`）・バックグラウンド索引作成中（`clangd 索引作成中...`）、`Roslyn` のプロジェクト読込中（`Roslyn プロジェクト読込中...`）の軽量テキスト表示と完了・中断・切替時の自動非表示 |
 | **非目標** | 進捗パーセンテージ表示、プログレスバー・スピナー等のアニメーション、定期ポーリング、LSP への追加リクエスト送信、意味解析未有効時の状態表示、ログ未出力時の詳細診断メッセージ表示 |
 
 ### 1.3 設計原則
@@ -30,39 +30,44 @@
 
 ### 2.1 軽量状態型（`Navigation/`）
 
-UI 非依存の小さな値型で活動種別を表す。
+UI 非依存の小さな値型で `clangd` の進行状態を表す。
 
 ```csharp
-internal enum SemanticActivityKind
+internal enum ClangdActivityState
 {
-    None,
-    ClangdIndexing,
-    RoslynProjectLoading,
+    Idle = 0,
+    Preparing = 1,
+    Indexing = 2
 }
 ```
 
-`Operations`（`AppOperations`）はサーバー単位の進行中フラグとセッション世代を保持し、`Presentation` へは不変スナップショット（または `bool IsClangdIndexing` / `bool IsRoslynLoading` から導出した表示文字列）のみを渡す。
+`Operations`（`AppOperations`）はサーバー単位の進行状態（`ClangdActivityState`・`bool IsRoslynProjectLoading`）とセッション世代を保持し、`Presentation` へは不変スナップショット `SemanticActivitySnapshot(ClangdActivityState ClangdState, bool IsRoslynProjectLoading)` のみを渡す。
 
-### 2.2 `clangd` 索引作成の状態遷移
+### 2.2 `clangd` 索引準備・作成の状態遷移
+
+コール階層・意味参照が `ClangdIndexNotReady`（「索引は準備中」）を返す区間（初期化送信後から `backgroundIndexProgress` 開始前）を `Preparing` として表現する。
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Idle
-    Idle --> Indexing: $/progress backgroundIndexProgress begin / report
+    [*] --> NotStarted
+    NotStarted --> Preparing: WriteInitialization（セッション初期化開始）
+    Preparing --> Indexing: $/progress backgroundIndexProgress begin / report
+    Preparing --> Ready: $/progress backgroundIndexProgress end（begin 欠落時）
     Indexing --> Indexing: $/progress report (通知重複排除・UI再送信なし)
     Indexing --> Ready: $/progress backgroundIndexProgress end
-    Ready --> Indexing: 再起動後に begin / report
-    Indexing --> Idle: StopAsync / 異常終了 / タイムアウト / ワークスペース切替 / ブランチ切替
-    Ready --> Idle: StopAsync / 異常終了 / ワークスペース切替 / ブランチ切替
+    Ready --> Preparing: 再起動後に WriteInitialization
+    Preparing --> NotStarted: StopAsync / 起動失敗 / 異常終了 / ワークスペース切替 / ブランチ切替
+    Indexing --> NotStarted: StopAsync / 異常終了 / タイムアウト / ワークスペース切替 / ブランチ切替
+    Ready --> NotStarted: StopAsync / 異常終了 / ワークスペース切替 / ブランチ切替
 ```
 
-| 契機 | 内部状態 | 通知有無 |
+| 契機 | 内部状態（`IndexState`） | 通知（`ClangdActivityState`） |
 | --- | --- | --- |
-| `WriteInitialization` | `_indexState = 0`（`Idle`） | 前状態が `Indexing` なら `None` を通知 |
-| `$/progress` `token="backgroundIndexProgress"`, `kind="begin"` | `_indexState = 1`（`Indexing`） | 前状態 != `Indexing` のときのみ `ClangdIndexing` 通知 |
-| `$/progress` `token="backgroundIndexProgress"`, `kind="report"` | `_indexState = 1`（`Indexing`） | 前状態 == `Idle`（`begin` 欠落耐性）のときのみ通知 |
-| `$/progress` `token="backgroundIndexProgress"`, `kind="end"` | `_indexState = 2`（`Ready`） | 前状態 == `Indexing` のときのみ `None` 通知 |
-| セッション停止・異常終了・タイムアウト・破棄 | `Idle` へリセット | 進行中なら `None` 通知 |
+| 初期状態 / `ResetProgress` | `NotStarted`（0） | 活動状態が変わったときのみ `Idle` 通知 |
+| `WriteInitialization` | `Preparing`（1） | 活動状態が変わったときのみ `Preparing` 通知 |
+| `$/progress` `token="backgroundIndexProgress"`, `kind="begin"` / `"report"` | `Indexing`（2） | 活動状態が変わったときのみ `Indexing` 通知（`report` 連打は重複排除） |
+| `$/progress` `token="backgroundIndexProgress"`, `kind="end"` | `Ready`（3） | 活動状態が変わったときのみ `Idle` 通知 |
+| セッション停止・起動失敗・異常終了・タイムアウト・破棄 | `NotStarted`（0）へリセット | 進行中（`Preparing` / `Indexing`）なら `Idle` 通知 |
 
 ### 2.3 `Roslyn` プロジェクト読込の状態遷移
 
@@ -86,14 +91,16 @@ stateDiagram-v2
 
 ### 2.4 同時進行時（C# + C/C++ 混在リポジトリ）
 
-`AppOperations` が `_clangdIndexing` と `_roslynLoading` を言語別に独立保持する。
+`AppOperations` が `_clangdActivityState` と `_isRoslynProjectLoading` を言語別に独立保持する。
 
-| `_clangdIndexing` | `_roslynLoading` | ステータスバー表示文字列 | ツールチップ |
+| `_clangdActivityState` | `_isRoslynProjectLoading` | ステータスバー表示文字列 | ツールチップ |
 | --- | --- | --- | --- |
-| `false` | `false` | 非表示（空） | なし |
-| `true` | `false` | `clangd 索引作成中...` | `clangd のバックグラウンド索引を作成しています。完了前の定義・参照検索は部分結果になることがあります。` |
-| `false` | `true` | `Roslyn プロジェクト読込中...` | `Roslyn がプロジェクト／ソリューションを読み込んでいます。完了前の定義・参照検索は部分結果になることがあります。` |
-| `true` | `true` | `clangd 索引作成中・Roslyn プロジェクト読込中...` | 両方の要約を改行結合で表示 |
+| `Idle` | `false` | 非表示（空） | なし |
+| `Preparing` | `false` | `clangd 索引準備中...` | `clangd のバックグラウンド索引を準備しています。完了前の定義・参照・コール階層は部分結果になることがあります。` |
+| `Indexing` | `false` | `clangd 索引作成中...` | `clangd のバックグラウンド索引を作成しています。完了前の定義・参照・コール階層は部分結果になることがあります。` |
+| `Idle` | `true` | `Roslyn プロジェクト読込中...` | `Roslyn がプロジェクト／ソリューションを読み込んでいます。完了前の定義・参照・コール階層は部分結果になることがあります。` |
+| `Preparing` | `true` | `clangd 索引準備中・Roslyn プロジェクト読込中...` | 両方の要約を改行結合で表示 |
+| `Indexing` | `true` | `clangd 索引作成中・Roslyn プロジェクト読込中...` | 両方の要約を改行結合で表示 |
 
 ## 3. モジュール別詳細設計
 
@@ -110,14 +117,14 @@ stateDiagram-v2
 
 ### 3.2 `Navigation/ClangdNavigation.cs`
 
-- 任意の `Action<bool>? onIndexingChanged = null` コールバックを追加する。
-- 既存 `_indexState`（`0`: 未開始 / `1`: 作成中 / `2`: 完了）を `Interlocked.Exchange` 等で更新し、**「作成中（`1`）か否か」の論理値が変化した瞬間だけ** `onIndexingChanged(bool isIndexing)` を発火する。
-  - `WriteInitialization`: `prev = Interlocked.Exchange(ref _indexState, 0)` → `prev == 1` のとき `false` 通知。
+- 任意の `Action<ClangdActivityState>? onActivityChanged = null` コールバックを追加する。
+- `private enum IndexState { NotStarted = 0, Preparing = 1, Indexing = 2, Ready = 3 }` を `Interlocked.Exchange` で更新し、`ToActivityState`（`Preparing` / `Indexing` / `Idle`）が変化した瞬間だけ `onActivityChanged(ClangdActivityState)` を発火する。
+  - `WriteInitialization`: `TransitionIndexState(IndexState.Preparing)` → `Preparing` を通知。
   - `Observe` の `backgroundIndexProgress`:
-    - `begin` / `report`: `prev = Interlocked.Exchange(ref _indexState, 1)` → `prev != 1` のとき `true` 通知。
-    - `end`: `prev = Interlocked.Exchange(ref _indexState, 2)` → `prev == 1` のとき `false` 通知。
-- `ResetProgress()`（`LanguageServerSession` の `onReset` から呼ぶ）を用意し、`_indexState = 0` に戻して `prev == 1` のとき `false` を通知する。
-- `report` が毎秒数十回届いても、`prev == 1` のままならコールバックもアロケーションも発生しない。
+    - `begin` / `report`: `TransitionIndexState(IndexState.Indexing)` → 前活動状態が `Indexing` 以外のときのみ `Indexing` 通知。
+    - `end`: `TransitionIndexState(IndexState.Ready)` → 前活動状態が `Idle` 以外のときのみ `Idle` 通知。
+- `ResetProgress()`（`LanguageServerSession` の `onReset` から呼ぶ）を用意し、`IndexState.NotStarted` に戻して前活動状態が `Idle` 以外のとき `Idle` を通知する。
+- `report` が毎秒数十回届いても、`Indexing` のままならコールバックもアロケーションも発生しない。
 
 ### 3.3 `Navigation/RoslynNavigation.cs`
 
@@ -156,9 +163,12 @@ stateDiagram-v2
   - `AppOperations.SemanticActivityChanged` 受信時、`MainWindowViewModel` が `Dispatcher.UIThread.Post` でプロパティを更新する。
   - 更新前後の値が同一なら `PropertyChanged` を発火しない。
 - **ローカライズ（`UiStrings.resx`）**：
+  - `StatusSemanticClangdPreparing`：`clangd 索引準備中...`
   - `StatusSemanticClangdIndexing`：`clangd 索引作成中...`
   - `StatusSemanticRoslynLoading`：`Roslyn プロジェクト読込中...`
+  - `StatusSemanticClangdPreparingAndRoslynLoading`：`clangd 索引準備中・Roslyn プロジェクト読込中...`
   - `StatusSemanticBothActive`：`clangd 索引作成中・Roslyn プロジェクト読込中...`
+  - `StatusSemanticClangdPreparingToolTip`
   - `StatusSemanticClangdIndexingToolTip`
   - `StatusSemanticRoslynLoadingToolTip`
 
