@@ -6,7 +6,7 @@ using CodeView.Resources;
 
 namespace CodeView.Navigation.CallHierarchy;
 
-internal sealed class ClangdCallHierarchyProvider(ClangdNavigation clangd, FileReader files) : ICallHierarchyProvider
+internal sealed class ClangdCallHierarchyProvider(ClangdNavigation clangd, FileReader files, TimeSpan? indexWaitTimeout = null) : ICallHierarchyProvider
 {
     public async Task<CallHierarchyQueryResult> QueryFromPositionAsync(
         LanguageServerSession session,
@@ -32,13 +32,17 @@ internal sealed class ClangdCallHierarchyProvider(ClangdNavigation clangd, FileR
             if (!session.SupportsCallHierarchy)
                 return new CallHierarchyQueryResult(CallHierarchyCompletionKind.Unsupported, null, "clangd がコール階層に対応していません。");
 
+            // 索引準備完了待機（最大 8 秒）は 12 秒ソフトタイムアウト予算から分離する
+            using var initCts = CancellationTokenSource.CreateLinkedTokenSource(ct, hardToken);
+            await session.SynchronizeAsync(transport, uri, languageId, revision, originText, initCts.Token).ConfigureAwait(false);
+            await clangd.WaitForIndexReadyAsync(indexWaitTimeout, initCts.Token).ConfigureAwait(false);
+
             using var softCts = CancellationTokenSource.CreateLinkedTokenSource(ct, hardToken);
             softCts.CancelAfter(CallHierarchyLimits.RequestTimeout);
             var softToken = softCts.Token;
 
             try
             {
-                await session.SynchronizeAsync(transport, uri, languageId, revision, originText, softToken).ConfigureAwait(false);
                 var indexWasReady = clangd.IsIndexReady;
                 var documentWasReady = clangd.HasCurrentDiagnostics(uri, session.DocumentVersion);
                 var caretPos = sourceText.PositionAt(offset, session.PositionEncoding);
@@ -113,6 +117,9 @@ internal sealed class ClangdCallHierarchyProvider(ClangdNavigation clangd, FileR
         {
             if (!session.SupportsCallHierarchy)
                 return new CallHierarchyQueryResult(CallHierarchyCompletionKind.Unsupported, null, "clangd がコール階層に対応していません。");
+
+            using var initCts = CancellationTokenSource.CreateLinkedTokenSource(ct, hardToken);
+            await clangd.WaitForIndexReadyAsync(indexWaitTimeout, initCts.Token).ConfigureAwait(false);
 
             using var softCts = CancellationTokenSource.CreateLinkedTokenSource(ct, hardToken);
             softCts.CancelAfter(CallHierarchyLimits.RequestTimeout);

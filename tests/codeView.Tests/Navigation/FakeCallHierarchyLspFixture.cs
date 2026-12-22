@@ -7,11 +7,12 @@ namespace CodeView.Tests.Navigation;
 internal sealed class FakeCallHierarchyLspFixture : IDisposable
 {
     private const string ServerScript = """
-        import json, os, sys, time
+        import json, os, sys, threading, time
 
         config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
         log_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "server.log")
         state = {"failed_incoming_once": False}
+        send_lock = threading.Lock()
 
         def load_config():
             with open(config_path, "r", encoding="utf-8") as f:
@@ -19,8 +20,9 @@ internal sealed class FakeCallHierarchyLspFixture : IDisposable
 
         def send(**message):
             data = json.dumps(dict(jsonrpc="2.0", **message)).encode()
-            sys.stdout.buffer.write(f"Content-Length: {len(data)}\r\n\r\n".encode() + data)
-            sys.stdout.buffer.flush()
+            with send_lock:
+                sys.stdout.buffer.write(f"Content-Length: {len(data)}\r\n\r\n".encode() + data)
+                sys.stdout.buffer.flush()
 
         def log(entry):
             with open(log_path, "a", encoding="utf-8") as f:
@@ -60,9 +62,30 @@ internal sealed class FakeCallHierarchyLspFixture : IDisposable
                 if not cfg.get("skipProjectInit", False):
                     send(method="workspace/projectInitializationComplete", params={})
             elif method == "textDocument/didOpen":
+                doc = message["params"]["textDocument"]
                 if cfg.get("sendClangdReady", False):
-                    doc = message["params"]["textDocument"]
-                    send(method="$/progress", params={"token": "backgroundIndexProgress", "value": {"kind": "end"}})
+                    delay_ms = int(cfg.get("clangdReadyDelayMs", 0))
+                    if delay_ms > 0:
+                        send(method="$/progress", params={"token": "backgroundIndexProgress", "value": {"kind": "begin"}})
+                        def emit_ready(doc_uri=doc["uri"], doc_ver=doc.get("version", 1)):
+                            send(method="$/progress", params={"token": "backgroundIndexProgress", "value": {"kind": "end"}})
+                            send(method="textDocument/publishDiagnostics", params={
+                                "uri": doc_uri,
+                                "version": doc_ver,
+                                "diagnostics": []
+                            })
+                        timer = threading.Timer(delay_ms / 1000.0, emit_ready)
+                        timer.daemon = True
+                        timer.start()
+                    else:
+                        send(method="$/progress", params={"token": "backgroundIndexProgress", "value": {"kind": "end"}})
+                        send(method="textDocument/publishDiagnostics", params={
+                            "uri": doc["uri"],
+                            "version": doc.get("version", 1),
+                            "diagnostics": []
+                        })
+                elif cfg.get("sendClangdBeginOnly", False):
+                    send(method="$/progress", params={"token": "backgroundIndexProgress", "value": {"kind": "begin"}})
                     send(method="textDocument/publishDiagnostics", params={
                         "uri": doc["uri"],
                         "version": doc.get("version", 1),

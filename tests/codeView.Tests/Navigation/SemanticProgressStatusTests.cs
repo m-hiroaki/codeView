@@ -84,6 +84,64 @@ internal sealed class SemanticProgressStatusTests
     }
 
     [Test]
+    public async Task ClangdNavigationWaitForIndexReadyHandlesGuardsCompletionTimeoutCancelAndReset()
+    {
+        var workspace = Directory.CreateTempSubdirectory("codeview-clangd-wait-unit-");
+        var cacheRoot = Directory.CreateTempSubdirectory("codeview-clangd-wait-unit-cache-");
+        try
+        {
+            // Without compile commands, WaitForIndexReadyAsync returns false immediately without waiting.
+            var withoutCommands = new ClangdNavigation(workspace.FullName, null, cacheRoot.FullName);
+            WriteInit(withoutCommands);
+            Assert.That(await withoutCommands.WaitForIndexReadyAsync(TimeSpan.FromSeconds(5)), Is.False);
+
+            var sourcePath = Path.Combine(workspace.FullName, "main.cpp");
+            await File.WriteAllTextAsync(sourcePath, "int main() { return 0; }\n");
+            var canonicalRoot = LspFilePath.Resolve(workspace.FullName);
+            var canonicalSource = LspFilePath.Resolve(sourcePath);
+            var compDbPath = Path.Combine(workspace.FullName, "compile_commands.json");
+            await File.WriteAllTextAsync(compDbPath, JsonSerializer.Serialize(new[]
+            {
+                new { directory = canonicalRoot, file = canonicalSource, arguments = new[] { "clang++", "-c", canonicalSource } }
+            }));
+
+            var clangd = new ClangdNavigation(workspace.FullName, compDbPath, cacheRoot.FullName);
+            await clangd.Compilation.RefreshAsync(CancellationToken.None);
+            WriteInit(clangd);
+
+            // Completes as true when backgroundIndexProgress kind=end arrives.
+            var waitTask = clangd.WaitForIndexReadyAsync(TimeSpan.FromSeconds(5));
+            clangd.Observe("$/progress", Parse("""{"token":"backgroundIndexProgress","value":{"kind":"begin"}}"""));
+            clangd.Observe("$/progress", Parse("""{"token":"backgroundIndexProgress","value":{"kind":"end"}}"""));
+            Assert.That(await waitTask, Is.True);
+            Assert.That(await clangd.WaitForIndexReadyAsync(TimeSpan.FromMilliseconds(10)), Is.True);
+
+            // Timeout returns false while keeping Indexing state intact.
+            WriteInit(clangd);
+            clangd.Observe("$/progress", Parse("""{"token":"backgroundIndexProgress","value":{"kind":"begin"}}"""));
+            Assert.That(await clangd.WaitForIndexReadyAsync(TimeSpan.FromMilliseconds(30)), Is.False);
+            Assert.That(clangd.IsIndexing, Is.True);
+
+            // ResetProgress unblocks active waiter immediately and returns false.
+            var resetWait = clangd.WaitForIndexReadyAsync(TimeSpan.FromSeconds(5));
+            clangd.ResetProgress();
+            Assert.That(await resetWait, Is.False);
+
+            // Cancellation aborts active waiter immediately.
+            WriteInit(clangd);
+            using var cts = new CancellationTokenSource();
+            var cancelledWait = clangd.WaitForIndexReadyAsync(TimeSpan.FromSeconds(5), cts.Token);
+            cts.Cancel();
+            Assert.CatchAsync<OperationCanceledException>(async () => await cancelledWait);
+        }
+        finally
+        {
+            workspace.Delete(recursive: true);
+            cacheRoot.Delete(recursive: true);
+        }
+    }
+
+    [Test]
     public async Task RoslynNavigationEmitsLoadingTransitionsAndClearsOnCompletionOrFailure()
     {
         var temp = Directory.CreateTempSubdirectory("codeview-roslyn-progress-");

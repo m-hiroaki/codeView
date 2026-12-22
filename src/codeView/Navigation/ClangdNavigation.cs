@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using CodeView.Diagnostics;
@@ -19,9 +20,12 @@ internal sealed class ClangdNavigation(string root, string? database, string cac
     private const int MaxDiagnosticLogsPerSession = 50;
     private const int MaxDiagnosticSamplesPerNotification = 3;
 
+    internal static readonly TimeSpan DefaultIndexWaitTimeout = TimeSpan.FromSeconds(8);
+
     private readonly ClangdCompilationDatabase _compilation = new(root, database, cacheRoot, syntheticDatabase, syntheticMetadata);
     private List<string> _arguments = [];
     private int _indexState;
+    private TaskCompletionSource _indexReady = NewIndexReadiness();
     private int _diagnosticLogCount;
     private Diagnostics? _lastDiagnostics;
 
@@ -101,6 +105,8 @@ internal sealed class ClangdNavigation(string root, string? database, string cac
     private IndexState TransitionIndexState(IndexState nextState)
     {
         var previousState = ExchangeIndexState(nextState);
+        if (nextState == IndexState.Ready)
+            Volatile.Read(ref _indexReady).TrySetResult();
         var previousActivity = ToActivityState(previousState);
         var nextActivity = ToActivityState(nextState);
         if (previousActivity != nextActivity)
@@ -108,7 +114,35 @@ internal sealed class ClangdNavigation(string root, string? database, string cac
         return previousState;
     }
 
-    internal void ResetProgress() => TransitionIndexState(IndexState.NotStarted);
+    internal void ResetProgress()
+    {
+        TransitionIndexState(IndexState.NotStarted);
+        Interlocked.Exchange(ref _indexReady, NewIndexReadiness()).TrySetResult();
+    }
+
+    internal async Task<bool> WaitForIndexReadyAsync(TimeSpan? timeout = null, CancellationToken ct = default)
+    {
+        if (IsIndexReady) return true;
+        if (!_compilation.HasCommands) return false;
+        var effectiveTimeout = timeout ?? DefaultIndexWaitTimeout;
+        var watch = AppLog.IsEnabled(LogLevels.Info) || AppLog.IsEnabled(LogLevels.Warn) ? Stopwatch.StartNew() : null;
+        try
+        {
+            await Volatile.Read(ref _indexReady).Task.WaitAsync(effectiveTimeout, ct).ConfigureAwait(false);
+            var ready = IsIndexReady;
+            if (ready)
+                AppLog.Info("Semantic.Clangd", $"index ready wait completed elapsedMs={watch?.ElapsedMilliseconds ?? 0}");
+            return ready;
+        }
+        catch (TimeoutException)
+        {
+            AppLog.Warn("Semantic.Clangd", $"index ready wait timed out after {(int)effectiveTimeout.TotalMilliseconds}ms");
+            return IsIndexReady;
+        }
+    }
+
+    private static TaskCompletionSource NewIndexReadiness() =>
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     internal async Task RefreshCompilationForSessionAsync(LanguageServerSession session, CancellationToken ct)
     {
@@ -145,7 +179,9 @@ internal sealed class ClangdNavigation(string root, string? database, string cac
 
     internal void WriteInitialization(Utf8JsonWriter writer)
     {
+        var previousReady = Interlocked.Exchange(ref _indexReady, NewIndexReadiness());
         TransitionIndexState(IndexState.Preparing);
+        previousReady.TrySetResult();
         Volatile.Write(ref _diagnosticLogCount, 0);
         Volatile.Write(ref _lastDiagnostics, null);
         writer.WriteStartObject();
