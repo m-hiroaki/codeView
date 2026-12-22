@@ -18,6 +18,13 @@ internal sealed class ClangdNavigation(string root, string? database, string cac
     private int _diagnosticLogCount;
     private Diagnostics? _lastDiagnostics;
 
+    private enum IndexState
+    {
+        NotStarted = 0,
+        Indexing = 1,
+        Ready = 2
+    }
+
     private sealed record Diagnostics(string Uri, int Version, bool HasErrors);
 
     public LanguageServerSession CreateSession(string executable)
@@ -50,7 +57,7 @@ internal sealed class ClangdNavigation(string root, string? database, string cac
         return await session.UseAsync(async (transport, token) =>
         {
             await session.SynchronizeAsync(transport, uri, languageId, revision, text, token).ConfigureAwait(false);
-            var indexWasReady = Volatile.Read(ref _indexState) == 2;
+            var indexWasReady = ReadIndexState() == IndexState.Ready;
             var documentWasReady = HasCurrentDiagnostics(uri, session.DocumentVersion);
             var result = await SemanticServerQuery.RequestAsync(transport, operation, uri,
                 position(session.PositionEncoding), null, token).ConfigureAwait(false);
@@ -66,12 +73,17 @@ internal sealed class ClangdNavigation(string root, string? database, string cac
     }
 
     internal ClangdCompilationDatabase Compilation => _compilation;
-    internal bool IsIndexReady => Volatile.Read(ref _indexState) == 2;
-    internal bool IsIndexing => Volatile.Read(ref _indexState) == 1;
+    internal bool IsIndexReady => ReadIndexState() == IndexState.Ready;
+    internal bool IsIndexing => ReadIndexState() == IndexState.Indexing;
+
+    private IndexState ReadIndexState() => (IndexState)Volatile.Read(ref _indexState);
+
+    private IndexState ExchangeIndexState(IndexState nextState) =>
+        (IndexState)Interlocked.Exchange(ref _indexState, (int)nextState);
 
     internal void ResetProgress()
     {
-        if (Interlocked.Exchange(ref _indexState, 0) == 1)
+        if (ExchangeIndexState(IndexState.NotStarted) == IndexState.Indexing)
             onIndexingChanged?.Invoke(false);
     }
 
@@ -91,7 +103,7 @@ internal sealed class ClangdNavigation(string root, string? database, string cac
         bool indexWasReady, bool documentWasReady) =>
         !_compilation.HasCommand(canonicalSource) ? (UiStrings.CompileCommandUnverified, "CompileCommandUnverified")
         : !_compilation.IsComplete ? (UiStrings.CompilationDatabaseIncomplete, "CompilationDatabaseIncomplete")
-        : !indexWasReady || Volatile.Read(ref _indexState) != 2 ? (UiStrings.ClangdIndexNotReady, "ClangdIndexNotReady")
+        : !indexWasReady || ReadIndexState() != IndexState.Ready ? (UiStrings.ClangdIndexNotReady, "ClangdIndexNotReady")
         : HasCurrentDiagnosticErrors(uri, documentVersion) ? (UiStrings.ClangdDocumentHasErrors, "ClangdDocumentHasErrors")
         : !documentWasReady || !HasCurrentDiagnostics(uri, documentVersion) ? (UiStrings.ClangdDocumentNotReady, "ClangdDocumentNotReady")
         : (null, null);
@@ -110,7 +122,7 @@ internal sealed class ClangdNavigation(string root, string? database, string cac
 
     internal void WriteInitialization(Utf8JsonWriter writer)
     {
-        if (Interlocked.Exchange(ref _indexState, 0) == 1)
+        if (ExchangeIndexState(IndexState.NotStarted) == IndexState.Indexing)
             onIndexingChanged?.Invoke(false);
         Volatile.Write(ref _diagnosticLogCount, 0);
         Volatile.Write(ref _lastDiagnostics, null);
@@ -127,13 +139,13 @@ internal sealed class ClangdNavigation(string root, string? database, string cac
             && value.TryGetProperty("kind", out var kind) && kind.ValueKind == JsonValueKind.String)
         {
             var kindText = kind.GetString();
-            var nextState = kindText == "end" ? 2 : 1;
-            var previousState = Interlocked.Exchange(ref _indexState, nextState);
-            if (kindText == "begin" || (kindText == "end" && previousState != 2))
+            var nextState = kindText == "end" ? IndexState.Ready : IndexState.Indexing;
+            var previousState = ExchangeIndexState(nextState);
+            if (kindText == "begin" || (kindText == "end" && previousState != IndexState.Ready))
                 AppLog.Info("Semantic.Clangd", $"backgroundIndexProgress kind={kindText}");
-            if (nextState == 1 && previousState != 1)
+            if (nextState == IndexState.Indexing && previousState != IndexState.Indexing)
                 onIndexingChanged?.Invoke(true);
-            else if (nextState == 2 && previousState == 1)
+            else if (nextState == IndexState.Ready && previousState == IndexState.Indexing)
                 onIndexingChanged?.Invoke(false);
             return;
         }
