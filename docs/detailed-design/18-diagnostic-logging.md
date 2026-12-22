@@ -190,14 +190,20 @@ internal static class AppLog
     public static void Shutdown(TimeSpan? timeout = null);
 
     // 補間文字列ハンドラ版（無効時・対象外フラグ時は補間式を一切評価しない）
-    public static void Debug(string category, [InterpolatedStringHandlerArgument] ref AppLogDebugHandler message);
-    public static void Info(string category, [InterpolatedStringHandlerArgument] ref AppLogInfoHandler message);
-    public static void Warn(string category, [InterpolatedStringHandlerArgument] ref AppLogWarnHandler message);
-    public static void Error(string category, [InterpolatedStringHandlerArgument] ref AppLogErrorHandler message);
+    [OverloadResolutionPriority(1)]
+    public static void Debug(string category, ref AppLogDebugHandler message);
+    [OverloadResolutionPriority(1)]
+    public static void Info(string category, ref AppLogInfoHandler message);
+    [OverloadResolutionPriority(1)]
+    public static void Warn(string category, ref AppLogWarnHandler message);
+    [OverloadResolutionPriority(1)]
+    public static void Error(string category, ref AppLogErrorHandler message);
 
     // 例外付きオーバーロード（IsEnabled 通過後のみ例外要約を整形する）
-    public static void Warn(string category, Exception exception, [InterpolatedStringHandlerArgument] ref AppLogWarnHandler message);
-    public static void Error(string category, Exception exception, [InterpolatedStringHandlerArgument] ref AppLogErrorHandler message);
+    [OverloadResolutionPriority(1)]
+    public static void Warn(string category, Exception exception, ref AppLogWarnHandler message);
+    [OverloadResolutionPriority(1)]
+    public static void Error(string category, Exception exception, ref AppLogErrorHandler message);
 
     // プレーン文字列版（定数文字列・事前整形済み文字列向け）
     public static void Debug(string category, string message);
@@ -320,13 +326,15 @@ private readonly Channel<LogEntry> _channel = Channel.CreateBounded<LogEntry>(
         SingleWriter = false,
         FullMode = BoundedChannelFullMode.DropWrite,
         AllowSynchronousContinuations = false
-    });
+    },
+    itemDropped: _ => Interlocked.Increment(ref _droppedCount));
 private long _droppedCount;
 ```
 
 - **`AllowSynchronousContinuations = false` の必須性**：既定値（`true`）では `TryWrite` を呼んだ UI スレッド上で待機中リーダーの継続が同期実行され、ファイル I/O や整形が UI スレッドへ漏れる恐れがある。必ず `false` を指定し、コンシューマをスレッドプール上でのみ継続させる。
 - **ドロップ計上と可視化**：
-  - 呼び出し側：`if (!_channel.Writer.TryWrite(entry)) Interlocked.Increment(ref _droppedCount);`
+  - `BoundedChannelFullMode.DropWrite` では `ChannelWriter.TryWrite` が満杯ドロップ時も `true` を返すため、`Channel.CreateBounded` の `itemDropped` コールバックで `Interlocked.Increment(ref _droppedCount)` を計上する。
+  - 呼び出し側：`_channel.Writer.TryWrite(entry)` のみ実行して即座に返る。
   - コンシューマ側：バッチ書込開始時に `var dropped = Interlocked.Exchange(ref _droppedCount, 0);` を実行し、`dropped > 0` なら**次の実ログ行より先に** `YYYY-MM-DD HH:mm:ss.fff [WRN] [T<tid>] [AppLog] dropped N entries` を 1 行記録する。
   - チャネル完了（終了）後のドレイン末尾でも再度 `dropped` を回収して出力する。
 

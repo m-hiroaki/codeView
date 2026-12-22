@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Text.Json;
 using CodeView.Contracts;
+using CodeView.Diagnostics;
 using CodeView.Files;
 using CodeView.Resources;
 
@@ -38,12 +40,14 @@ internal sealed class SyntheticCompilationDatabaseGenerator(
         TimeSpan? scanTimeout)
     {
         ct.ThrowIfCancellationRequested();
+        var watch = AppLog.IsEnabled(LogLevels.Info) || AppLog.IsEnabled(LogLevels.Warn) || AppLog.IsEnabled(LogLevels.Error) ? Stopwatch.StartNew() : null;
         var canonicalRoot = LspFilePath.Resolve(rootPath.FullPath);
 
         // Priority 1: Official or manually selected compile_commands.json
         if (ClangdCompilationDatabase.FindOfficialDatabase(canonicalRoot, selectedOfficialDatabase) is not null)
         {
             store.ClearEnabled(canonicalRoot);
+            AppLog.Info("Semantic.SyntheticDb", $"promoted to official compile_commands.json root=\"{LogSanitizer.SanitizeSingleLine(canonicalRoot)}\"");
             return new SyntheticDbGenerationResult(
                 OperationStatus.Success,
                 DatabasePath: null,
@@ -53,6 +57,7 @@ internal sealed class SyntheticCompilationDatabaseGenerator(
                 PromotedToOfficial: true);
         }
 
+        AppLog.Info("Semantic.SyntheticDb", $"generation started root=\"{LogSanitizer.SanitizeSingleLine(canonicalRoot)}\" forceToolchainRefresh={forceToolchainRefresh}");
         var compositePolicy = SyntheticExclusionPolicy.CreateComposite(workspacePolicy);
         var probeResult = _probe.Probe(forceRefresh: forceToolchainRefresh);
         var entries = new List<SyntheticCompileCommandEntry>();
@@ -219,6 +224,7 @@ internal sealed class SyntheticCompilationDatabaseGenerator(
         ct.ThrowIfCancellationRequested();
         if (entries.Count == 0)
         {
+            AppLog.Warn("Semantic.SyntheticDb", $"generation produced 0 entries sourceKind={sourceKind} elapsedMs={watch?.ElapsedMilliseconds ?? 0}");
             return new SyntheticDbGenerationResult(
                 OperationStatus.Failure,
                 DatabasePath: null,
@@ -230,6 +236,7 @@ internal sealed class SyntheticCompilationDatabaseGenerator(
         var dbPath = store.GetDatabasePath(canonicalRoot);
         if (!WriteDatabaseAtomically(dbPath, entries))
         {
+            AppLog.Error("Semantic.SyntheticDb", $"failed to write synthetic db path=\"{LogSanitizer.SanitizeSingleLine(dbPath)}\"");
             return new SyntheticDbGenerationResult(
                 OperationStatus.Failure,
                 DatabasePath: null,
@@ -256,6 +263,7 @@ internal sealed class SyntheticCompilationDatabaseGenerator(
 
         if (!store.Save(metadata))
         {
+            AppLog.Error("Semantic.SyntheticDb", $"failed to save synthetic db metadata path=\"{LogSanitizer.SanitizeSingleLine(store.GetMetadataPath(canonicalRoot))}\"");
             return new SyntheticDbGenerationResult(
                 OperationStatus.Failure,
                 DatabasePath: null,
@@ -268,6 +276,7 @@ internal sealed class SyntheticCompilationDatabaseGenerator(
         if (timedOut) notice = UiStrings.SyntheticClangdScanTimedOut;
         else if (limitReached) notice = UiStrings.SyntheticClangdScanLimitReached;
 
+        AppLog.Info("Semantic.SyntheticDb", $"generation completed sourceKind={sourceKind} primaryKind={primaryKind} entries={entries.Count} skippedOutOfRoot={skippedOutOfRoot} skippedMissing={skippedMissing} unresolvedIncludes={unresolvedIncludes} headerOnly={isHeaderOnly} limitReached={limitReached} timedOut={timedOut} elapsedMs={watch?.ElapsedMilliseconds ?? 0}");
         return new SyntheticDbGenerationResult(OperationStatus.Success, dbPath, metadata, notice);
     }
 

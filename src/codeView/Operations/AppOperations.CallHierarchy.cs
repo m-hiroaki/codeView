@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using CodeView.Contracts;
+using CodeView.Diagnostics;
 using CodeView.Files;
 using CodeView.Navigation;
 using CodeView.Navigation.CallHierarchy;
@@ -220,6 +222,7 @@ internal sealed partial class AppOperations
         Func<bool>? isPanelOpen,
         CallHierarchyRequestState requestState)
     {
+        var watch = AppLog.IsEnabled(LogLevels.Info) || AppLog.IsEnabled(LogLevels.Warn) || AppLog.IsEnabled(LogLevels.Error) ? Stopwatch.StartNew() : null;
         var linked = requestState.Cts;
         var entered = false;
         try
@@ -280,19 +283,25 @@ internal sealed partial class AppOperations
                 if (!CanAdopt())
                     return CreateCancelledResult(requestState);
                 if (postStamp.Status != OperationStatus.Success || postStamp.Value != file.Stamp)
+                {
+                    AppLog.Warn("Semantic.Search", $"call hierarchy result discarded due to external edit language={language} elapsedMs={watch?.ElapsedMilliseconds ?? 0}");
                     return new CallHierarchyQueryResult(
                         CallHierarchyCompletionKind.Failed, null,
                         "起点ファイルが外部で更新または削除されたため取得結果を破棄しました。再読込後に再取得してください。");
+                }
             }
 
+            AppLog.Info("Semantic.Search", $"call hierarchy finished mode=position language={language} status={result.Status} elapsedMs={watch?.ElapsedMilliseconds ?? 0}");
             return result;
         }
         catch (OperationCanceledException) when (linked.IsCancellationRequested || _stopping || owner.Token.IsCancellationRequested)
         {
+            AppLog.Info("Semantic.Search", $"call hierarchy cancelled mode=position language={language} reason={requestState.CancelReason} elapsedMs={watch?.ElapsedMilliseconds ?? 0}");
             return CreateCancelledResult(requestState);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            AppLog.Error("Semantic.Search", ex, $"call hierarchy failed mode=position language={language} elapsedMs={watch?.ElapsedMilliseconds ?? 0}");
             return new CallHierarchyQueryResult(CallHierarchyCompletionKind.Failed, null, ex.Message);
         }
         finally
@@ -328,6 +337,7 @@ internal sealed partial class AppOperations
         Func<bool>? isPanelOpen,
         CallHierarchyRequestState requestState)
     {
+        var watch = AppLog.IsEnabled(LogLevels.Info) || AppLog.IsEnabled(LogLevels.Warn) || AppLog.IsEnabled(LogLevels.Error) ? Stopwatch.StartNew() : null;
         var linked = requestState.Cts;
         var entered = false;
         try
@@ -383,19 +393,25 @@ internal sealed partial class AppOperations
                 if (!CanAdopt())
                     return CreateCancelledResult(requestState);
                 if (postStamp.Status != OperationStatus.Success || postStamp.Value != snap.OriginStamp)
+                {
+                    AppLog.Warn("Semantic.Search", $"call hierarchy result discarded due to external edit language={language} elapsedMs={watch?.ElapsedMilliseconds ?? 0}");
                     return new CallHierarchyQueryResult(
                         CallHierarchyCompletionKind.Failed, null,
                         "起点ファイルが外部で更新または削除されたため取得結果を破棄しました。再読込後に再取得してください。");
+                }
             }
 
+            AppLog.Info("Semantic.Search", $"call hierarchy finished mode=item language={language} status={result.Status} elapsedMs={watch?.ElapsedMilliseconds ?? 0}");
             return result;
         }
         catch (OperationCanceledException) when (linked.IsCancellationRequested || _stopping || owner.Token.IsCancellationRequested)
         {
+            AppLog.Info("Semantic.Search", $"call hierarchy cancelled mode=item language={language} reason={requestState.CancelReason} elapsedMs={watch?.ElapsedMilliseconds ?? 0}");
             return CreateCancelledResult(requestState);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            AppLog.Error("Semantic.Search", ex, $"call hierarchy failed mode=item language={language} elapsedMs={watch?.ElapsedMilliseconds ?? 0}");
             return new CallHierarchyQueryResult(CallHierarchyCompletionKind.Failed, null, ex.Message);
         }
         finally

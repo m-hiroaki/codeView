@@ -17,6 +17,7 @@ using AvaloniaEdit;
 using AvaloniaEdit.Document;
 using AvaloniaEdit.Editing;
 using CodeView.Contracts;
+using CodeView.Diagnostics;
 using CodeView.Files;
 using CodeView.Navigation;
 using CodeView.Operations;
@@ -1019,8 +1020,9 @@ internal sealed partial class MainWindow : Window
     private async Task RunAsync(Func<Task> operation)
     {
         try { await operation(); }
-        catch (Exception)
+        catch (Exception error)
         {
+            AppLog.Error("UI", error, "unhandled exception in RunAsync");
             FailAndClose();
         }
     }
@@ -1030,7 +1032,11 @@ internal sealed partial class MainWindow : Window
     internal static void RunUiAction(Action operation, Action failed)
     {
         try { operation(); }
-        catch (Exception) { failed(); }
+        catch (Exception error)
+        {
+            AppLog.Error("UI", error, "unhandled exception in RunUiAction");
+            failed();
+        }
     }
 
     private void FailAndClose() => ReportUiFailure(Program.MarkFailed,
@@ -1062,8 +1068,9 @@ internal sealed partial class MainWindow : Window
             args.DragEffects = canOffer ? DragDropEffects.Copy : DragDropEffects.None;
             SetFileDropOverlayVisible(canOffer);
         }
-        catch (Exception)
+        catch (Exception error)
         {
+            AppLog.Error("UI", error, "unhandled exception in FileDragOver");
             args.DragEffects = DragDropEffects.None;
             HideFileDropOverlay();
             FailAndClose();

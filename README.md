@@ -78,6 +78,19 @@ dotnet run --project src/codeView/codeView.csproj --no-restore
 
 アプリの表示言語は日本語です。表示文言の変更や翻訳リソースの追加方法は[表示文言の設計](docs/detailed-design/02-runtime-ui.md#76-表示文言のリソース)を参照してください。
 
+### 診断ログ出力モード（問題解析用）
+
+通常起動時はログ出力を完全に無効化しており、ログファイル生成やバックグラウンド処理は一切行いません。問題発生時のみ起動引数で有効化できます（[詳細設計](docs/detailed-design/18-diagnostic-logging.md)）。
+
+| 引数 | 動作 |
+| --- | --- |
+| `--log` | 既定ディレクトリ・既定フラグ（`error,warn,info`）で出力を有効化 |
+| `--log=<path>` / `--log-file=<path>`（`--log-file <path>` 可） | 指定ファイルへ出力（暗黙に有効化） |
+| `--log-level=<flags>`（`--log-level <flags>` 可） | `error` / `warn` / `info` / `debug` / `all` のカンマ区切りビットフラグ指定（単一指定はそのレベルのみ。`--log` / `--log-file` 未併用時は無効維持） |
+| `--` | 以降の引数をすべてファイル／フォルダパスとして扱う |
+
+既定の出力先は Windows が `%LOCALAPPDATA%\codeView\logs\`、macOS が `~/Library/Logs/codeView/`（`codeview-YYYYMMDD-HHmmss-<pid>.log`、上限 10 MiB・最大 5 世代）です。ソースコード本文や長い検索抜粋は記録しません。
+
 ## テスト
 
 ### macOS

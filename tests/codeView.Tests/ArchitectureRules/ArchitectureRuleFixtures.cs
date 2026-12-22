@@ -24,13 +24,22 @@ namespace CodeView.Tests.ArchitectureRules.Fixtures.Allowed.Contracts
     }
 }
 
+namespace CodeView.Tests.ArchitectureRules.Fixtures.Allowed.Diagnostics
+{
+    public sealed class AllowedDiagnosticsSample
+    {
+        public string Write(string category, string message) => $"{category}:{message}";
+    }
+}
+
 namespace CodeView.Tests.ArchitectureRules.Fixtures.Allowed.Files
 {
     using CodeView.Tests.ArchitectureRules.Fixtures.Allowed.Contracts;
+    using CodeView.Tests.ArchitectureRules.Fixtures.Allowed.Diagnostics;
 
     public sealed class AllowedFilesSample
     {
-        public AllowedContractSample Read(MainWindowTitle title, PresentationMode mode) =>
+        public AllowedContractSample Read(MainWindowTitle title, PresentationMode mode, AllowedDiagnosticsSample? log = null) =>
             new();
     }
 }
@@ -83,6 +92,7 @@ namespace CodeView.Tests.ArchitectureRules.Fixtures.Allowed.Search
 namespace CodeView.Tests.ArchitectureRules.Fixtures.Allowed.Navigation
 {
     using CodeView.Tests.ArchitectureRules.Fixtures.Allowed.Contracts;
+    using CodeView.Tests.ArchitectureRules.Fixtures.Allowed.Diagnostics;
     using CodeView.Tests.ArchitectureRules.Fixtures.Allowed.Documents;
     using CodeView.Tests.ArchitectureRules.Fixtures.Allowed.Files;
     using CodeView.Tests.ArchitectureRules.Fixtures.Allowed.Resources;
@@ -94,7 +104,8 @@ namespace CodeView.Tests.ArchitectureRules.Fixtures.Allowed.Navigation
             AllowedContractSample contract,
             AllowedFilesSample files,
             AllowedDocumentsSample docs,
-            AllowedResourceSample resource) =>
+            AllowedResourceSample resource,
+            AllowedDiagnosticsSample? log = null) =>
             contract is not null && files is not null && docs is not null && resource is not null
                 ? new AllowedSearchSample()
                 : null;
@@ -279,5 +290,19 @@ namespace CodeView.Tests.ArchitectureRules.Fixtures.Forbidden.Navigation
     {
         public Control? UiControl { get; set; }
         public MainWindowViewModel? ViewModel { get; set; }
+    }
+}
+
+namespace CodeView.Tests.ArchitectureRules.Fixtures.Forbidden.Diagnostics
+{
+    using Avalonia.Controls;
+    using CodeView.Tests.ArchitectureRules.Fixtures.Forbidden.Operations;
+    using CodeView.Tests.ArchitectureRules.Fixtures.Forbidden.Presentation;
+
+    public sealed class DiagnosticsDependingOnForbiddenTargets
+    {
+        public ForbiddenOperationsTarget? Operations { get; set; }
+        public MainWindow? Window { get; set; }
+        public Control? UiControl { get; set; }
     }
 }

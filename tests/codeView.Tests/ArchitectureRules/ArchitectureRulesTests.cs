@@ -22,6 +22,7 @@ public sealed partial class ArchitectureRulesTests
     private static readonly string[] InternalRuleModules =
     [
         "Contracts",
+        "Diagnostics",
         "Files",
         "Git",
         "Documents",
@@ -153,7 +154,7 @@ public sealed partial class ArchitectureRulesTests
     [Test]
     public void CheckerDetectsForbiddenInternalDependencies()
     {
-        foreach (var module in new[] { "Contracts", "Files", "Search", "Git", "Documents", "Navigation" })
+        foreach (var module in new[] { "Contracts", "Diagnostics", "Files", "Search", "Git", "Documents", "Navigation" })
         {
             var rule = ArchitectureRuleSet.CreateInternalDependencyRule(ForbiddenFixtureRoot, module);
             Assert.That(
@@ -166,7 +167,7 @@ public sealed partial class ArchitectureRulesTests
     [Test]
     public void CheckerDetectsForbiddenAvaloniaUiDependencies()
     {
-        foreach (var module in new[] { "Contracts", "Search", "Git", "Navigation" })
+        foreach (var module in new[] { "Contracts", "Diagnostics", "Search", "Git", "Navigation" })
         {
             var rule = ArchitectureRuleSet.CreateForbiddenExternalNamespaceRule(
                 ForbiddenFixtureRoot,
@@ -184,7 +185,7 @@ public sealed partial class ArchitectureRulesTests
     [Test]
     public void CheckerDetectsForbiddenUiConcreteTypeDependencies()
     {
-        foreach (var module in new[] { "Contracts", "Files", "Search", "Git", "Documents", "Navigation" })
+        foreach (var module in new[] { "Contracts", "Diagnostics", "Files", "Search", "Git", "Documents", "Navigation" })
         {
             var rule = ArchitectureRuleSet.CreateForbiddenUiConcreteTypesRule(ForbiddenFixtureRoot, module);
             Assert.That(

@@ -1,6 +1,8 @@
+using System.Diagnostics;
 using System.ComponentModel;
 using System.Text.Json;
 using CodeView.Contracts;
+using CodeView.Diagnostics;
 using CodeView.Documents;
 using CodeView.Files;
 using CodeView.Search;
@@ -19,6 +21,7 @@ internal sealed class SemanticSearchWorker(FileReader files, IDocumentAdapter do
         int offset, WorkspaceSearchSession session, CancellationToken ct,
         Func<string, Func<string, LspPosition>, CancellationToken, Task<SemanticReply>> query)
     {
+        var watch = AppLog.IsEnabled(LogLevels.Info) || AppLog.IsEnabled(LogLevels.Warn) || AppLog.IsEnabled(LogLevels.Error) ? Stopwatch.StartNew() : null;
         var reason = SearchEndReason.Completed;
         var configuration = "";
         string? notice = null;
@@ -68,6 +71,7 @@ internal sealed class SemanticSearchWorker(FileReader files, IDocumentAdapter do
             or Win32Exception or JsonException or ArgumentOutOfRangeException or ObjectDisposedException)
         {
             reason = SearchEndReason.Failed;
+            AppLog.Warn("Semantic.Search", error, $"semantic search failed config=\"{LogSanitizer.SanitizeSingleLine(configuration)}\" elapsedMs={watch?.ElapsedMilliseconds ?? 0}");
             var message = error switch
             {
                 TimeoutException => UiStrings.LanguageServerTimedOut,
@@ -82,8 +86,12 @@ internal sealed class SemanticSearchWorker(FileReader files, IDocumentAdapter do
         catch (Exception error)
         {
             reason = SearchEndReason.Failed;
+            AppLog.Error("Semantic.Search", error, $"semantic search unexpected fault elapsedMs={watch?.ElapsedMilliseconds ?? 0}");
             fault = new SearchWorkerException(Completion(), error);
         }
+
+        if (reason != SearchEndReason.Failed)
+            AppLog.Info("Semantic.Search", $"semantic search finished reason={reason} config=\"{LogSanitizer.SanitizeSingleLine(configuration)}\" total={total} partial={partial} synthetic={isSynthetic} promoted={promotedToOfficial} elapsedMs={watch?.ElapsedMilliseconds ?? 0}");
 
         var end = Completion();
         session.Finish(end);

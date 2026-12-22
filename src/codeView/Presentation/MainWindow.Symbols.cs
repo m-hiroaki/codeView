@@ -6,6 +6,7 @@ using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using AvaloniaEdit;
+using CodeView.Diagnostics;
 using CodeView.Navigation;
 using CodeView.Operations;
 using CodeView.Resources;
@@ -208,7 +209,11 @@ internal sealed partial class MainWindow
                 _symbolsList.SelectedIndex = 0;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
-        catch (Exception) { FailAndClose(); }
+        catch (Exception error)
+        {
+            AppLog.Error("UI", error, "symbols scan failed");
+            FailAndClose();
+        }
         finally
         {
             if (ReferenceEquals(_symbolsCancellation, cancellation)) _symbolsCancellation = null;

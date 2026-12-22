@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.ComponentModel;
 using System.Globalization;
 using System.Text;
@@ -6,6 +7,7 @@ using Avalonia.Collections;
 using CodeView.Documents;
 using AvaloniaEdit.Document;
 using CodeView.Contracts;
+using CodeView.Diagnostics;
 using CodeView.Files;
 using CodeView.Operations;
 using CodeView.Settings;
@@ -568,6 +570,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     {
         if (_initialized || _stopping) return;
         _initialized = true;
+        var initWatch = AppLog.IsEnabled(LogLevels.Info) ? Stopwatch.StartNew() : null;
         if (recentHistory is not null)
             _recentWork = UpdateRecentAsync(recentStartupGate ?? Task.CompletedTask,
                 () => recentHistory.LoadAsync(_lifetime.Token), reportFailure: false);
@@ -585,6 +588,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             catch (OperationCanceledException error) when (deadline.IsCancellationRequested && error.CancellationToken == wait.Token)
             {
                 // A worker TimeoutException is a fault, not the startup wait deadline.
+                AppLog.Warn("Startup", "settings load wait timed out after 2000ms; using defaults");
                 settings = settingsTask.IsCompleted ? await settingsTask
                     : new(SettingsSnapshot.Default, null, new(ErrorCode.IoFailure), false);
             }
@@ -599,9 +603,13 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         // Keep the fallback notice visible after queued files finish loading instead
         // of immediately replacing it with their loading/completion status.
         if (!_stopping && settings.Warning is not null)
+        {
+            AppLog.Warn("Startup", $"settings load fallback code={settings.Warning.Code}");
             SetStatus(string.Format(UiStrings.SettingsLoadFallback, Status).TrimStart());
+        }
         if (_stickyPreferenceChanged) await PersistStickyScrollAsync();
         if (_themePreferenceChanged) await PersistThemeAsync();
+        AppLog.Info("Startup", $"main window initialized paths={paths.Length} elapsedMs={initWatch?.ElapsedMilliseconds ?? 0}");
     }
 
     private async Task ObserveLateSettingsAsync(Task<SettingsLoadResult> task)
@@ -609,8 +617,9 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         try { _ = await task; }
         catch (OperationCanceledException error) when ((_lifetime.IsCancellationRequested && error.CancellationToken == _lifetime.Token)
             || (preloadedSettingsLifetime?.IsCancellationRequested == true && error.CancellationToken == preloadedSettingsLifetime.Token)) { }
-        catch (Exception) when (!_stopping)
+        catch (Exception error) when (!_stopping)
         {
+            AppLog.Error("Startup", error, "late settings load failed");
             try { SetStatus(UiStrings.UnexpectedSettingsFailure); }
             finally { FatalFailure?.Invoke(); }
         }

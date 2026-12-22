@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
+using CodeView.Diagnostics;
 
 namespace CodeView.Navigation;
 
@@ -10,8 +12,10 @@ internal sealed class LanguageServerSession(
     string executable, IReadOnlyList<string> arguments, string workspace,
     Action<string, JsonElement> notify, Action<Utf8JsonWriter>? initializationOptions = null,
     Func<LspTransport, CancellationToken, Task>? afterInitialized = null,
-    TimeSpan? requestTimeout = null) : IAsyncDisposable
+    TimeSpan? requestTimeout = null,
+    string serverLabel = "lsp") : IAsyncDisposable
 {
+    private const int MaxStderrLinesPerSession = 200;
     private readonly SemaphoreSlim _gate = new(1);
     private readonly CancellationTokenSource _closing = new();
     private Process? _process;
@@ -31,6 +35,7 @@ internal sealed class LanguageServerSession(
 
     internal async Task RestartAsync(CancellationToken ct)
     {
+        AppLog.Info("LSP.Lifecycle", $"restart requested server={serverLabel}");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct, _closing.Token);
         await _gate.WaitAsync(deadline.Token).ConfigureAwait(false);
         try { await StopAsync().ConfigureAwait(false); }
@@ -39,8 +44,10 @@ internal sealed class LanguageServerSession(
 
     internal async Task<T> UseAsync<T>(Func<LspTransport, CancellationToken, Task<T>> action, CancellationToken ct)
     {
+        var effectiveTimeout = requestTimeout ?? TimeSpan.FromSeconds(45);
+        var watch = AppLog.IsEnabled(LogLevels.Warn) || AppLog.IsEnabled(LogLevels.Error) ? Stopwatch.StartNew() : null;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct, _closing.Token);
-        deadline.CancelAfter(requestTimeout ?? TimeSpan.FromSeconds(45));
+        deadline.CancelAfter(effectiveTimeout);
         var token = deadline.Token;
         try
         {
@@ -49,6 +56,11 @@ internal sealed class LanguageServerSession(
             {
                 if (_transport is null || _transport.IsClosed || _process?.HasExited != false)
                 {
+                    if (_process is { HasExited: true } exited)
+                    {
+                        var exitCode = TryReadExitCode(exited);
+                        AppLog.Warn("LSP.Lifecycle", $"server exited unexpectedly server={serverLabel} exitCode={exitCode}");
+                    }
                     await StopAsync().ConfigureAwait(false);
                     await StartAsync(token).ConfigureAwait(false);
                 }
@@ -58,6 +70,7 @@ internal sealed class LanguageServerSession(
                 }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested && !_closing.IsCancellationRequested)
                 {
+                    AppLog.Error("LSP.Lifecycle", $"request timed out server={serverLabel} elapsedMs={watch?.ElapsedMilliseconds ?? 0} timeoutMs={(int)effectiveTimeout.TotalMilliseconds}; forcing stop");
                     await StopAsync(force: true).ConfigureAwait(false);
                     throw;
                 }
@@ -66,6 +79,7 @@ internal sealed class LanguageServerSession(
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && !_closing.IsCancellationRequested)
         {
+            AppLog.Error("LSP.Lifecycle", $"request deadline exceeded server={serverLabel} elapsedMs={watch?.ElapsedMilliseconds ?? 0} timeoutMs={(int)effectiveTimeout.TotalMilliseconds}");
             throw new TimeoutException("言語サーバーの応答がタイムアウトしました。");
         }
     }
@@ -105,18 +119,32 @@ internal sealed class LanguageServerSession(
     private async Task StartAsync(CancellationToken ct)
     {
         if (!Path.IsPathFullyQualified(executable) || !File.Exists(executable))
+        {
+            AppLog.Error("LSP.Lifecycle", $"executable missing server={serverLabel} executable=\"{LogSanitizer.SanitizeSingleLine(executable)}\"");
             throw new IOException("言語サーバーの実行ファイルを指定してください。");
+        }
+
+        var watch = AppLog.IsEnabled(LogLevels.Info) || AppLog.IsEnabled(LogLevels.Error) ? Stopwatch.StartNew() : null;
         var options = new ProcessStartInfo(executable)
         {
             WorkingDirectory = workspace, UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
         };
         foreach (var argument in arguments) options.ArgumentList.Add(argument);
-        _process = Process.Start(options) ?? throw new IOException("言語サーバーを起動できませんでした。");
-        _drain = _process.StandardError.BaseStream.CopyToAsync(Stream.Null);
+        _process = Process.Start(options);
+        if (_process is null)
+        {
+            AppLog.Error("LSP.Lifecycle", $"process start returned null server={serverLabel} executable=\"{LogSanitizer.SanitizeSingleLine(executable)}\"");
+            throw new IOException("言語サーバーを起動できませんでした。");
+        }
+
+        var pid = _process.Id;
+        _drain = AppLog.IsEnabled(LogLevels.Warn)
+            ? DrainStderrToLogAsync(_process.StandardError, serverLabel, pid)
+            : _process.StandardError.BaseStream.CopyToAsync(Stream.Null);
         try
         {
-            _transport = new(_process.StandardOutput.BaseStream, _process.StandardInput.BaseStream, notify, Respond);
+            _transport = new(_process.StandardOutput.BaseStream, _process.StandardInput.BaseStream, notify, Respond, serverLabel);
             var result = await _transport.RequestAsync("initialize", WriteInitialization, ct).ConfigureAwait(false);
             if (!result.TryGetProperty("capabilities", out var capabilities))
                 throw new InvalidDataException("言語サーバーの機能情報がありません。");
@@ -128,12 +156,85 @@ internal sealed class LanguageServerSession(
             await _transport.SendNotificationAsync("initialized", WriteEmptyObject, ct).ConfigureAwait(false);
             if (afterInitialized is not null) await afterInitialized(_transport, ct).ConfigureAwait(false);
             SessionGeneration++;
+            AppLog.Info("LSP.Lifecycle", $"started server={serverLabel} pid={pid} elapsedMs={watch?.ElapsedMilliseconds ?? 0} encoding={PositionEncoding} callHierarchy={SupportsCallHierarchy} args=\"{LogSanitizer.SanitizeSingleLine(string.Join(' ', arguments))}\"");
         }
-        catch
+        catch (Exception error)
         {
+            AppLog.Error("LSP.Lifecycle", error, $"start/initialize failed server={serverLabel} pid={pid} elapsedMs={watch?.ElapsedMilliseconds ?? 0}");
             await StopAsync().ConfigureAwait(false);
             throw;
         }
+    }
+
+    private static async Task DrainStderrToLogAsync(StreamReader reader, string label, int pid)
+    {
+        var buffer = new char[1024];
+        var line = new StringBuilder(LogSanitizer.MaxExternalFieldChars);
+        var lineCount = 0;
+        var discardingLine = false;
+        var limitNotified = false;
+        try
+        {
+            while (true)
+            {
+                var read = await reader.ReadAsync(buffer.AsMemory()).ConfigureAwait(false);
+                if (read == 0)
+                    break;
+
+                if (limitNotified)
+                    continue;
+
+                for (var i = 0; i < read; i++)
+                {
+                    var ch = buffer[i];
+                    if (ch is '\r' or '\n')
+                    {
+                        if (ch == '\r' && i + 1 < read && buffer[i + 1] == '\n')
+                            i++;
+                        if (line.Length > 0 || discardingLine)
+                        {
+                            EmitStderrLine(label, pid, line.ToString(), ref lineCount, ref limitNotified);
+                            line.Clear();
+                            discardingLine = false;
+                            if (limitNotified)
+                                break;
+                        }
+                        continue;
+                    }
+
+                    if (!discardingLine)
+                    {
+                        if (line.Length < LogSanitizer.MaxExternalFieldChars)
+                            line.Append(ch);
+                        else
+                            discardingLine = true;
+                    }
+                }
+            }
+
+            if (!limitNotified && line.Length > 0)
+                EmitStderrLine(label, pid, line.ToString(), ref lineCount, ref limitNotified);
+        }
+        catch (Exception error) when (error is IOException or ObjectDisposedException) { }
+    }
+
+    private static void EmitStderrLine(string label, int pid, string text, ref int lineCount, ref bool limitNotified)
+    {
+        lineCount++;
+        if (lineCount <= MaxStderrLinesPerSession)
+        {
+            AppLog.Warn("LSP.Stderr", $"server={label} pid={pid} msg=\"{LogSanitizer.SanitizeSingleLine(text)}\"");
+            return;
+        }
+
+        limitNotified = true;
+        AppLog.Warn("LSP.Stderr", $"server={label} pid={pid} stderr limit reached ({MaxStderrLinesPerSession} lines); draining silently");
+    }
+
+    private static string TryReadExitCode(Process process)
+    {
+        try { return process.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture); }
+        catch (InvalidOperationException) { return "unknown"; }
     }
 
     private void WriteInitialization(Utf8JsonWriter writer)
@@ -215,12 +316,14 @@ internal sealed class LanguageServerSession(
     {
         var process = _process;
         if (process is null) return;
+        var watch = AppLog.IsEnabled(LogLevels.Debug) || AppLog.IsEnabled(LogLevels.Warn) ? Stopwatch.StartNew() : null;
         var transport = _transport;
         var drain = _drain;
         _process = null;
         _transport = null;
         _drain = null;
         _openDocument = null;
+        var killed = false;
         try
         {
             using var grace = new CancellationTokenSource(TimeSpan.FromSeconds(2));
@@ -236,12 +339,20 @@ internal sealed class LanguageServerSession(
             }
             if (!process.HasExited)
             {
+                killed = true;
+                AppLog.Warn("LSP.Lifecycle", $"killing unresponsive server server={serverLabel} force={force}");
                 try { process.Kill(entireProcessTree: true); }
                 catch (InvalidOperationException) when (process.HasExited) { }
                 using var forcedExit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
                 try { await process.WaitForExitAsync(forcedExit.Token).ConfigureAwait(false); }
-                catch (OperationCanceledException) { throw new IOException("言語サーバーを終了できませんでした。"); }
+                catch (OperationCanceledException)
+                {
+                    AppLog.Error("LSP.Lifecycle", $"failed to terminate server within 5s server={serverLabel}");
+                    throw new IOException("言語サーバーを終了できませんでした。");
+                }
             }
+            if (!killed)
+                AppLog.Debug("LSP.Lifecycle", $"stopped server={serverLabel} elapsedMs={watch?.ElapsedMilliseconds ?? 0}");
         }
         finally
         {
