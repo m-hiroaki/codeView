@@ -61,7 +61,7 @@ flowchart TB
         Nav["Navigation<br/>定義・参照探索 / LSP<br/>C++ タグ / Reading Trail"]
         Git["Git<br/>GitClient / Runner / Parser<br/>ブランチ切替ガード"]
         Settings["Settings<br/>SettingsStore / RecentHistoryStore<br/>ReadingTrailStore"]
-        Diagnostics["Diagnostics（#147・設計案）<br/>AppLog / StartupArguments<br/>オプトイン有界非同期ログ"]
+        Diagnostics["Diagnostics<br/>AppLog / StartupArguments<br/>オプトイン有界非同期ログ"]
         Contracts["Contracts<br/>パス・位置・操作結果などの共有データ"]
     end
 
