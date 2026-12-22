@@ -96,7 +96,7 @@ flowchart TB
     Nav --> Contracts
     Git --> Contracts
     AppOps -. "単方向参照" .-> Diagnostics
-    Nav -. "優先計装" .-> Diagnostics
+    Nav --> Diagnostics
 
     View -. "UI フレームワーク" .-> Avalonia["Avalonia"]
     View -. "Markdown 表示" .-> MarkView["MarkView.Avalonia"]
@@ -233,7 +233,7 @@ flowchart TB
     Product --> Navigation["Navigation/"]
     Product --> Git["Git/"]
     Product --> Settings["Settings/"]
-    Product --> Diagnostics["Diagnostics/（#147・設計案）"]
+    Product --> Diagnostics["Diagnostics/"]
     Product --> Resources["Resources/"]
     Product --> Assets["Assets/"]
 
