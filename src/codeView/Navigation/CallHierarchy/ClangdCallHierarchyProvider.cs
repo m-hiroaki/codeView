@@ -240,7 +240,9 @@ internal sealed class ClangdCallHierarchyProvider(ClangdNavigation clangd, FileR
             session.SessionGeneration, ct, TryReadStampSync);
 
         var selfCount = Math.Max(selfIn, selfOut);
-        var partialReason = clangd.GetPartialReason(canonicalSource, uri, session.DocumentVersion, indexWasReady, documentWasReady);
+        var (partialReason, partialCode) = clangd.GetPartialReasonWithCode(canonicalSource, uri, session.DocumentVersion, indexWasReady, documentWasReady);
+        if (partialCode is not null)
+            AppLog.Warn("Semantic.Clangd", $"partial result op=CallHierarchy reason={partialCode}");
         if (partialReason is null && isAmbiguous)
             partialReason = "複数候補からカーソル位置に最も狭く一致するシンボルを選択しました（部分結果）。";
         if (partialReason is null && (incomingSide.Completion == CallHierarchyCompletionKind.Partial || outgoingSide.Completion == CallHierarchyCompletionKind.Partial))

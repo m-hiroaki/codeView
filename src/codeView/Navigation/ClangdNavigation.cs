@@ -56,11 +56,7 @@ internal sealed class ClangdNavigation(string root, string? database, string cac
             var hasCommand = _compilation.HasCommand(source);
             if (!hasCommand)
                 AppLog.Warn("Semantic.Clangd", $"compile command not found for source=\"{LogSanitizer.SanitizeSingleLine(source)}\" origin={_compilation.Origin}");
-            var (reason, code) = !hasCommand ? (UiStrings.CompileCommandUnverified, "CompileCommandUnverified")
-                : !_compilation.IsComplete ? (UiStrings.CompilationDatabaseIncomplete, "CompilationDatabaseIncomplete")
-                : !indexWasReady || Volatile.Read(ref _indexState) != 2 ? (UiStrings.ClangdIndexNotReady, "ClangdIndexNotReady")
-                : !documentWasReady || !HasCurrentDiagnostics(uri, session.DocumentVersion) ? (UiStrings.ClangdDocumentNotReady, "ClangdDocumentNotReady")
-                : (null, null);
+            var (reason, code) = GetPartialReasonWithCode(source, uri, session.DocumentVersion, indexWasReady, documentWasReady);
             if (code is not null)
                 AppLog.Warn("Semantic.Clangd", $"partial result op={operation} reason={code}");
             return new SemanticReply(result, session.PositionEncoding, _compilation.Description, reason is not null, reason,
@@ -83,16 +79,25 @@ internal sealed class ClangdNavigation(string root, string? database, string cac
         }
     }
 
+    internal (string? Reason, string? Code) GetPartialReasonWithCode(string canonicalSource, string uri, int documentVersion,
+        bool indexWasReady, bool documentWasReady) =>
+        !_compilation.HasCommand(canonicalSource) ? (UiStrings.CompileCommandUnverified, "CompileCommandUnverified")
+        : !_compilation.IsComplete ? (UiStrings.CompilationDatabaseIncomplete, "CompilationDatabaseIncomplete")
+        : !indexWasReady || Volatile.Read(ref _indexState) != 2 ? (UiStrings.ClangdIndexNotReady, "ClangdIndexNotReady")
+        : HasCurrentDiagnosticErrors(uri, documentVersion) ? (UiStrings.ClangdDocumentHasErrors, "ClangdDocumentHasErrors")
+        : !documentWasReady || !HasCurrentDiagnostics(uri, documentVersion) ? (UiStrings.ClangdDocumentNotReady, "ClangdDocumentNotReady")
+        : (null, null);
+
     internal string? GetPartialReason(string canonicalSource, string uri, int documentVersion,
         bool indexWasReady, bool documentWasReady) =>
-        !_compilation.HasCommand(canonicalSource) ? UiStrings.CompileCommandUnverified
-        : !_compilation.IsComplete ? UiStrings.CompilationDatabaseIncomplete
-        : !indexWasReady || Volatile.Read(ref _indexState) != 2 ? UiStrings.ClangdIndexNotReady
-        : !documentWasReady || !HasCurrentDiagnostics(uri, documentVersion) ? UiStrings.ClangdDocumentNotReady
-        : null;
+        GetPartialReasonWithCode(canonicalSource, uri, documentVersion, indexWasReady, documentWasReady).Reason;
 
     internal bool HasCurrentDiagnostics(string uri, int version) =>
         Volatile.Read(ref _lastDiagnostics) is { HasErrors: false } diagnostics
+        && diagnostics.Uri == uri && diagnostics.Version == version;
+
+    internal bool HasCurrentDiagnosticErrors(string uri, int version) =>
+        Volatile.Read(ref _lastDiagnostics) is { HasErrors: true } diagnostics
         && diagnostics.Uri == uri && diagnostics.Version == version;
 
     private void WriteInitialization(Utf8JsonWriter writer)
