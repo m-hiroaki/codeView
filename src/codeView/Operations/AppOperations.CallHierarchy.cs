@@ -250,7 +250,7 @@ internal sealed partial class AppOperations
                 if (!CanAdopt())
                     return CreateCancelledResult(requestState);
 
-                var roslyn = _roslyn ??= new(root.FullPath, csharpProject!);
+                var roslyn = GetOrCreateRoslyn(owner, root.FullPath, csharpProject!);
                 var session = GetLanguageServer(owner, language, () => roslyn.CreateSession(executable));
                 var provider = new RoslynCallHierarchyProvider(roslyn, reader);
                 result = await provider.QueryFromPositionAsync(
@@ -261,8 +261,8 @@ internal sealed partial class AppOperations
             {
                 var syntheticMeta = owner.SyntheticDb is { Enabled: true } meta ? meta : null;
                 var syntheticPath = syntheticMeta is not null ? owner.SyntheticDatabasePath : null;
-                var clangd = _clangd ??= new(root.FullPath, SemanticOptions?.CompilationDatabase,
-                    SemanticCacheRoot, syntheticPath, syntheticMeta);
+                var clangd = GetOrCreateClangd(owner, root.FullPath, SemanticOptions?.CompilationDatabase,
+                    syntheticPath, syntheticMeta);
                 var session = GetLanguageServer(owner, language, () => clangd.CreateSession(executable));
                 var provider = new ClangdCallHierarchyProvider(clangd, reader);
                 result = await provider.QueryFromPositionAsync(
@@ -359,7 +359,7 @@ internal sealed partial class AppOperations
                 if (!CanAdopt())
                     return CreateCancelledResult(requestState);
 
-                var roslyn = _roslyn ??= new(root.FullPath, csharpProject!);
+                var roslyn = GetOrCreateRoslyn(owner, root.FullPath, csharpProject!);
                 var session = GetLanguageServer(owner, language, () => roslyn.CreateSession(executable));
                 var provider = new RoslynCallHierarchyProvider(roslyn, reader);
                 result = await provider.QueryFromItemAsync(
@@ -370,8 +370,8 @@ internal sealed partial class AppOperations
             {
                 var syntheticMeta = owner.SyntheticDb is { Enabled: true } meta ? meta : null;
                 var syntheticPath = syntheticMeta is not null ? owner.SyntheticDatabasePath : null;
-                var clangd = _clangd ??= new(root.FullPath, SemanticOptions?.CompilationDatabase,
-                    SemanticCacheRoot, syntheticPath, syntheticMeta);
+                var clangd = GetOrCreateClangd(owner, root.FullPath, SemanticOptions?.CompilationDatabase,
+                    syntheticPath, syntheticMeta);
                 var session = GetLanguageServer(owner, language, () => clangd.CreateSession(executable));
                 var provider = new ClangdCallHierarchyProvider(clangd, reader);
                 result = await provider.QueryFromItemAsync(

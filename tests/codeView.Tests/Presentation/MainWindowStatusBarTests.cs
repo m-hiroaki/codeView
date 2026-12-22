@@ -132,6 +132,16 @@ internal sealed class MainWindowStatusBarTests
             if (gitBlameToggle.Attribute("ToolTip.ShowOnDisabled")?.Value != "True")
                 errors.Add("GitBlameToggle must set ToolTip.ShowOnDisabled=True.");
         }
+
+        var semanticActivity = grid?.Descendants(AvaloniaNs + "TextBlock")
+            .FirstOrDefault(e => e.Attribute(XamlNs + "Name")?.Value == "SemanticActivityStatus");
+        if (semanticActivity is not null)
+        {
+            if (!TryParsePositiveDouble(semanticActivity.Attribute("FontSize")?.Value, out var activityFont) || activityFont != readOnlyFontSize)
+                errors.Add("SemanticActivityStatus must match status FontSize.");
+            if (semanticActivity.Attribute("MaxLines")?.Value != "1")
+                errors.Add("SemanticActivityStatus must keep MaxLines=1.");
+        }
         return errors;
     }
 

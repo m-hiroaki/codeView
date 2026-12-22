@@ -1433,6 +1433,14 @@
                             </MenuFlyout>
                         </Button.Flyout>
                     </Button>
+                    <TextBlock x:Name="SemanticActivityStatus"
+                               Text="{Binding SemanticActivityText}"
+                               IsVisible="{Binding HasSemanticActivity}"
+                               FontSize="11" MaxLines="1" MaxWidth="260" TextTrimming="CharacterEllipsis"
+                               Margin="4,0,0,0" VerticalAlignment="Center"
+                               Foreground="{DynamicResource MutedForeground}"
+                               ToolTip.Tip="{Binding SemanticActivityToolTip}"
+                               AutomationProperties.Name="{Binding SemanticActivityText}" />
                 </StackPanel>
                 <TextBlock x:Name="GitBlameSummary" Grid.Column="6" Text="{Binding GitBlameSummary}"
                            IsVisible="{Binding ShowGitBlameSummary}"

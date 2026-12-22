@@ -13,7 +13,8 @@ internal sealed class LanguageServerSession(
     Action<string, JsonElement> notify, Action<Utf8JsonWriter>? initializationOptions = null,
     Func<LspTransport, CancellationToken, Task>? afterInitialized = null,
     TimeSpan? requestTimeout = null,
-    string serverLabel = "lsp") : IAsyncDisposable
+    string serverLabel = "lsp",
+    Action? onReset = null) : IAsyncDisposable
 {
     private const int MaxStderrLinesPerSession = 200;
     private readonly SemaphoreSlim _gate = new(1);
@@ -323,6 +324,7 @@ internal sealed class LanguageServerSession(
         _transport = null;
         _drain = null;
         _openDocument = null;
+        onReset?.Invoke();
         var killed = false;
         try
         {

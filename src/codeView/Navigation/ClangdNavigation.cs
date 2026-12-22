@@ -5,8 +5,16 @@ using CodeView.Resources;
 
 namespace CodeView.Navigation;
 
+internal enum ClangdActivityState
+{
+    Idle = 0,
+    Preparing = 1,
+    Indexing = 2
+}
+
 internal sealed class ClangdNavigation(string root, string? database, string cacheRoot,
-    string? syntheticDatabase = null, SyntheticDbMetadata? syntheticMetadata = null)
+    string? syntheticDatabase = null, SyntheticDbMetadata? syntheticMetadata = null,
+    Action<ClangdActivityState>? onActivityChanged = null)
 {
     private const int MaxDiagnosticLogsPerSession = 50;
     private const int MaxDiagnosticSamplesPerNotification = 3;
@@ -16,6 +24,14 @@ internal sealed class ClangdNavigation(string root, string? database, string cac
     private int _indexState;
     private int _diagnosticLogCount;
     private Diagnostics? _lastDiagnostics;
+
+    private enum IndexState
+    {
+        NotStarted = 0,
+        Preparing = 1,
+        Indexing = 2,
+        Ready = 3
+    }
 
     private sealed record Diagnostics(string Uri, int Version, bool HasErrors);
 
@@ -28,7 +44,7 @@ internal sealed class ClangdNavigation(string root, string? database, string cac
             _arguments.Add("--resource-dir=" + resources);
         _arguments.Add(""); // The active compilation database is selected on first search.
         AppLog.Info("Semantic.Clangd", $"session configured logArg={logArg} resourceDir=\"{LogSanitizer.SanitizeSingleLine(resources)}\"");
-        return new(executable, _arguments, LspFilePath.Resolve(root), Observe, WriteInitialization, serverLabel: "clangd");
+        return new(executable, _arguments, LspFilePath.Resolve(root), Observe, WriteInitialization, serverLabel: "clangd", onReset: ResetProgress);
     }
 
     public async Task<SemanticReply> SearchAsync(LanguageServerSession session, SemanticOperation operation, string uri,
@@ -49,7 +65,7 @@ internal sealed class ClangdNavigation(string root, string? database, string cac
         return await session.UseAsync(async (transport, token) =>
         {
             await session.SynchronizeAsync(transport, uri, languageId, revision, text, token).ConfigureAwait(false);
-            var indexWasReady = Volatile.Read(ref _indexState) == 2;
+            var indexWasReady = ReadIndexState() == IndexState.Ready;
             var documentWasReady = HasCurrentDiagnostics(uri, session.DocumentVersion);
             var result = await SemanticServerQuery.RequestAsync(transport, operation, uri,
                 position(session.PositionEncoding), null, token).ConfigureAwait(false);
@@ -65,7 +81,34 @@ internal sealed class ClangdNavigation(string root, string? database, string cac
     }
 
     internal ClangdCompilationDatabase Compilation => _compilation;
-    internal bool IsIndexReady => Volatile.Read(ref _indexState) == 2;
+    internal bool IsIndexReady => ReadIndexState() == IndexState.Ready;
+    internal bool IsIndexPreparing => ReadIndexState() == IndexState.Preparing;
+    internal bool IsIndexing => ReadIndexState() == IndexState.Indexing;
+    internal ClangdActivityState ActivityState => ToActivityState(ReadIndexState());
+
+    private IndexState ReadIndexState() => (IndexState)Volatile.Read(ref _indexState);
+
+    private IndexState ExchangeIndexState(IndexState nextState) =>
+        (IndexState)Interlocked.Exchange(ref _indexState, (int)nextState);
+
+    private static ClangdActivityState ToActivityState(IndexState state) => state switch
+    {
+        IndexState.Preparing => ClangdActivityState.Preparing,
+        IndexState.Indexing => ClangdActivityState.Indexing,
+        _ => ClangdActivityState.Idle
+    };
+
+    private IndexState TransitionIndexState(IndexState nextState)
+    {
+        var previousState = ExchangeIndexState(nextState);
+        var previousActivity = ToActivityState(previousState);
+        var nextActivity = ToActivityState(nextState);
+        if (previousActivity != nextActivity)
+            onActivityChanged?.Invoke(nextActivity);
+        return previousState;
+    }
+
+    internal void ResetProgress() => TransitionIndexState(IndexState.NotStarted);
 
     internal async Task RefreshCompilationForSessionAsync(LanguageServerSession session, CancellationToken ct)
     {
@@ -83,7 +126,7 @@ internal sealed class ClangdNavigation(string root, string? database, string cac
         bool indexWasReady, bool documentWasReady) =>
         !_compilation.HasCommand(canonicalSource) ? (UiStrings.CompileCommandUnverified, "CompileCommandUnverified")
         : !_compilation.IsComplete ? (UiStrings.CompilationDatabaseIncomplete, "CompilationDatabaseIncomplete")
-        : !indexWasReady || Volatile.Read(ref _indexState) != 2 ? (UiStrings.ClangdIndexNotReady, "ClangdIndexNotReady")
+        : !indexWasReady || ReadIndexState() != IndexState.Ready ? (UiStrings.ClangdIndexNotReady, "ClangdIndexNotReady")
         : HasCurrentDiagnosticErrors(uri, documentVersion) ? (UiStrings.ClangdDocumentHasErrors, "ClangdDocumentHasErrors")
         : !documentWasReady || !HasCurrentDiagnostics(uri, documentVersion) ? (UiStrings.ClangdDocumentNotReady, "ClangdDocumentNotReady")
         : (null, null);
@@ -100,16 +143,16 @@ internal sealed class ClangdNavigation(string root, string? database, string cac
         Volatile.Read(ref _lastDiagnostics) is { HasErrors: true } diagnostics
         && diagnostics.Uri == uri && diagnostics.Version == version;
 
-    private void WriteInitialization(Utf8JsonWriter writer)
+    internal void WriteInitialization(Utf8JsonWriter writer)
     {
-        Volatile.Write(ref _indexState, 0);
+        TransitionIndexState(IndexState.Preparing);
         Volatile.Write(ref _diagnosticLogCount, 0);
         Volatile.Write(ref _lastDiagnostics, null);
         writer.WriteStartObject();
         writer.WriteEndObject();
     }
 
-    private void Observe(string method, JsonElement parameters)
+    internal void Observe(string method, JsonElement parameters)
     {
         if (parameters.ValueKind != JsonValueKind.Object) return;
         if (method == "$/progress" && parameters.TryGetProperty("token", out var token)
@@ -118,9 +161,9 @@ internal sealed class ClangdNavigation(string root, string? database, string cac
             && value.TryGetProperty("kind", out var kind) && kind.ValueKind == JsonValueKind.String)
         {
             var kindText = kind.GetString();
-            var nextState = kindText == "end" ? 2 : 1;
-            var previousState = Interlocked.Exchange(ref _indexState, nextState);
-            if (kindText == "begin" || (kindText == "end" && previousState != 2))
+            var nextState = kindText == "end" ? IndexState.Ready : IndexState.Indexing;
+            var previousState = TransitionIndexState(nextState);
+            if (kindText == "begin" || (kindText == "end" && previousState != IndexState.Ready))
                 AppLog.Info("Semantic.Clangd", $"backgroundIndexProgress kind={kindText}");
             return;
         }
