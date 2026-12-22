@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.RegularExpressions;
 using CodeView.Contracts;
+using CodeView.Diagnostics;
 using CodeView.Files;
 
 namespace CodeView.Navigation;
@@ -208,6 +209,11 @@ internal static partial class IncludePathInferrer
 
         sources.Sort(PathComparer);
         headers.Sort(PathComparer);
+
+        if (limitReached || timedOut)
+            AppLog.Warn("Semantic.SyntheticDb", $"include inference partial visited={visited} sources={sources.Count} headers={headers.Count} inferred={inferred.Count} unresolvedLocal={unresolvedLocalCount} limitReached={limitReached} timedOut={timedOut}");
+        else
+            AppLog.Info("Semantic.SyntheticDb", $"include inference completed visited={visited} sources={sources.Count} headers={headers.Count} inferred={inferred.Count} unresolvedLocal={unresolvedLocalCount}");
 
         return new IncludeInferenceResult(
             sources,

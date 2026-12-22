@@ -30,6 +30,7 @@
 | [仮想 compile_commands.json 自動生成（Tier 1 実装済 #127）](15-synthetic-compile-commands.md) | `.sln`/`.vcxproj`・`c_cpp_properties.json`・`compile_flags.txt`・`#include` 逆算ハイブリッド、ゼロ Open コスト＆1-Click 有効化、専用キャッシュ分離・公式 DB 自動昇格、macOS スタブ回避・ヘッダオンリー対応、Git Phase 4 排他統合（#127） |
 | [コール階層表示機能（Phase 1 設計案 #126）](16-call-hierarchy.md) | 下部ペイン・サンキー風コールフロー（±1 階層・Avalonia 12 ネイティブ描画）、`CallHierarchyItem` 不透明 `data` 保持・安定識別子、Roslyn `_vs_getProjectContexts`・受け入れゲート、方向別 `fromRanges` URI、LSP 応答上限打ち切り、F12/F1 優先 `_gate` 調停、Git Phase 4 排他統合（#126） |
 | [左右 2 ペイン限定のエディタ分割（Split View 設計案 #121）](17-split-view.md) | 最大 2 ペイン（左右横並び）、`SharedDocumentEntry`＋ペイン別タブ管理（参照カウント解放・重複読込なし）、Diff 全体一意／ペイン間移動・履歴プレビュー枠所属ペイン更新、画像 LRU 表示中最大 2 枚優先保護、狭幅動的最小幅縮退（`SplitLayoutMath`）、右ペイン遅延生成・`DetachAndDispose()`、1 ペイン許容回帰幅（#121） |
+| [問題解析用の軽量ログ出力モード（Phase 1 設計案 #147）](18-diagnostic-logging.md) | `Diagnostics` モジュール新設・`ArchUnitNET` 単方向依存、CLI 引数分離（`StartupArguments`）、`[InterpolatedStringHandler]` ゼロコスト判定、有界 `Channel`（2,048 件・`DropWrite`・`AllowSynchronousContinuations=false`）＋適応タイマーフラッシュ、10 MiB / 5 世代・リパースポイント検証・500ms 終了フラッシュ、Phase 1 意味解析優先計装（#147） |
 
 ## 2. 上位設計との関係
 
@@ -41,7 +42,7 @@ Operationsの将来のCoordinator分割やDocumentNavigatorの分離は実施し
 
 ## 3. 実装上の不変条件
 
-1. ソースを変更せず、本文保存契約を持たない。書込は専用設定に限定する設計案を引き継ぐ（例外規定：Git 連携 Phase 4［#94］の安全ガード付きローカルブランチ切替に限り、[12 Git 連携 Phase 4](12-git-branch-switch.md) の規則下で `.git/HEAD` と作業ツリーを更新する）。
+1. ソースを変更せず、本文保存契約を持たない。書込は専用設定に限定する設計案を引き継ぐ（例外規定：Git 連携 Phase 4［#94］の安全ガード付きローカルブランチ切替に限り、[12 Git 連携 Phase 4](12-git-branch-switch.md) の規則下で `.git/HEAD` と作業ツリーを更新する。またオプトイン診断ログ［#147 設計案］に限り、[18 問題解析用の軽量ログ出力モード](18-diagnostic-logging.md) の規則下で CLI 明示指定時のみ専用ログ領域または検証済み指定先へ出力し、ソース本文非記録・`SourceAccess` 非拡張を維持する）。
 2. I/O・走査・照合をUIスレッドで実行しない。状態の採用はUI側の短い直列処理で行う。
 3. 設定が確定する前にOpen・列挙・検索を開始しない。
 4. 非同期結果は所有者・世代・文書版が有効な場合だけ採用する。
@@ -94,5 +95,6 @@ Operationsの将来のCoordinator分割やDocumentNavigatorの分離は実施し
 | 仮想 compile_commands.json 自動生成（Tier 1 実装済 #127） | 15・02・03・06・07・12 | 優先順位パイプライン＋ハイブリッド `#include` 逆算、専用 1 枠・キャッシュ分離・公式 DB 自動昇格、1-Click 有効化＆`clangd（推定設定）` 表示、Git Phase 4 排他統合 |
 | コール階層表示機能（Phase 1 設計案 #126） | 16・02・06・12・15 | 下部ペイン・サンキー風コールフロー（±1 階層・Avalonia 12 ネイティブ描画）、`CallHierarchyItem` 不透明 `data`・安定識別子・方向別 `fromRanges` URI、LSP 応答上限打ち切り、F12/F1 優先 `_gate` 調停、Roslyn 固定フィクスチャ受け入れゲート、Git Phase 4 排他統合 |
 | 左右 2 ペイン限定のエディタ分割（Split View 設計案 #121） | 17・02・04・11・12 | 左右 2 ペイン限定・`EditorPaneControl` / `EditorPaneViewModel`・右ペイン遅延生成／`DetachAndDispose()`、`SharedDocumentEntry` 参照カウント共有、Diff 全体一意・履歴プレビュー所属ペイン更新、画像 LRU 表示中最大 2 枚優先保護、狭幅動的最小幅縮退、`Ctrl+\`/`Cmd+\` 配列差吸収・`F6` 切替 |
+| 問題解析用の軽量ログ出力モード（設計案 #147） | 18・02・06・07・08 | `Diagnostics` モジュール新設・`ArchUnitNET` 単方向依存、`StartupArguments` 事前分離、`[InterpolatedStringHandler]` ゼロコスト判定、有界 `Channel`（2,048 件・`DropWrite`）・10 MiB / 5 世代・500ms 終了フラッシュ、Phase 1 意味解析（Roslyn / clangd / LSP `stderr`）優先計装 |
 
 詳細設計だけで性能・精度の達成を宣言しない。各文書のテストIDは[試験設計](08-validation.md)で実装・実行状態を追跡する。

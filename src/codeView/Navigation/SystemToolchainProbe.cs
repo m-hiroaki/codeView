@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using CodeView.Diagnostics;
 
 namespace CodeView.Navigation;
 
@@ -41,6 +42,11 @@ internal sealed class SystemToolchainProbe(
         var result = _isMacOs ? ProbeMacOs()
             : _isWindows ? ProbeWindows()
             : new ToolchainProbeResult([], false, null);
+
+        if (result.SystemIncludeFlags.Count == 0 && result.DiagnosticSummary is null)
+            AppLog.Warn("Semantic.SyntheticDb", "system toolchain not detected");
+        else
+            AppLog.Info("Semantic.SyntheticDb", $"toolchain probed summary=\"{LogSanitizer.SanitizeSingleLine(result.DiagnosticSummary)}\" isMsvc={result.IsMsvcEnvironment} flags={result.SystemIncludeFlags.Count}");
 
         if (useProcessCache)
         {

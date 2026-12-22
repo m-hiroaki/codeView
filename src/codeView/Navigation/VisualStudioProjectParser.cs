@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 using CodeView.Contracts;
+using CodeView.Diagnostics;
 using CodeView.Files;
 
 namespace CodeView.Navigation;
@@ -79,13 +80,19 @@ internal static partial class VisualStudioProjectParser
         var skippedMissing = 0;
         var hasUnexpanded = false;
         var parsedProjects = new List<string>();
+        var parseFailureCount = 0;
+        const int maxParseFailureLogs = 20;
 
         foreach (var (projPath, solutionDir) in projectTargets)
         {
             ct.ThrowIfCancellationRequested();
             if (!TryParseProject(projPath, solutionDir, canonicalRoot, out var parsedEntries, out var projIncludes,
                     ref skippedOutOfRoot, ref skippedMissing, ref hasUnexpanded))
+            {
+                if (++parseFailureCount <= maxParseFailureLogs)
+                    AppLog.Warn("Semantic.SyntheticDb", $"failed to parse vcxproj path=\"{LogSanitizer.SanitizeSingleLine(projPath)}\"");
                 continue;
+            }
 
             parsedProjects.Add(Path.GetRelativePath(canonicalRoot, projPath));
             foreach (var inc in projIncludes)
@@ -206,7 +213,10 @@ internal static partial class VisualStudioProjectParser
                 catch (ArgumentException) { }
             }
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Warn("Semantic.SyntheticDb", error, $"failed to read sln path=\"{LogSanitizer.SanitizeSingleLine(slnPath)}\"");
+        }
         return results;
     }
 

@@ -1,6 +1,8 @@
+using System.Diagnostics;
 using System.ComponentModel;
 using System.Text.Json;
 using CodeView.Contracts;
+using CodeView.Diagnostics;
 using CodeView.Documents;
 using CodeView.Files;
 using CodeView.Git;
@@ -434,10 +436,26 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
     internal Func<WorkspaceSearchRequest, CancellationToken, WorkspaceSearchSession>? PrepareSemanticSearch(
         LoadedFile file, int offset, long revision, bool definitions, bool requireCppCompilationDatabase = false)
     {
-        if (_tabs?.ActiveTab is { IsVirtual: true }) return null;
-        if (Workspace is not { CanSearch: true, ResolvedPath: { } root } owner
-            || LanguageOf(file.Path.FullPath) is not { } language || SemanticOptions is not { } options
-            || options.Executable(language) is not { } executable) return null;
+        if (_tabs?.ActiveTab is { IsVirtual: true })
+        {
+            AppLog.Debug("Semantic.Search", "fallback to simple search: active tab is virtual");
+            return null;
+        }
+        if (Workspace is not { CanSearch: true, ResolvedPath: { } root } owner)
+        {
+            AppLog.Debug("Semantic.Search", "fallback to simple search: workspace not ready");
+            return null;
+        }
+        if (LanguageOf(file.Path.FullPath) is not { } language)
+        {
+            AppLog.Debug("Semantic.Search", "fallback to simple search: unsupported language");
+            return null;
+        }
+        if (SemanticOptions is not { } options || options.Executable(language) is not { } executable)
+        {
+            AppLog.Debug("Semantic.Search", $"fallback to simple search: no language server configured language={language}");
+            return null;
+        }
         CancelActiveCallHierarchy(language, CallHierarchyCancelReason.PreemptedByNavigation);
         var operation = definitions ? SemanticOperation.Definition : SemanticOperation.References;
         var uri = new Uri(file.Path.FullPath).AbsoluteUri;
@@ -447,7 +465,11 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
         if (language == SemanticLanguage.CSharp)
         {
             var project = options.CSharpProject ?? FindProject(root.FullPath);
-            if (project is null) return null;
+            if (project is null)
+            {
+                AppLog.Debug("Semantic.Search", "fallback to simple search: no unique C# solution or project");
+                return null;
+            }
             var roslyn = _roslyn ??= new(root.FullPath, project);
             var session = GetLanguageServer(owner, language, () => roslyn.CreateSession(executable));
             var preparation = _roslynPreparation;
@@ -513,9 +535,19 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
     private void PrepareAutomaticCSharp(WorkspaceState workspace, DirectoryListing listing)
     {
         var project = SelectProject(listing.Entries.Where(workspace.Policy.IsSearchTarget).Select(entry => entry.Path.FullPath));
-        if (project is null || BundledLanguageServers.Resolve(semanticAppDirectory ?? AppContext.BaseDirectory).Roslyn is not { } executable)
+        if (project is null)
+        {
+            AppLog.Debug("Semantic.Search", "automatic C# Roslyn skipped: no unique solution or project at root");
             return;
+        }
+        var bundled = BundledLanguageServers.Resolve(semanticAppDirectory ?? AppContext.BaseDirectory);
+        if (bundled.Roslyn is not { } executable)
+        {
+            AppLog.Warn("Semantic.Search", "automatic C# Roslyn skipped: bundled server executable not found");
+            return;
+        }
 
+        AppLog.Info("Semantic.Search", $"automatic C# Roslyn configured project=\"{LogSanitizer.SanitizeSingleLine(project)}\" clangdPresent={bundled.Clangd is not null}");
         ConfigureSemanticNavigation(new(executable, project, null, null));
         var roslyn = _roslyn = new(listing.Path.FullPath, project);
         var session = GetLanguageServer(workspace, SemanticLanguage.CSharp, () => roslyn.CreateSession(executable));
@@ -527,6 +559,7 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
                 or Win32Exception or JsonException or OperationCanceledException)
             {
                 // Keep the configuration. The first search can retry and use the normal diagnostic path.
+                AppLog.Warn("Semantic.Search", error, "automatic Roslyn warmup failed; will retry on first query");
             }
         });
     }

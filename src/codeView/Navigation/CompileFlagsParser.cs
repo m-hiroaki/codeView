@@ -1,4 +1,5 @@
 using CodeView.Contracts;
+using CodeView.Diagnostics;
 using CodeView.Files;
 
 namespace CodeView.Navigation;
@@ -53,6 +54,8 @@ internal static class CompileFlagsParser
         var pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         var entries = new Dictionary<string, CompileFlagsDirectoryEntry>(pathComparer);
         var count = 0;
+        var parseFailures = 0;
+        const int maxParseFailureLogs = 20;
 
         foreach (var item in directories.WalkFiles(rootPath, compositePolicy, ct))
         {
@@ -64,8 +67,12 @@ internal static class CompileFlagsParser
 
             if (TryParseFile(item.Path.FullPath, canonicalRoot) is { } parsed)
                 entries[parsed.DirectoryCanonicalPath] = parsed;
+            else if (++parseFailures <= maxParseFailureLogs)
+                AppLog.Warn("Semantic.SyntheticDb", $"failed to parse or empty compile_flags.txt path=\"{LogSanitizer.SanitizeSingleLine(item.Path.FullPath)}\"");
         }
 
+        if (entries.Count > 0)
+            AppLog.Debug("Semantic.SyntheticDb", $"discovered compile_flags.txt count={entries.Count} parseFailures={parseFailures}");
         return entries.Count > 0 ? new CompileFlagsMap(entries, canonicalRoot) : null;
     }
 

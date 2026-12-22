@@ -3,7 +3,7 @@
 | 項目 | 内容 |
 | --- | --- |
 | 対象 | codeView の現行実装（main ブランチ） |
-| 確認日 | 2026-12-20 |
+| 確認日 | 2026-12-22 |
 | 整理方式 | 4+1 ビューモデル（論理・プロセス・開発・物理 + シナリオ） |
 | 図の形式 | GitHub Markdown / Mermaid |
 | 詳細資料 | [アーキテクチャ設計書](architecture.md)、[基本設計書](basic-design.md)、[詳細設計書](detailed-design/README.md) |
@@ -61,12 +61,14 @@ flowchart TB
         Nav["Navigation<br/>定義・参照探索 / LSP<br/>C++ タグ / Reading Trail"]
         Git["Git<br/>GitClient / Runner / Parser<br/>ブランチ切替ガード"]
         Settings["Settings<br/>SettingsStore / RecentHistoryStore<br/>ReadingTrailStore"]
+        Diagnostics["Diagnostics（#147・設計案）<br/>AppLog / StartupArguments<br/>オプトイン有界非同期ログ"]
         Contracts["Contracts<br/>パス・位置・操作結果などの共有データ"]
     end
 
     Bootstrap --> View
     Bootstrap --> AppOps
     Bootstrap --> Settings
+    Bootstrap --> Diagnostics
     Bootstrap --> Docs
 
     VM --> AppOps
@@ -93,6 +95,8 @@ flowchart TB
     Search --> Contracts
     Nav --> Contracts
     Git --> Contracts
+    AppOps -. "単方向参照" .-> Diagnostics
+    Nav -. "優先計装" .-> Diagnostics
 
     View -. "UI フレームワーク" .-> Avalonia["Avalonia"]
     View -. "Markdown 表示" .-> MarkView["MarkView.Avalonia"]
@@ -112,6 +116,7 @@ flowchart TB
 | Navigation | SimpleSymbolNavigator、RoslynNavigation、ClangdNavigation、LanguageServerSession 等 | C# / C / C++ の定義・参照探索、LSP 通信、シンボル抽出、Reading Trail、C++ 定義タグ |
 | Git | GitClient、GitProcessRunner、GitWriteProcessRunner、GitBranchSwitchGuard 等 | ローカル Git CLI、状態・差分・履歴・Blame、ガード付きブランチ切替 |
 | Settings | SettingsStore、RecentHistoryStore、ReadingTrailStore | アプリ設定、最近開いた項目、Reading Trail の検証・読込・保存 |
+| Diagnostics（#147・設計案） | AppLog、AppLogInterpolatedStringHandler、StartupArguments、LogFileWriter | CLI 引数分離、通常起動時ゼロコスト・オプトイン有界非同期診断ログ出力（他内部モジュール非依存） |
 | Contracts | OperationResult、SourcePath、TextPosition 等 | モジュール境界で共有する小さな UI 非依存データ契約 |
 
 ### 1.3 依存関係と論理境界
@@ -122,6 +127,7 @@ flowchart TB
 - Documents は AvaloniaEdit / TextMateSharp を表示境界に閉じ込める（Avalonia UI 型へは直接依存しない）。Presentation は Avalonia、MarkView.Avalonia、および PDF/描画ライブラリ（SkiaSharp 等）を利用する。
 - Settings は SourceAccess を介して設定・履歴を読み取る。また ReadingTrailStore は Navigation の Reading Trail データを永続化するため、そのデータ型を参照する。
 - Contracts は小さな共有データに限定し、他の内部モジュール・UI フレームワーク・本文ライブラリへ依存しない。汎用サービス、キャッシュ、画面選択状態を集約する場所ではない。
+- Diagnostics（#147・設計案）は Contracts と同様に他内部モジュールおよび UI・本文・描画ライブラリへ依存しない末端モジュールとし、Contracts・Resources を除く各実行モジュールからの単方向参照のみを許可する。
 
 **重要：** ここでのモジュールは論理的な責務区分である。製品コードは1つの codeView.csproj に含まれ、フォルダーごとに別アセンブリや独立サービスへ分割されているわけではない。
 
@@ -180,6 +186,7 @@ flowchart TB
 | 構文ハイライト | AppOperations / Documents | 対象文法を遅延初期化。文法キャッシュは最大2文法 |
 | LSP要求 | LanguageServerSession | セッション内の要求を直列化。要求タイムアウトと終了処理を持つ |
 | Git操作 | AppOperations / Git Runner | ワークスペース・本文・履歴・Diff 等の用途別枠。ブランチ切替は専用の排他経路 |
+| 診断ログ出力（#147・設計案） | Diagnostics（AppLog / LogFileWriter） | 通常起動時は未起動（コストゼロ）。CLI 明示有効時のみ有界 Channel（2,048 件・DropWrite）＋単一非同期コンシューマ Task（専用 OS スレッド非占有）でバッチ書込し、終了時に上限 500ms でフラッシュ |
 
 ### 2.3 非同期処理の共通原則
 
@@ -226,6 +233,7 @@ flowchart TB
     Product --> Navigation["Navigation/"]
     Product --> Git["Git/"]
     Product --> Settings["Settings/"]
+    Product --> Diagnostics["Diagnostics/（#147・設計案）"]
     Product --> Resources["Resources/"]
     Product --> Assets["Assets/"]
 
@@ -251,6 +259,7 @@ src/codeView/
   Navigation/                   # シンボル探索、LSP、C++タグ、Reading Trail
   Git/                          # Git CLI、実行Runner、Parser、安全ガード
   Settings/                     # 設定、最近開いた項目、Reading Trail永続化
+  Diagnostics/                  # （#147・設計案）CLI引数分離・オプトイン有界非同期ログ出力
   Resources/                    # UI文言リソース
   Assets/                       # アプリ内アセット
 
@@ -524,6 +533,7 @@ sequenceDiagram
 | ディレクトリ | SourceAccess / DirectoryReader | なし |
 | アプリ設定・最近開いた項目 | Settings の Store 群 | アプリ専用データ領域へ保存 |
 | Reading Trail・探索キャッシュ | Settings / Navigation | アプリ専用データ領域へ保存 |
+| 診断ログ（#147・設計案） | なし | CLI 明示指定時のみ Diagnostics がアプリ専用ログ領域または検証済み指定パスへ非同期書込（通常起動時は未生成・本文非記録） |
 | Markdown PDF | 表示中の Markdown とローカル参照資源 | 利用者がピッカーで指定した別ファイルへ出力 |
 | Git 作業ツリー | Git の status / diff / log / show 等 | 安全確認済みのブランチ切替のみ |
 

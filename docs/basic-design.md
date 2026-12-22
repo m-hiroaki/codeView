@@ -2,7 +2,7 @@
 
 | 項目 | 内容 |
 | --- | --- |
-| 作成日 | 2026-10-30（最終更新: 2026-12-21） |
+| 作成日 | 2026-10-30（最終更新: 2026-12-22） |
 | 対象 | Windows / macOS 向けデスクトップアプリ |
 | 要件定義書 | [requirements.md](requirements.md) |
 | 関連設計書 | [アーキテクチャ設計書](architecture.md)：品質特性、構造、依存関係、実行・資源管理 |
@@ -32,6 +32,7 @@
   - Git 連携（Phase 1〜3 実装済 #91〜#93、読み取り専用）でローカルの `git` CLI をオンデマンド子プロセス実行する場合も、`--no-optional-locks`・`GIT_OPTIONAL_LOCKS=0`・`GIT_TERMINAL_PROMPT=0`・`GIT_PAGER=cat`・`GIT_NO_LAZY_FETCH=1` および外部ツール抑止設定（`core.fsmonitor=false`・`diff.external=`・`diff.textconv=` 等）を付与し、オフライン動作（部分クローンでの遅延取得抑止を含む）と閲覧対象不変（`.git/index.lock` 非作成を含む）を維持する。
   - **Git 連携 Phase 4（#94・設計確定）の例外規定**：ソースコード非編集・完全オフライン・Git フックおよび外部フィルター非実行を維持したうえで、ユーザーの明示操作かつ多層安全ガードを通過したローカルブランチ切替（`git switch --no-guess --no-recurse-submodules`）に限り、作業ツリーおよび `.git/HEAD` の更新を例外的に許可する。
   - **Markdown PDF 出力（#110・設計確定）**：閲覧対象ファイルの非編集・完全オフラインを維持したうえで、ユーザーの明示操作および OS 保存ダイアログで指定された出力先に限り、PDF ファイルの書き出しを行う（`SourceAccess` 層には書込 API を設けない）。
+  - **問題解析用の軽量ログ出力モード（#147・設計案）**：通常起動時は完全無効（ログファイル非生成・バックグラウンド処理未起動）とし、起動時 CLI 引数で明示有効化した場合に限り、アプリ専用ログ領域またはユーザー明示指定パスへ診断ログを非同期出力する（ソースコード本文・長い検索抜粋は記録せず、`SourceAccess` 層には書込 API を設けない）。
 
 ### 1.2 対象外
 
@@ -75,6 +76,9 @@ flowchart TD
     T --> FS
     G --> FS
     C --> CFG[アプリ専用保存領域]
+    VM -. "必要時のみ単方向参照" .-> LG[診断ログ: オプトイン非同期出力（#147・設計案）]
+    N -. "優先計装" .-> LG
+    LG --> LOG[アプリ専用ログ領域 / 明示指定ファイル]
 ```
 
 | 責務 | 主な処理 | 保持する状態 |
@@ -87,6 +91,7 @@ flowchart TD
 | 定義・参照探索・読解支援 | 識別子抽出、簡易宣言判定、C/C++定義タグ、Roslyn/clangd LSP通信、仮想 `compile_commands.json` 自動生成（#127・設計案）、LSPコール階層取得・グラフ正規化（#126・設計案）、シンボル一覧・Sticky Scroll解析、Reading Trail | 実行中の候補、タブ/ワークスペース単位の解析キャッシュ |
 | Git連携（Phase 1〜3実装済・Phase 4設計確定） | 実行ファイル検出（`GitExecutableResolver`）、`git` 読み取り専用CLI実行（テキストおよびバイナリ安全な `RunBytesAsync`）、status/diff/blame・log/show(--raw)・Unified Diff 出力の解析、Phase 4 書き込み専用経路による安全ガード付きローカルブランチ切替 | 実行ファイルパスキャッシュのみ（状態・差分・履歴・Diffビュー・切替排他ゲートはワークスペース/タブ側で管理） |
 | 設定・履歴・Trail保存 | 設定JSON（`schemaVersion=1` 維持）・最近開いた履歴・Reading Trail・アプリ専用領域のワークスペース別仮想DB有効化状態（#127・設計案）の検証、既定値補完、原子的保存 | 小さな設定・履歴・Trailオブジェクト |
+| 診断ログ（`Diagnostics`・#147・設計案） | CLI 引数分離（`StartupArguments`）、無効時ゼロコスト判定（`AppLogInterpolatedStringHandler`）、有界非同期チャネルによるバッチ書込、ローテーション・終了時有界フラッシュ（他内部モジュール非依存） | 通常起動時は未初期化（最小フラグのみ）。有効時のみ有界キュー（最大 2,048 件）と単一非同期書込状態 |
 
 定義探索と参照探索は共用の結果一覧とファイル移動を使う。「検索」メニューから C/C++ タグの更新・再構築や、「意味解析の設定」による作業フォルダごとの Roslyn Language Server / clangd 指定を行える。
 
@@ -241,7 +246,7 @@ flowchart LR
 
 ### 4.1 開く処理
 
-1. メニュー、ドロップ、コマンドライン引数を共通の「開く」処理に渡す。引数はパスとして扱い、シェル実行しない。
+1. メニュー、ドロップ、コマンドライン引数を共通の「開く」処理に渡す。引数はパスとして扱い、シェル実行しない。なお起動時の診断ログ用 CLI オプション（`--log`・`--log-file`・`--log-level`・`--`、6.10.2 章・#147 設計案）は `Program.Main` で事前に分離し、パス引数のみを Avalonia / `MainWindow` の「開く」処理へ渡す（ログオプションのみ指定時はパス引数 0 件として既存のウェルカム画面・履歴起動フローを維持する）。
 2. パスの存在、種類、読取権限を確認する。通常ファイル・フォルダ以外のデバイス等は対象外とする。
 3. ファイルなら既存タブを確認し、あればアクティブにする。なければ読込中のタブを作り非同期で読む。
 4. フォルダならワークスペースのルートに設定し、直下だけを列挙する。
@@ -844,6 +849,96 @@ Phase 1・2 の読み取り専用 CLI 基盤と Git 履歴パネルを発展さ�
   - Roslyn については 6.9.3 の固定フィクスチャ受け入れ条件（同一クラス・別クラス・別ファイル・ラムダ／ローカル関数・複数プロジェクト）を通過するまで対応済みとして扱わず、未解決制限が残る場合は部分結果＋制限注記、または Phase 1 の C# 非対応として明示的に制限する。
 - **将来拡張（Phase 2 以降）**：±2 階層への多段展開、ノード検索・フィルタリング、図のさらなる操作拡張などは、Phase 1 の `CallGraphSnapshot` と `CallFlowLayoutEngine` を拡張する形で段階追加できるよう疎結合に設計する。
 
+### 6.10 問題解析用の軽量ログ出力モード（#147・設計案）
+
+アプリ動作中に発生する問題（特にプロジェクトファイル読込や `Roslyn` / `clangd` による意味解析時のエラー・構成不整合・タイムアウト等）の原因調査を容易にするため、通常起動時は完全無効・起動引数指定時のみ有効となる軽量診断ログモードの基本方針を定める。
+
+#### 6.10.1 目的・基本原則と対象外
+
+- **目的**：通常利用時の起動速度・UI 応答性・メモリ効率・シンプルさを一切損なわず、問題発生時に再現起動するだけで意味解析や起動・終了時の内部挙動をローカルファイルへ記録・解析できるようにする。
+- **基本原則**：
+  1. **通常起動時は完全無効（ゼロコスト）**：既定ではログ出力を行わず、ログディレクトリ・ログファイルの作成、チャネル生成、バックグラウンドタスク起動を一切行わない。
+  2. **起動時 CLI 引数によるオプトイン**：所定の起動引数を指定した場合のみログ出力を有効化する。
+  3. **有効時も動作影響を極小化**：UI スレッドやワーカー（LSP・検索・読込）をファイル I/O やロックでブロックせず、有界キュー＋ドロップ許容＋バックグラウンドバッチ書込で性能劣化を防ぐ。
+  4. **外部ログフレームワーク非導入**：新規 NuGet 依存を追加せず、`System.Threading.Channels` 等の .NET 標準 API のみで実装し、Native AOT / Trimming との完全互換と単純さを維持する。
+  5. **完全オフライン・本文非記録**：ネットワーク送信やテレメトリは行わず、ソースコード本文や長い検索抜粋をログへ出力しない。
+- **対象外**：
+  - ネットワーク経由のログ送信・クラッシュレポート自動送信、GUI 上からの常時ログ設定永続化（`codeview.settings.json` の `schemaVersion=1` は変更しない）、アプリ内ログビューア UI、毎フレーム描画や毎キー入力・検索ループ内 1 行単位のホットパストレースは対象外とする。
+
+#### 6.10.2 起動引数（CLI オプション）仕様
+
+| 引数 | 意味 | 備考 |
+| --- | --- | --- |
+| `--log` | 既定のログディレクトリ・既定フラグ（`error,warn,info`）でログ出力を有効化する | ファイル名は `codeview-YYYYMMDD-HHmmss-<pid>.log` |
+| `--log=<path>` / `--log-file=<path>`（および `--log-file <path>`） | 指定ファイルパスへログを出力する（暗黙にログ有効化） | 出力先ディレクトリの安全検証（6.10.4）を通過した場合のみ有効 |
+| `--log-level=<error\|warn\|info\|debug\|all>`（カンマ区切り複数指定可・`--log-level <flags>` 含む） | 出力レベルをビットフラグ指定する（既定 `error,warn,info`） | 単一指定はそのレベルのみ有効（例：`debug` は `Debug` のみ）、全出力は `all`。`--log` / `--log-file` 未併用時は無効のまま（レベル指定のみでファイル出力を開始しない） |
+| `--` | 以降の引数をすべてファイル／フォルダパスとして扱う | `--` で始まる実ファイル名を開くためのエスケープ |
+
+- **引数分離の位置と既存フローの維持**：
+  - `Program.Main(string[] args)` の先頭で `StartupArguments.Parse(args)` を実行し、ログオプションと「開く対象パス配列」を分離する。Avalonia（`StartWithClassicDesktopLifetime`）および `MainWindow` へはパス配列のみを渡す。
+  - これにより、`--log` のみを指定して起動した場合も `MainWindow` 側ではパス引数 0 件として扱われ、既存のウェルカム画面・最近開いた履歴の起動フロー（`recentStartupGate`）を損なわず、`--log` を存在しないファイルパスとして誤認識することも防ぐ。
+- **不正引数時のフェイルセーフ**：
+  - 未知または不正な `--log-level` 値（空トークンや未知トークンの混在を含む）は既定フラグ `error,warn,info`（`LogLevels.Default`）へフォールバックし、無効な出力先パス・権限不足・リパースポイント検出時はログ機能のみ安全に無効化してアプリ本体の起動を継続する（`OutputType: WinExe` のためコンソール出力を前提としない）。
+
+#### 6.10.3 性能設計（無効時ゼロコスト・有効時ノンブロッキング）
+
+- **無効時のゼロコスト設計**：
+  - 有効レベルを `[Flags] enum LogLevels` のビットマスク `volatile int _enabledMask`（無効時は `LogLevels.None = 0`）で保持し、呼び出し入口の単一ビットマスク比較（`(_enabledMask & (int)level) != 0`）で即時リターンする。
+  - C# の `[InterpolatedStringHandler]`（`AppLogInterpolatedStringHandler`）を採用し、ログ無効時または有効フラグ対象外の呼び出しでは文字列補間・数値フォーマット・ボックス化・一時文字列のヒープ割当を一切発生させない。
+  - 通常起動時はディレクトリ作成、ファイルオープン、`Channel` 生成、バックグラウンド `Task` 起動を一切行わない。
+- **有効時のノンブロッキング設計**：
+  - 書込キューに `Channel.CreateBounded<LogEntry>(new BoundedChannelOptions(2048) { SingleReader = true, SingleWriter = false, FullMode = BoundedChannelFullMode.DropWrite })` を用いる。
+  - 呼び出し側は `TryWrite` のみ実行して即座に返るため、ディスク I/O 遅延や書込競合で UI スレッド・LSP 通信・検索ワーカーがブロックされることはない。
+  - バースト出力でキューが満杯になった場合は新規エントリをドロップして `Interlocked` カウンタを加算し、次回の書込再開時に `dropped N entries` を 1 行記録して欠損があった事実を残す。
+  - 消費側は `WaitToReadAsync` ベースの単一非同期 `Task`（専用 OS スレッドを常駐占有しない）とし、16〜32 KiB バッファの `StreamWriter` へ蓄積エントリをまとめて書き出し、一定間隔（250〜500ms）または `Error` レベル記録時にのみフラッシュする。
+- **終了時の有界フラッシュ**：
+  - `Program.Main` の `finally` ブロックで `AppLog.Shutdown(TimeSpan.FromMilliseconds(500))` を呼び出し、チャネルの書込完了通知後に上限 500ms で残エントリをフラッシュ・クローズする。ディスク遅延等があってもアプリ終了をハングさせない。
+
+#### 6.10.4 出力先・サイズ上限・ローテーション・安全性
+
+- **既定の出力先（`--log` 指定時）**：
+  - Windows：`%LOCALAPPDATA%\codeView\logs\codeview-YYYYMMDD-HHmmss-<pid>.log`
+  - macOS：`~/Library/Logs/codeView/codeview-YYYYMMDD-HHmmss-<pid>.log`
+- **サイズ・世代上限**：
+  - 1 ファイル上限を `10 MiB` とし、上限到達時は打ち切りメッセージを 1 行記録して以降のファイル書込を安全に停止する（ログ暴走によるディスク枯渇防止）。
+  - 既定ログディレクトリ内では最大 `5 世代`（最新 5 ファイル）を保持し、ログ有効化時の起動時に古いファイルから自動削除する（明示指定パス `--log=<path>` に対しては他ファイル削除を行わない）。
+- **安全性と障害局所化**：
+  - 親ディレクトリの検証・作成には `SettingsStore.EnsurePlainDirectories` と同等のリパースポイント／シンボリックリンク検証を適用し、意図しないパスへの書込を防ぐ。
+  - 閲覧対象ソースや作業フォルダ配下への誤上書きを避けるため、既定出力先はアプリ専用ログ領域に限定し、`SourceAccess` 層には書込 API を設けない。
+  - 実行中のディスク満杯・アクセス拒否・I/O 例外は呼び出し側やアプリ本体へ伝播させず、ロガー内部で捕捉してログ出力を自動停止し、閲覧体験を継続する。
+- **プライバシー・出力制限**：
+  - ソースコード本文、長い検索抜粋、不要な環境変数一覧は記録しない。
+  - LSP の `stderr` や診断メッセージは 1 行あたり長さ上限（暫定 512 文字）およびセッション単位の件数上限を設け、制御文字・改行をサニタイズして 1 行 1 レコードを維持する。
+
+#### 6.10.5 ログ形式と優先記録対象（意味解析の優先計装）
+
+- **ログ形式**：UTF-8（BOM なし）・LF の 1 行 1 レコード構造化プレーンテキスト。
+  - 形式：`YYYY-MM-DD HH:mm:ss.fff [LEVEL] [T<tid>] [Category] message`
+  - ファイル先頭に 1 回のみ環境ヘッダ（アプリバージョン・OS・CPU アーキテクチャ・PID・有効レベル）を出力する。
+- **Phase 1（優先計装：意味解析・LSP・プロジェクト読込＋起動／致命的例外）**：
+  - **起動・終了・例外（`Startup` / `App`）**：CLI 解釈結果、起動・初期化フェーズの所要時間、未処理例外および `Program.MarkFailed` 発生時の要因。
+  - **LSP プロセス寿命・通信（`LSP.Lifecycle`・`LanguageServerSession`）**：起動コマンド・引数・作業ディレクトリ・PID、初期化所要時間、サーバー能力（`positionEncoding`・`callHierarchyProvider`）、45 秒初期化タイムアウト、想定外終了（`HasExited` / `ExitCode`）、`RestartAsync`・強制終了（`Kill`）。
+  - **LSP 標準エラー出力（`LSP.Stderr`・`LanguageServerSession`）**：ログ無効時は現行通り `Stream.Null` へ即時破棄してゼロコストを維持。ログ有効時のみ `StandardError` を行単位で読み取り、長さ・件数上限付きで記録する（`clangd` / Roslyn の起動失敗・構成エラー・クラッシュの直接原因を捕捉）。
+  - **Roslyn / C# プロジェクト読込（`Semantic.Roslyn`・`RoslynNavigation`）**：`OpenProjectAsync` における `RoslynProjectGraph.ResolveAsync` 結果（対象プロジェクト数・`_projectScopePartial`）、`window/logMessage`・`window/showMessage` の `Error` / `Warning` 本文（`ProjectSystem]`・`BuildHostProcessManager]` 等、現行はテキスト破棄）、`workspace/projectInitializationComplete` 受信、`WaitForProjectAsync` 8 秒タイムアウト、`_vs_getProjectContexts` の例外・コンテキスト件数・ラベル・`miscellaneous` 判定、`SearchAsync` 内の `LspRequestException` および最終 `partial` 状態。
+  - **clangd / C・C++ コンパイル DB（`Semantic.Clangd`・`ClangdNavigation`・仮想 DB 生成系）**：`clangd` 起動引数（`--resource-dir`・`--compile-commands-dir`、および `debug` フラグ有効時（`--log-level=all` または `debug` 指定時）のみ `--log=info` 切替）、`_compilation.RefreshAsync` 結果（`Origin`・`HasCommands`・`IsComplete`・`PromotedToOfficial`・`configurationChanged` 再起動・`!HasCommand(source)`）、`$/progress` の `backgroundIndexProgress` 開始／終了、`textDocument/publishDiagnostics` の `severity == 1` エラー件数＋先頭数件の要約、仮想 `compile_commands.json` 生成（`.vcxproj`・`c_cpp_properties.json`・`compile_flags.txt`・`SystemToolchainProbe`・`#include` 逆算の採用ソース・スキップ理由・未解決インクルード要約）。
+  - **意味解析オーケストレーション（`Semantic.Search`・`AppOperations` / `BundledLanguageServers` / `SemanticSearchWorker`）**：同梱言語サーバー解決・不在、探索クエリ種別・所要時間・ヒット件数・エラー・`SimpleSymbolNavigator` へのフォールバック理由。
+- **Phase 2（必要に応じて段階拡張）**：
+  - `Files`（大容量ファイル・エンコーディング判定・読込エラー）、`Git`（コマンド失敗・タイムアウト・ブランチ切替ガード拒否）、`Search`（タイムアウト・上限打ち切り）、`Settings`（設定破損・既定値フォールバック）。
+- **計装禁止領域（ホットパス除外）**：
+  - スクロール描画、カーソル移動、キー入力、毎行の構文トークン化、ファイル横断検索の 1 行／1 一致ごとのループ内にはログ呼び出しを入れない。
+
+#### 6.10.6 アーキテクチャ変更方針（`Diagnostics` モジュール新設・A 案）
+
+本機能の配置にあたり、既存モジュール構造への影響と原則（Simplicity First / 依存方向の維持）を評価し、**`src/codeView/Diagnostics/` モジュールを新設する A 案**を採用する。
+
+| 観点 | 内容 |
+| --- | --- |
+| **理由** | 意味解析（`Navigation`）を中心に `Program`・`Operations`・`Files`・`Git`・`Settings` など複数モジュール横断で診断ログを記録する必要がある。既存の `Contracts` は「小さな UI 非依存データ契約のみを置き、サービス・I/O・可変状態を集めない」原則（[アーキテクチャ設計書](architecture.md) 3.3）があるため、`Contracts` へロガー実装を混在させず独立した軽量基盤モジュールへ分離する |
+| **メリット** | (1) `Contracts` の純粋なデータ契約責務を維持できる。(2) `Diagnostics` は他の内部モジュール・UI ライブラリ（Avalonia / AvaloniaEdit / MarkView / SkiaSharp 等）へ一切依存しない末端モジュールとなるため循環依存が発生しない。(3) 非同期チャネル・ファイル書込境界・リパースポイント検証を 1 箇所へ集約でき、`SourceAccess` の読み取り専用性を汚染しない。(4) `ArchUnitNET`（`ArchitectureRuleSet`）で許可依存・禁止ライブラリを機械的に検証できる |
+| **デメリット** | 内部モジュール数が 1 つ増え（10→11）、`ArchitectureRuleSet` の `AllModules`・許可依存マトリクス・禁止外部ライブラリ一覧の更新が必要になる |
+| **影響範囲** | `src/codeView/Diagnostics/` 新設（`AppLog`・`LogLevels`・`AppLogHandlers`・`LogFileWriter`・`LogPathGuard`・`LogSanitizer`・`StartupArguments`）、`Program.cs`（引数分離・オプトイン初期化・`finally` 有界フラッシュ）、`Navigation/`・`Operations/`（Phase 1 計装）、`tests/codeView.Tests/ArchitectureRules/ArchitectureRuleSet.cs`（`Diagnostics` 追加、`Diagnostics` の内部依存は空、他実行モジュールから `Diagnostics` への単方向依存を許可、`Contracts`・`Resources` は空のまま維持）、関連設計書（本書・`architecture.md`・`architecture-map.md`） |
+| **移行計画** | **Phase 1**：`Diagnostics/` 基盤・`StartupArguments`・`ArchitectureRuleSet` 更新・意味解析優先計装（`LanguageServerSession` / `RoslynNavigation` / `ClangdNavigation` / `AppOperations`）および単体・性能検証テストを導入する。**Phase 2**：運用上の調査需要に応じて `Files`・`Git`・`Search`・`Settings` の異常系へ計装を段階拡大する |
+
 ## 7. 状態・非同期処理・メモリ管理
 
 ### 7.1 主要な論理データ
@@ -865,6 +960,7 @@ Phase 1・2 の読み取り専用 CLI 基盤と Git 履歴パネルを発展さ�
 | クイックファイルオープン状態（#112・実装済） | 絞り込みクエリ、絞り込み世代番号、表示候補（上限 200 件・一致強調範囲）、オンデマンド相対パスキャッシュ（上限 50,000 件、超過時は非保持で都度走査へフォールバック） | ワークスペース切替・ツリー再読込・ブランチ切替（`ContentEpoch` 更新）・終了まで（通常ツリー復帰時は表示候補を破棄） |
 | 仮想 `compile_commands.json` 状態（#127・設計案） | ワークスペース有効化フラグ（専用メタデータストアへ分離保存）、採用ソース種別（`.vcxproj` / `c_cpp_properties.json` / `compile_flags.txt` / `#include` 逆算）、生成済みキャッシュ世代パス（`_cacheNamespace` 配下）、対象ファイル数・除外件数・未解決インクルード要約、生成進行・キャンセル状態 | ワークスペース切替・明示無効化・再生成・正規DB自動昇格・終了まで（有効化フラグと生成済みキャッシュはアプリ専用領域で次回再利用） |
 | コール階層状態（#126・設計案） | 現在起点 1 件ぶんの `CallGraphSnapshot`（±1 階層・左右各列上限 10〜12 件＋集約／打ち切り状態・元の `CallHierarchyItem` JSON payload［`data` 含む］・安定シンボル識別子・`fromRanges` と所属文書 URI・自己再帰フラグ・部分結果状態）、レイアウト計算済み描画キャッシュ（`FormattedText` / `StreamGeometry`）、要求世代番号・キャンセル状態 | パネル閉鎖・起点切替・ワークスペース切替・ブランチ切替（`ContentEpoch` 更新）・終了まで（パネル閉鎖時に即時破棄） |
+| 診断ログ状態（#147・設計案） | 有効レベルフラグ、有界非同期チャネル（最大 2,048 件・`DropWrite`）、ドロップ件数カウンタ、単一非同期書込状態・書込済みバイト数（上限 10 MiB） | 通常起動時は未初期化。CLI 明示有効時のみアプリ起動から `Program.Main` の `finally` 有界フラッシュ（上限 500ms）まで |
 | 設定・履歴・Trail | 設定（形式版 `schemaVersion=1` 維持、除外フォルダ名、Sticky Scroll、テーマ）、最近開いた履歴（各最大 5 件）、Reading Trail | アプリ実行中とアプリ専用保存領域のJSON |
 
 未表示ファイルの全文は保持しない。検索結果は本文への参照を持たず、小さな抜粋だけを上限付きで保持する。表示ファイルの本文も生バイト列と文字列と表示用文書の重複保持を避ける。閉じたタブの本文を履歴キャッシュに残さない。
@@ -882,6 +978,7 @@ Phase 1・2 の読み取り専用 CLI 基盤と Git 履歴パネルを発展さ�
 - 仮想 `compile_commands.json` 自動生成（#127・設計案）はユーザーの明示トリガまたは記憶済み有効ワークスペースのオンデマンド起動時のみ専用 1 枠でバックグラウンド（`Task.Run`）実行し、`CancellationToken`・`WorkspaceState.Epoch`・`ContentEpoch` で世代整合を保証する。Git ブランチ切替（6.7.6）の排他実行中は進行中の生成をキャンセルして完了待機し、ワークスペース切替・終了時も即時キャンセルする。
 - コール階層表示（#126・設計案）はユーザーの明示操作時のみ専用 1 枠（後着優先キャンセル・デバウンス・専用短縮タイムアウト付き）でバックグラウンド実行し、同一 `LanguageServerSession` 上で F12 / F1 が開始された場合は進行中のコール階層要求を即時キャンセル・破棄して `_gate` を解放することで F12 / F1 の応答性を優先する。`WorkspaceState.Epoch`・`ContentEpoch`・要求世代番号が一致する結果のみ採用し、Git ブランチ切替（6.7.6）の排他実行中は進行中取得をキャンセル・完了待機してパネル表示をクリアする。
 - 左右 2 ペイン分割（#121・設計案）でも本文読込枠は既存の 1 枠を維持し、同一 `TabDocumentKey` が既に読込済みまたは読込中の場合は重複読込を起動せず共有ドキュメントエントリを参照・共有待機する。手動再読込・文字コード変更・Git ブランチ切替（`ContentEpoch` 更新）は共有ドキュメント単位で実行して両ペインへ整合的に反映し（ブランチ切替後の再読込はアクティブペイン表示中タブを優先）、非アクティブペインでは Blame 取得等の周辺バックグラウンド処理を起動しない。分割解除または自動 1 ペイン復帰時は右ペイン側の UI 参照・購読・進行中表示タスクを即時キャンセル・解放する。
+- 問題解析用の軽量ログ出力モード（#147・設計案）が CLI 引数で有効化されている場合、書込は有界チャネル（最大 2,048 件・`DropWrite`）＋単一非同期コンシューマ `Task`（専用 OS スレッド非占有）で行い、呼び出しスレッドをブロックしない。終了時は `Program.Main` の `finally` で上限 500ms の有界フラッシュとクローズを行う。
 - 終了時は全処理にキャンセルを要求し、ハンドル・購読・文法処理を解放する。長時間の探索完了をUIスレッドで待たない。
 
 起動時はOperationsが有界のOpen待機キューを所有し、設定スナップショット確定までCLI・メニュー・ドロップ要求を実行しない。受付・確定・取出しを直列化し、設定確定と各要求の実行の重複を防ぐ。設定失敗・待ち時間超過は既定値で一度だけ確定し、遅延完了を採用しない。上限・終了時の扱いを含む詳細は[アーキテクチャ設計書](architecture.md)6.1.1に従う。
@@ -904,6 +1001,7 @@ Phase 1・2 の読み取り専用 CLI 基盤と Git 履歴パネルを発展さ�
 | 仮想 `compile_commands.json` 自動生成（#127・設計案） | 起動・フォルダ Open 時未実行（1 クリック明示トリガ）、先頭 N 行（暫定 200 行）限定の `#include` 軽量走査、対象ファイル数上限・タイムアウト・キャンセル、`ClangdCompilationDatabase` キャッシュ再利用による 2 回目以降の再走査回避、ソースツリー非汚染 | 大規模 C/C++ リポジトリでの初回生成時間、多数 `.vcxproj` 解析コスト、および推定設定下での `clangd` 初期インデックス負荷は実装時に実測確認する |
 | コール階層表示（#126・設計案） | 起動・フォルダ Open 時はパネル閉鎖でコストゼロ、±1 階層固定・1 列上限 10〜12 件＋「他 +N 件」／「上限により一部表示」集約（最大 25 ノード／24 リボン）、LSP 応答自体の件数（200〜500 件）・サイズ（4〜8 MiB／32 MiB 超過時安全遷移）・時間（10〜15 秒）上限、Avalonia 12 ネイティブ描画（外部ライブラリ／WebView なし）、`FormattedText`・`StreamGeometry` のレイアウト結果キャッシュ、専用 1 枠デバウンス＋F12 / F1 開始時の即時キャンセル・破棄による `_gate` 優先調停、ペイン閉鎖時の即時解放 | 大規模リポジトリでの `clangd` 初期索引中の部分結果・0 件応答、極端に呼び出しが多いシンボルでの LSP 応答サイズ上限到達挙動、Roslyn 固定フィクスチャ（別クラス／別ファイル／ラムダ／複数プロジェクト）での応答時間と返却範囲、および高速ホバー時の再描画負荷は実装時に実測確認する |
 | エディタ分割（Split View）（#121・設計案） | 最大 2 ペイン（左右横並び）限定による単純構造、1 ペイン時の右ペイン UI 遅延生成（右ペイン UI 生成コストゼロ＋1 ペイン常駐管理データ増分は現行 `main` 比許容回帰幅内で管理）、同一ファイルの共有読み取り専用ドキュメント（`DocumentHandle` / `LoadedFile.Syntax` / `LoadedImage`）による本文・トークン・ビットマップ複製ゼロ、`SyntaxGrammarCache` 最大 2 文法維持、非アクティブペインでの Blame 等抑止、分割解除／自動復帰時の右ペイン UI 参照・購読の即時解放 | 2 ペイン同時に大容量ファイル・大容量画像 2 枚（64 MP 級×2 で表示中保護により最大約 512 MiB 相当の予算例外超過が発生し得る）・Side-by-Side Diff・Markdown プレビューを表示した際のフレーム時間とピークメモリ、狭幅レイアウト（`680` DIP＋両サイドバー表示）での表示品質、および分割と解除の反復による右ペイン UI・イベント購読の参照残留は実装時に実測・検証する |
+| 軽量ログ出力モード（#147・設計案） | 通常起動時は完全無効（`volatile int` ビットマスク単一比較＋`[InterpolatedStringHandler]` により文字列補間・割当ゼロ、ファイル／チャネル／タスク未生成、LSP `stderr` も `Stream.Null` 破棄維持）。有効時は有界 `Channel`（2,048 件・`DropWrite`）＋単一非同期コンシューマ（専用 OS スレッド非占有）＋16〜32 KiB バッファバッチ書込＋10 MiB / 5 世代上限＋終了時 500ms 有界フラッシュ、ホットパス計装禁止 | ログ有効時の大量 `LSP.Stderr` バースト発生時のドロップ件数・CPU 負荷および通常起動時のゼロ回帰（起動時間・ヒープ割当）は実装時に単体・実測検証する |
 
 巨大ファイルや極端に長い行で構文色が性能を妨げる場合、文字コード・行番号・検索を維持したままプレーン表示に落とし、ステータスバーへ理由を通知する。現行実装では構文ハイライトの保護上限を本文 2 Mi 文字（`MaximumChars`）、1 行 8,192 文字（`MaximumLineChars`）、100,000 スパン（`MaximumSpans`）、1 行 500ms / 全体 5 秒タイムアウト、先行適用予算 120ms（超過時は継続状態でバックグラウンド完了）、文法キャッシュ上限 2 文法（`MaxCachedGrammars`）とし、Markdown 整形プレビューの上限を 128 Ki 文字（`MarkdownPreviewMaximumChars`）としている。本文表示自体が要件を満たさない場合、単純なサイズ拒否で完了とせず、有界表示などの代替案を継続検証する。
 
@@ -967,7 +1065,7 @@ L1の暫定合格基準は、初回ツリー表示と直下展開が各1秒以�
 
 設定項目は形式版（`schemaVersion` = 1）、除外フォルダ名（`excludedDirectoryNames`）、Sticky Scrollの有効状態（`stickyScrollEnabled`、既定 `true`）、テーマ（`theme`：`dark` / `light`、既定 `dark`）とし、未知の項目を含む場合は読込継続しつつ上書き保存を抑止する。JSON破損や不正値は既定値へフォールバックして通知する。設定は起動時に先読み（テーマ適用は最大 50ms 待機）し、除外フォルダの変更は次回起動後の列挙・検索に反映し、Sticky Scroll とテーマの切替は即時反映・非同期保存する。
 
-設定保存に失敗しても閲覧を継続する。書込はアプリ専用領域の `SettingsStore`（設定JSON）、`RecentHistoryStore`（最近開いた履歴）、`ReadingTrailStore`（Reading Trail）、および C/C++ タグ・意味解析キャッシュに限定する。閲覧対象ファイルを書き換えず、ソースファイルや作業フォルダ配下と衝突するパスへの保存を拒否する。
+設定保存に失敗しても閲覧を継続する。書込はアプリ専用領域の `SettingsStore`（設定JSON）、`RecentHistoryStore`（最近開いた履歴）、`ReadingTrailStore`（Reading Trail）、C/C++ タグ・意味解析キャッシュ、および CLI 引数で明示有効化された場合の診断ログ（`Diagnostics`・#147 設計案。既定はアプリ専用ログ領域、またはユーザー明示指定パス）に限定する。閲覧対象ファイルを書き換えず、ソースファイルや作業フォルダ配下と衝突するパスへの保存を拒否する。
 
 初期画面の履歴はOS別のユーザー領域に置く専用JSONへ保存し、成功した開く操作と削除で更新する。保存範囲と競合時の扱いは[詳細設計](detailed-design/02-runtime-ui.md#73-初期画面の変更案)に従う。
 
@@ -981,7 +1079,7 @@ L1の暫定合格基準は、初回ツリー表示と直下展開が各1秒以�
 
 ### 9.3 安全性・プライバシー
 
-アプリ本体は認証情報を要求せず、ネットワーク通信や自動更新を行わない。ユーザーの明示操作による「選択範囲を Web で検索」のみ `TopLevel.Launcher.LaunchUriAsync` で単一行・200 文字以下の `https://` URL を OS 既定ブラウザへ渡し、バックグラウンド通信や任意コード実行は行わない。また「エクスプローラーで表示／Finder で表示」は Windows の `SHOpenFolderAndSelectItems` および macOS の `/usr/bin/open -R`（`UseShellExecute = false`）を使用し、シェルコマンド解析や対象ファイルの実行を行わない。意味解析では配布物に同梱したローカルの言語サーバーと標準入出力で通信し、仮想 `compile_commands.json` 自動生成（#127・設計案）で SDK／ツールチェインパスを補助探索する場合も `UseShellExecute = false`・`CreateNoWindow = true`・短タイムアウトでオフライン実行し、macOS では CLT 未導入時の `xcrun` スタブ起動を回避して既定 SDK パスを優先確認する。Git 連携（Phase 1〜3 実装済）でもローカルの `git` CLI を `ArgumentList`・`--no-optional-locks`・`--literal-pathspecs`・`core.fsmonitor=false`・`diff.external=`・`diff.textconv=`・`gc.auto=0`・`credential.helper=`・`GIT_OPTIONAL_LOCKS=0`・`GIT_TERMINAL_PROMPT=0`・`GIT_PAGER=cat`・`GIT_NO_LAZY_FETCH=1`・`UseShellExecute = false` で読み取り専用・完全オフライン実行し、macOS では `/usr/bin/git` スタブを避けて実体バイナリのみ使用する（`safe.directory` 拒否時は自動変更せず無効化）。さらに Git 連携 Phase 4（#94・設計確定）のローカルブランチ切替では Q-05 例外規定として明示操作時のみ `git switch --no-guess --no-recurse-submodules` を許可するが、`-c core.hooksPath` による全フック無効化、外部 smudge/process filter 定義時の事前検知ブロック、Ignored/未追跡衝突の事前検知、タイムアウト時非 Kill・`.git/index.lock` 非自動削除を徹底し、完全オフライン・任意プログラム非実行・データ消失防止を維持する。また Markdown PDF 出力（#110・設計確定）では、閲覧対象ファイルを改変せず完全オフラインのまま、OS 保存ダイアログでユーザーが明示選択した `IStorageFile.OpenWriteAsync()` 経由のみへ PDF を書き出す（`SourceAccess` 層には書込 API を設けない）。閲覧対象はアプリから読取専用で開く。索引キャッシュはアプリのユーザー領域に置く。ローカルのプロジェクト読込に伴う外部ツールの動作は意味解析の設定時に案内する。
+アプリ本体は認証情報を要求せず、ネットワーク通信や自動更新を行わない。ユーザーの明示操作による「選択範囲を Web で検索」のみ `TopLevel.Launcher.LaunchUriAsync` で単一行・200 文字以下の `https://` URL を OS 既定ブラウザへ渡し、バックグラウンド通信や任意コード実行は行わない。また「エクスプローラーで表示／Finder で表示」は Windows の `SHOpenFolderAndSelectItems` および macOS の `/usr/bin/open -R`（`UseShellExecute = false`）を使用し、シェルコマンド解析や対象ファイルの実行を行わない。意味解析では配布物に同梱したローカルの言語サーバーと標準入出力で通信し、仮想 `compile_commands.json` 自動生成（#127・設計案）で SDK／ツールチェインパスを補助探索する場合も `UseShellExecute = false`・`CreateNoWindow = true`・短タイムアウトでオフライン実行し、macOS では CLT 未導入時の `xcrun` スタブ起動を回避して既定 SDK パスを優先確認する。Git 連携（Phase 1〜3 実装済）でもローカルの `git` CLI を `ArgumentList`・`--no-optional-locks`・`--literal-pathspecs`・`core.fsmonitor=false`・`diff.external=`・`diff.textconv=`・`gc.auto=0`・`credential.helper=`・`GIT_OPTIONAL_LOCKS=0`・`GIT_TERMINAL_PROMPT=0`・`GIT_PAGER=cat`・`GIT_NO_LAZY_FETCH=1`・`UseShellExecute = false` で読み取り専用・完全オフライン実行し、macOS では `/usr/bin/git` スタブを避けて実体バイナリのみ使用する（`safe.directory` 拒否時は自動変更せず無効化）。さらに Git 連携 Phase 4（#94・設計確定）のローカルブランチ切替では Q-05 例外規定として明示操作時のみ `git switch --no-guess --no-recurse-submodules` を許可するが、`-c core.hooksPath` による全フック無効化、外部 smudge/process filter 定義時の事前検知ブロック、Ignored/未追跡衝突の事前検知、タイムアウト時非 Kill・`.git/index.lock` 非自動削除を徹底し、完全オフライン・任意プログラム非実行・データ消失防止を維持する。また Markdown PDF 出力（#110・設計確定）では、閲覧対象ファイルを改変せず完全オフラインのまま、OS 保存ダイアログでユーザーが明示選択した `IStorageFile.OpenWriteAsync()` 経由のみへ PDF を書き出す（`SourceAccess` 層には書込 API を設けない）。問題解析用の軽量ログ出力モード（#147・設計案）は既定無効とし、CLI 引数で明示有効化された場合のみリパースポイント検証済みのアプリ専用ログ領域または指定パスへローカル書込を行い、ソースコード本文・長い検索抜粋は出力しない。閲覧対象はアプリから読取専用で開く。索引キャッシュはアプリのユーザー領域に置く。ローカルのプロジェクト読込に伴う外部ツールの動作は意味解析の設定時に案内する。
 
 ローカルの不正な内容も入力として扱い、デコード失敗、巨大な行、正規表現の過大負荷、シンボリックリンク循環でUI全体を停止させない。OSが未完了のI/Oを長時間待つケースは、画面上のキャンセル受付と実際のI/O終了を区別して表示する。
 
@@ -1006,6 +1104,7 @@ L1の暫定合格基準は、初回ツリー表示と直下展開が各1秒以�
 | 仮想 `compile_commands.json` 生成（ソース不在・解析不能・上限到達・SDK未検出）（#127） | 対象ソース 0 件や設定ファイル破損・SDK 未検出時は簡潔な理由と未解決インクルード有無を通知し、部分推定または無効状態として明示する | 破損した `.vcxproj` / JSON は該当ファイルのみスキップして下位ソース（`#include` 逆算等）へフォールバックし、簡易定義ジャンプ・既存 C/C++ タグでの閲覧を継続する |
 | コール階層（未設定・非対応・索引未完了・Roslyn 制限・タイムアウト）（#126） | 意味解析未設定や構成ファイル不在時は空状態ビューに理由と設定／仮想 DB 有効化導線を表示。非呼び出し可能シンボルはパネル内メッセージ、索引未完了時は「索引作成中（部分結果）」と手動リフレッシュボタンを表示 | キャンセルや 0 件は障害扱いとせず、タイムアウト・LSP 例外時も本文閲覧や F12/F1 操作を妨げず再試行可能とする |
 | エディタ分割（Split View）（タブ 0 件・再読込失敗・ブランチ不在）（#121） | タブ 0 件時は分割操作を無効化。共有ファイル再読込失敗時は通知を表示し両ペインとも旧本文を維持。Git ブランチ切替後に存在しないファイルは両ペインの該当タブで消失タブ専用表示を出す | 右ペインまたは左ペインのタブが 0 件になった場合は自動で 1 ペインへ安全復帰し、右ペイン UI 参照を解放して閲覧を継続する |
+| 診断ログ出力（不正引数・権限不足・書込失敗・キュー満杯・サイズ上限）（#147） | 通常利用の邪魔になるモーダルダイアログは出さない。不正レベルは `info` へフォールバック、キュー満杯時は次回書込へ `dropped N entries` を記録、10 MiB 上限到達時は打ち切り行を記録 | 出力先不正・リパースポイント検出・ディスク満杯・I/O 失敗時は例外を外へ投げずロガーのみ自動停止し、アプリ本体の起動・閲覧を継続する |
 
 通知は原則として非モーダルにし、同じエラーをファイルごとにダイアログ表示しない。キャンセルや結果なしは障害として表示しない。
 
@@ -1040,6 +1139,7 @@ L1の暫定合格基準は、初回ツリー表示と直下展開が各1秒以�
 | 仮想 `compile_commands.json` 自動生成（#127・設計案） | 優先順位解決（正規 DB > `.vcxproj`/`.sln` > `.vscode/c_cpp_properties.json` > `compile_flags.txt` > `#include` 逆算ハイブリッド補完）、複数 `.vcxproj` のプロジェクト別フラグ統合、`.sln` 優先走査、MSBuild 変数（`$(SolutionDir)` / `$(ProjectDir)` 等）展開、OS 別フラグ（macOS 既定 SDK 優先探索＋`-isysroot`・Windows `vswhere`＋`--driver-mode=cl`）、C（`-std=c11`）/C++（`-std=c++17`）分離、`_cacheNamespace` 出力と専用メタデータストア分離（`codeview.settings.json` 非変更）、正規 DB 後発出現時の自動昇格 | 破損した `.vcxproj` / `c_cpp_properties.json` のスキップ継続、不在・ルート外パスの生成時除外（`IsComplete` 保護）、未展開 `$(...)` マクロの安全な無視と `#include` 逆算補完、macOS CLT 未導入環境での `xcrun` スタブ非起動、SDK / `vswhere` 未検出時のフォールバック、生成途中キャンセル・古い `Epoch` / `ContentEpoch` 破棄、Git ブランチ切替排他時のキャンセル待機 | 正規 DB 存在時の非生成、共有 `.cpp` の 1 ファイル 1 エントリ重複排除（非テスト優先・情報量タイブレーク、`ClangdCompilationDatabase.IsComplete == true` 維持）、構成フォールバック（`Debug|x64` → `x64` → 先頭）、Header-Only リポジトリ（実在ヘッダーに対する `-x c++-header` 生成と `HasCommand` 通過）、仮想 DB 動作時の通常 `partial` 判定、除外ディレクトリ・シンボリックリンク除外、先頭 N 行・ファイル数上限境界 |
 | コール階層（#126・設計案） | `prepare`→`incomingCalls`→`outgoingCalls` の `CallGraphSnapshot` 変換、元の `CallHierarchyItem`（不透明 `data`・未知フィールド含む）の後続要求およびダブルクリック起点切替への無損失引き継ぎ、正規化 URI＋`selectionRange`＋`kind` による安定シンボル識別、`clangd`（短縮名）と `Roslyn`（フルシグネチャ）のラベル正規化、`Roslyn` の `_vs_getProjectContexts` / `_vs_projectContext` 適用、`SymbolKind` フィルタ（既定 Method / Function / Constructor のみ）、方向別 `fromRanges` 所属文書 URI（Incoming＝`from` URI／Outgoing＝起点 `item` URI）と `PositionEncoding` 変換・URI／ファイル検証、`CallFlowLayoutEngine` の 3 列（`-1`/`0`/`+1`）座標・リボン幅算出、ベジェ中心線 8〜12 分割ヒットテスト（最低 10px 当たり幅）、ノード／リボンクリックジャンプ（ジャンプ履歴連携）およびダブルクリック起点切替 | 意味解析未設定・構成不在時の空状態ビュー案内、`prepare` 空返却・非呼び出し可能シンボルのメッセージ表示、`clangd` 索引未完了時および `Roslyn` コンテキスト曖昧／未完了時の部分結果表示、LSP 応答サイズ上限（32 MiB 超過含む）・タイムアウト・例外時の安全な上限到達状態遷移、遅延応答サーバーでのコール階層取得中に F12 / F1 を実行した際の即時中断と F12 / F1 応答性維持（結合試験）、起点連続切替時の先行キャンセル・古い `Epoch`/`ContentEpoch`/要求世代の破棄、Git ブランチ切替排他時のキャンセル待機と表示クリア | Incoming 0 件 / Outgoing 0 件 / 両方 0 件、同名オーバーロードおよび別ファイル同名シンボルの非誤統合、1 列表示上限（10〜12 件）超過時の「他 +N 件」集約ノードと LSP 応答上限到達時の「上限により一部表示」および 0 件の 3 状態区別、自己再帰の `↻ 再帰` バッジ化（自己ループ非描画）、同一呼び出し元の複数 `fromRanges` の 1 本リボン＋`×N` バッジ集約、長大シンボル名の `CharacterEllipsis` 省略、`GridSplitter` 縮小時の `ScrollViewer`＋`MeasureOverride` 最小高さ維持、過去リビジョン・Diff 仮想タブでの無効化、Roslyn 固定フィクスチャ（同一クラス・別クラス・別ファイル・ラムダ・複数プロジェクト）受け入れ確認 |
 | エディタ分割（Split View）（#121・設計案） | 1 ペイン→2 ペイン分割トグル・右ペインで開く・左ペインで開く・分割解除（重複統合＋固有タブ移行＋アクティブタブ維持）、アクティブペイン切替（クリック／`F6`）とツリー・クイックオープン・全文検索・`F12`・`F1`・`F2`・Trail・`Ctrl+G`・`Ctrl+F`・右サイドバー・ステータスバー連動、同一ファイルの共有ドキュメント参照（ディスク再読込なし・`LoadedFile`/`Syntax` 共有・独立カーソル／スクロール／ファイル内検索）、共有ファイル手動再読込・文字コード変更・Git ブランチ切替（`ContentEpoch` 更新）の両ペイン整合、Markdown（左＝生ソース／右＝プレビュー併用）・画像（独立ズーム／パン＋両ペイン表示保護）・過去リビジョンと作業ツリーの並置、仮想 Diff タブの一意性（ペイン間移動）および履歴連動プレビュー Diff 枠の所属ペイン内更新・アクティブ化（未存在時はアクティブペイン作成） | タブ 0 件時の分割無効、仮想 Diff タブ単独 1 件時の分割無効、共有ファイル再読込失敗時の両ペイン旧本文維持、読込中共有キーの片側閉鎖（反対側へ正常完了反映）および両側閉鎖（即時キャンセル・破棄）、ブランチ切替後の不在ファイル両ペイン専用表示、分割解除後の古い右ペイン遅延復元通知（`ViewEpoch` 等）の破棄 | 1 ペイン起動時の右ペイン UI 未生成、右ペイン最後のタブ閉鎖による自動 1 ペイン復帰、左ペイン最後のタブ閉鎖による右ペインタブ昇格＋自動 1 ペイン復帰、同一ペイン内重複禁止と異ペイン間同一キー共存（通常／過去リビジョン／画像）対 Diff タブ全体一意、共有ドキュメント参照カウント 2→1（非破棄）→0（即時 `Dispose`）、共有画像 LRU の表示中 2 枚保護・重複非計上・表示中 2 枚で 128 MiB 超時の非表示全解放と切替／解除後の 128 MiB 内回収、狭幅時（`W_center < 486` DIP・`680` DIP＋両サイドバー表示）の動的最小幅縮退と `GridSplitter` 最小幅端ドラッグクランプ、2 ペイン→1 ペイン反復時の右ペイン UI・イベント購読参照残留なし |
+| 軽量ログ出力モード（#147・設計案） | `StartupArguments.Parse` による `--log`・`--log=<path>`・`--log-file`・`--log-level`（カンマ区切りフラグ・`all` 含む）・`--` とパス引数の分離、既定ログパス生成と起動時 5 世代ローテーション、有界チャネル経由の非同期書込と `Shutdown` 有界フラッシュ、環境ヘッダ＋1 行 1 レコード整形、意味解析（`LSP.Lifecycle`・`LSP.Stderr`・`Semantic.Roslyn`・`Semantic.Clangd`・`Semantic.Search`）のイベント記録、`ArchitectureRuleSet` の `Diagnostics` 依存ルール検証 | 不正 `--log-level`（空トークン・未知トークン混在含む）の既定フラグ（`error,warn,info`）フォールバック、出力先権限不足・存在不能パス・リパースポイント親ディレクトリ検出時の安全無効化（例外非伝播）、書込途中 I/O 例外時の自動停止、LSP 異常終了・タイムアウト・`LspRequestException` 記録 | 通常起動（引数なし）時のログファイル非生成・チャネル未起動・`[InterpolatedStringHandler]` による補間式未評価確認、`--log` 単独指定時のパス引数 0 件維持、`--` 以降の `--log` 同名ファイルパス扱い、2,048 件超過バースト時のノンブロッキングドロップと `dropped N entries` 出力、10 MiB 上限到達時の打ち切り停止、512 文字超 `LSP.Stderr` 行の切り詰めと改行・制御文字サニタイズ、500ms 終了タイムアウト超過時の非ハング終了 |
 
 ### 11.2 結合・受け入れ試験
 
@@ -1109,7 +1209,7 @@ L1の暫定合格基準は、初回ツリー表示と直下展開が各1秒以�
 
 ## 13. 決定済み事項と継続検証事項
 
-| 項目 | 現状（2026-12-21時点） | 状況 |
+| 項目 | 現状（2026-12-22時点） | 状況 |
 | --- | --- | --- |
 | ライブラリと版 | .NET 10 / Avalonia 12.1.6 / AvaloniaEdit 12.0.0 / TextMateSharp 2.0.4 / MarkView.Avalonia 12.4.1 を採用 | 決定・実装済 |
 | 構文色の対象 | `.cs`、`.c`/`.i`、C/C++ヘッダ・ソース（`.h`/`.hh`/`.hpp`/`.hxx`/`.h++`/`.cc`/`.cp`/`.cpp`/`.cxx`/`.c++`/`.ii`/`.ipp`/`.inl`/`.tpp`/`.ixx`/`.cppm`）、`.json`、XML系（`.xml`/`.config`/`.csproj`/`.props`/`.targets`/`.xaml`）、`.md`/`.markdown` に対応。不明な拡張子はプレーン表示 | 決定・実装済 |
@@ -1129,6 +1229,7 @@ L1の暫定合格基準は、初回ツリー表示と直下展開が各1秒以�
 | 仮想 `compile_commands.json` 自動生成（Tier 1）（#127） | 起動・Open 時コストゼロの 1 クリック明示トリガ（C/C++ タブ表示時または直下検出時のみ導線表示・専用メタデータストア分離保存・手動再生成/無効化・正規 DB 後発出現時の自動昇格・`clangd（推定設定）` 表示・通常 `partial` 判定維持）、既存 C/C++ タグとの役割分担（#126 タグ拡張不要）、優先順位（正規 DB > `.vcxproj`/`.sln` > `.vscode/c_cpp_properties.json` > `compile_flags.txt` > `#include` 逆算ハイブリッド補完）、複数 `.vcxproj` 統合・不在/ルート外除外・共有 `.cpp` 1 エントリ重複排除・構成フォールバック、OS 別標準フラグ（macOS 既定 SDK 優先探索で `xcrun` スタブ回避）・C/C++ 分離・Header-Only 実在ヘッダー対応、`_cacheNamespace` 出力（ソースツリー非汚染）・専用 1 枠有界スキャン・Git ブランチ切替排他統合 | 実装済（[詳細設計15](detailed-design/15-synthetic-compile-commands.md)） |
 | コール階層表示（Phase 1）（#126） | 下部ペイン・サンキー風コールフロー（±1 階層・固定 3 列、起動時閉鎖でコストゼロ）、同梱 `clangd` / `Roslyn` の LSP 3.16+ Call Hierarchy のみ対象（#127 先行対応に伴い C/C++ タグ拡張なし）、元の `CallHierarchyItem`（不透明 `data`・未知フィールド含む）保持と安定シンボル識別（正規化 URI＋`selectionRange`＋`kind`）、Roslyn `_vs_getProjectContexts` / `_vs_projectContext` 適用、方向別 `fromRanges` 所属文書 URI（Incoming＝`from`／Outgoing＝起点 `item`）と `PositionEncoding`・URI／ファイル検証、`SymbolKind` フィルタ（Method / Function / Constructor 既定）・ラベル正規化・表示上限 10〜12 件（「他 +N 件」）＋LSP 応答上限（件数／サイズ／時間、「上限により一部表示」・0 件と区別）・自己再帰 `↻ 再帰` バッジ・複数 `fromRanges` の太めリボン＋`×N` 集約、Avalonia 12 ネイティブ描画（`StreamGeometry`＋`FormattedText` キャッシュ・中心線 8〜12 分割 10px ヒットテスト・`ScrollViewer`＋`MeasureOverride`）、専用 1 枠デバウンス＋F12 / F1 優先の即時キャンセル・破棄による `_gate` 調停、`Navigation/CallHierarchy/`＋`Operations/`＋`Presentation/` の 3 層分離。Roslyn は固定フィクスチャ（別クラス・別ファイル・ラムダ・複数プロジェクト）の受け入れ条件通過まで完全対応扱いとせず、制限残存時は部分結果＋注記または Phase 1 非対応とする | 設計案（#126・[詳細設計16](detailed-design/16-call-hierarchy.md)） |
 | 左右 2 ペイン限定のエディタ分割（Split View）（#121） | 最大 2 ペイン（左右横並び・縦分割／3 ペイン以上／ドッキング／永続化は対象外）、垂直 `GridSplitter` 幅調整（初期 50:50・セッション中保持・通常最小幅 240 DIP・ウィンドウ最小幅 680 DIP と既存サイドバー最小幅を維持したまま狭幅時は動的縮退クランプ）、`Ctrl+\`/`Cmd+\` 分割トグル・コンテキストメニュー「右ペインで開く」・`F6` アクティブペイン切替（画像 `Ctrl+1` 衝突回避）、右／左ペイン 0 件時の自動 1 ペイン復帰（左 0 件時は右タブを左へ昇格移行）、アクティブペインの視覚明示と既存機能（ツリー・クイックオープン・全文検索・`F12`/`F1`/`F2`・Trail・`Ctrl+G`/`Ctrl+F`・右サイドバー・ステータスバー）連動、`TabManager` 内部の共有読み取り専用ドキュメント所有層＋ペイン別タブ状態層による同一ファイル共有（通常／過去リビジョン／画像は参照最大 2 件・重複読込／本文複製なし・参照カウント解放、再読込・文字コード変更・Git `ContentEpoch` ブランチ切替の両ペイン整合）、特殊タブ確定ルール（Markdown ペイン独立プレビュー、仮想 Diff は全体一意・ペイン間移動・履歴プレビュー枠は所属ペイン内差替え＆アクティブ化［未存在時はアクティブペイン作成］、画像は表示中最大 2 枚保護を 128 MiB 予算より優先し超過時は非表示全解放＆解除後回収）、1 ペイン時の右ペイン UI 遅延生成（UI 生成コストゼロ＋管理データ増分は現行 `main` 比許容回帰幅内で検証）および分割解除時の即時参照解放（`Operations/`＋`Presentation/`、既存レイヤ・依存方向維持） | 設計案（#121・[詳細設計17](detailed-design/17-split-view.md)） |
+| 問題解析用の軽量ログ出力モード（#147） | `Diagnostics` モジュール新設（A 案・他内部モジュールおよび UI ライブラリ非依存・`ArchUnitNET` で単方向依存検証）、通常起動時は完全無効（`volatile int` ビットマスク単一比較＋`[InterpolatedStringHandler]` により補間・割当ゼロ、ファイル・チャネル・タスク未生成）、CLI オプション（`--log`・`--log=<path>`・`--log-file`・`--log-level`［`error\|warn\|info\|debug\|all` カンマ区切りビットフラグ］・`--`）を `Program.Main` で事前分離、有効時は有界 `Channel`（2,048 件・`DropWrite`＋`dropped N entries`）＋単一非同期バッチ書込＋10 MiB / 5 世代上限＋リパースポイント検証＋終了時 500ms 有界フラッシュ、外部ログフレームワーク非導入・本文非記録、Phase 1 で意味解析（`LanguageServerSession` のライフサイクル／`stderr`・`RoslynNavigation` のプロジェクト読込／`window/logMessage`／コンテキスト・`ClangdNavigation` のコンパイル DB／診断／仮想 DB 生成・`AppOperations`）を優先計装 | 設計案（#147・[詳細設計18](detailed-design/18-diagnostic-logging.md)） |
 
 特に性能を伴う表示方式の変更、レイヤ・依存方向・公開API・データ構造の変更は、引き続き理由、メリット、デメリット、影響範囲、移行計画を提示して承認を得た後に実施する。
 

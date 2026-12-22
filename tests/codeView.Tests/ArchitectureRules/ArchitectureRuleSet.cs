@@ -11,6 +11,7 @@ internal static class ArchitectureRuleSet
     public static readonly string[] AllModules =
     [
         "Contracts",
+        "Diagnostics",
         "Files",
         "Git",
         "Documents",
@@ -26,20 +27,22 @@ internal static class ArchitectureRuleSet
         new Dictionary<string, string[]>(StringComparer.Ordinal)
         {
             ["Contracts"] = [],
-            ["Files"] = ["Contracts"],
-            ["Git"] = ["Contracts"],
-            ["Documents"] = ["Contracts", "Resources"],
-            ["Search"] = ["Contracts", "Files", "Documents"],
-            ["Navigation"] = ["Contracts", "Files", "Search", "Documents", "Resources"],
-            ["Settings"] = ["Contracts", "Files", "Navigation", "Resources"],
-            ["Operations"] = ["Contracts", "Documents", "Files", "Git", "Navigation", "Resources", "Search", "Settings"],
-            ["Presentation"] = ["Contracts", "Documents", "Files", "Git", "Navigation", "Operations", "Resources", "Search", "Settings"],
+            ["Diagnostics"] = [],
+            ["Files"] = ["Contracts", "Diagnostics"],
+            ["Git"] = ["Contracts", "Diagnostics"],
+            ["Documents"] = ["Contracts", "Diagnostics", "Resources"],
+            ["Search"] = ["Contracts", "Diagnostics", "Files", "Documents"],
+            ["Navigation"] = ["Contracts", "Diagnostics", "Files", "Search", "Documents", "Resources"],
+            ["Settings"] = ["Contracts", "Diagnostics", "Files", "Navigation", "Resources"],
+            ["Operations"] = ["Contracts", "Diagnostics", "Documents", "Files", "Git", "Navigation", "Resources", "Search", "Settings"],
+            ["Presentation"] = ["Contracts", "Diagnostics", "Documents", "Files", "Git", "Navigation", "Operations", "Resources", "Search", "Settings"],
             ["Resources"] = [],
         };
 
     public static readonly string[] ModulesForbiddenAvaloniaUi =
     [
         "Contracts",
+        "Diagnostics",
         "Files",
         "Git",
         "Documents",
@@ -53,6 +56,7 @@ internal static class ArchitectureRuleSet
     public static readonly string[] ModulesForbiddenEditorLibraries =
     [
         "Contracts",
+        "Diagnostics",
         "Files",
         "Git",
         "Search",
@@ -65,6 +69,7 @@ internal static class ArchitectureRuleSet
     public static readonly string[] ModulesForbiddenPresentationGraphics =
     [
         "Contracts",
+        "Diagnostics",
         "Files",
         "Git",
         "Documents",
@@ -78,6 +83,7 @@ internal static class ArchitectureRuleSet
     public static readonly string[] ModulesForbiddenUiConcreteTypes =
     [
         "Contracts",
+        "Diagnostics",
         "Files",
         "Git",
         "Documents",

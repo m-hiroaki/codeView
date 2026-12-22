@@ -1,7 +1,9 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using CodeView.Diagnostics;
 using CodeView.Resources;
 
 namespace CodeView.Navigation;
@@ -60,8 +62,12 @@ internal sealed class ClangdCompilationDatabase(string root, string? selected, s
             PromotedToOfficial = promoted;
             return false;
         }
+        var watch = AppLog.IsEnabled(LogLevels.Info) ? Stopwatch.StartNew() : null;
         var sources = new HashSet<string>(PathComparer);
         var complete = source is not null;
+        var skippedBadPath = 0;
+        var skippedNoCmdOrMissing = 0;
+        var skippedDuplicate = 0;
         Directory.CreateDirectory(_cacheNamespace);
         var temporary = Path.Combine(_cacheNamespace, Guid.NewGuid().ToString("N") + ".tmp");
         string generation;
@@ -76,13 +82,17 @@ internal sealed class ClangdCompilationDatabase(string root, string? selected, s
                     await using var input = new FileStream(source.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
                     using var commands = await JsonDocument.ParseAsync(input, cancellationToken: ct).ConfigureAwait(false);
                     if (commands.RootElement.ValueKind != JsonValueKind.Array)
+                    {
+                        AppLog.Error("Semantic.Clangd", $"compilation db root is not array path=\"{LogSanitizer.SanitizeSingleLine(source.FullName)}\"");
                         throw new InvalidDataException("コンパイルデータベースの形式が不正です。");
+                    }
                     foreach (var entry in commands.RootElement.EnumerateArray())
                     {
                         ct.ThrowIfCancellationRequested();
                         if (!TryReadPaths(entry, source.DirectoryName!, out var directory, out var file))
                         {
                             complete = false;
+                            skippedBadPath++;
                             continue;
                         }
                         var hasArguments = entry.TryGetProperty("arguments", out var arguments) && arguments.ValueKind == JsonValueKind.Array
@@ -92,9 +102,14 @@ internal sealed class ClangdCompilationDatabase(string root, string? selected, s
                         if (!(hasArguments || hasCommand) || !File.Exists(file) || !LspFilePath.IsWithin(_canonicalRoot, file))
                         {
                             complete = false;
+                            skippedNoCmdOrMissing++;
                             continue;
                         }
-                        if (!sources.Add(file)) complete = false;
+                        if (!sources.Add(file))
+                        {
+                            complete = false;
+                            skippedDuplicate++;
+                        }
                         writer.WriteStartObject();
                         writer.WriteString("directory", directory);
                         writer.WriteString("file", file);
@@ -118,6 +133,11 @@ internal sealed class ClangdCompilationDatabase(string root, string? selected, s
             var output = Path.Combine(generation, "compile_commands.json");
             if (!File.Exists(output)) File.Move(temporary, output, overwrite: true);
         }
+        catch (JsonException error)
+        {
+            AppLog.Error("Semantic.Clangd", error, $"compilation db json parse failed path=\"{LogSanitizer.SanitizeSingleLine(source?.FullName)}\"");
+            throw;
+        }
         finally { File.Delete(temporary); }
         _sources = sources;
         var changed = _snapshot.HasValue && CacheDirectory != generation;
@@ -126,6 +146,7 @@ internal sealed class ClangdCompilationDatabase(string root, string? selected, s
         Origin = origin;
         PromotedToOfficial = promoted;
         IsComplete = complete && sources.Count > 0;
+        AppLog.Info("Semantic.Clangd", $"compilation db refreshed origin={origin} hasCommands={HasCommands} isComplete={IsComplete} promoted={promoted} changed={changed} entries={sources.Count} skippedBadPath={skippedBadPath} skippedNoCmdOrMissing={skippedNoCmdOrMissing} skippedDuplicate={skippedDuplicate} elapsedMs={watch?.ElapsedMilliseconds ?? 0}");
         return changed;
     }
 

@@ -8,6 +8,7 @@ using Avalonia.VisualTree;
 using AvaloniaEdit;
 using AvaloniaEdit.Document;
 using AvaloniaEdit.Rendering;
+using CodeView.Diagnostics;
 using CodeView.Navigation;
 using CodeView.Operations;
 
@@ -113,7 +114,11 @@ internal sealed partial class MainWindow
             UpdateStickyHeader(editor);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
-        catch (Exception) { FailAndClose(); }
+        catch (Exception error)
+        {
+            AppLog.Error("UI", error, "sticky scroll analysis failed");
+            FailAndClose();
+        }
         finally
         {
             if (ReferenceEquals(_stickyCancellation, cancellation)) _stickyCancellation = null;

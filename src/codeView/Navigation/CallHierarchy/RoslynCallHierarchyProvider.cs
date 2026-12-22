@@ -1,5 +1,6 @@
 using System.Text.Json;
 using CodeView.Contracts;
+using CodeView.Diagnostics;
 using CodeView.Files;
 
 namespace CodeView.Navigation.CallHierarchy;
@@ -72,14 +73,16 @@ internal sealed class RoslynCallHierarchyProvider(
                     transport, session, originNode, canonicalRoot, policy, originStamp,
                     loaded, contextIsPartial, isAmbiguous, softToken).ConfigureAwait(false);
             }
-            catch (LspMessageTooLargeException)
+            catch (LspMessageTooLargeException error)
             {
+                AppLog.Warn("Semantic.Roslyn", $"call hierarchy response too large actualBytes={error.ActualLength}");
                 return new CallHierarchyQueryResult(
                     CallHierarchyCompletionKind.ResponseTruncated, null,
                     "LSP 応答がサイズ上限を超えたため表示を打ち切りました。");
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested && softCts.IsCancellationRequested && !hardToken.IsCancellationRequested)
             {
+                AppLog.Warn("Semantic.Roslyn", "call hierarchy request timed out after 12s");
                 return new CallHierarchyQueryResult(
                     CallHierarchyCompletionKind.ResponseTruncated, null,
                     "コール階層の取得が制限時間（12 秒）を超えたため打ち切りました。");
@@ -179,14 +182,16 @@ internal sealed class RoslynCallHierarchyProvider(
                         loaded, ctxPartial, ambiguous, softToken).ConfigureAwait(false);
                 }
             }
-            catch (LspMessageTooLargeException)
+            catch (LspMessageTooLargeException error)
             {
+                AppLog.Warn("Semantic.Roslyn", $"call hierarchy response too large actualBytes={error.ActualLength}");
                 return new CallHierarchyQueryResult(
                     CallHierarchyCompletionKind.ResponseTruncated, null,
                     "LSP 応答がサイズ上限を超えたため表示を打ち切りました。");
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested && softCts.IsCancellationRequested && !hardToken.IsCancellationRequested)
             {
+                AppLog.Warn("Semantic.Roslyn", "call hierarchy request timed out after 12s");
                 return new CallHierarchyQueryResult(
                     CallHierarchyCompletionKind.ResponseTruncated, null,
                     "コール階層の取得が制限時間（12 秒）を超えたため打ち切りました。");

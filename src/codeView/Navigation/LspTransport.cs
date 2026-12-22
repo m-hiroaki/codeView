@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using CodeView.Diagnostics;
 
 namespace CodeView.Navigation;
 
@@ -14,6 +15,7 @@ internal sealed class LspTransport : IAsyncDisposable
     private readonly Stream _output;
     private readonly Action<string, JsonElement> _notify;
     private readonly Func<string, JsonElement, Action<Utf8JsonWriter>?> _serverRequest;
+    private readonly string _serverLabel;
     private readonly SemaphoreSlim _write = new(1);
     private readonly ConcurrentDictionary<long, PendingRequest> _pending = new();
     private readonly CancellationTokenSource _stop = new();
@@ -23,12 +25,13 @@ internal sealed class LspTransport : IAsyncDisposable
     private sealed record PendingRequest(TaskCompletionSource<JsonElement> Response, int MaxResponseBytes);
 
     internal LspTransport(Stream input, Stream output, Action<string, JsonElement> notify,
-        Func<string, JsonElement, Action<Utf8JsonWriter>?> serverRequest)
+        Func<string, JsonElement, Action<Utf8JsonWriter>?> serverRequest, string serverLabel = "lsp")
     {
         _input = new BufferedStream(input, MaximumHeaderBytes);
         _output = output;
         _notify = notify;
         _serverRequest = serverRequest;
+        _serverLabel = serverLabel;
         _reader = ReadMessagesAsync();
     }
 
@@ -158,12 +161,20 @@ internal sealed class LspTransport : IAsyncDisposable
         }
         catch (LspMessageTooLargeException error)
         {
-            if (!ct.IsCancellationRequested) closed = error;
+            if (!ct.IsCancellationRequested)
+            {
+                AppLog.Warn("LSP.Lifecycle", $"message too large server={_serverLabel} actualBytes={error.ActualLength} limitBytes={MaximumMessageBytes}");
+                closed = error;
+            }
         }
         catch (Exception error) when (error is IOException or InvalidDataException or JsonException
             or InvalidOperationException or OperationCanceledException)
         {
-            if (!ct.IsCancellationRequested) closed = new IOException("言語サーバーの応答を読み取れませんでした。", error);
+            if (!ct.IsCancellationRequested)
+            {
+                AppLog.Warn("LSP.Lifecycle", error, $"transport closed unexpectedly server={_serverLabel}");
+                closed = new IOException("言語サーバーの応答を読み取れませんでした。", error);
+            }
         }
         finally
         {
@@ -208,6 +219,7 @@ internal sealed class LspTransport : IAsyncDisposable
         var contentLength = ParseLength(header.AsSpan(0, length));
         if (TryGetRestrictedSinglePending(out var pendingId, out var pendingMaxBytes) && contentLength > pendingMaxBytes)
         {
+            AppLog.Warn("LSP.Lifecycle", $"response exceeded per-request limit server={_serverLabel} actualBytes={contentLength} limitBytes={pendingMaxBytes}");
             await DrainFrameAsync(contentLength, ct).ConfigureAwait(false);
             if (_pending.TryRemove(pendingId, out var drained))
                 drained.Response.TrySetException(new LspMessageTooLargeException(

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using CodeView.Diagnostics;
 using CodeView.Files;
 
 namespace CodeView.Navigation;
@@ -122,6 +123,7 @@ internal static class VsCodeCppPropertiesParser
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
         {
+            AppLog.Warn("Semantic.SyntheticDb", error, $"failed to parse c_cpp_properties.json path=\"{LogSanitizer.SanitizeSingleLine(path)}\"");
             return null;
         }
     }

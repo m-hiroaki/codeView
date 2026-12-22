@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Text.Json;
+using CodeView.Diagnostics;
 
 namespace CodeView.Navigation;
 
@@ -24,6 +25,7 @@ internal sealed record RoslynProjectGraph(IReadOnlyList<string> Projects, bool C
                 || !File.Exists(project) || !Path.GetExtension(project).Equals(".csproj", StringComparison.OrdinalIgnoreCase))
             {
                 complete = false;
+                AppLog.Warn("Semantic.Roslyn", $"skipping referenced project outside root or missing project=\"{LogSanitizer.SanitizeSingleLine(project)}\"");
                 continue;
             }
             projects.Add(project);
@@ -80,14 +82,21 @@ internal sealed record RoslynProjectGraph(IReadOnlyList<string> Projects, bool C
         {
             using var process = Process.Start(options);
             if (process is null) return null;
+            var captureStderr = AppLog.IsEnabled(LogLevels.Warn);
             var output = process.StandardOutput.ReadToEndAsync(ct);
-            var stderr = process.StandardError.BaseStream.CopyToAsync(Stream.Null, ct);
+            var stderrTask = captureStderr ? ReadBoundedAsync(process.StandardError, LogSanitizer.MaxExternalFieldChars, ct) : null;
+            var stderrDrain = captureStderr ? null : process.StandardError.BaseStream.CopyToAsync(Stream.Null, ct);
             try
             {
                 await process.WaitForExitAsync(ct).ConfigureAwait(false);
                 var json = await output.ConfigureAwait(false);
-                await stderr.ConfigureAwait(false);
-                if (process.ExitCode != 0) return null;
+                var stderrText = stderrTask is not null ? await stderrTask.ConfigureAwait(false) : null;
+                if (stderrDrain is not null) await stderrDrain.ConfigureAwait(false);
+                if (process.ExitCode != 0)
+                {
+                    AppLog.Warn("Semantic.Roslyn", $"msbuild evaluation failed project=\"{LogSanitizer.SanitizeSingleLine(project)}\" framework=\"{framework ?? ""}\" exitCode={process.ExitCode} stderr=\"{LogSanitizer.SanitizeSingleLine(stderrText)}\"");
+                    return null;
+                }
                 return JsonDocument.Parse(json);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -98,12 +107,35 @@ internal sealed record RoslynProjectGraph(IReadOnlyList<string> Projects, bool C
                     catch (InvalidOperationException) when (process.HasExited) { }
                     await process.WaitForExitAsync().ConfigureAwait(false);
                 }
-                try { await Task.WhenAll(output, stderr).ConfigureAwait(false); }
+                try
+                {
+                    if (stderrTask is not null) await Task.WhenAll(output, stderrTask).ConfigureAwait(false);
+                    else if (stderrDrain is not null) await Task.WhenAll(output, stderrDrain).ConfigureAwait(false);
+                }
                 catch (Exception error) when (error is IOException or OperationCanceledException) { }
                 throw;
             }
         }
-        catch (Exception error) when (error is Win32Exception or IOException or JsonException) { return null; }
+        catch (Exception error) when (error is Win32Exception or IOException or JsonException)
+        {
+            AppLog.Warn("Semantic.Roslyn", error, $"msbuild evaluation exception project=\"{LogSanitizer.SanitizeSingleLine(project)}\" framework=\"{framework ?? ""}\"");
+            return null;
+        }
+    }
+
+    private static async Task<string> ReadBoundedAsync(StreamReader reader, int maxChars, CancellationToken ct)
+    {
+        var buffer = new char[Math.Min(512, maxChars)];
+        var builder = new System.Text.StringBuilder(Math.Min(256, maxChars));
+        var discard = new char[512];
+        while (true)
+        {
+            var read = await reader.ReadAsync(builder.Length < maxChars ? buffer.AsMemory(0, Math.Min(buffer.Length, maxChars - builder.Length)) : discard.AsMemory(), ct).ConfigureAwait(false);
+            if (read == 0) break;
+            if (builder.Length < maxChars)
+                builder.Append(buffer, 0, read);
+        }
+        return builder.ToString();
     }
 
     private static string FindDotnet()

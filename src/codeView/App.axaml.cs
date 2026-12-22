@@ -4,6 +4,7 @@ using Avalonia.Markup.Xaml;
 using Avalonia.Styling;
 using CodeView.Presentation;
 using CodeView.Files;
+using CodeView.Diagnostics;
 using CodeView.Documents;
 using CodeView.Operations;
 using CodeView.Settings;
@@ -67,6 +68,12 @@ internal sealed partial class App : Application
             var initialTheme = preloadedSettings.IsCompletedSuccessfully
                 ? preloadedSettings.Result.Snapshot.Theme
                 : AppTheme.Dark;
+            if (!preloadedSettings.IsCompletedSuccessfully)
+                AppLog.Warn("Startup", $"theme preload did not complete within {ThemePreloadWait.TotalMilliseconds:0}ms; defaulting to Dark");
+            else if (preloadedSettings.Result.Warning is { } warning)
+                AppLog.Warn("Startup", $"settings preload warning code={warning.Code}");
+            else
+                AppLog.Info("Startup", $"settings preloaded theme={initialTheme}");
             RequestedThemeVariant = initialTheme == AppTheme.Light ? ThemeVariant.Light : ThemeVariant.Dark;
             operations.SetSyntaxTheme(initialTheme == AppTheme.Light);
 #if CODEVIEW_PERFORMANCE_PROBE || CODEVIEW_SEMANTIC_PROBE

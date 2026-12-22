@@ -1,5 +1,6 @@
 using System.Text.Json;
 using CodeView.Contracts;
+using CodeView.Diagnostics;
 using CodeView.Files;
 using CodeView.Resources;
 
@@ -54,14 +55,16 @@ internal sealed class ClangdCallHierarchyProvider(ClangdNavigation clangd, FileR
                     transport, session, originNode, canonicalRoot, canonicalSource, uri,
                     policy, originStamp, indexWasReady, documentWasReady, isAmbiguous, softToken).ConfigureAwait(false);
             }
-            catch (LspMessageTooLargeException)
+            catch (LspMessageTooLargeException error)
             {
+                AppLog.Warn("Semantic.Clangd", $"call hierarchy response too large actualBytes={error.ActualLength}");
                 return new CallHierarchyQueryResult(
                     CallHierarchyCompletionKind.ResponseTruncated, null,
                     "LSP 応答がサイズ上限を超えたため表示を打ち切りました。");
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested && softCts.IsCancellationRequested && !hardToken.IsCancellationRequested)
             {
+                AppLog.Warn("Semantic.Clangd", "call hierarchy request timed out after 12s");
                 return new CallHierarchyQueryResult(
                     CallHierarchyCompletionKind.ResponseTruncated, null,
                     "コール階層の取得が制限時間（12 秒）を超えたため打ち切りました。");
@@ -154,14 +157,16 @@ internal sealed class ClangdCallHierarchyProvider(ClangdNavigation clangd, FileR
                         policy, currentStamp, indexWasReady, documentWasReady, ambiguous, softToken).ConfigureAwait(false);
                 }
             }
-            catch (LspMessageTooLargeException)
+            catch (LspMessageTooLargeException error)
             {
+                AppLog.Warn("Semantic.Clangd", $"call hierarchy response too large actualBytes={error.ActualLength}");
                 return new CallHierarchyQueryResult(
                     CallHierarchyCompletionKind.ResponseTruncated, null,
                     "LSP 応答がサイズ上限を超えたため表示を打ち切りました。");
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested && softCts.IsCancellationRequested && !hardToken.IsCancellationRequested)
             {
+                AppLog.Warn("Semantic.Clangd", "call hierarchy request timed out after 12s");
                 return new CallHierarchyQueryResult(
                     CallHierarchyCompletionKind.ResponseTruncated, null,
                     "コール階層の取得が制限時間（12 秒）を超えたため打ち切りました。");
