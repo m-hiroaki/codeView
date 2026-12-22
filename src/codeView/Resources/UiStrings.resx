@@ -48,6 +48,9 @@
   <data name="ClangdDefinitionFallback" xml:space="preserve">
     <value>clangdでの定義検索に失敗しました。検索方法を切り替えました。</value>
   </data>
+  <data name="ClangdDocumentHasErrors" xml:space="preserve">
+    <value>現在の本文の解析でコンパイルエラーが発生しています。</value>
+  </data>
   <data name="ClangdDocumentNotReady" xml:space="preserve">
     <value>現在の本文の解析状態を確認できませんでした。</value>
   </data>
