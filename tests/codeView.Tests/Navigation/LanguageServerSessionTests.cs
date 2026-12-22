@@ -118,11 +118,11 @@ internal sealed class LanguageServerSessionTests
 
         _ = (await Request(server, "pid")).GetInt32();
         Assert.ThrowsAsync<TimeoutException>(async () => await Request(server, "hold"));
-        Assert.That(Volatile.Read(ref resets), Is.GreaterThanOrEqualTo(2));
+        Assert.That(Volatile.Read(ref resets), Is.EqualTo(2));
 
-        var beforeDispose = Volatile.Read(ref resets);
+        _ = (await Request(server, "pid")).GetInt32();
         await server.DisposeAsync();
-        Assert.That(Volatile.Read(ref resets), Is.GreaterThan(beforeDispose));
+        Assert.That(Volatile.Read(ref resets), Is.EqualTo(3));
     }
 
     [Test]
