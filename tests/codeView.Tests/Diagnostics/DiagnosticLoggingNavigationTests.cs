@@ -1,4 +1,5 @@
-using System.Text.Json;
+using System.ComponentModel;
+using System.Diagnostics;
 using CodeView.Diagnostics;
 using CodeView.Navigation;
 
@@ -30,7 +31,7 @@ internal sealed class DiagnosticLoggingNavigationTests
         var options = new LogOptions(true, LogLevels.Default, logFile, false, null, false);
         Assert.That(AppLog.Initialize(options), Is.True);
 
-        var scriptPath = CreateFakeLspScript(_tempDir.FullName, emitStderrLines: 240);
+        var scriptPath = await CreateFakeLspScriptAsync(_tempDir.FullName, emitStderrLines: 240);
         await using (var session = new LanguageServerSession(
             scriptPath, [], _tempDir.FullName, static (_, _) => { }, serverLabel: "fake"))
         {
@@ -53,11 +54,10 @@ internal sealed class DiagnosticLoggingNavigationTests
         Assert.That(AppLog.Initialize(options), Is.True);
 
         var clangdLogArgSeen = false;
-        var scriptPath = CreateFakeLspScript(
+        var scriptPath = await CreateFakeLspScriptAsync(
             _tempDir.FullName,
             emitStderrLines: 0,
-            onInitNotification: true,
-            expectClangdInfoFlag: true);
+            onInitNotification: true);
 
         var clangd = new ClangdNavigation(_tempDir.FullName, null, Path.Combine(_tempDir.FullName, "cache"));
         await using (var session = clangd.CreateSession(scriptPath))
@@ -83,8 +83,9 @@ internal sealed class DiagnosticLoggingNavigationTests
         Assert.That(content, Does.Contain("roslyn-log-error"));
     }
 
-    private static string CreateFakeLspScript(string root, int emitStderrLines, bool onInitNotification = false, bool expectClangdInfoFlag = false)
+    private static async Task<string> CreateFakeLspScriptAsync(string root, int emitStderrLines, bool onInitNotification = false)
     {
+        var python = await ResolvePythonAsync().ConfigureAwait(false);
         var py = Path.Combine(root, "fake_lsp.py");
         var source = """
             import json, sys
@@ -139,20 +140,53 @@ internal sealed class DiagnosticLoggingNavigationTests
             """
             .Replace("__STDERR_LINES__", emitStderrLines.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal)
             .Replace("__EMIT_DIAG__", onInitNotification ? "True" : "False", StringComparison.Ordinal);
-        File.WriteAllText(py, source);
+        await File.WriteAllTextAsync(py, source).ConfigureAwait(false);
 
         if (OperatingSystem.IsWindows())
         {
             var bat = Path.Combine(root, "fake_lsp.cmd");
-            File.WriteAllText(bat, $"@echo off\r\npy -3 \"{py}\" %*\r\n");
+            await File.WriteAllTextAsync(bat, $"@echo off\r\n\"{python}\" \"{py}\" %*\r\n").ConfigureAwait(false);
             return bat;
         }
         else
         {
             var sh = Path.Combine(root, "fake_lsp.sh");
-            File.WriteAllText(sh, $"#!/bin/sh\nexec python3 \"{py}\" \"$@\"\n");
+            await File.WriteAllTextAsync(sh, $"#!/bin/sh\nexec \"{python}\" \"{py}\" \"$@\"\n").ConfigureAwait(false);
             File.SetUnixFileMode(sh, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             return sh;
         }
+    }
+
+    private static async Task<string> ResolvePythonAsync()
+    {
+        var candidates = OperatingSystem.IsWindows()
+            ? new (string FileName, string[] PrefixArgs)[] { ("py", ["-3"]), ("python", []) }
+            : new (string FileName, string[] PrefixArgs)[] { ("python3", []) };
+
+        foreach (var (fileName, prefixArgs) in candidates)
+        {
+            try
+            {
+                var options = new ProcessStartInfo(fileName)
+                {
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    CreateNoWindow = true,
+                };
+                foreach (var arg in prefixArgs)
+                    options.ArgumentList.Add(arg);
+                options.ArgumentList.Add("-c");
+                options.ArgumentList.Add("import sys; print(sys.executable)");
+                using var launcher = Process.Start(options);
+                if (launcher is null) continue;
+                var python = (await launcher.StandardOutput.ReadToEndAsync().ConfigureAwait(false)).Trim();
+                await launcher.WaitForExitAsync().ConfigureAwait(false);
+                if (launcher.ExitCode == 0 && !string.IsNullOrWhiteSpace(python))
+                    return python;
+            }
+            catch (Win32Exception) { }
+        }
+
+        throw new InvalidOperationException("Python 3 executable could not be resolved for fake LSP test.");
     }
 }

@@ -99,35 +99,55 @@ internal static class AppLog
     [OverloadResolutionPriority(1)]
     public static void Debug(string category, ref AppLogDebugHandler message)
     {
-        if (!IsEnabled(LogLevels.Debug)) return;
+        if (!IsEnabled(LogLevels.Debug))
+        {
+            _ = message.ToStringAndClear();
+            return;
+        }
         Write(LogLevels.Debug, category, message.ToStringAndClear());
     }
 
     [OverloadResolutionPriority(1)]
     public static void Info(string category, ref AppLogInfoHandler message)
     {
-        if (!IsEnabled(LogLevels.Info)) return;
+        if (!IsEnabled(LogLevels.Info))
+        {
+            _ = message.ToStringAndClear();
+            return;
+        }
         Write(LogLevels.Info, category, message.ToStringAndClear());
     }
 
     [OverloadResolutionPriority(1)]
     public static void Warn(string category, ref AppLogWarnHandler message)
     {
-        if (!IsEnabled(LogLevels.Warn)) return;
+        if (!IsEnabled(LogLevels.Warn))
+        {
+            _ = message.ToStringAndClear();
+            return;
+        }
         Write(LogLevels.Warn, category, message.ToStringAndClear());
     }
 
     [OverloadResolutionPriority(1)]
     public static void Error(string category, ref AppLogErrorHandler message)
     {
-        if (!IsEnabled(LogLevels.Error)) return;
+        if (!IsEnabled(LogLevels.Error))
+        {
+            _ = message.ToStringAndClear();
+            return;
+        }
         Write(LogLevels.Error, category, message.ToStringAndClear());
     }
 
     [OverloadResolutionPriority(1)]
     public static void Warn(string category, Exception exception, ref AppLogWarnHandler message)
     {
-        if (!IsEnabled(LogLevels.Warn)) return;
+        if (!IsEnabled(LogLevels.Warn))
+        {
+            _ = message.ToStringAndClear();
+            return;
+        }
         var summary = LogSanitizer.FormatExceptionSummary(exception, includeStackTrace: false);
         Write(LogLevels.Warn, category, $"{message.ToStringAndClear()} {summary}");
     }
@@ -135,7 +155,11 @@ internal static class AppLog
     [OverloadResolutionPriority(1)]
     public static void Error(string category, Exception exception, ref AppLogErrorHandler message)
     {
-        if (!IsEnabled(LogLevels.Error)) return;
+        if (!IsEnabled(LogLevels.Error))
+        {
+            _ = message.ToStringAndClear();
+            return;
+        }
         var summary = LogSanitizer.FormatExceptionSummary(exception, includeStackTrace: true);
         Write(LogLevels.Error, category, $"{message.ToStringAndClear()} {summary}");
     }
