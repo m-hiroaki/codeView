@@ -139,7 +139,8 @@ internal sealed class EditorContextMenuTests
         var doc = new TextDocument("return @class + foo bar { }");
 
         var keyword = EditorContextMenuLogic.Evaluate(true, true, false, "/repo/a.cs", doc, 2, 2, 0, false);
-        var keywordWithReveal = EditorContextMenuLogic.Evaluate(true, true, true, "/repo/a.cs", doc, 2, 2, 0, false);
+        var keywordWithReveal = EditorContextMenuLogic.Evaluate(true, true, true, "/repo/a.cs", doc, 2, 2, 0, false, canOpenInDefaultTextEditor: true);
+        var keywordWithOpenOnly = EditorContextMenuLogic.Evaluate(true, true, false, "/repo/a.cs", doc, 2, 2, 0, false, canOpenInDefaultTextEditor: true);
         var verbatim = EditorContextMenuLogic.Evaluate(true, true, false, "/repo/a.cs", doc, 8, 7, "@class".Length, false);
         var verbatimUnselected = EditorContextMenuLogic.Evaluate(true, true, false, "/repo/a.cs", doc, 9, 9, 0, false);
         var multiWord = EditorContextMenuLogic.Evaluate(true, true, false, "/repo/a.cs", doc, 16, 16, "foo bar".Length, false);
@@ -153,7 +154,11 @@ internal sealed class EditorContextMenuTests
             Assert.That(keywordWithReveal.CanWebSearch, Is.False);
             Assert.That(keywordWithReveal.CanCopy, Is.False);
             Assert.That(keywordWithReveal.CanRevealInFileManager, Is.True);
+            Assert.That(keywordWithReveal.CanOpenInDefaultTextEditor, Is.True);
             Assert.That(keywordWithReveal.AnyEnabled, Is.True);
+            Assert.That(keywordWithOpenOnly.CanRevealInFileManager, Is.False);
+            Assert.That(keywordWithOpenOnly.CanOpenInDefaultTextEditor, Is.True);
+            Assert.That(keywordWithOpenOnly.AnyEnabled, Is.True);
             Assert.That(verbatim.CanGoToDefinition, Is.True);
             Assert.That(verbatim.CanFindReferences, Is.True);
             Assert.That(verbatimUnselected.CanGoToDefinition, Is.True);
@@ -179,7 +184,7 @@ internal sealed class EditorContextMenuTests
         var outOfRange = EditorContextMenuLogic.Evaluate(
             true, true, false, "/repo/a.cs", doc, 999, 999, 5, isRectangleSelection: false);
         var blankHitWithReveal = EditorContextMenuLogic.Evaluate(
-            true, true, true, "/repo/a.cs", null, 0, 0, 0, isRectangleSelection: false);
+            true, true, true, "/repo/a.cs", null, 0, 0, 0, isRectangleSelection: false, canOpenInDefaultTextEditor: true);
 
         Assert.Multiple(() =>
         {
@@ -195,6 +200,7 @@ internal sealed class EditorContextMenuTests
             Assert.That(blankHitWithReveal.CanWebSearch, Is.False);
             Assert.That(blankHitWithReveal.CanCopy, Is.False);
             Assert.That(blankHitWithReveal.CanRevealInFileManager, Is.True);
+            Assert.That(blankHitWithReveal.CanOpenInDefaultTextEditor, Is.True);
             Assert.That(blankHitWithReveal.AnyEnabled, Is.True);
         });
     }
@@ -319,6 +325,7 @@ internal sealed class EditorContextMenuTests
             Assert.That(UiStrings.SearchSelectionOnWeb, Is.Not.Empty);
             Assert.That(UiStrings.WebSearchLaunchFailed, Is.Not.Empty);
             Assert.That(UiStrings.GitDiffShowHeadMenu, Is.Not.Empty);
+            Assert.That(UiStrings.OpenInDefaultTextEditor, Is.Not.Empty);
         });
 
         var root = FindRepositoryRoot();
@@ -340,39 +347,53 @@ internal sealed class EditorContextMenuTests
             "EditorContextCopy",
             "EditorContextShowHeadDiff",
             "EditorContextRevealInFileManager",
+            "EditorContextOpenInDefaultTextEditor",
         }));
     }
 
     [Test]
-    public void ConfigureMarkdownContextFlyoutAppendsSeparatorAndRevealItemToExistingItems()
+    public void ConfigureMarkdownContextFlyoutAppendsSeparatorRevealAndOpenEditorItemsToExistingItems()
     {
         var flyout = new MenuFlyout();
         var copy = new MenuItem { Header = "Copy" };
         var selectAll = new MenuItem { Header = "Select all" };
         flyout.Items.Add(copy);
         flyout.Items.Add(selectAll);
-        var clicks = 0;
+        var revealClicks = 0;
+        var openClicks = 0;
 
-        var revealItem = MainWindow.ConfigureMarkdownContextFlyout(
+        var (revealItem, openItem) = MainWindow.ConfigureMarkdownContextFlyout(
             flyout,
             "エクスプローラーで表示",
             () => true,
-            (_, _) => clicks++);
+            (_, _) => revealClicks++,
+            "既定のテキストエディタで開く",
+            () => true,
+            (_, _) => openClicks++);
 
         Assert.Multiple(() =>
         {
-            Assert.That(flyout.Items.Count, Is.EqualTo(4));
+            Assert.That(flyout.Items.Count, Is.EqualTo(5));
             Assert.That(flyout.Items[0], Is.SameAs(copy));
             Assert.That(flyout.Items[1], Is.SameAs(selectAll));
             Assert.That(flyout.Items[2], Is.TypeOf<Separator>());
             Assert.That(flyout.Items[3], Is.SameAs(revealItem));
+            Assert.That(flyout.Items[4], Is.SameAs(openItem));
             Assert.That(revealItem.Name, Is.EqualTo(MainWindow.MarkdownContextRevealItemName));
             Assert.That(revealItem.Header, Is.EqualTo("エクスプローラーで表示"));
             Assert.That(revealItem.IsEnabled, Is.True);
+            Assert.That(openItem.Name, Is.EqualTo(MainWindow.MarkdownContextOpenInTextEditorItemName));
+            Assert.That(openItem.Header, Is.EqualTo("既定のテキストエディタで開く"));
+            Assert.That(openItem.IsEnabled, Is.True);
         });
 
         revealItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-        Assert.That(clicks, Is.EqualTo(1));
+        openItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Assert.Multiple(() =>
+        {
+            Assert.That(revealClicks, Is.EqualTo(1));
+            Assert.That(openClicks, Is.EqualTo(1));
+        });
     }
 
     [Test]
@@ -380,23 +401,32 @@ internal sealed class EditorContextMenuTests
     {
         var flyout = new MenuFlyout();
         var canReveal = false;
+        var canOpen = false;
 
         var first = MainWindow.ConfigureMarkdownContextFlyout(
             flyout,
             "Finder で表示",
             () => canReveal,
+            (_, _) => { },
+            "既定のテキストエディタで開く",
+            () => canOpen,
             (_, _) => { });
         var second = MainWindow.ConfigureMarkdownContextFlyout(
             flyout,
             "Finder で表示",
             () => canReveal,
+            (_, _) => { },
+            "既定のテキストエディタで開く",
+            () => canOpen,
             (_, _) => { });
 
         Assert.Multiple(() =>
         {
-            Assert.That(flyout.Items.Count, Is.EqualTo(1));
-            Assert.That(second, Is.SameAs(first));
-            Assert.That(first.IsEnabled, Is.False);
+            Assert.That(flyout.Items.Count, Is.EqualTo(2));
+            Assert.That(second.RevealItem, Is.SameAs(first.RevealItem));
+            Assert.That(second.OpenInTextEditorItem, Is.SameAs(first.OpenInTextEditorItem));
+            Assert.That(first.RevealItem.IsEnabled, Is.False);
+            Assert.That(first.OpenInTextEditorItem.IsEnabled, Is.False);
         });
     }
 
@@ -408,17 +438,27 @@ internal sealed class EditorContextMenuTests
         Assert.Multiple(() =>
         {
             Assert.Throws<ArgumentNullException>(() =>
-                MainWindow.ConfigureMarkdownContextFlyout(null!, "表示", () => true, (_, _) => { }));
+                MainWindow.ConfigureMarkdownContextFlyout(null!, "表示", () => true, (_, _) => { }, "開く", () => true, (_, _) => { }));
             Assert.Throws<ArgumentNullException>(() =>
-                MainWindow.ConfigureMarkdownContextFlyout(flyout, null!, () => true, (_, _) => { }));
+                MainWindow.ConfigureMarkdownContextFlyout(flyout, null!, () => true, (_, _) => { }, "開く", () => true, (_, _) => { }));
             Assert.Throws<ArgumentException>(() =>
-                MainWindow.ConfigureMarkdownContextFlyout(flyout, "", () => true, (_, _) => { }));
+                MainWindow.ConfigureMarkdownContextFlyout(flyout, "", () => true, (_, _) => { }, "開く", () => true, (_, _) => { }));
             Assert.Throws<ArgumentException>(() =>
-                MainWindow.ConfigureMarkdownContextFlyout(flyout, "   ", () => true, (_, _) => { }));
+                MainWindow.ConfigureMarkdownContextFlyout(flyout, "   ", () => true, (_, _) => { }, "開く", () => true, (_, _) => { }));
             Assert.Throws<ArgumentNullException>(() =>
-                MainWindow.ConfigureMarkdownContextFlyout(flyout, "表示", null!, (_, _) => { }));
+                MainWindow.ConfigureMarkdownContextFlyout(flyout, "表示", null!, (_, _) => { }, "開く", () => true, (_, _) => { }));
             Assert.Throws<ArgumentNullException>(() =>
-                MainWindow.ConfigureMarkdownContextFlyout(flyout, "表示", () => true, null!));
+                MainWindow.ConfigureMarkdownContextFlyout(flyout, "表示", () => true, null!, "開く", () => true, (_, _) => { }));
+            Assert.Throws<ArgumentNullException>(() =>
+                MainWindow.ConfigureMarkdownContextFlyout(flyout, "表示", () => true, (_, _) => { }, null!, () => true, (_, _) => { }));
+            Assert.Throws<ArgumentException>(() =>
+                MainWindow.ConfigureMarkdownContextFlyout(flyout, "表示", () => true, (_, _) => { }, "", () => true, (_, _) => { }));
+            Assert.Throws<ArgumentException>(() =>
+                MainWindow.ConfigureMarkdownContextFlyout(flyout, "表示", () => true, (_, _) => { }, "   ", () => true, (_, _) => { }));
+            Assert.Throws<ArgumentNullException>(() =>
+                MainWindow.ConfigureMarkdownContextFlyout(flyout, "表示", () => true, (_, _) => { }, "開く", null!, (_, _) => { }));
+            Assert.Throws<ArgumentNullException>(() =>
+                MainWindow.ConfigureMarkdownContextFlyout(flyout, "表示", () => true, (_, _) => { }, "開く", () => true, null!));
         });
     }
 

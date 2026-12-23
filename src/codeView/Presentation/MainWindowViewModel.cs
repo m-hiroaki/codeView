@@ -118,12 +118,15 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     public bool CanReopenEncoding => _tabManager.ActiveTab is { IsVirtualDiff: false, IsMissingOnBranch: false, IsImage: false };
     public bool CanReload => _tabManager.ActiveTab is { IsVirtual: false };
     public bool CanRevealInFileManager => _tabManager.ActiveTab is { IsVirtual: false, IsMissingOnBranch: false };
+    public bool CanOpenInDefaultTextEditor => _tabManager.ActiveTab is { IsVirtual: false, IsMissingOnBranch: false, IsImage: false };
     internal string? ActiveRevisionShortHash => _displayedTab?.Revision?.ShortHash;
     public string RevealInFileManagerMenuLabel => OperatingSystem.IsMacOS()
         ? UiStrings.RevealInFinder
         : UiStrings.RevealInExplorer;
     internal Func<string, CancellationToken, Task<FileManagerRevealResult>> RevealFileInOsAsync { get; set; } =
         FileManagerLauncher.RevealAsync;
+    internal Func<string, CancellationToken, Task<DefaultTextEditorOpenResult>> OpenFileInDefaultTextEditorAsync { get; set; } =
+        DefaultTextEditorLauncher.OpenAsync;
     public bool CanJumpBack => !_stopping && !_restoringJump && _jumpIndex > 0;
     public bool CanJumpForward => !_stopping && !_restoringJump && _jumpIndex < (_jumps?.Count ?? 0);
     public bool HasTabs => HasAnyTabs;
@@ -1207,6 +1210,19 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             SetStatus(OperatingSystem.IsMacOS() ? UiStrings.RevealInFinderFailed : UiStrings.RevealInExplorerFailed);
     }
 
+    public Task OpenInDefaultTextEditorAsync() => TrackManualAsync(OpenInDefaultTextEditorCoreAsync());
+
+    private async Task OpenInDefaultTextEditorCoreAsync()
+    {
+        if (_stopping || _tabManager.ActiveTab is not { IsVirtual: false, IsMissingOnBranch: false, IsImage: false } tab) return;
+        var result = await OpenFileInDefaultTextEditorAsync(tab.Path.FullPath, _lifetime.Token);
+        if (_stopping) return;
+        if (result == DefaultTextEditorOpenResult.NotFound)
+            SetStatus(UiStrings.OpenInDefaultTextEditorNotFound);
+        else if (result == DefaultTextEditorOpenResult.Failed)
+            SetStatus(UiStrings.OpenInDefaultTextEditorFailed);
+    }
+
     public async Task ReloadAsync()
     {
         if (!_stopping && _tabManager.ActiveTab is { IsVirtual: false } tab)
@@ -1320,6 +1336,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             nameof(IsEmptyWorkspaceVisible),
             nameof(CanReload),
             nameof(CanRevealInFileManager),
+            nameof(CanOpenInDefaultTextEditor),
             nameof(CanReopenEncoding),
             nameof(IsImageActive),
             nameof(ShowEncodingButton));
@@ -1390,6 +1407,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             nameof(EncodingLabel),
             nameof(CanReopenEncoding),
             nameof(CanRevealInFileManager),
+            nameof(CanOpenInDefaultTextEditor),
             nameof(DefinitionMenuLabel),
             nameof(ReferencesMenuLabel));
         NotifyGitBranchAndBlameProperties();

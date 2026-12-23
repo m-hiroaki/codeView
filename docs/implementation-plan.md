@@ -1180,7 +1180,7 @@ C/C++の参照検索（F1）・簡易定義ジャンプ（F12）および大文�
 ### 実装・検証タスク
 
 - [x] **P18-01：基本設計・詳細設計・実装計画へ仕様を反映する**（2026-12-23）。`docs/basic-design.md`・`docs/architecture.md`・`docs/architecture-map.md`・`docs/detailed-design/02-runtime-ui.md`（7.7 / 7.16 節）・`10-git-history.md`・`11-git-diff.md`・`17-split-view.md`・`docs/implementation-plan.md` を更新した。
-- [ ] **P18-02：`Presentation/DefaultTextEditorLauncher.cs` を実装する**。事前存在検証（リンク切れ除外）、macOS `/usr/bin/open -t`、Windows `AssocQueryStringW` + `ShellExecuteExW(SEE_MASK_CLASSNAME)`（Native AOT 互換）、タイムアウト・例外処理。
-- [ ] **P18-03：`Resources/UiStrings.resx`・`MainWindowViewModel`・`MainWindow.axaml`・`MainWindow.ContextMenu.cs`・`MainWindow.Markdown.cs`・`EditorPaneControl.axaml(.cs)` を接続する**。
-- [ ] **P18-04：単体テスト（正常系・異常系・境界値）および GUI 参照チェック（`GuiReferenceChecks` / `tools/check_reference_search.py`）を追加・実行する**。
-- [ ] **P18-05：`README.md`・`docs/development-log.md`・本計画を更新し、ローカルテスト（単体・Python・GUI）および両 OS CI（Native AOT ビルド含む）で検証する**。
+- [x] **P18-02：`Presentation/DefaultTextEditorLauncher.cs` を実装する**（2026-12-23）。事前存在検証（`ExistingFileExists`、リンク切れ・ディレクトリリンク除外）、macOS `/usr/bin/open -t`、Windows `AssocQueryStringW` + `ShellExecuteExW(SEE_MASK_CLASSNAME)`（blittable 構造体・Native AOT 互換・`unsafe` 不使用）、タイムアウト・例外処理を実装した。
+- [x] **P18-03：`Resources/UiStrings.resx`・`MainWindowViewModel`・`MainWindow.axaml`・`MainWindow.ContextMenu.cs`・`MainWindow.Markdown.cs`・`EditorPaneControl.axaml(.cs)` を接続する**（2026-12-23）。「ファイル」メニュー・本文右クリックメニュー（左右両ペイン、余白クリック含む）・Markdown プレビュー右クリックメニュー（左右両ペイン）へ接続した。
+- [x] **P18-04：単体テスト（正常系・異常系・境界値）および GUI 参照チェック（`GuiReferenceChecks` / `tools/check_reference_search.py`）を追加・実行する**（2026-12-23）。`DefaultTextEditorLauncherTests`（6 件）を追加し、`EditorContextMenuTests`・`GitHistoryPresentationTests`・`GitDiffPresentationTests`・`ImageViewerTests`・`GuiReferenceChecks`・`tools/check_reference_search.py` を更新した。
+- [x] **P18-05：`README.md`・`docs/development-log.md`・本計画を更新し、ローカルテスト（単体・Python・GUI）および両 OS CI（Native AOT ビルド含む）で検証する**（2026-12-23）。ローカルで全体単体テスト（2,121 件合格 / 0 件失敗 / 29 件スキップ）、Python `tools` テスト（143 件合格）、`CodeViewPerformanceProbe=true` ビルド（0 警告）、および `./test-gui-mac.sh`（304 項目含む全検証合格）を確認した。

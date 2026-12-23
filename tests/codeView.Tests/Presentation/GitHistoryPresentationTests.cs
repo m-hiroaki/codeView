@@ -232,6 +232,7 @@ internal sealed class GitHistoryPresentationTests
                 Assert.That(vm.Breadcrumb, Does.Contain("@ 1111111"));
                 Assert.That(vm.CanReload, Is.False);
                 Assert.That(vm.CanRevealInFileManager, Is.False);
+                Assert.That(vm.CanOpenInDefaultTextEditor, Is.False);
                 Assert.That(vm.CanReopenEncoding, Is.True);
                 Assert.That(vm.ShowGitBlameToggle, Is.False);
                 Assert.That(vm.CanToggleGitBlame, Is.False);

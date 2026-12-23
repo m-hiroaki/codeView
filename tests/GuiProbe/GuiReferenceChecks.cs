@@ -548,7 +548,8 @@ internal sealed partial class GuiPerformanceProbe
             await _viewModel.PendingWork.WaitAsync(ct);
             await Frame(ct);
             Require(!_viewModel.HasDocument && !textView.LineTransformers.OfType<SyntaxColorizer>().Any()
-                && !_window.FindControl<MenuItem>("RevealInFileManagerMenu")!.IsEnabled,
+                && !_window.FindControl<MenuItem>("RevealInFileManagerMenu")!.IsEnabled
+                && !_window.FindControl<MenuItem>("OpenInDefaultTextEditorMenu")!.IsEnabled,
                 "syntax-closed-tab-result-discarded");
             var immediateSyntax = Path.Combine(root, "immediate-syntax.cs");
             await File.WriteAllTextAsync(immediateSyntax, "class ImmediateSyntax { string text = \"ready\"; }", ct);
@@ -2204,20 +2205,30 @@ internal sealed partial class GuiPerformanceProbe
         var flyoutItems = markdownFlyout?.Items.Cast<object>().ToArray() ?? [];
         var revealItem = flyoutItems.OfType<MenuItem>()
             .FirstOrDefault(item => item.Name == MainWindow.MarkdownContextRevealItemName);
+        var openInTextEditorItem = flyoutItems.OfType<MenuItem>()
+            .FirstOrDefault(item => item.Name == MainWindow.MarkdownContextOpenInTextEditorItemName);
         var hasCopyItem = flyoutItems.OfType<MenuItem>()
             .Any(item => item.Classes.Contains("markdown-context-copy"));
         var revealIndex = revealItem is null ? -1 : Array.IndexOf(flyoutItems, revealItem);
+        var openInTextEditorIndex = openInTextEditorItem is null ? -1 : Array.IndexOf(flyoutItems, openInTextEditorItem);
         var expectedLabel = OperatingSystem.IsMacOS() ? UiStrings.RevealInFinder : UiStrings.RevealInExplorer;
         var flyoutPresenter = revealItem?.FindAncestorOfType<MenuFlyoutPresenter>();
         var flyoutPopupRoot = flyoutPresenter is not null ? TopLevel.GetTopLevel(flyoutPresenter) as PopupRoot : null;
         var firstOpenFitsPopup = flyoutPopupRoot is not null && flyoutPresenter is not null
             && EditorContextMenuLogic.DoesPopupFitContent(flyoutPopupRoot.ClientSize, flyoutPresenter.DesiredSize);
         var revealedPaths = new List<string>();
+        var openedInEditorPaths = new List<string>();
         var previousReveal = _viewModel.RevealFileInOsAsync;
+        var previousOpenInEditor = _viewModel.OpenFileInDefaultTextEditorAsync;
         _viewModel.RevealFileInOsAsync = (revealPath, _) =>
         {
             revealedPaths.Add(revealPath);
             return Task.FromResult(FileManagerRevealResult.Success);
+        };
+        _viewModel.OpenFileInDefaultTextEditorAsync = (openPath, _) =>
+        {
+            openedInEditorPaths.Add(openPath);
+            return Task.FromResult(DefaultTextEditorOpenResult.Success);
         };
         try
         {
@@ -2226,10 +2237,16 @@ internal sealed partial class GuiPerformanceProbe
                 revealItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 await _viewModel.PendingWork.WaitAsync(ct);
             }
+            if (openInTextEditorItem is not null)
+            {
+                openInTextEditorItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                await _viewModel.PendingWork.WaitAsync(ct);
+            }
         }
         finally
         {
             _viewModel.RevealFileInOsAsync = previousReveal;
+            _viewModel.OpenFileInDefaultTextEditorAsync = previousOpenInEditor;
             markdownFlyout?.Hide();
         }
         await Frame(ct);
@@ -2238,6 +2255,11 @@ internal sealed partial class GuiPerformanceProbe
             && string.Equals(revealItem.Header?.ToString(), expectedLabel, StringComparison.Ordinal)
             && revealItem.IsEnabled && revealedPaths.SequenceEqual(new[] { docPath }),
             "markdown-context-menu-reveals-active-file");
+        require(openedOnContext && openInTextEditorItem is not null
+            && openInTextEditorIndex == revealIndex + 1
+            && string.Equals(openInTextEditorItem.Header?.ToString(), UiStrings.OpenInDefaultTextEditor, StringComparison.Ordinal)
+            && openInTextEditorItem.IsEnabled && openedInEditorPaths.SequenceEqual(new[] { docPath }),
+            "markdown-context-menu-opens-in-default-text-editor");
         require(openedOnContext && firstOpenFitsPopup, "markdown-context-menu-first-open-fits-popup");
 
         void Raise(Control target, PointerEventArgs args)
@@ -2532,6 +2554,7 @@ internal sealed partial class GuiPerformanceProbe
             "EditorContextCopy",
             "EditorContextShowHeadDiff",
             "EditorContextRevealInFileManager",
+            "EditorContextOpenInDefaultTextEditor",
         }), "editor-context-menu-readonly-items");
 
         var definitions = items[0];
@@ -2540,11 +2563,16 @@ internal sealed partial class GuiPerformanceProbe
         var webSearch = items[3];
         var copy = items[4];
         var reveal = items[6];
+        var openInTextEditor = items[7];
         var revealMenu = _window.FindControl<MenuItem>("RevealInFileManagerMenu")!;
+        var openInTextEditorMenu = _window.FindControl<MenuItem>("OpenInDefaultTextEditorMenu")!;
         var expectedRevealLabel = OperatingSystem.IsMacOS() ? UiStrings.RevealInFinder : UiStrings.RevealInExplorer;
         require(revealMenu.IsEnabled
             && string.Equals(revealMenu.Header as string, expectedRevealLabel, StringComparison.Ordinal)
-            && string.Equals(reveal.Header as string, expectedRevealLabel, StringComparison.Ordinal),
+            && string.Equals(reveal.Header as string, expectedRevealLabel, StringComparison.Ordinal)
+            && openInTextEditorMenu.IsEnabled
+            && string.Equals(openInTextEditorMenu.Header as string, UiStrings.OpenInDefaultTextEditor, StringComparison.Ordinal)
+            && string.Equals(openInTextEditor.Header as string, UiStrings.OpenInDefaultTextEditor, StringComparison.Ordinal),
             "editor-context-menu-reveal-label-matches-os");
 
         var view = _editor.TextArea.TextView;
@@ -2581,18 +2609,18 @@ internal sealed partial class GuiPerformanceProbe
             _editor.RaiseEvent(new ContextRequestedEventArgs(pressedBlank));
             await Frame(ct);
             require(menu.IsOpen && !definitions.IsEnabled && !references.IsEnabled && !callHierarchy.IsEnabled
-                && !webSearch.IsEnabled && !copy.IsEnabled && reveal.IsEnabled, "editor-context-menu-blank-space-reveals-only");
+                && !webSearch.IsEnabled && !copy.IsEnabled && reveal.IsEnabled && openInTextEditor.IsEnabled, "editor-context-menu-blank-space-reveals-only");
             menu.Close();
             await Frame(ct);
         }
 
-        // 1. Non-identifier punctuation disables navigation/selection items while keeping reveal enabled.
+        // 1. Non-identifier punctuation disables navigation/selection items while keeping reveal and open-in-editor enabled.
         _editor.TextArea.ClearSelection();
         _editor.CaretOffset = _editor.Document.Text.IndexOf('{');
         _editor.RaiseEvent(new ContextRequestedEventArgs());
         await Frame(ct);
         require(menu.IsOpen && !definitions.IsEnabled && !references.IsEnabled && !callHierarchy.IsEnabled
-            && !webSearch.IsEnabled && !copy.IsEnabled && reveal.IsEnabled, "editor-context-menu-punctuation-reveals-only");
+            && !webSearch.IsEnabled && !copy.IsEnabled && reveal.IsEnabled && openInTextEditor.IsEnabled, "editor-context-menu-punctuation-reveals-only");
         menu.Close();
         await Frame(ct);
 
@@ -2608,7 +2636,7 @@ internal sealed partial class GuiPerformanceProbe
         }
         await Frame(ct);
         require(menu.IsOpen && _editor.CaretOffset >= targetOffset && _editor.CaretOffset <= targetOffset + "Target".Length
-            && definitions.IsEnabled && references.IsEnabled && callHierarchy.IsEnabled && !webSearch.IsEnabled && !copy.IsEnabled && reveal.IsEnabled,
+            && definitions.IsEnabled && references.IsEnabled && callHierarchy.IsEnabled && !webSearch.IsEnabled && !copy.IsEnabled && reveal.IsEnabled && openInTextEditor.IsEnabled,
             "editor-context-menu-right-click-moves-caret-and-enables-navigation");
         menu.Close();
         await Frame(ct);
@@ -2624,7 +2652,7 @@ internal sealed partial class GuiPerformanceProbe
         }
         await Frame(ct);
         require(menu.IsOpen && _editor.SelectedText == "Target"
-            && definitions.IsEnabled && references.IsEnabled && callHierarchy.IsEnabled && webSearch.IsEnabled && copy.IsEnabled && reveal.IsEnabled,
+            && definitions.IsEnabled && references.IsEnabled && callHierarchy.IsEnabled && webSearch.IsEnabled && copy.IsEnabled && reveal.IsEnabled && openInTextEditor.IsEnabled,
             "editor-context-menu-preserves-selection-and-enables-all");
 
         // 4. Invoke reference search from context menu without modifying the read-only document.
@@ -2641,18 +2669,25 @@ internal sealed partial class GuiPerformanceProbe
         _editor.Select(0, _editor.Document.TextLength);
         _editor.RaiseEvent(new ContextRequestedEventArgs());
         await Frame(ct);
-        require(menu.IsOpen && !definitions.IsEnabled && !references.IsEnabled && !callHierarchy.IsEnabled && !webSearch.IsEnabled && copy.IsEnabled && reveal.IsEnabled,
+        require(menu.IsOpen && !definitions.IsEnabled && !references.IsEnabled && !callHierarchy.IsEnabled && !webSearch.IsEnabled && copy.IsEnabled && reveal.IsEnabled && openInTextEditor.IsEnabled,
             "editor-context-menu-multiline-enables-copy-only");
         menu.Close();
         await Frame(ct);
 
-        // 6. Both context menu and File menu pass active tab FullPath without launching Finder/Explorer in CI.
+        // 6. Both context menu and File menu pass active tab FullPath without launching Finder/Explorer/text editor in CI.
         var revealed = new List<string>();
+        var openedInEditor = new List<string>();
         var previousReveal = _viewModel.RevealFileInOsAsync;
+        var previousOpenInEditor = _viewModel.OpenFileInDefaultTextEditorAsync;
         _viewModel.RevealFileInOsAsync = (path, _) =>
         {
             revealed.Add(path);
             return Task.FromResult(FileManagerRevealResult.Success);
+        };
+        _viewModel.OpenFileInDefaultTextEditorAsync = (path, _) =>
+        {
+            openedInEditor.Add(path);
+            return Task.FromResult(DefaultTextEditorOpenResult.Success);
         };
         try
         {
@@ -2662,10 +2697,18 @@ internal sealed partial class GuiPerformanceProbe
             await _viewModel.PendingWork.WaitAsync(ct);
             require(revealed.SequenceEqual(new[] { _viewModel.FilePath, _viewModel.FilePath }),
                 "editor-context-menu-and-file-menu-reveal-active-file");
+
+            openInTextEditor.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await _viewModel.PendingWork.WaitAsync(ct);
+            openInTextEditorMenu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await _viewModel.PendingWork.WaitAsync(ct);
+            require(openedInEditor.SequenceEqual(new[] { _viewModel.FilePath, _viewModel.FilePath }),
+                "editor-context-menu-and-file-menu-open-in-default-text-editor");
         }
         finally
         {
             _viewModel.RevealFileInOsAsync = previousReveal;
+            _viewModel.OpenFileInDefaultTextEditorAsync = previousOpenInEditor;
         }
 
         // Restore clean editor and panel state before subsequent reference checks.

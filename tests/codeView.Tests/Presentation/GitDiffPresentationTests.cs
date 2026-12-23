@@ -130,6 +130,7 @@ internal sealed class GitDiffPresentationTests
             {
                 Assert.That(vm.CanReload, Is.False);
                 Assert.That(vm.CanRevealInFileManager, Is.False);
+                Assert.That(vm.CanOpenInDefaultTextEditor, Is.False);
                 Assert.That(vm.CanReopenEncoding, Is.False);
                 Assert.That(vm.ShowGitBlameToggle, Is.False);
                 Assert.That(vm.CanShowHeadDiffForActiveFile, Is.False);

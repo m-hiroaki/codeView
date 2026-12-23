@@ -20,6 +20,7 @@ internal sealed partial class MainWindow
 {
     private const int MaximumMarkdownChars = 128 * 1024;
     internal const string MarkdownContextRevealItemName = "MarkdownContextRevealInFileManager";
+    internal const string MarkdownContextOpenInTextEditorItemName = "MarkdownContextOpenInDefaultTextEditor";
     private bool _markdownPreviewRequested;
     private bool _markdownPreviewFocusRequested;
     private long _markdownPreviewGeneration;
@@ -426,39 +427,70 @@ internal sealed partial class MainWindow
             flyout,
             _viewModel.RevealInFileManagerMenuLabel,
             () => !_closing && _viewModel.CanRevealInFileManager,
-            RevealInFileManagerClicked);
+            RevealInFileManagerClicked,
+            UiStrings.OpenInDefaultTextEditor,
+            () => !_closing && _viewModel.CanOpenInDefaultTextEditor,
+            OpenInDefaultTextEditorClicked);
     }
 
-    internal static MenuItem ConfigureMarkdownContextFlyout(
+    internal static (MenuItem RevealItem, MenuItem OpenInTextEditorItem) ConfigureMarkdownContextFlyout(
         MenuFlyout flyout,
         string revealLabel,
         Func<bool> canReveal,
-        EventHandler<RoutedEventArgs> onRevealClick)
+        EventHandler<RoutedEventArgs> onRevealClick,
+        string openInTextEditorLabel,
+        Func<bool> canOpenInTextEditor,
+        EventHandler<RoutedEventArgs> onOpenInTextEditorClick)
     {
         ArgumentNullException.ThrowIfNull(flyout);
         ArgumentException.ThrowIfNullOrWhiteSpace(revealLabel);
         ArgumentNullException.ThrowIfNull(canReveal);
         ArgumentNullException.ThrowIfNull(onRevealClick);
+        ArgumentException.ThrowIfNullOrWhiteSpace(openInTextEditorLabel);
+        ArgumentNullException.ThrowIfNull(canOpenInTextEditor);
+        ArgumentNullException.ThrowIfNull(onOpenInTextEditorClick);
 
-        if (flyout.Items.OfType<MenuItem>()
-            .FirstOrDefault(item => item.Name == MarkdownContextRevealItemName) is { } existing)
+        var existingReveal = flyout.Items.OfType<MenuItem>()
+            .FirstOrDefault(item => item.Name == MarkdownContextRevealItemName);
+        var existingOpen = flyout.Items.OfType<MenuItem>()
+            .FirstOrDefault(item => item.Name == MarkdownContextOpenInTextEditorItemName);
+        if (existingReveal is not null && existingOpen is not null)
         {
-            return existing;
+            return (existingReveal, existingOpen);
         }
 
-        if (flyout.Items.Count > 0)
+        if (existingReveal is null && existingOpen is null && flyout.Items.Count > 0)
             flyout.Items.Add(new Separator());
 
-        var revealItem = new MenuItem
+        var revealItem = existingReveal;
+        if (revealItem is null)
         {
-            Name = MarkdownContextRevealItemName,
-            Header = revealLabel,
-            IsEnabled = canReveal()
-        };
-        revealItem.Click += onRevealClick;
-        flyout.Opening += (_, _) => revealItem.IsEnabled = canReveal();
-        flyout.Items.Add(revealItem);
-        return revealItem;
+            revealItem = new MenuItem
+            {
+                Name = MarkdownContextRevealItemName,
+                Header = revealLabel,
+                IsEnabled = canReveal()
+            };
+            revealItem.Click += onRevealClick;
+            flyout.Items.Add(revealItem);
+            flyout.Opening += (_, _) => revealItem.IsEnabled = canReveal();
+        }
+
+        var openItem = existingOpen;
+        if (openItem is null)
+        {
+            openItem = new MenuItem
+            {
+                Name = MarkdownContextOpenInTextEditorItemName,
+                Header = openInTextEditorLabel,
+                IsEnabled = canOpenInTextEditor()
+            };
+            openItem.Click += onOpenInTextEditorClick;
+            flyout.Items.Add(openItem);
+            flyout.Opening += (_, _) => openItem.IsEnabled = canOpenInTextEditor();
+        }
+
+        return (revealItem, openItem);
     }
 }
 
