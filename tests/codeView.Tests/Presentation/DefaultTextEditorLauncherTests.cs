@@ -97,7 +97,7 @@ internal sealed class DefaultTextEditorLauncherTests
             var temp = Directory.CreateTempSubdirectory("codeview-open-editor-async-");
             try
             {
-                var existing = Path.Combine(temp.FullName, "code file, 日本語 \"quote\" & $(x).bat");
+                var existing = Path.Combine(temp.FullName, "code file, 日本語 'quote' & $(x).bat");
                 await File.WriteAllTextAsync(existing, "@echo off\r\necho hello\r\n");
                 var validLink = Path.Combine(temp.FullName, "valid-link.ps1");
                 var brokenLink = Path.Combine(temp.FullName, "broken-link.ps1");
