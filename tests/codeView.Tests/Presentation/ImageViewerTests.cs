@@ -84,6 +84,7 @@ internal sealed class ImageViewerTests
                 Assert.That(viewModel.CanReopenEncoding, Is.False);
                 Assert.That(viewModel.CanReload, Is.True);
                 Assert.That(viewModel.CanRevealInFileManager, Is.True);
+                Assert.That(viewModel.CanOpenInDefaultTextEditor, Is.False);
                 Assert.That(viewModel.CanShowHeadDiffForActiveFile, Is.False);
                 Assert.That(viewModel.ImageFormatLabel, Is.EqualTo("PNG"));
                 Assert.That(viewModel.ImageDimensionsLabel, Is.EqualTo("256 × 128"));

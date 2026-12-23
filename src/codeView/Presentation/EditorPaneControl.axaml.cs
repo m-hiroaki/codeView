@@ -71,6 +71,7 @@ internal sealed partial class EditorPaneControl : UserControl
     private readonly MenuItem _ctxCopy;
     private readonly MenuItem _ctxShowHeadDiff;
     private readonly MenuItem _ctxReveal;
+    private readonly MenuItem _ctxOpenInTextEditor;
 
     private readonly ConditionalWeakTable<TextDocument, NewFolding[]> _collapsedBrackets = new();
     private FoldingManager? _bracketFolding;
@@ -184,6 +185,7 @@ internal sealed partial class EditorPaneControl : UserControl
         _ctxCopy = this.FindControl<MenuItem>("PaneEditorContextCopy")!;
         _ctxShowHeadDiff = this.FindControl<MenuItem>("PaneEditorContextShowHeadDiff")!;
         _ctxReveal = this.FindControl<MenuItem>("PaneEditorContextRevealInFileManager")!;
+        _ctxOpenInTextEditor = this.FindControl<MenuItem>("PaneEditorContextOpenInDefaultTextEditor")!;
 
         // 1. Activate pane on any pointer press (before child handles it)
         _activateOnPointerPressed = (_, _) =>
@@ -307,6 +309,7 @@ internal sealed partial class EditorPaneControl : UserControl
         _ctxCopy.Click += OnCtxCopyClicked;
         _ctxShowHeadDiff.Click += OnCtxShowHeadDiffClicked;
         _ctxReveal.Click += OnCtxRevealClicked;
+        _ctxOpenInTextEditor.Click += OnCtxOpenInTextEditorClicked;
 
         _editorContextRequestedHandler = (_, args) =>
         {
@@ -1276,7 +1279,8 @@ internal sealed partial class EditorPaneControl : UserControl
                 selectionStart: blankHit ? 0 : _editor.SelectionStart,
                 selectionLength: blankHit ? 0 : _editor.SelectionLength,
                 isRectangleSelection: _editor.TextArea.Selection is RectangleSelection,
-                canShowHeadDiff: _mainViewModel.CanShowHeadDiffForActiveFile)
+                canShowHeadDiff: _mainViewModel.CanShowHeadDiffForActiveFile,
+                canOpenInDefaultTextEditor: _mainViewModel.CanOpenInDefaultTextEditor)
             : default;
 
         _ctxDefinitions.IsEnabled = state.CanGoToDefinition;
@@ -1285,6 +1289,7 @@ internal sealed partial class EditorPaneControl : UserControl
         _ctxWebSearch.IsEnabled = state.CanWebSearch;
         _ctxCopy.IsEnabled = state.CanCopy;
         _ctxReveal.IsEnabled = state.CanRevealInFileManager;
+        _ctxOpenInTextEditor.IsEnabled = state.CanOpenInDefaultTextEditor;
         _ctxShowHeadDiff.IsEnabled = state.CanShowHeadDiff;
 
         if (!state.AnyEnabled)
@@ -1305,6 +1310,8 @@ internal sealed partial class EditorPaneControl : UserControl
         await _host.RunPaneActionAsync(_mainViewModel.OpenWorkingTreeHeadDiffForActiveFileAsync);
     private async void OnCtxRevealClicked(object? sender, RoutedEventArgs e) =>
         await _host.RunPaneActionAsync(_mainViewModel.RevealInFileManagerAsync);
+    private async void OnCtxOpenInTextEditorClicked(object? sender, RoutedEventArgs e) =>
+        await _host.RunPaneActionAsync(_mainViewModel.OpenInDefaultTextEditorAsync);
     private async void OnImageReloadClicked(object? sender, RoutedEventArgs e) =>
         await _host.RunPaneActionAsync(_mainViewModel.ReloadAsync);
     private async void OnOpenWorkingTreeClicked(object? sender, RoutedEventArgs e) =>
@@ -1586,7 +1593,10 @@ internal sealed partial class EditorPaneControl : UserControl
             flyout,
             _mainViewModel.RevealInFileManagerMenuLabel,
             () => !_detached && _mainViewModel.CanRevealInFileManager,
-            OnCtxRevealClicked);
+            OnCtxRevealClicked,
+            UiStrings.OpenInDefaultTextEditor,
+            () => !_detached && _mainViewModel.CanOpenInDefaultTextEditor,
+            OnCtxOpenInTextEditorClicked);
     }
 
     // ---- DiffViewer handlers ----

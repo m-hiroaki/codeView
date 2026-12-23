@@ -122,6 +122,7 @@
                         <Separator />
                         <MenuItem x:Name="PaneEditorContextShowHeadDiff" Header="{resources:UiText GitDiffShowHeadMenu}" />
                         <MenuItem x:Name="PaneEditorContextRevealInFileManager" />
+                        <MenuItem x:Name="PaneEditorContextOpenInDefaultTextEditor" Header="{resources:UiText OpenInDefaultTextEditor}" />
                     </ContextMenu>
                 </editor:TextEditor.ContextMenu>
             </editor:TextEditor>

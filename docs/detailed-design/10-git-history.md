@@ -363,6 +363,7 @@ sequenceDiagram
 | 文字コード切替（`ReopenEncodingAsync`） | 利用可能 | `CanReopenEncoding => _tabManager.ActiveTab is not null`。`ReloadAsync(tab, choice)` が `git show` 再取得＋`PrepareFromBytes` で再デコード。消失時は旧本文維持＋通知 |
 | ディスク再読込（`ReloadAsync` / `F5`） | **無効** | `CanReload => _tabManager.ActiveTab is { IsVirtualRevision: false }`（過去リビジョンは不変のためメニュー無効・無操作） |
 | OS ファイルマネージャで表示 | **無効** | `CanRevealInFileManager => _tabManager.ActiveTab is { IsVirtualRevision: false }`（ファイルメニュー・右クリックメニュー両方） |
+| 既定のテキストエディタで開く | **無効** | `CanOpenInDefaultTextEditor => _tabManager.ActiveTab is { IsVirtual: false, IsMissingOnBranch: false, IsImage: false }`（ファイルメニュー・右クリックメニュー・Markdown 右クリックメニュー） |
 | ガター差分バー（`GitDiffMargin`） | **非実行** | `RefreshActiveTabGit` で `tab.IsVirtualRevision` 時は `GitDiffChanged?.Invoke(false, [])`（作業ツリーとのガター差分を表示しない） |
 | オンデマンド簡易 Blame | **非実行・無効** | `ShowGitBlameToggle` / `CanToggleGitBlame` を仮想タブ時は無効/非表示とし、`RefreshActiveTabBlame` でも即 return |
 | LSP 意味解析・F12（定義）・F1（参照）・右クリック定義/参照 | **非実行・無効** | 仮想タブ時は `PrepareSemanticSearch` を呼ばず、`FindSymbolAsync`・`EditorContextMenuLogic` で定義ジャンプ・参照検索を無効化（作業ツリーと行番号が異なり LSP へ仮想ファイルを開かせない） |

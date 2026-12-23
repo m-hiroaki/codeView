@@ -1284,6 +1284,15 @@
   <data name="RevealInFinderFailed" xml:space="preserve">
     <value>Finder を開けませんでした。</value>
   </data>
+  <data name="OpenInDefaultTextEditor" xml:space="preserve">
+    <value>既定のテキストエディタで開く</value>
+  </data>
+  <data name="OpenInDefaultTextEditorNotFound" xml:space="preserve">
+    <value>ファイルが見つかりません。削除・移動されたか、リンク先が存在しない可能性があります。</value>
+  </data>
+  <data name="OpenInDefaultTextEditorFailed" xml:space="preserve">
+    <value>既定のテキストエディタを開けませんでした。</value>
+  </data>
   <data name="MarkdownLightboxName" xml:space="preserve">
     <value>図・画像の拡大表示</value>
   </data>

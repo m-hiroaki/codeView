@@ -367,6 +367,7 @@ sequenceDiagram
 | ツールバー操作（`↑`/`↓` ハンク移動・表示切替・コンテキスト切替・固定・元ファイルを開く） | 利用可能 | Diff ビューア専用ツールバーとして提供 |
 | ディスク再読込（`F5`）・文字コード手動再読込 | **無効**（ただし作業ツリー Diff に限り専用「更新」または作業ツリー再取得を案内） | `CanReload == false`、`CanReopenEncoding == false`（Diff 文字コードは `FileReader.DetectDiffBodyEncoding` 自動判定） |
 | OS ファイルマネージャで表示 | **無効** | `CanRevealInFileManager == false` |
+| 既定のテキストエディタで開く | **無効** | `CanOpenInDefaultTextEditor == false` |
 | ガター差分バー（`GitDiffMargin`）・簡易 Blame | **非実行・無効** | `tab.IsVirtual` 時は無効／非表示 |
 | LSP・F12（定義）・F1（参照）・右クリック定義/参照 | **非実行・無効** | `IsVirtualDiffActive` 時は検索・ジャンプ系を無効化 |
 | 本文内検索（`Ctrl/Cmd+F`）・指定行移動（`Ctrl/Cmd+G`）・シンボル一覧（`SymbolsPanel`）・Sticky Scroll | **無効（Phase 3 対象外）** | Diff 専用表示の単純性を優先し、`TextEditor` 単一本文前提のパネル・移動バーは非接続とする |

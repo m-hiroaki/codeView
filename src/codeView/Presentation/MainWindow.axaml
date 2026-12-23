@@ -168,6 +168,7 @@
                 <Separator />
                 <MenuItem x:Name="ReloadMenu" Header="{resources:UiText ReloadFile}" IsEnabled="{Binding CanReload}" Click="ReloadClicked" />
                 <MenuItem x:Name="RevealInFileManagerMenu" Header="{Binding RevealInFileManagerMenuLabel}" IsEnabled="{Binding CanRevealInFileManager}" Click="RevealInFileManagerClicked" />
+                <MenuItem x:Name="OpenInDefaultTextEditorMenu" Header="{resources:UiText OpenInDefaultTextEditor}" IsEnabled="{Binding CanOpenInDefaultTextEditor}" Click="OpenInDefaultTextEditorClicked" />
                 <MenuItem x:Name="ExportMarkdownPdfMenu" Header="{resources:UiText ExportMarkdownPdfMenu}" IsEnabled="False" Click="ExportMarkdownPdfClicked" />
                 <MenuItem Header="{resources:UiText ReopenEncoding}" IsEnabled="{Binding CanReopenEncoding}">
                     <MenuItem Header="{resources:UiText AutoEncoding}" Tag="Auto" Click="EncodingClicked" />
@@ -539,6 +540,7 @@
                         <Separator />
                         <MenuItem x:Name="EditorContextShowHeadDiff" Header="{resources:UiText GitDiffShowHeadMenu}" Click="ShowHeadDiffForActiveFileClicked" />
                         <MenuItem x:Name="EditorContextRevealInFileManager" Header="{Binding RevealInFileManagerMenuLabel}" Click="RevealInFileManagerClicked" />
+                        <MenuItem x:Name="EditorContextOpenInDefaultTextEditor" Header="{resources:UiText OpenInDefaultTextEditor}" Click="OpenInDefaultTextEditorClicked" />
                     </ContextMenu>
                 </editor:TextEditor.ContextMenu>
             </editor:TextEditor>
