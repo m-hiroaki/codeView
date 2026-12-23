@@ -3,6 +3,7 @@ using CodeView.Contracts;
 using CodeView.Files;
 using CodeView.Navigation;
 using CodeView.Navigation.CallHierarchy;
+using CodeView.Resources;
 
 namespace CodeView.Tests.Navigation;
 
@@ -386,5 +387,122 @@ internal sealed class CallHierarchyProviderTests
         Assert.That(
             ClangdCallHierarchyProvider.ResolveOverallCompletion(incoming, outgoing, isPartial),
             Is.EqualTo(expected));
+    }
+
+    [Test]
+    public async Task ClangdProviderWaitsForDelayedIndexReadyAndFallsBackOnTimeoutOrCancel()
+    {
+        var workspace = Directory.CreateTempSubdirectory("codeview-clangd-wait-");
+        var cacheRoot = Directory.CreateTempSubdirectory("codeview-clangd-wait-cache-");
+        try
+        {
+            var sourcePath = Path.Combine(workspace.FullName, "main.cpp");
+            const string sourceText = "void callee() {}\nvoid target() { callee(); }\nvoid caller() { target(); }\n";
+            await File.WriteAllTextAsync(sourcePath, sourceText);
+
+            var canonicalRoot = LspFilePath.Resolve(workspace.FullName);
+            var canonicalSource = LspFilePath.Resolve(sourcePath);
+            var sourceUri = new Uri(canonicalSource).AbsoluteUri;
+            var compDbPath = Path.Combine(workspace.FullName, "compile_commands.json");
+            await File.WriteAllTextAsync(compDbPath, JsonSerializer.Serialize(new[]
+            {
+                new { directory = canonicalRoot, file = canonicalSource, arguments = new[] { "clang++", "-c", canonicalSource } }
+            }));
+
+            var files = new FileReader(new SourceAccess());
+            var root = SourcePath.Create(workspace.FullName, workspace.FullName);
+            var sp = SourcePath.Create(sourcePath, workspace.FullName);
+            var stamp = (await files.CheckStampAsync(sp, CancellationToken.None)).Value;
+            var offset = sourceText.IndexOf("target", StringComparison.Ordinal);
+
+            // 1. Delayed backgroundIndexProgress end within budget -> Complete without ClangdIndexNotReady
+            using (var lsp = await FakeCallHierarchyLspFixture.CreateAsync(new()
+            {
+                ["sendClangdReady"] = true,
+                ["clangdReadyDelayMs"] = 150,
+                ["originName"] = "target",
+                ["originLine"] = 1,
+                ["originCol"] = 5,
+                ["callerName"] = "caller",
+                ["callerUri"] = sourceUri,
+                ["callerLine"] = 2,
+                ["callerCol"] = 5,
+                ["calleeName"] = "callee",
+                ["calleeUri"] = sourceUri,
+                ["calleeLine"] = 0,
+                ["calleeCol"] = 5
+            }))
+            {
+                var clangd = new ClangdNavigation(workspace.FullName, compDbPath, cacheRoot.FullName);
+                await using var session = clangd.CreateSession(lsp.ExecutablePath);
+                var provider = new ClangdCallHierarchyProvider(clangd, files, TimeSpan.FromSeconds(3));
+
+                var result = await provider.QueryFromPositionAsync(
+                    session, root, DefaultPolicy, sp, 1, sourceText, stamp, offset, CancellationToken.None);
+                Assert.Multiple(() =>
+                {
+                    Assert.That(result.Status, Is.EqualTo(CallHierarchyCompletionKind.Complete));
+                    Assert.That(result.Snapshot, Is.Not.Null);
+                    Assert.That(result.Snapshot!.IsPartial, Is.False);
+                    Assert.That(result.Notice, Is.Null);
+                    Assert.That(clangd.IsIndexReady, Is.True);
+                });
+            }
+
+            // 2. Index does not finish before wait budget -> Partial fallback while keeping Indexing active
+            using (var lsp = await FakeCallHierarchyLspFixture.CreateAsync(new()
+            {
+                ["sendClangdBeginOnly"] = true,
+                ["originName"] = "target",
+                ["originLine"] = 1,
+                ["originCol"] = 5,
+                ["callerName"] = "caller",
+                ["callerUri"] = sourceUri,
+                ["callerLine"] = 2,
+                ["callerCol"] = 5,
+                ["calleeName"] = "callee",
+                ["calleeUri"] = sourceUri,
+                ["calleeLine"] = 0,
+                ["calleeCol"] = 5
+            }))
+            {
+                var clangd = new ClangdNavigation(workspace.FullName, compDbPath, cacheRoot.FullName);
+                await using var session = clangd.CreateSession(lsp.ExecutablePath);
+                var provider = new ClangdCallHierarchyProvider(clangd, files, TimeSpan.FromMilliseconds(150));
+
+                var result = await provider.QueryFromPositionAsync(
+                    session, root, DefaultPolicy, sp, 1, sourceText, stamp, offset, CancellationToken.None);
+                Assert.Multiple(() =>
+                {
+                    Assert.That(result.Status, Is.EqualTo(CallHierarchyCompletionKind.Partial));
+                    Assert.That(result.Notice, Is.EqualTo(UiStrings.ClangdIndexNotReady));
+                    Assert.That(clangd.IsIndexing, Is.True);
+                });
+            }
+
+            // 3. Cancellation while waiting aborts promptly
+            using (var lsp = await FakeCallHierarchyLspFixture.CreateAsync(new()
+            {
+                ["sendClangdBeginOnly"] = true,
+                ["originName"] = "target",
+                ["originLine"] = 1,
+                ["originCol"] = 5
+            }))
+            {
+                var clangd = new ClangdNavigation(workspace.FullName, compDbPath, cacheRoot.FullName);
+                await using var session = clangd.CreateSession(lsp.ExecutablePath);
+                var provider = new ClangdCallHierarchyProvider(clangd, files, TimeSpan.FromSeconds(5));
+                using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(150));
+
+                Assert.CatchAsync<OperationCanceledException>(async () =>
+                    await provider.QueryFromPositionAsync(
+                        session, root, DefaultPolicy, sp, 1, sourceText, stamp, offset, cts.Token));
+            }
+        }
+        finally
+        {
+            workspace.Delete(recursive: true);
+            cacheRoot.Delete(recursive: true);
+        }
     }
 }
