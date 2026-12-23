@@ -261,11 +261,12 @@ WindowsとmacOSで同じAvalonia `Menu` を使用する。☰を押すか、Alt�
   - **選択範囲を Web で検索**：矩形選択を除く非空の選択範囲があり、単一行（`\r`・`\n` を含まない）で前後空白をトリムした長さが 1〜200 文字のとき有効。
   - **コピー**：矩形選択を除く非空の選択範囲があるとき有効。既存の `CopySourceAsync` を呼び出す（`Selection.IsEmpty` の場合は行全体コピーへフォールバックさせない）。
   - **エクスプローラーで表示 ／ Finder で表示**（`{Binding RevealInFileManagerMenuLabel}`）：アクティブなタブが開いているとき（`CanRevealInFileManager`）有効。詳細は 7.9 節を参照。
+  - **既定のテキストエディタで開く**（`{resources:UiText OpenInDefaultTextEditor}`）：通常ファイルのテキスト系アクティブタブが開いているとき（`CanOpenInDefaultTextEditor`）有効。詳細は 7.16 節を参照。
 - **右クリック／キーボード時の選択・キャレット挙動**:
   - `InputElement.ContextRequestedEvent`（`RoutingStrategies.Tunnel`）でポインター起点（右クリック、macOS の 2 本指タップ／`Ctrl+クリック`）とキーボード起動（`TryGetPosition` が `false`）を区別する。
-  - ポインター起点時、クリック位置が `TextView` 境界外（スクロールバー、行番号余白など）の場合は `args.Handled = true` としてメニュー表示を抑止する。`TextView` 内の行末以降の空白や最終行より下の余白で右クリックした場合は、行末識別子への誤スナップや旧キャレットの再利用を防ぐため選択を解除し、識別子・選択範囲依存の 4 項目を無効化したうえで「エクスプローラー／Finder で表示」のみ有効なメニューを開く（アクティブタブがない場合は抑止）。
+  - ポインター起点時、クリック位置が `TextView` 境界外（スクロールバー、行番号余白など）の場合は `args.Handled = true` としてメニュー表示を抑止する。`TextView` 内の行末以降の空白や最終行より下の余白で右クリックした場合は、行末識別子への誤スナップや旧キャレットの再利用を防ぐため選択を解除し、識別子・選択範囲依存の項目を無効化したうえでファイル操作項目（エクスプローラー／Finder で表示・既定のテキストエディタで開く・HEAD との差分を表示［該当ファイル時］）のみ有効なメニューを開く（有効項目がない場合は抑止）。
   - `TextView` 内の文字ヒットかつ既存の非矩形選択範囲内（`selectionStart <= offset <= selectionStart + selectionLength`）での右クリックでは選択範囲とキャレットを維持する。未選択状態または選択範囲外の右クリックでは選択を解除してクリック位置へキャレットを移動する。
-  - `ContextMenu.Opening` で 5 項目の `IsEnabled` を評価し、有効な項目が 1 つもない場合（または表示文書不一致・停止中）は `e.Cancel = true` としてメニューを開かない。
+  - `ContextMenu.Opening` で各項目の `IsEnabled` を評価し、有効な項目が 1 つもない場合（または表示文書不一致・停止中）は `e.Cancel = true` としてメニューを開かない。
 - **応答性能とセキュリティ・例外境界**:
   - `ContextMenu.Opening` や Web 検索で巨大選択（全選択など）による UI フリーズや不要な文字列確保を避けるため、まず `TextDocument.GetLineByOffset` で開始行と終了行を比較（`O(log N)`・無確保）して複数行選択を即座に除外し、単一行でも生テキスト取得長を上限（4,096 文字）で打ち切る。
   - Web 検索 URL は前後空白をトリムした文字列を `Uri.EscapeDataString` でエスケープした `https://www.google.com/search?q=...` 固定とし、`TopLevel.Launcher.LaunchUriAsync` で OS 既定ブラウザを起動する（`Process.Start` は使用しない）。`false` が返った場合または想定例外時は `_viewModel.SetStatus(UiStrings.WebSearchLaunchFailed)` で通知する。
@@ -377,6 +378,30 @@ WindowsとmacOSで同じAvalonia `Menu` を使用する。☰を押すか、Alt�
 - **UI 構造と右ペイン遅延生成・完全解放**: 1 ペイン分の表示部品・状態を `EditorPaneControl` / `EditorPaneViewModel` へ分離し、`MainWindow` の `SplitWorkspaceGrid`（`LeftPaneHost`・`SplitViewSplitter`・`RightPaneHost`）へ配置する。起動時および 1 ペイン時は右ペインの UI・ViewModel インスタンスを生成せず（インスタンス数 `0`）、2 ペイン移行時に遅延生成し、分割解除または片側 0 件による自動 1 ペイン復帰時に `EditorPaneControl.DetachAndDispose()` および `EditorPaneViewModel.Dispose()` で参照・イベント購読を即時解放する。
 - **幅制約・狭幅縮退とショートカット**: ウィンドウ最小幅（`680` DIP）およびサイドバー最小幅（ツリー `160` DIP・右サイドバー `252` DIP）を変更せず、`SplitLayoutMath` により通常幅（`W_center >= 486` DIP）では各ペイン `240` DIP、狭幅時（`W_center < 486` DIP）は `min(240, max(0, floor((W_center - 6) / 2)))` へ動的縮退させる。分割トグルは `Ctrl+\`（Windows）／`Cmd+\`（macOS、US / JIS 配列差吸収付き）、アクティブペイン切替は `F6`（画像ビューア `Ctrl+1` との衝突回避）とする。
 - **アクティブペイン連動と特殊タブ**: タイトルバー・ステータスバー・右サイドバー（シンボル／Markdown 目次／Git 履歴）・Blame・ツリー・検索結果・`F12`/`F1`/`F2`/Reading Trail/`Ctrl+G`/`Ctrl+F` は `ActivePane` へ連動する。狭幅ペイン（`520` DIP 未満）での Diff 初期表示は `Unified` へ自動選択（ユーザー明示切替を優先）し、履歴連動プレビュー Diff 枠は所属ペイン内で差し替える。
+
+### 7.16 既定のテキストエディタで開く（#98）
+
+既存の `Presentation` レイヤ（`DefaultTextEditorLauncher`・`MainWindowViewModel`・`MainWindow`・`EditorPaneControl`）および `Resources`（`UiStrings.resx`）内で、現在開いているファイルを OS の既定のテキストエディタ（プレーンテキスト関連付け）で開く機能を提供する。未使用時は一切の常駐資源・バックグラウンド処理を持たない（ゼロコスト）。
+
+- **配置・ラベル・ショートカット・有効条件**:
+  - 既存の「エクスプローラー／Finder で表示」と揃え、以下の 3 経路（左右 2 ペイン分割時は右ペインの本文・Markdown プレビューにも同構成）へ配置する。
+    - 「ファイル」メニュー（`MainWindow.axaml`）：`RevealInFileManagerMenu` の直後に `OpenInDefaultTextEditorMenu` を配置。
+    - ソースコード右クリックメニュー（`EditorContextMenu` / `PaneEditorContextMenu`）：`EditorContextRevealInFileManager` / `PaneEditorContextRevealInFileManager` の直後に `EditorContextOpenInDefaultTextEditor` / `PaneEditorContextOpenInDefaultTextEditor` を配置（余白・記号右クリック時も有効）。
+    - Markdown プレビュー右クリックメニュー（`MainWindow.Markdown.cs` / `EditorPaneControl.axaml.cs`）：`ConfigureMarkdownContextFlyout` で `MarkdownContextRevealInFileManager` の直後に `MarkdownContextOpenInDefaultTextEditor` を追加し、`Opening` ごとに有効状態を同期する。
+  - 表示ラベルは両 OS 共通で `UiStrings.OpenInDefaultTextEditor`（「既定のテキストエディタで開く」）とし、既存ショートカットとの競合・誤起動を避けるためショートカットは割り当てない。
+  - 有効条件 `MainWindowViewModel.CanOpenInDefaultTextEditor` は `_tabManager.ActiveTab is { IsVirtual: false, IsMissingOnBranch: false, IsImage: false }` とする（Welcome 画面・空ワークスペース・Git 過去リビジョン仮想タブ・Git Diff 仮想タブ・ブランチ切替後の不在タブ・バイナリ画像タブでは無効）。`SyncTabs()` と `DisplayActiveTab()` で変更通知する。
+- **事前存在検証とパス受け渡し（`DefaultTextEditorLauncher.ExistingFileExists`）**:
+  - 起動前に `tab.Path.FullPath` が非空・NUL 文字なし・完全修飾パス（`Path.IsPathFullyQualified`）であり、かつ実体ファイルが存在することを確認する。
+  - `FileInfo.Exists` に加え、シンボリックリンクの場合は `ResolveLinkTarget(returnFinalTarget: true)` でリンク先を解決し、最終ターゲットが存在しディレクトリおよびデバイスでないことを検証する。削除・移動済みファイル、リンク切れシンボリックリンク、リンク循環、ディレクトリおよびディレクトリリンクは起動せず `DefaultTextEditorOpenResult.NotFound` を返す。
+  - 起動へ渡すパスはタブ・パンくず表示と一致する `tab.Path.FullPath` をそのまま使用し、空白・カンマ・引用符・日本語・シェルメタ文字を含む場合でも引数分割やシェル解釈を起こさない。
+- **OS 別の安全な起動方式（誤実行防止・Native AOT 互換・`unsafe` 不使用）**:
+  - 対象ファイル本来の拡張子に紐づく既定アプリ（スクリプト実行・ブラウザ起動等）へ渡さず、必ず OS のプレーンテキスト既定エディタで開く。
+  - **macOS**：UI スレッド外で `/usr/bin/open` を `UseShellExecute = false`、`CreateNoWindow = true`、`ArgumentList = ["-t", fullPath]` で起動し、タイムアウト（5 秒）付きで終了を待って `ExitCode == 0` で成否を判定する。
+  - **Windows**：背景 STA スレッド上で `CoInitializeEx(0, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)` を呼び出したうえで、`shlwapi.dll` の `AssocQueryStringW`（`ASSOCF_NONE`、`ASSOCSTR_PROGID = 20`、拡張子 `".txt"`、動詞 `"open"`、最大長上限 4,096 文字）によりユーザー設定（`UserChoice` 含む）の `.txt` 既定ハンドラの ProgID を解決する。解決した ProgID を `shell32.dll` の `ShellExecuteExW`（全フィールド blittable な `ShellExecuteInfoW` 構造体、`cbSize = Unsafe.SizeOf<ShellExecuteInfoW>()`、`fMask = SEE_MASK_CLASSNAME | SEE_MASK_FLAG_NO_UI`、`lpClass = progId`、`lpVerb = "open"`、`lpFile = fullPath`、`nShow = SW_SHOWNORMAL`）へ渡して起動し、タイムアウト（10 秒）付きで完了を待つ。確保した各アンマネージド文字列（`Marshal.StringToHGlobalUni`）および COM 初期化は `finally` で確実に解放する。これにより `.bat` / `.cmd` / `.ps1` / `.vbs` / `.js` / `.html` / `.svg` 等でも安全に `.txt` 既定ハンドラ（Win32 エディタおよび Windows 11 MSIX パッケージ版メモ帳の双方）で開ける。
+- **エラー処理と既存仕様との整合**:
+  - 戻り値は `DefaultTextEditorOpenResult`（`Success` / `NotFound` / `Failed`）とする。
+  - `NotFound` 時は `UiStrings.OpenInDefaultTextEditorNotFound` を、`Failed` 時（ProgID 解決失敗・起動失敗・タイムアウト・`OperationCanceledException`・`TimeoutException`・`Win32Exception`・`IOException`・`InvalidOperationException`・`NotSupportedException`・`UnauthorizedAccessException`・`SEHException` を除く `ExternalException`）は `UiStrings.OpenInDefaultTextEditorFailed` を `_viewModel.SetStatus` で通知し、アプリを終了させない。
+  - 外部エディタで編集・保存されても codeView 側は読み取り専用を維持し、ファイル監視・自動再読込は行わない（既存の「再読み込み」で反映する）。行番号引き渡し（`--goto` 等）は対象外とする。
 
 ## 8. 例外境界と終了
 

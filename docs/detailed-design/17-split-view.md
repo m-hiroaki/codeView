@@ -797,7 +797,7 @@ internal static (double TreeMaxWidth, double SidebarMaxWidth) ComputeSidebarMaxW
   2. ステータスバー（`ReadOnlyStatusText`・`Status`・`SyntaxStatus`・`Position`・`EncodingLabel`・`ImageStatusSummary`・`ShowGitBlameToggle`・`GitBlameSummary`）を更新し、Blame が ON であれば新しいアクティブペインの現在行に対してのみデバウンス Blame 取得を再開（旧ペインの進行中 Blame 要求はキャンセル）。
   3. 右サイドバー（`SymbolsPanel`・`MarkdownContentsPane`・`GitHistoryPanel`［「このファイル」スコープ時、既存 180ms デバウンス＋先行キャンセル適用］）を新しいアクティブペインのドキュメントへ再同期。
   4. `FileTree` が表示中の場合、F1 / F12 やユーザー設定に影響しない範囲で既存規則に従い必要時 `RevealPathAsync` を更新。
-  5. `MainWindow` メニュー項目（`CanReload`・`CanReopenEncoding`・`CanRevealInFileManager`・`MarkdownViewMenu`・`ExportMarkdownPdfMenu`・`CanShowCallHierarchy` 等）の有効状態を更新。
+  5. `MainWindow` メニュー項目（`CanReload`・`CanReopenEncoding`・`CanRevealInFileManager`・`CanOpenInDefaultTextEditor`・`MarkdownViewMenu`・`ExportMarkdownPdfMenu`・`CanShowCallHierarchy` 等）の有効状態を更新。
 - **両ペイン共通反映操作**：
   - **テーマ切替**：`ApplyTheme` 実行後、`AppOperations.SetSyntaxTheme` で文法キャッシュ・共有 `LoadedFile.Syntax` をクリアし、**左右両ペイン**の表示中ソース／Markdown／Diff／画像背景を再同期する。
   - **本文文字サイズ（`Ctrl+]` / `Ctrl+[`・`Ctrl`+ホイール）**：`MainWindow` 保持の単一 `DocumentFontSize` を更新し、左右両ペインの `TextEditor`・`StickyScrollHeader`・`MarkdownPreview`・`DiffViewerControl` へ適用する。

@@ -1159,3 +1159,28 @@ C/C++の参照検索（F1）・簡易定義ジャンプ（F12）および大文�
 - [x] **P17-03：`App.axaml`・`ButtonStyles.axaml`・`MainWindow.axaml`・`UiStrings.resx` を `ThemeDictionaries` と切替 UI へ更新する**（2026-12-12）。`ThemeDictionaries` 定義、表示メニューのサブメニュー、ヘッダー右上の `☀` / `☾` ボタン、ボタンおよびオーバーレイの動的リソース化を実装した。
 - [x] **P17-04：`App.axaml.cs`・`MainWindowViewModel`・`MainWindow`・各カスタム描画のライトテーマ対応と起動ちらつき対策を実装する**（2026-12-12）。先行設定読込（最大 50 ms 待機＋タスク再利用）、テーマ切替と永続化、初期画面のライトグラデーション、括弧・検索・識別子・Trail・Markdown／ライトボックスの再描画を接続した。
 - [x] **P17-05：正常・異常・境界の単体テストを追加・更新し、ドキュメントを更新する**（2026-12-12）。`ThemeSettingsTests`・`HeaderToggleButtonStyleTests` を追加・更新し、`README.md` にダーク／ライト実画面スクリーンショット（`docs/screenshot-dark.png`・`docs/screenshot-light.png`）を掲載するとともに `docs/development-log.md`・本計画を更新した。ローカルで `dotnet test`（1,612 件合格 / 0 件失敗 / 26 件スキップ）、`python3 -m unittest`（131 件合格）、`CodeViewPerformanceProbe=true` ビルド（0 警告）を確認済み。
+
+## 追加機能：表示中のファイルを OS の既定のテキストエディタで開く（#98）（2026-12-23）
+
+閲覧中のファイルを編集・メモ追記したくなった際に、ワンアクションで OS の既定のテキストエディタ（プレーンテキスト関連付け）へ渡して開けるようにする。実装は既存の `Presentation` 層および `Resources` 内で完結させ、レイヤ構造・公開 API・読み取り専用契約・未使用時ゼロコストを維持する。
+
+### 設計方針
+
+- **操作導線・UI・有効条件**:
+  - 「ファイル」メニュー（`OpenInDefaultTextEditorMenu`）、ソースコード右クリックメニュー（`EditorContextOpenInDefaultTextEditor` / 右ペイン `PaneEditorContextOpenInDefaultTextEditor`、余白・記号右クリック時も有効）、Markdown プレビュー右クリックメニュー（`MarkdownContextOpenInDefaultTextEditor`、左右両ペイン対応）に配置する。
+  - 表示ラベルは両 OS 共通で「既定のテキストエディタで開く」（`UiStrings.OpenInDefaultTextEditor`）、ショートカットは初期版では未割り当てとする。
+  - 有効条件 `CanOpenInDefaultTextEditor` は `_tabManager.ActiveTab is { IsVirtual: false, IsMissingOnBranch: false, IsImage: false }` とし、Welcome・空ワークスペース・Git 過去リビジョン／Diff 仮想タブ・ブランチ不在タブ・画像タブでは無効化する。
+- **OS 別の安全な起動方式（`DefaultTextEditorLauncher`）**:
+  - 起動前に `ExistingFileExists` で非空・NUL 文字なし・完全修飾パス・実体ファイル存在（リンク切れシンボリックリンク・リンク循環・ディレクトリ／ディレクトリリンクを除外）を検証する。
+  - **macOS**：`/usr/bin/open` を `UseShellExecute = false`、`CreateNoWindow = true`、`ArgumentList = ["-t", fullPath]` で起動し、タイムアウト（5 秒）付きで `ExitCode == 0` を判定する。
+  - **Windows**：STA スレッド上で `Shlwapi.dll` の `AssocQueryStringW`（`ASSOCSTR_PROGID`、拡張子 `".txt"`、動詞 `"open"`）により `.txt` 既定ハンドラの ProgID を解決し、`shell32.dll` の `ShellExecuteExW`（`SEE_MASK_CLASSNAME | SEE_MASK_FLAG_NO_UI`、`lpClass = progId`、`lpVerb = "open"`、`lpFile = fullPath`、blittable 構造体・Native AOT 互換・`unsafe` 不使用）をタイムアウト（10 秒）付きで実行する。
+- **エラー処理と既存仕様との整合**:
+  - 不存在・リンク切れ時は `UiStrings.OpenInDefaultTextEditorNotFound`、起動失敗・タイムアウト・想定例外時は `UiStrings.OpenInDefaultTextEditorFailed` をステータスバーへ通知しアプリを継続する。外部編集後の自動再読込および行番号引き渡しは対象外とする。
+
+### 実装・検証タスク
+
+- [x] **P18-01：基本設計・詳細設計・実装計画へ仕様を反映する**（2026-12-23）。`docs/basic-design.md`・`docs/architecture.md`・`docs/architecture-map.md`・`docs/detailed-design/02-runtime-ui.md`（7.7 / 7.16 節）・`10-git-history.md`・`11-git-diff.md`・`17-split-view.md`・`docs/implementation-plan.md` を更新した。
+- [ ] **P18-02：`Presentation/DefaultTextEditorLauncher.cs` を実装する**。事前存在検証（リンク切れ除外）、macOS `/usr/bin/open -t`、Windows `AssocQueryStringW` + `ShellExecuteExW(SEE_MASK_CLASSNAME)`（Native AOT 互換）、タイムアウト・例外処理。
+- [ ] **P18-03：`Resources/UiStrings.resx`・`MainWindowViewModel`・`MainWindow.axaml`・`MainWindow.ContextMenu.cs`・`MainWindow.Markdown.cs`・`EditorPaneControl.axaml(.cs)` を接続する**。
+- [ ] **P18-04：単体テスト（正常系・異常系・境界値）および GUI 参照チェック（`GuiReferenceChecks` / `tools/check_reference_search.py`）を追加・実行する**。
+- [ ] **P18-05：`README.md`・`docs/development-log.md`・本計画を更新し、ローカルテスト（単体・Python・GUI）および両 OS CI（Native AOT ビルド含む）で検証する**。
