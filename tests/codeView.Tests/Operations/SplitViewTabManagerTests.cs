@@ -621,6 +621,164 @@ internal sealed class SplitViewTabManagerTests
         }
     });
 
+    // SV-17: ReorderTab（1/2 ペイン・再読込 0 回・No-op 時の SelectionEpoch 不変・拒否時非破壊）
+    [Test]
+    public void SV17_ReorderTabUpdatesOrderWithoutReloadOrSelectionEpochChange() => SingleThreadTestContext.Run(async () =>
+    {
+        using var load = new Loader();
+        using var slot = new SemaphoreSlim(1);
+        using var tabs = new TabManager(load.Load, slot);
+
+        var a = (await tabs.OpenAsync(PathOf("ra.cs"))).Value;
+        var b = (await tabs.OpenAsync(PathOf("rb.cs"))).Value;
+        var c = (await tabs.OpenAsync(PathOf("rc.cs"))).Value;
+        var loadsBefore = load.Calls.Count;
+        var epochBefore = tabs.SelectionEpoch;
+
+        // 正常系: 前方・後方・先頭↔末尾
+        Assert.That(tabs.ReorderTab(c, 0), Is.True);
+        Assert.That(tabs.LeftTabs, Is.EqualTo(new[] { c, a, b }));
+        Assert.That(tabs.ReorderTab(c, 2), Is.True);
+        Assert.That(tabs.LeftTabs, Is.EqualTo(new[] { a, b, c }));
+        Assert.That(tabs.LeftActiveTab, Is.SameAs(c));
+
+        // No-op / 範囲外 / 一時停止中は false かつ順序・SelectionEpoch・読込回数不変
+        Assert.Multiple(() =>
+        {
+            Assert.That(tabs.ReorderTab(c, 2), Is.False);
+            Assert.That(tabs.ReorderTab(c, -1), Is.False);
+            Assert.That(tabs.ReorderTab(c, 3), Is.False);
+            tabs.SetIntakePaused(true);
+            Assert.That(tabs.ReorderTab(c, 0), Is.False);
+            tabs.SetIntakePaused(false);
+            Assert.That(tabs.LeftTabs, Is.EqualTo(new[] { a, b, c }));
+            Assert.That(tabs.SelectionEpoch, Is.EqualTo(epochBefore));
+            Assert.That(load.Calls.Count, Is.EqualTo(loadsBefore));
+        });
+
+        // 2 ペインの右ペイン内入れ替え
+        Assert.That(tabs.SplitActiveTabToRight(), Is.Not.Null);
+        var ra = (await tabs.OpenAsync(PathOf("ra.cs"), targetPane: EditorPaneId.Right)).Value;
+        var rc = tabs.RightTabs[0];
+        Assert.That(tabs.ReorderTab(ra, 0), Is.True);
+        Assert.That(tabs.RightTabs, Is.EqualTo(new[] { ra, rc }));
+
+        // 閉鎖済みタブ拒否
+        tabs.Close(ra);
+        Assert.That(tabs.ReorderTab(ra, 0), Is.False);
+    });
+
+    // SV-17: SplitByMovingTab（不正引数拒否・SplitRight・SplitLeft 全選択規則・MoveWaiter・仮想 Diff 一意）
+    [Test]
+    public void SV17_SplitByMovingTabValidatesArgsPreservesOrderSelectionAndWaiters() => SingleThreadTestContext.Run(async () =>
+    {
+        // 1. 不正 targetPane・単独タブ・2 ペイン状態・一時停止中の拒否と完全非破壊
+        using (var load = new Loader())
+        using (var slot = new SemaphoreSlim(1))
+        using (var tabs = new TabManager(load.Load, slot))
+        {
+            var solo = (await tabs.OpenAsync(PathOf("solo.cs"))).Value;
+            Assert.That(tabs.SplitByMovingTab(solo, EditorPaneId.Right), Is.False);
+            Assert.That(tabs.SplitByMovingTab(solo, EditorPaneId.Left), Is.False);
+
+            var second = (await tabs.OpenAsync(PathOf("second.cs"))).Value;
+            var epochBefore = tabs.SelectionEpoch;
+            Assert.That(tabs.SplitByMovingTab(second, (EditorPaneId)99), Is.False);
+            tabs.SetIntakePaused(true);
+            Assert.That(tabs.SplitByMovingTab(second, EditorPaneId.Left), Is.False);
+            tabs.SetIntakePaused(false);
+            Assert.Multiple(() =>
+            {
+                Assert.That(tabs.IsSplit, Is.False);
+                Assert.That(tabs.LeftTabs, Is.EqualTo(new[] { solo, second }));
+                Assert.That(tabs.LeftActiveTab, Is.SameAs(second));
+                Assert.That(tabs.SelectionEpoch, Is.EqualTo(epochBefore));
+            });
+
+            // 2 タブでの SplitLeft: 先頭を左へ -> 右は残り 1 タブ
+            Assert.That(tabs.SplitByMovingTab(solo, EditorPaneId.Left), Is.True);
+            Assert.Multiple(() =>
+            {
+                Assert.That(tabs.IsSplit, Is.True);
+                Assert.That(tabs.LeftTabs, Is.EqualTo(new[] { solo }));
+                Assert.That(tabs.RightTabs, Is.EqualTo(new[] { second }));
+                Assert.That(tabs.LeftActiveTab, Is.SameAs(solo));
+                Assert.That(tabs.RightActiveTab, Is.SameAs(second));
+                Assert.That(tabs.ActivePane, Is.EqualTo(EditorPaneId.Left));
+                // 既に 2 ペイン状態なら拒否
+                Assert.That(tabs.SplitByMovingTab(solo, EditorPaneId.Right), Is.False);
+            });
+        }
+
+        // 2. SplitLeft の右アクティブ選択規則（先頭・中間・末尾・操作前別タブアクティブ）
+        foreach (var (dragIdx, prevActiveIdx, expectedRightActiveIdx) in new[]
+        {
+            (0, 0, 1), // 先頭ドラッグ・自身がアクティブ -> 元の次 (1)
+            (1, 1, 2), // 中間ドラッグ・自身がアクティブ -> 元の次 (2)
+            (2, 2, 1), // 末尾ドラッグ・自身がアクティブ -> 直前 (1)
+            (0, 2, 2), // 別タブ (2) がアクティブ -> 別タブ維持
+        })
+        {
+            using var load = new Loader();
+            using var slot = new SemaphoreSlim(1);
+            using var tabs = new TabManager(load.Load, slot);
+            var list = new[]
+            {
+                (await tabs.OpenAsync(PathOf($"s{dragIdx}_{prevActiveIdx}_0.cs"))).Value,
+                (await tabs.OpenAsync(PathOf($"s{dragIdx}_{prevActiveIdx}_1.cs"))).Value,
+                (await tabs.OpenAsync(PathOf($"s{dragIdx}_{prevActiveIdx}_2.cs"))).Value,
+            };
+            tabs.Select(list[prevActiveIdx]);
+            var dragTab = list[dragIdx];
+            var expectedRight = list.Where(t => !ReferenceEquals(t, dragTab)).ToArray();
+
+            Assert.That(tabs.SplitByMovingTab(dragTab, EditorPaneId.Left), Is.True);
+            Assert.Multiple(() =>
+            {
+                Assert.That(tabs.LeftTabs, Is.EqualTo(new[] { dragTab }));
+                Assert.That(tabs.RightTabs, Is.EqualTo(expectedRight));
+                Assert.That(tabs.LeftActiveTab, Is.SameAs(dragTab));
+                Assert.That(tabs.RightActiveTab, Is.SameAs(list[expectedRightActiveIdx]));
+                Assert.That(tabs.ActivePane, Is.EqualTo(EditorPaneId.Left));
+            });
+        }
+
+        // 3. SplitRight + 仮想 Diff 一意性 + 読込中 MoveWaiter 付替え
+        using (var load = new Loader())
+        using (var slot = new SemaphoreSlim(1))
+        using (var tabs = new TabManager(load.Load, slot))
+        {
+            var a = (await tabs.OpenAsync(PathOf("sr_a.cs"))).Value;
+            var diffRef = new GitDiffRef(GitDiffTargetKind.WorkingTreeVsHead, "HEAD", null, "sr.diff", "sr.diff", "HEAD");
+            var diffTab = tabs.OpenDiffTab(PathOf("sr.diff"), diffRef, isPreview: true)!;
+            load.HoldName = "sr_wait.cs";
+            var waitTask = tabs.OpenAsync(PathOf("sr_wait.cs"));
+            await load.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var waitTab = tabs.LeftTabs[2];
+
+            // SplitLeft で diffTab と waitTab を右へ移動
+            Assert.That(tabs.SplitByMovingTab(a, EditorPaneId.Left), Is.True);
+            Assert.Multiple(() =>
+            {
+                Assert.That(tabs.RightTabs, Is.EqualTo(new[] { diffTab, waitTab }));
+                Assert.That(diffTab.Entry.ReferenceCount, Is.EqualTo(1));
+                Assert.That(diffTab.Entry.LeftTab, Is.Null);
+                Assert.That(diffTab.Entry.RightTab, Is.SameAs(diffTab));
+                Assert.That(waitTab.Pane, Is.EqualTo(EditorPaneId.Right));
+            });
+
+            load.Release.Set();
+            var waited = await waitTask;
+            Assert.Multiple(() =>
+            {
+                Assert.That(waited.Status, Is.EqualTo(OperationStatus.Success));
+                Assert.That(waited.Value, Is.SameAs(waitTab));
+                Assert.That(waitTab.Status, Is.EqualTo(TabStatus.Ready));
+                Assert.That(load.Calls.Count(c => c == "sr_wait.cs"), Is.EqualTo(1));
+            });
+        }
+    });
+
     private sealed class TrackingDisposable : IDisposable
     {
         public bool Disposed { get; private set; }

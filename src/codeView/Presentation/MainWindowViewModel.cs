@@ -1317,9 +1317,14 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
 
     private void SyncTabs()
     {
-        EnsureRightPaneLifecycle();
+        var createdRight = EnsureRightPaneLifecycle();
         LeftPane.SyncTabs(_tabManager.LeftTabs, _tabManager.LeftActiveTab, IsSplit, ActivePaneId == EditorPaneId.Left);
         _rightPane?.SyncTabs(_tabManager.RightTabs, _tabManager.RightActiveTab, IsSplit, ActivePaneId == EditorPaneId.Right);
+        if (createdRight is not null)
+        {
+            Changed(nameof(RightPane), nameof(IsSplit), nameof(CanSwitchActivePane), nameof(SplitToggleMenuLabel));
+            RightPaneCreated?.Invoke(createdRight);
+        }
         Changed(
             nameof(Tabs),
             nameof(SelectedTab),
