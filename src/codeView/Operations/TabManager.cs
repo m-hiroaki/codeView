@@ -567,7 +567,8 @@ internal sealed class TabManager : IDisposable
         var sourceList = GetMutableTabs(sourcePane);
 
         // 1 ペイン（左に 1 タブのみ）で右へ移動しようとした場合は空の左ペインを作らない
-        if (sourcePane == EditorPaneId.Left && targetPane == EditorPaneId.Right && sourceList.Count <= 1)
+        // 2 ペイン（IsSplit == true）時は重複統合 Close(tab) / PromoteRightPaneToLeft で右全タブを左へ昇格させる
+        if (!IsSplit && sourcePane == EditorPaneId.Left && targetPane == EditorPaneId.Right && sourceList.Count <= 1)
             return false;
 
         var entry = tab.Entry;
