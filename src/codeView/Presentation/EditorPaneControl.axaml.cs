@@ -125,6 +125,7 @@ internal sealed partial class EditorPaneControl : UserControl
 
     // Detachable event handlers
     private readonly EventHandler<PointerPressedEventArgs> _activateOnPointerPressed;
+    private readonly EventHandler<PointerPressedEventArgs> _tabDragPointerPressedHandler;
     private readonly EventHandler<PointerWheelEventArgs> _fontWheelHandler;
     private readonly EventHandler<KeyEventArgs> _editorKeyDownHandler;
     private readonly EventHandler<ContextRequestedEventArgs> _editorContextRequestedHandler;
@@ -351,6 +352,11 @@ internal sealed partial class EditorPaneControl : UserControl
         _editorContextMenu.Opening += OnEditorContextMenuOpening;
 
         // 5. Tab bar, Revision banner, In-file search buttons, Missing-on-branch buttons, GoToLine buttons
+        _tabDragPointerPressedHandler = (_, args) =>
+        {
+            if (!_detached) _host.TryBeginTabDrag(_pane.PaneId, _tabList, args);
+        };
+        _tabList.AddHandler(PointerPressedEvent, _tabDragPointerPressedHandler, RoutingStrategies.Tunnel);
         _tabList.SelectionChanged += OnTabSelectionChanged;
         _tabList.DoubleTapped += OnTabDoubleTapped;
         this.FindControl<Button>("PaneOpenWorkingTreeButton")!.Click += OnOpenWorkingTreeClicked;
@@ -898,6 +904,7 @@ internal sealed partial class EditorPaneControl : UserControl
         if (_detached) return;
         // 1. Mark detached so any pending Dispatcher callbacks are discarded immediately.
         _detached = true;
+        _host.CancelTabDrag();
         CancelFontViewportRestore();
 
         // 2 & 3. Clear syntax/bracket/search/git-diff transformers, renderers, foldings, and detach TextDocument.
@@ -946,6 +953,7 @@ internal sealed partial class EditorPaneControl : UserControl
         _editorContextMenu.Opening -= OnEditorContextMenuOpening;
         _markdownSurface.RemoveHandler(PointerPressedEvent, _markdownPointerPressedHandler);
 
+        _tabList.RemoveHandler(PointerPressedEvent, _tabDragPointerPressedHandler);
         _tabList.SelectionChanged -= OnTabSelectionChanged;
         _tabList.DoubleTapped -= OnTabDoubleTapped;
         _goToLineInput.PropertyChanged -= OnGoToLineInputPropertyChanged;

@@ -673,6 +673,48 @@
                             BorderBrush="{DynamicResource SystemControlHighlightListAccentMediumBrush}" BorderThickness="1,0,0,0">
                         <ContentControl x:Name="RightPaneHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
                     </Border>
+                    <Border x:Name="LeftPaneDropOverlay" Grid.Column="0"
+                            IsVisible="False" IsHitTestVisible="False"
+                            Margin="2" CornerRadius="6"
+                            BorderBrush="{DynamicResource ReadingAccent}" BorderThickness="2"
+                            Background="{DynamicResource DropOverlayInnerBackground}">
+                        <Border HorizontalAlignment="Center" VerticalAlignment="Center"
+                                Padding="18,10" CornerRadius="8"
+                                Background="{DynamicResource DropOverlayCardBackground}"
+                                BorderBrush="{DynamicResource ReadingAccent}" BorderThickness="1"
+                                BoxShadow="{DynamicResource PopupShadow}">
+                            <TextBlock Text="{resources:UiText DropMoveToLeftPane}"
+                                       FontSize="13" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource ReadingForeground}" />
+                        </Border>
+                    </Border>
+                    <Border x:Name="RightPaneDropOverlay" Grid.Column="2"
+                            IsVisible="False" IsHitTestVisible="False"
+                            Margin="2" CornerRadius="6"
+                            BorderBrush="{DynamicResource ReadingAccent}" BorderThickness="2"
+                            Background="{DynamicResource DropOverlayInnerBackground}">
+                        <Border HorizontalAlignment="Center" VerticalAlignment="Center"
+                                Padding="18,10" CornerRadius="8"
+                                Background="{DynamicResource DropOverlayCardBackground}"
+                                BorderBrush="{DynamicResource ReadingAccent}" BorderThickness="1"
+                                BoxShadow="{DynamicResource PopupShadow}">
+                            <TextBlock Text="{resources:UiText DropMoveToRightPane}"
+                                       FontSize="13" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource ReadingForeground}" />
+                        </Border>
+                    </Border>
+                    <Canvas x:Name="TabDragGhostLayer" Grid.ColumnSpan="3"
+                            IsVisible="False" IsHitTestVisible="False" ClipToBounds="True">
+                        <Border x:Name="TabDragGhostChip"
+                                Padding="10,5" CornerRadius="6"
+                                Background="{DynamicResource DropOverlayCardBackground}"
+                                BorderBrush="{DynamicResource ReadingAccent}" BorderThickness="1"
+                                BoxShadow="{DynamicResource PopupShadow}">
+                            <TextBlock x:Name="TabDragGhostLabel" FontSize="12" MaxWidth="230"
+                                       TextTrimming="CharacterEllipsis"
+                                       Foreground="{DynamicResource ReadingForeground}" />
+                        </Border>
+                    </Canvas>
         <Border Grid.ColumnSpan="3" x:Name="WelcomeBackground" IsVisible="{Binding IsWelcomeVisible}" IsHitTestVisible="False"
                 Background="{DynamicResource WelcomeBackground}" />
         <Grid Grid.ColumnSpan="3" x:Name="WelcomeView" IsVisible="{Binding IsWelcomeVisible}"

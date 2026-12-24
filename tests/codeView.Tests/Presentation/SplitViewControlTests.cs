@@ -267,6 +267,39 @@ internal sealed class SplitViewControlTests
         }
     }
 
+    // SV-15: タブドラッグ用オーバーレイ・ゴーストチップ XAML と案内文言リソース
+    [Test]
+    public void SV15_XamlDefinesTabDragOverlaysAndUiStrings()
+    {
+        var mainDoc = XDocument.Load(FindSourceFile("Presentation", "MainWindow.axaml"));
+
+        var leftOverlay = FindByName(mainDoc, "Border", "LeftPaneDropOverlay");
+        var rightOverlay = FindByName(mainDoc, "Border", "RightPaneDropOverlay");
+        var ghostLayer = FindByName(mainDoc, "Canvas", "TabDragGhostLayer");
+        var ghostChip = FindByName(mainDoc, "Border", "TabDragGhostChip");
+        var ghostLabel = FindByName(mainDoc, "TextBlock", "TabDragGhostLabel");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(leftOverlay?.Attribute("Grid.Column")?.Value, Is.EqualTo("0"));
+            Assert.That(leftOverlay?.Attribute("IsVisible")?.Value, Is.EqualTo("False"));
+            Assert.That(leftOverlay?.Attribute("IsHitTestVisible")?.Value, Is.EqualTo("False"));
+
+            Assert.That(rightOverlay?.Attribute("Grid.Column")?.Value, Is.EqualTo("2"));
+            Assert.That(rightOverlay?.Attribute("IsVisible")?.Value, Is.EqualTo("False"));
+            Assert.That(rightOverlay?.Attribute("IsHitTestVisible")?.Value, Is.EqualTo("False"));
+
+            Assert.That(ghostLayer?.Attribute("Grid.ColumnSpan")?.Value, Is.EqualTo("3"));
+            Assert.That(ghostLayer?.Attribute("IsVisible")?.Value, Is.EqualTo("False"));
+            Assert.That(ghostLayer?.Attribute("IsHitTestVisible")?.Value, Is.EqualTo("False"));
+            Assert.That(ghostChip, Is.Not.Null);
+            Assert.That(ghostLabel, Is.Not.Null);
+
+            Assert.That(UiStrings.DropMoveToLeftPane, Is.EqualTo("左ペインへ移動"));
+            Assert.That(UiStrings.DropMoveToRightPane, Is.EqualTo("右ペインへ移動"));
+        });
+    }
+
     // レビュー指摘 #5: ObservingTextInputMethodClient が TextArea / TextBox 共通で preedit 開始・確定・リセットを追跡すること
     [Test]
     public void SV09_ObservingTextInputMethodClientTracksPreeditAndReset()
