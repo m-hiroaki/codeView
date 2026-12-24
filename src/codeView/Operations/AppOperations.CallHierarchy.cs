@@ -73,7 +73,7 @@ internal sealed partial class AppOperations
                 : null);
 
     internal bool SupportsCallHierarchyForFile(string? filePath) =>
-        filePath is not null && LanguageOf(filePath) is not null;
+        filePath is not null && SemanticNavigationCoordinator.LanguageOf(filePath) is not null;
 
     internal Task<CallHierarchyQueryResult> QueryCallHierarchyAsync(
         WorkspaceState owner,
@@ -99,7 +99,7 @@ internal sealed partial class AppOperations
             return Task.FromResult(new CallHierarchyQueryResult(CallHierarchyCompletionKind.Cancelled, null));
         }
 
-        if (LanguageOf(file.Path.FullPath) is not { } language)
+        if (SemanticNavigationCoordinator.LanguageOf(file.Path.FullPath) is not { } language)
         {
             return Task.FromResult(new CallHierarchyQueryResult(
                 CallHierarchyCompletionKind.Unsupported, null,
@@ -117,7 +117,7 @@ internal sealed partial class AppOperations
         string? csharpProject = null;
         if (language == SemanticLanguage.CSharp)
         {
-            csharpProject = options.CSharpProject ?? FindProject(root.FullPath);
+            csharpProject = options.CSharpProject ?? SemanticNavigationCoordinator.FindProject(root.FullPath);
             if (csharpProject is null)
             {
                 return Task.FromResult(new CallHierarchyQueryResult(
@@ -157,7 +157,7 @@ internal sealed partial class AppOperations
             return Task.FromResult(new CallHierarchyQueryResult(CallHierarchyCompletionKind.Cancelled, null));
         }
 
-        var language = LanguageOf(node.CanonicalPath) ?? _activeCallHierarchyLanguage;
+        var language = SemanticNavigationCoordinator.LanguageOf(node.CanonicalPath) ?? _activeCallHierarchyLanguage;
         if (language is null)
         {
             return Task.FromResult(new CallHierarchyQueryResult(
@@ -175,7 +175,7 @@ internal sealed partial class AppOperations
         string? csharpProject = null;
         if (language.Value == SemanticLanguage.CSharp)
         {
-            csharpProject = options.CSharpProject ?? FindProject(root.FullPath);
+            csharpProject = options.CSharpProject ?? SemanticNavigationCoordinator.FindProject(root.FullPath);
             if (csharpProject is null)
             {
                 return Task.FromResult(new CallHierarchyQueryResult(
@@ -233,7 +233,8 @@ internal sealed partial class AppOperations
             if (!CanAdopt())
                 return CreateCancelledResult(requestState);
 
-            await _retiredLanguageServers.WaitAsync(linked.Token).ConfigureAwait(false);
+            if (_semantic is { } semanticForRetired)
+                await semanticForRetired.RetiredLanguageServers.WaitAsync(linked.Token).ConfigureAwait(false);
             if (!CanAdopt())
                 return CreateCancelledResult(requestState);
 
@@ -246,7 +247,8 @@ internal sealed partial class AppOperations
             CallHierarchyQueryResult result;
             if (language == SemanticLanguage.CSharp)
             {
-                await _roslynPreparation.WaitAsync(linked.Token).ConfigureAwait(false);
+                if (_semantic is { } semanticForRoslyn)
+                    await semanticForRoslyn.RoslynPreparation.WaitAsync(linked.Token).ConfigureAwait(false);
                 if (!CanAdopt())
                     return CreateCancelledResult(requestState);
 
@@ -348,14 +350,16 @@ internal sealed partial class AppOperations
             if (!CanAdopt())
                 return CreateCancelledResult(requestState);
 
-            await _retiredLanguageServers.WaitAsync(linked.Token).ConfigureAwait(false);
+            if (_semantic is { } semanticForRetired)
+                await semanticForRetired.RetiredLanguageServers.WaitAsync(linked.Token).ConfigureAwait(false);
             if (!CanAdopt())
                 return CreateCancelledResult(requestState);
 
             CallHierarchyQueryResult result;
             if (language == SemanticLanguage.CSharp)
             {
-                await _roslynPreparation.WaitAsync(linked.Token).ConfigureAwait(false);
+                if (_semantic is { } semanticForRoslyn)
+                    await semanticForRoslyn.RoslynPreparation.WaitAsync(linked.Token).ConfigureAwait(false);
                 if (!CanAdopt())
                     return CreateCancelledResult(requestState);
 
