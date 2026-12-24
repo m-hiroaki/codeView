@@ -3,7 +3,7 @@
 | 項目 | 内容 |
 | --- | --- |
 | 対象 | codeView の現行実装（main ブランチ） |
-| 確認日 | 2026-12-23 |
+| 確認日 | 2026-12-25 |
 | 整理方式 | 4+1 ビューモデル（論理・プロセス・開発・物理 + シナリオ） |
 | 図の形式 | GitHub Markdown / Mermaid |
 | 詳細資料 | [アーキテクチャ設計書](architecture.md)、[基本設計書](basic-design.md)、[詳細設計書](detailed-design/README.md) |
@@ -46,12 +46,14 @@ flowchart TB
         SearchCoord["SearchCoordinator<br/>検索世代・結果採用"]
         Quick["QuickFileOpenCoordinator"]
         ResultNav["SearchResultNavigator"]
+        GitCoord["GitOperationsCoordinator<br/>Git読取枠・取消・要求世代"]
         AppOps --> Tab
         AppOps --> Workspace
         AppOps --> Startup
         AppOps --> SearchCoord
         AppOps --> Quick
         AppOps --> ResultNav
+        AppOps --> GitCoord
     end
 
     subgraph Features["機能モジュール"]
@@ -81,13 +83,16 @@ flowchart TB
     AppOps --> Files
     AppOps --> Search
     AppOps --> Nav
-    AppOps --> Git
+    AppOps -- "ブランチ切替の排他書込のみ" --> Git
 
     Search --> Files
     Nav --> Files
     Nav --> Search
     Settings --> Files
     Settings --> Nav
+    GitCoord --> Git
+    GitCoord --> Files
+    GitCoord --> Contracts
 
     AppOps --> Contracts
     Docs --> Contracts
@@ -109,7 +114,7 @@ flowchart TB
 | --- | --- | --- |
 | Bootstrap | Program.cs / App.axaml.cs | Avalonia 起動、依存オブジェクトの組立、設定先読み、テーマ初期化、メインウィンドウ生成 |
 | Presentation | MainWindow、MainWindowViewModel、各 Panel / Renderer | 画面、入力、表示状態、タブ・ツリー・検索結果・シンボル一覧、Markdown / 画像 / PDF 表示 |
-| Operations | AppOperations、TabManager、SearchCoordinator、WorkspaceState、TreeSession 等 | ユースケース調整、タブ・ワークスペース状態、要求世代、取消、処理枠、結果の採否、子プロセス寿命 |
+| Operations | AppOperations、TabManager、SearchCoordinator、GitOperationsCoordinator、WorkspaceState、TreeSession 等 | ユースケース調整、タブ・ワークスペース状態、要求世代、取消、処理枠、結果の採否、子プロセス寿命（Git 読み取り系は `GitOperationsCoordinator` へ分離、ブランチ切替の排他書き込みは `AppOperations` が調停） |
 | Documents | DocumentAdapter、DocumentHandle、DocumentNavigation、SyntaxHighlighting 等 | 本文文書の構築・表示接続・読取ビュー・位置変換・構文情報 |
 | Files | SourceAccess、FileReader、DirectoryReader、ImageFileReader | ローカル読取、文字コード判定と逐次デコード、ディレクトリ列挙、画像読込 |
 | Search | TextSearch、WorkspaceSearch、InFileSearch、Matcher 群 | 本文・フォルダー横断の文字列照合、検索結果位置・抜粋の生成 |
@@ -146,7 +151,7 @@ flowchart TB
     subgraph AppProcess["codeView プロセス（.NET 10 / Native AOT または開発時 .NET）"]
         UIThread["Avalonia UI Dispatcher<br/>MainWindow / ViewModel"]
         OperationContext["Operations の直列化された操作入口<br/>世代・状態・要求の調停"]
-        Coordinators["Coordinator 群<br/>TabManager / SearchCoordinator<br/>TreeSession / QuickFileOpenCoordinator"]
+        Coordinators["Coordinator 群<br/>TabManager / SearchCoordinator<br/>GitOperationsCoordinator / TreeSession<br/>QuickFileOpenCoordinator"]
         Workers["バックグラウンド Task / Worker<br/>読込・検索・列挙・構文解析・変換"]
         DataModules["Documents / Files / Search<br/>Navigation / Git / Settings"]
         UIThread <--> OperationContext
@@ -185,7 +190,7 @@ flowchart TB
 | クイックファイルオープン | QuickFileOpenCoordinator | 専用枠、デバウンス、最新要求優先。有界パスキャッシュ |
 | 構文ハイライト | AppOperations / Documents | 対象文法を遅延初期化。文法キャッシュは最大2文法 |
 | LSP要求 | LanguageServerSession | セッション内の要求を直列化。要求タイムアウトと終了処理を持つ |
-| Git操作 | AppOperations / Git Runner | ワークスペース・本文・履歴・Diff 等の用途別枠。ブランチ切替は専用の排他経路 |
+| Git操作 | GitOperationsCoordinator / AppOperations / Git Runner | 読み取り系は `GitOperationsCoordinator` がワークスペース・本文・履歴・Diff 等の用途別枠・要求世代・取消・Task 追跡を所有。ブランチ切替の排他書き込み経路（8 段階調停）は `AppOperations` が担当 |
 | 診断ログ出力（#147・設計案） | Diagnostics（AppLog / LogFileWriter） | 通常起動時は未起動（コストゼロ）。CLI 明示有効時のみ有界 Channel（2,048 件・DropWrite）＋単一非同期コンシューマ Task（専用 OS スレッド非占有）でバッチ書込し、終了時に上限 500ms でフラッシュ |
 
 ### 2.3 非同期処理の共通原則
@@ -251,7 +256,7 @@ flowchart TB
 src/codeView/
   Program.cs / App.axaml(.cs)   # 起動、依存オブジェクトの組立
   Presentation/                 # View、ViewModel、UI部品、Markdown、PDF
-  Operations/                   # AppOperations、TabManager、SearchCoordinator 等
+  Operations/                   # AppOperations・TabManager・SearchCoordinator・GitOperationsCoordinator 等
   Contracts/                    # 共有する小さなデータ契約
   Documents/                    # 本文モデル、表示アダプター、位置、構文情報
   Files/                        # ソース読取、デコード、ディレクトリ列挙、画像
