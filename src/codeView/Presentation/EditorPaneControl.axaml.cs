@@ -460,6 +460,7 @@ internal sealed partial class EditorPaneControl : UserControl
 
     internal EditorPaneViewModel PaneViewModel => _pane;
     internal TextEditor Editor => _editor;
+    internal ListBox TabList => _tabList;
     internal bool IsDetached => _detached;
     internal bool IsGoToLineVisible => !_detached && _goToLineBar.IsVisible;
     internal MarkdownViewer? VisibleMarkdownViewer => !_detached && _markdownSurface.IsVisible
