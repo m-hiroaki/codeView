@@ -65,30 +65,11 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
         public int Waiters = 1;
         public Task<(SyntaxHighlighting? Highlighting, string Status)> Task { get; set; } = null!;
     }
-    private readonly SemaphoreSlim _gitWorkspaceSlot = new(1, 1);
-    private readonly SemaphoreSlim _gitDocumentSlot = new(1, 1);
-    private readonly SemaphoreSlim _gitHistorySlot = new(1, 1);
-    private readonly SemaphoreSlim _gitDiffViewerSlot = new(1, 1);
     private readonly SemaphoreSlim _branchSwitchLock = new(1, 1);
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
     private volatile bool _isBranchSwitching;
     private Task _activeGitWriteWork = Task.CompletedTask;
-    private GitClient? _gitClient = gitClient;
-    private readonly OperationIdentity _gitWorkspaceRefreshIds = new();
-    private readonly OperationIdentity _gitDiffRequestIds = new();
-    private readonly OperationIdentity _gitBlameRequestIds = new();
-    private readonly OperationIdentity _gitHistoryListRequestIds = new();
-    private readonly OperationIdentity _gitHistoryDetailRequestIds = new();
-    private readonly OperationIdentity _gitDiffViewerRequestIds = new();
-    private CancellationTokenSource? _gitWorkspaceCancellation;
-    private CancellationTokenSource? _gitDiffCancellation;
-    private CancellationTokenSource? _gitBlameCancellation;
-    private CancellationTokenSource? _gitHistoryListCancellation;
-    private CancellationTokenSource? _gitHistoryDetailCancellation;
-    private CancellationTokenSource? _gitDiffViewerCancellation;
-    private CancellationTokenSource? _gitBranchListCancellation;
-    private readonly List<Task> _retiredGitWork = [];
-    private readonly List<Task> _activeGitWork = [];
+    private GitOperationsCoordinator? _gitOperations;
     private SyntaxGrammarCache? _grammarCache;
     private int _clearGrammarCache;
     private bool _lightSyntaxTheme;
@@ -901,162 +882,29 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
     public Task PendingTreeWork => Task.WhenAll(_retiredTreeWork.Append(Workspace?.Tree?.PendingWork ?? Task.CompletedTask));
     public bool IsBranchSwitchInProgress => _isBranchSwitching;
     public Task PendingGitWriteWork => _activeGitWriteWork;
-    public Task PendingGitWork => _retiredGitWork.Count == 0
-        ? Task.CompletedTask
-        : Task.WhenAll(_retiredGitWork.ToArray());
+    public Task PendingGitWork => _gitOperations?.PendingWork ?? Task.CompletedTask;
 
-    private GitClient Git => _gitClient ??= new GitClient();
+    private GitOperationsCoordinator GitOperations => _gitOperations ??= new(
+        reader,
+        () => Workspace,
+        () => _isBranchSwitching,
+        () => _stopping,
+        gitClient);
+    private GitClient Git => GitOperations.Client;
 
     internal bool TryResolveTrackedRepoRelativePath(GitWorkspaceSnapshot snapshot, SourcePath filePath, out string repoRelativeSlash) =>
-        Git.TryResolveTrackedRepoRelativePath(snapshot, filePath, out repoRelativeSlash);
+        GitOperations.TryResolveTrackedRepoRelativePath(snapshot, filePath, out repoRelativeSlash);
 
-    internal Task<GitWorkspaceSnapshot?> RefreshWorkspaceGitAsync(WorkspaceState owner, CancellationToken ct = default)
-    {
-        ArgumentNullException.ThrowIfNull(owner);
-        if (_stopping || _isBranchSwitching || !ReferenceEquals(Workspace, owner) || owner.Status != WorkspaceStatus.Ready || owner.ResolvedPath is not { } resolved)
-            return Task.FromResult<GitWorkspaceSnapshot?>(null);
-
-        owner.GitHistoryCache.Clear();
-        ReplaceGitCancellation(ref _gitWorkspaceCancellation);
-        var linked = CancellationTokenSource.CreateLinkedTokenSource(owner.Token, ct);
-        _gitWorkspaceCancellation = linked;
-        var refreshId = _gitWorkspaceRefreshIds.Advance();
-        var epoch = owner.Epoch;
-        var contentEpoch = owner.ContentEpoch;
-
-        var task = RunWorkspaceGitAsync(owner, resolved, epoch, contentEpoch, refreshId, linked);
-        TrackGitWork(task);
-        return task;
-    }
-
-    private async Task<GitWorkspaceSnapshot?> RunWorkspaceGitAsync(
-        WorkspaceState owner,
-        SourcePath resolvedPath,
-        long epoch,
-        long contentEpoch,
-        long refreshId,
-        CancellationTokenSource linked)
-    {
-        var entered = false;
-        try
-        {
-            await _gitWorkspaceSlot.WaitAsync(linked.Token);
-            entered = true;
-            if (!CanAdopt()) return null;
-            var snapshot = await Git.FetchWorkspaceSnapshotAsync(epoch, resolvedPath, linked.Token, contentEpoch);
-            if (!CanAdopt()) return null;
-            owner.GitHistoryCache.Clear();
-            owner.GitSnapshot = snapshot;
-            return snapshot;
-        }
-        catch (OperationCanceledException) when (linked.IsCancellationRequested || _stopping || owner.Token.IsCancellationRequested)
-        {
-            return null;
-        }
-        finally
-        {
-            if (entered) _gitWorkspaceSlot.Release();
-            if (ReferenceEquals(_gitWorkspaceCancellation, linked))
-                _gitWorkspaceCancellation = null;
-            linked.Dispose();
-        }
-
-        bool CanAdopt() => !_stopping
-            && !_isBranchSwitching
-            && ReferenceEquals(Workspace, owner)
-            && owner.Epoch == epoch
-            && owner.ContentEpoch == contentEpoch
-            && _gitWorkspaceRefreshIds.Current == refreshId
-            && !linked.IsCancellationRequested
-            && !owner.Token.IsCancellationRequested;
-    }
+    internal Task<GitWorkspaceSnapshot?> RefreshWorkspaceGitAsync(WorkspaceState owner, CancellationToken ct = default) =>
+        GitOperations.RefreshWorkspaceGitAsync(owner, ct);
 
     internal Task<GitFileDiff?> FetchTabGitDiffAsync(
         WorkspaceState owner,
         TabState tab,
         LoadedFile file,
         long documentVersion,
-        CancellationToken ct = default)
-    {
-        ArgumentNullException.ThrowIfNull(owner);
-        ArgumentNullException.ThrowIfNull(tab);
-        ArgumentNullException.ThrowIfNull(file);
-
-        if (_stopping || _isBranchSwitching || !ReferenceEquals(Workspace, owner) || owner.GitSnapshot is not { Repository: not null } snapshot)
-            return Task.FromResult<GitFileDiff?>(null);
-
-        ReplaceGitCancellation(ref _gitDiffCancellation);
-        var linked = CancellationTokenSource.CreateLinkedTokenSource(owner.Token, ct);
-        _gitDiffCancellation = linked;
-        var requestId = _gitDiffRequestIds.Advance();
-        var contentEpoch = owner.ContentEpoch;
-
-        var task = RunTabGitDiffAsync(owner, snapshot, contentEpoch, tab, file, documentVersion, requestId, linked);
-        TrackGitWork(task);
-        return task;
-    }
-
-    private async Task<GitFileDiff?> RunTabGitDiffAsync(
-        WorkspaceState owner,
-        GitWorkspaceSnapshot snapshot,
-        long contentEpoch,
-        TabState tab,
-        LoadedFile file,
-        long documentVersion,
-        long requestId,
-        CancellationTokenSource linked)
-    {
-        var entered = false;
-        try
-        {
-            await _gitDocumentSlot.WaitAsync(linked.Token);
-            entered = true;
-            if (!CanAdopt()) return null;
-
-            var preStamp = await reader.CheckStampAsync(file.Path, linked.Token);
-            if (!CanAdopt()) return null;
-            if (preStamp.Status != OperationStatus.Success || preStamp.Value != file.Stamp)
-                return new GitFileDiff(tab.Id, documentVersion, file.Stamp, GitFetchState.Complete, [], IsSkipped: false, IsStale: true);
-
-            var diff = await Git.FetchFileDiffAsync(snapshot, tab.Id, file.Path, file.Stamp, documentVersion, linked.Token);
-            if (!CanAdopt()) return null;
-
-            if (!diff.IsSkipped && snapshot.Repository?.HasHeadCommit == true)
-            {
-                var postStamp = await reader.CheckStampAsync(file.Path, linked.Token);
-                if (!CanAdopt()) return null;
-                if (postStamp.Status != OperationStatus.Success || postStamp.Value != file.Stamp)
-                    return new GitFileDiff(tab.Id, documentVersion, file.Stamp, GitFetchState.Complete, [], IsSkipped: false, IsStale: true);
-            }
-
-            tab.GitDiff = diff;
-            return diff;
-        }
-        catch (OperationCanceledException) when (linked.IsCancellationRequested || _stopping || owner.Token.IsCancellationRequested)
-        {
-            return null;
-        }
-        finally
-        {
-            if (entered) _gitDocumentSlot.Release();
-            if (ReferenceEquals(_gitDiffCancellation, linked))
-                _gitDiffCancellation = null;
-            linked.Dispose();
-        }
-
-        bool CanAdopt() => !_stopping
-            && !_isBranchSwitching
-            && ReferenceEquals(Workspace, owner)
-            && owner.ContentEpoch == contentEpoch
-            && ReferenceEquals(owner.GitSnapshot, snapshot)
-            && tab.Status != TabStatus.Closed
-            && !tab.IsMissingOnBranch
-            && ReferenceEquals(tab.File, file)
-            && tab.DocumentVersion == documentVersion
-            && _gitDiffRequestIds.Current == requestId
-            && !linked.IsCancellationRequested
-            && !owner.Token.IsCancellationRequested;
-    }
+        CancellationToken ct = default) =>
+        GitOperations.FetchTabGitDiffAsync(owner, tab, file, documentVersion, ct);
 
     internal Task<(GitBlameLine? Line, bool IsStale)> FetchTabGitBlameAsync(
         WorkspaceState owner,
@@ -1064,100 +912,8 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
         LoadedFile file,
         long documentVersion,
         int lineNumber,
-        CancellationToken ct = default)
-    {
-        ArgumentNullException.ThrowIfNull(owner);
-        ArgumentNullException.ThrowIfNull(tab);
-        ArgumentNullException.ThrowIfNull(file);
-
-        if (_stopping || _isBranchSwitching || !ReferenceEquals(Workspace, owner) || owner.GitSnapshot is not { Repository.HasHeadCommit: true } snapshot)
-            return Task.FromResult<(GitBlameLine?, bool)>((null, false));
-
-        ReplaceGitCancellation(ref _gitBlameCancellation);
-        var linked = CancellationTokenSource.CreateLinkedTokenSource(owner.Token, ct);
-        _gitBlameCancellation = linked;
-        var requestId = _gitBlameRequestIds.Advance();
-        var contentEpoch = owner.ContentEpoch;
-
-        var task = RunTabGitBlameAsync(owner, snapshot, contentEpoch, tab, file, documentVersion, lineNumber, requestId, linked);
-        TrackGitWork(task);
-        return task;
-    }
-
-    private async Task<(GitBlameLine? Line, bool IsStale)> RunTabGitBlameAsync(
-        WorkspaceState owner,
-        GitWorkspaceSnapshot snapshot,
-        long contentEpoch,
-        TabState tab,
-        LoadedFile file,
-        long documentVersion,
-        int lineNumber,
-        long requestId,
-        CancellationTokenSource linked)
-    {
-        var entered = false;
-        try
-        {
-            await _gitDocumentSlot.WaitAsync(linked.Token);
-            entered = true;
-            if (!CanAdopt()) return (null, false);
-
-            var preStamp = await reader.CheckStampAsync(file.Path, linked.Token);
-            if (!CanAdopt()) return (null, false);
-            if (preStamp.Status != OperationStatus.Success || preStamp.Value != file.Stamp)
-                return (null, true);
-
-            var line = await Git.FetchLineBlameAsync(snapshot, file.Path, file.Stamp, lineNumber, linked.Token);
-            if (!CanAdopt()) return (null, false);
-
-            var postStamp = await reader.CheckStampAsync(file.Path, linked.Token);
-            if (!CanAdopt()) return (null, false);
-            if (postStamp.Status != OperationStatus.Success || postStamp.Value != file.Stamp)
-                return (null, true);
-
-            return (line, false);
-        }
-        catch (OperationCanceledException) when (linked.IsCancellationRequested || _stopping || owner.Token.IsCancellationRequested)
-        {
-            return (null, false);
-        }
-        finally
-        {
-            if (entered) _gitDocumentSlot.Release();
-            if (ReferenceEquals(_gitBlameCancellation, linked))
-                _gitBlameCancellation = null;
-            linked.Dispose();
-        }
-
-        bool CanAdopt() => !_stopping
-            && !_isBranchSwitching
-            && ReferenceEquals(Workspace, owner)
-            && owner.ContentEpoch == contentEpoch
-            && ReferenceEquals(owner.GitSnapshot, snapshot)
-            && tab.Status != TabStatus.Closed
-            && !tab.IsMissingOnBranch
-            && ReferenceEquals(tab.File, file)
-            && tab.DocumentVersion == documentVersion
-            && _gitBlameRequestIds.Current == requestId
-            && !linked.IsCancellationRequested
-            && !owner.Token.IsCancellationRequested;
-    }
-
-    private void TrackGitWork(Task task)
-    {
-        _retiredGitWork.RemoveAll(static t => t.IsCompletedSuccessfully || t.IsCanceled);
-        _retiredGitWork.Add(task);
-        _activeGitWork.RemoveAll(static t => t.IsCompleted);
-        _activeGitWork.Add(task);
-    }
-
-    private static void ReplaceGitCancellation(ref CancellationTokenSource? field)
-    {
-        var previous = Interlocked.Exchange(ref field, null);
-        if (previous is null) return;
-        try { previous.Cancel(); }
-        catch (ObjectDisposedException) { }
-    }
+        CancellationToken ct = default) =>
+        GitOperations.FetchTabGitBlameAsync(owner, tab, file, documentVersion, lineNumber, ct);
 
     internal Task<GitCommitPage?> FetchGitCommitHistoryAsync(
         WorkspaceState owner,
@@ -1166,180 +922,14 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
         int skip,
         int pageSize,
         bool bypassCache = false,
-        CancellationToken ct = default)
-    {
-        ArgumentNullException.ThrowIfNull(owner);
-        ArgumentOutOfRangeException.ThrowIfNegative(skip);
-        ArgumentOutOfRangeException.ThrowIfLessThan(pageSize, 1);
-
-        if (_stopping || _isBranchSwitching || !ReferenceEquals(Workspace, owner) || owner.Status != WorkspaceStatus.Ready
-            || owner.GitSnapshot is not { } snapshot)
-            return Task.FromResult<GitCommitPage?>(GitCommitPage.Empty(GitFetchState.NotAvailable));
-
-        if (snapshot.FetchState == GitFetchState.NotAvailable)
-            return Task.FromResult<GitCommitPage?>(GitCommitPage.Empty(GitFetchState.NotAvailable));
-
-        if (snapshot.FetchState == GitFetchState.Failed || snapshot.Repository is null)
-            return Task.FromResult<GitCommitPage?>(GitCommitPage.Failed());
-
-        var cacheKey = scope == GitHistoryScope.Workspace ? "" : (repoRelativePath ?? "");
-        if (skip == 0 && !bypassCache && owner.GitHistoryCache.TryGet(scope, cacheKey, out var cached))
-            return Task.FromResult<GitCommitPage?>(cached);
-
-        ReplaceGitCancellation(ref _gitHistoryListCancellation);
-        var linked = CancellationTokenSource.CreateLinkedTokenSource(owner.Token, ct);
-        _gitHistoryListCancellation = linked;
-        var requestId = _gitHistoryListRequestIds.Advance();
-        var epoch = owner.Epoch;
-        var contentEpoch = owner.ContentEpoch;
-
-        var task = RunGitCommitHistoryAsync(owner, snapshot, scope, repoRelativePath, cacheKey, skip, pageSize, epoch, contentEpoch, requestId, linked);
-        TrackGitWork(task);
-        return task;
-    }
-
-    private async Task<GitCommitPage?> RunGitCommitHistoryAsync(
-        WorkspaceState owner,
-        GitWorkspaceSnapshot snapshot,
-        GitHistoryScope scope,
-        string? repoRelativePath,
-        string cacheKey,
-        int skip,
-        int pageSize,
-        long epoch,
-        long contentEpoch,
-        long requestId,
-        CancellationTokenSource linked)
-    {
-        var entered = false;
-        try
-        {
-            await _gitHistorySlot.WaitAsync(linked.Token);
-            entered = true;
-            if (!CanAdopt()) return null;
-
-            var page = await Git.FetchCommitHistoryAsync(snapshot, scope, repoRelativePath, skip, pageSize, linked.Token);
-            if (!CanAdopt()) return null;
-
-            if (skip == 0 && page.FetchState == GitFetchState.Complete)
-                owner.GitHistoryCache.Set(scope, cacheKey, page);
-
-            return page;
-        }
-        catch (OperationCanceledException) when (linked.IsCancellationRequested || _stopping || owner.Token.IsCancellationRequested)
-        {
-            return null;
-        }
-        finally
-        {
-            if (entered) _gitHistorySlot.Release();
-            if (ReferenceEquals(_gitHistoryListCancellation, linked))
-                _gitHistoryListCancellation = null;
-            linked.Dispose();
-        }
-
-        bool CanAdopt() => !_stopping
-            && !_isBranchSwitching
-            && ReferenceEquals(Workspace, owner)
-            && owner.Epoch == epoch
-            && owner.ContentEpoch == contentEpoch
-            && ReferenceEquals(owner.GitSnapshot, snapshot)
-            && _gitHistoryListRequestIds.Current == requestId
-            && !linked.IsCancellationRequested
-            && !owner.Token.IsCancellationRequested;
-    }
+        CancellationToken ct = default) =>
+        GitOperations.FetchGitCommitHistoryAsync(owner, scope, repoRelativePath, skip, pageSize, bypassCache, ct);
 
     internal Task<GitCommitDetail?> FetchGitCommitDetailAsync(
         WorkspaceState owner,
         string commitHash,
-        CancellationToken ct = default)
-    {
-        ArgumentNullException.ThrowIfNull(owner);
-        if (_stopping || _isBranchSwitching || !ReferenceEquals(Workspace, owner) || owner.Status != WorkspaceStatus.Ready
-            || owner.GitSnapshot is not { } snapshot)
-            return Task.FromResult<GitCommitDetail?>(GitCommitDetail.Empty(commitHash ?? "", GitFetchState.NotAvailable));
-
-        if (snapshot.FetchState == GitFetchState.NotAvailable)
-            return Task.FromResult<GitCommitDetail?>(GitCommitDetail.Empty(commitHash ?? "", GitFetchState.NotAvailable));
-
-        if (snapshot.FetchState == GitFetchState.Failed || snapshot.Repository is null)
-            return Task.FromResult<GitCommitDetail?>(GitCommitDetail.Empty(commitHash ?? "", GitFetchState.Failed));
-
-        ReplaceGitCancellation(ref _gitHistoryDetailCancellation);
-        var linked = CancellationTokenSource.CreateLinkedTokenSource(owner.Token, ct);
-        _gitHistoryDetailCancellation = linked;
-        var requestId = _gitHistoryDetailRequestIds.Advance();
-        var epoch = owner.Epoch;
-        var contentEpoch = owner.ContentEpoch;
-
-        var task = RunGitCommitDetailAsync(owner, snapshot, commitHash, epoch, contentEpoch, requestId, linked);
-        TrackGitWork(task);
-        return task;
-    }
-
-    private async Task<GitCommitDetail?> RunGitCommitDetailAsync(
-        WorkspaceState owner,
-        GitWorkspaceSnapshot snapshot,
-        string commitHash,
-        long epoch,
-        long contentEpoch,
-        long requestId,
-        CancellationTokenSource linked)
-    {
-        var entered = false;
-        try
-        {
-            await _gitHistorySlot.WaitAsync(linked.Token);
-            entered = true;
-            if (!CanAdopt()) return null;
-
-            var detail = await Git.FetchCommitDetailAsync(snapshot, commitHash, linked.Token);
-            if (!CanAdopt()) return null;
-
-            return detail;
-        }
-        catch (OperationCanceledException) when (linked.IsCancellationRequested || _stopping || owner.Token.IsCancellationRequested)
-        {
-            return null;
-        }
-        finally
-        {
-            if (entered) _gitHistorySlot.Release();
-            if (ReferenceEquals(_gitHistoryDetailCancellation, linked))
-                _gitHistoryDetailCancellation = null;
-            linked.Dispose();
-        }
-
-        bool CanAdopt() => !_stopping
-            && !_isBranchSwitching
-            && ReferenceEquals(Workspace, owner)
-            && owner.Epoch == epoch
-            && owner.ContentEpoch == contentEpoch
-            && ReferenceEquals(owner.GitSnapshot, snapshot)
-            && _gitHistoryDetailRequestIds.Current == requestId
-            && !linked.IsCancellationRequested
-            && !owner.Token.IsCancellationRequested;
-    }
-
-    private void CancelGitOperations(List<Exception>? failures)
-    {
-        CancelOne(ref _gitWorkspaceCancellation);
-        CancelOne(ref _gitDiffCancellation);
-        CancelOne(ref _gitBlameCancellation);
-        CancelOne(ref _gitHistoryListCancellation);
-        CancelOne(ref _gitHistoryDetailCancellation);
-        CancelOne(ref _gitDiffViewerCancellation);
-        CancelOne(ref _gitBranchListCancellation);
-
-        void CancelOne(ref CancellationTokenSource? field)
-        {
-            var cts = Interlocked.Exchange(ref field, null);
-            if (cts is null) return;
-            try { cts.Cancel(); }
-            catch (ObjectDisposedException) { }
-            catch (Exception error) { (failures ??= []).Add(error); }
-        }
-    }
+        CancellationToken ct = default) =>
+        GitOperations.FetchGitCommitDetailAsync(owner, commitHash, ct);
 
     public Task<OperationResult<SourceEntry>> InspectPathAsync(SourcePath path, CancellationToken ct) =>
         _stopping ? Task.FromResult(OperationResult<SourceEntry>.Cancelled()) : directories.InspectPathAsync(path, ct);
@@ -1443,7 +1033,12 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
         }
         var lifetime = _workspaceLifetime;
         _workspaceLifetime = null;
-        CancelGitOperations(failures);
+        if (_gitOperations is { } gitOperations)
+        {
+            try { gitOperations.CancelAll(failures); }
+            catch (AggregateException error) { (failures ??= []).AddRange(error.InnerExceptions); }
+            catch (Exception error) { (failures ??= []).Add(error); }
+        }
         try { lifetime?.Cancel(); }
         catch (Exception error) { (failures ??= []).Add(error); }
         finally { lifetime?.Dispose(); }
@@ -1539,200 +1134,17 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
         GitDiffContextMode contextMode,
         SourcePath? workingTreePath,
         SourceStamp? expectedWorkingTreeStamp,
-        CancellationToken ct = default)
-    {
-        ArgumentNullException.ThrowIfNull(owner);
-        ArgumentNullException.ThrowIfNull(diffRef);
-
-        if (_stopping || _isBranchSwitching || !ReferenceEquals(Workspace, owner) || owner.Status != WorkspaceStatus.Ready
-            || owner.GitSnapshot is not { } snapshot)
-            return Task.FromResult<(GitUnifiedDiffDocument, bool, long?)?>(null);
-
-        if (snapshot.FetchState == GitFetchState.NotAvailable)
-            return Task.FromResult<(GitUnifiedDiffDocument, bool, long?)?>((GitUnifiedDiffDocument.Status(GitFetchState.NotAvailable, GitDiffContentKind.NotFound), false, null));
-
-        if (snapshot.FetchState == GitFetchState.Failed || snapshot.Repository is null)
-            return Task.FromResult<(GitUnifiedDiffDocument, bool, long?)?>((GitUnifiedDiffDocument.Status(GitFetchState.Failed, GitDiffContentKind.Failed), false, null));
-
-        ReplaceGitCancellation(ref _gitDiffViewerCancellation);
-        var linked = CancellationTokenSource.CreateLinkedTokenSource(owner.Token, ct);
-        _gitDiffViewerCancellation = linked;
-        var requestId = _gitDiffViewerRequestIds.Advance();
-        var epoch = owner.Epoch;
-        var contentEpoch = owner.ContentEpoch;
-
-        var task = RunGitDiffViewerAsync(
-            owner, snapshot, diffRef, contextMode, workingTreePath, expectedWorkingTreeStamp, epoch, contentEpoch, requestId, linked);
-        TrackGitWork(task);
-        return task;
-    }
-
-    private async Task<(GitUnifiedDiffDocument Document, bool IsStale, long? WorkingTreeByteLength)?> RunGitDiffViewerAsync(
-        WorkspaceState owner,
-        GitWorkspaceSnapshot snapshot,
-        GitDiffRef diffRef,
-        GitDiffContextMode contextMode,
-        SourcePath? workingTreePath,
-        SourceStamp? expectedWorkingTreeStamp,
-        long epoch,
-        long contentEpoch,
-        long requestId,
-        CancellationTokenSource linked)
-    {
-        var entered = false;
-        try
-        {
-            await _gitDiffViewerSlot.WaitAsync(linked.Token);
-            entered = true;
-            if (!CanAdopt()) return null;
-
-            SourceStamp? preStamp = null;
-            var isStale = false;
-            if (diffRef.TargetKind == GitDiffTargetKind.WorkingTreeVsHead && workingTreePath is not null)
-            {
-                var preCheck = await reader.CheckStampAsync(workingTreePath, linked.Token);
-                if (!CanAdopt()) return null;
-                if (preCheck.Status == OperationStatus.Success)
-                {
-                    preStamp = preCheck.Value;
-                    if (expectedWorkingTreeStamp is { } expected && expected != preCheck.Value)
-                        isStale = true;
-                }
-            }
-
-            var doc = await Git.FetchUnifiedDiffAsync(
-                snapshot,
-                diffRef,
-                contextMode,
-                static sample => FileReader.DetectDiffBodyEncoding(sample),
-                linked.Token);
-            if (!CanAdopt()) return null;
-
-            if (diffRef.TargetKind == GitDiffTargetKind.WorkingTreeVsHead && workingTreePath is not null && preStamp is { } stamp)
-            {
-                var postCheck = await reader.CheckStampAsync(workingTreePath, linked.Token);
-                if (!CanAdopt()) return null;
-                if (postCheck.Status != OperationStatus.Success || postCheck.Value != stamp)
-                    isStale = true;
-            }
-
-            return (doc, isStale, preStamp?.LengthBytes);
-        }
-        catch (OperationCanceledException) when (linked.IsCancellationRequested || _stopping || owner.Token.IsCancellationRequested)
-        {
-            return null;
-        }
-        finally
-        {
-            if (entered) _gitDiffViewerSlot.Release();
-            if (ReferenceEquals(_gitDiffViewerCancellation, linked))
-                _gitDiffViewerCancellation = null;
-            linked.Dispose();
-        }
-
-        bool CanAdopt() => !_stopping
-            && !_isBranchSwitching
-            && ReferenceEquals(Workspace, owner)
-            && owner.Epoch == epoch
-            && owner.ContentEpoch == contentEpoch
-            && ReferenceEquals(owner.GitSnapshot, snapshot)
-            && _gitDiffViewerRequestIds.Current == requestId
-            && !linked.IsCancellationRequested
-            && !owner.Token.IsCancellationRequested;
-    }
+        CancellationToken ct = default) =>
+        GitOperations.FetchGitDiffViewerAsync(owner, diffRef, contextMode, workingTreePath, expectedWorkingTreeStamp, ct);
 
     internal Task<long?> FetchGitDiffBlobLengthAsync(
         WorkspaceState owner,
         GitDiffRef diffRef,
-        CancellationToken ct = default)
-    {
-        ArgumentNullException.ThrowIfNull(owner);
-        ArgumentNullException.ThrowIfNull(diffRef);
+        CancellationToken ct = default) =>
+        GitOperations.FetchGitDiffBlobLengthAsync(owner, diffRef, ct);
 
-        if (_stopping || _isBranchSwitching || !ReferenceEquals(Workspace, owner) || owner.Status != WorkspaceStatus.Ready
-            || owner.GitSnapshot is not { Repository: not null } snapshot)
-            return Task.FromResult<long?>(null);
-
-        var task = RunGitDiffBlobLengthAsync(owner, snapshot, diffRef, ct);
-        TrackGitWork(task);
-        return task;
-    }
-
-    private async Task<long?> RunGitDiffBlobLengthAsync(
-        WorkspaceState owner,
-        GitWorkspaceSnapshot snapshot,
-        GitDiffRef diffRef,
-        CancellationToken ct)
-    {
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(owner.Token, ct);
-        try
-        {
-            return await Git.FetchBlobByteLengthAsync(snapshot, diffRef, linked.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (linked.IsCancellationRequested || _stopping || owner.Token.IsCancellationRequested)
-        {
-            return null;
-        }
-    }
-
-    internal Task<GitBranchListResult> FetchLocalBranchesAsync(WorkspaceState owner, CancellationToken ct = default)
-    {
-        ArgumentNullException.ThrowIfNull(owner);
-        if (_stopping || _isBranchSwitching || !ReferenceEquals(Workspace, owner) || owner.Status != WorkspaceStatus.Ready
-            || owner.GitSnapshot is not { Repository: not null } snapshot)
-        {
-            return Task.FromResult(GitBranchListResult.Failed());
-        }
-
-        ReplaceGitCancellation(ref _gitBranchListCancellation);
-        var linked = CancellationTokenSource.CreateLinkedTokenSource(owner.Token, ct);
-        _gitBranchListCancellation = linked;
-        var epoch = owner.Epoch;
-        var contentEpoch = owner.ContentEpoch;
-
-        var task = RunFetchLocalBranchesAsync(owner, snapshot, epoch, contentEpoch, linked);
-        TrackGitWork(task);
-        return task;
-    }
-
-    private async Task<GitBranchListResult> RunFetchLocalBranchesAsync(
-        WorkspaceState owner,
-        GitWorkspaceSnapshot snapshot,
-        long epoch,
-        long contentEpoch,
-        CancellationTokenSource linked)
-    {
-        var entered = false;
-        try
-        {
-            await _gitWorkspaceSlot.WaitAsync(linked.Token).ConfigureAwait(false);
-            entered = true;
-            if (!CanAdopt())
-                return GitBranchListResult.Failed();
-
-            return await Git.FetchLocalBranchesAsync(snapshot, linked.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (linked.IsCancellationRequested || _stopping || owner.Token.IsCancellationRequested)
-        {
-            return GitBranchListResult.Failed();
-        }
-        finally
-        {
-            if (entered) _gitWorkspaceSlot.Release();
-            if (ReferenceEquals(_gitBranchListCancellation, linked))
-                _gitBranchListCancellation = null;
-            linked.Dispose();
-        }
-
-        bool CanAdopt() => !_stopping
-            && !_isBranchSwitching
-            && ReferenceEquals(Workspace, owner)
-            && owner.Epoch == epoch
-            && owner.ContentEpoch == contentEpoch
-            && ReferenceEquals(owner.GitSnapshot, snapshot)
-            && !linked.IsCancellationRequested
-            && !owner.Token.IsCancellationRequested;
-    }
+    internal Task<GitBranchListResult> FetchLocalBranchesAsync(WorkspaceState owner, CancellationToken ct = default) =>
+        GitOperations.FetchLocalBranchesAsync(owner, ct);
 
     internal async Task<GitBranchSwitchResult> SwitchLocalBranchAsync(
         WorkspaceState owner,
@@ -1824,7 +1236,7 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
             pauseApplied = true;
 
             // Stage 3: cancel/retire in-flight work across subsystems
-            CancelGitOperations(failures: null);
+            _gitOperations?.CancelAll();
             CancelActiveCallHierarchy();
             CancelSyntheticClangdGeneration();
             if (cancelPresentationWork is not null)
@@ -2140,8 +1552,7 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
         AddIfIncomplete(pending, _activeCallHierarchyWork);
         foreach (var retiredCh in _retiredCallHierarchyWork)
             AddIfIncomplete(pending, retiredCh);
-        foreach (var activeGit in _activeGitWork)
-            AddIfIncomplete(pending, activeGit);
+        _gitOperations?.CollectIncompleteWork(pending);
         AddIfIncomplete(pending, getPresentationPendingWork?.Invoke());
 
         if (pending.Count == 0)
@@ -2301,6 +1712,7 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
         Attempt(() => _quickFileOpen?.Dispose());
         Attempt(() => _tabs?.Dispose());
         Attempt(CloseWorkspace);
+        Attempt(() => _gitOperations?.Dispose());
         Attempt(CloseFile);
         Attempt(CancelAllInFlightSyntax);
         Attempt(ClearSyntaxGrammarCache);

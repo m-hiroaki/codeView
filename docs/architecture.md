@@ -2,7 +2,7 @@
 
 | 項目   | 内容                                                               |
 | ------ | ------------------------------------------------------------------ |
-| 作成日 | 2026-10-30（最終更新: 2026-12-23）                                 |
+| 作成日 | 2026-10-30（最終更新: 2026-12-25）                                 |
 | 状態   | 第3版・現行実装（閲覧・検索・探索・Markdown・テーマ切替等）を反映済み。有界表示の通常採用および最終実機受け入れは継続検証中 |
 | 入力   | [要件定義書](requirements.md)、[基本設計書 第2版](basic-design.md) |
 | 対象   | Windows / macOS向け、完全オフラインの読み取り専用コードビューア    |
@@ -160,7 +160,7 @@ Operationsは論理的な領域であり、全処理を1つの巨大クラスに
 
 兆候が確認された場合は、WorkspaceCoordinator（ルート・ツリー世代）、TabManager（タブ・本文寿命・読込世代）、SearchCoordinator（検索世代・結果・検索枠）への分割を候補とする。行数や将来の機能数だけで分割を決めず、変更履歴と試験の結合度を根拠とする。
 
-分割時もUIからの入口と所有者を明確にし、Coordinator同士の循環依存、同じ世代・取消状態の二重所有、汎用イベントバスの導入を避ける。外側の操作調整（`AppOperations`）が協調を担当し、各状態の更新・破棄は1つの所有者に限る。実装段階ではタブ寿命を `TabManager`、検索の最新待機・世代・採用を `SearchCoordinator`、起動時の Open 調停を `StartupOpenQueue`、ツリー状態を `TreeSession`、ワークスペース状態を `WorkspaceState` へ分離している。`SearchCoordinator` の理由・利点/不利点・影響範囲・移行計画は[詳細設計02の1.1](detailed-design/02-runtime-ui.md)に記載する。層/モジュール/依存方向は維持し、今後も構造変更は理由と計画を提示して承認を得る。
+分割時もUIからの入口と所有者を明確にし、Coordinator同士の循環依存、同じ世代・取消状態の二重所有、汎用イベントバスの導入を避ける。外側の操作調整（`AppOperations`）が協調を担当し、各状態の更新・破棄は1つの所有者に限る。実装段階ではタブ寿命を `TabManager`、検索の最新待機・世代・採用を `SearchCoordinator`、起動時の Open 調停を `StartupOpenQueue`、ツリー状態を `TreeSession`、ワークスペース状態を `WorkspaceState`、Git 読み取り操作の枠・取消・要求世代・Task 追跡を `GitOperationsCoordinator` へ分離している（`#143` / `#138` Phase 3-1。ブランチ切替の 8 段階排他書き込み経路は全サブシステム横断調停のため `AppOperations` に維持し、既存の Facade シグネチャと遅延生成を保持）。`SearchCoordinator` の理由・利点/不利点・影響範囲・移行計画は[詳細設計02の1.1](detailed-design/02-runtime-ui.md)に記載する。層/モジュール/依存方向は維持し、今後も構造変更は理由と計画を提示して承認を得る。
 
 検索結果からの移動はOperations内のSearchResultNavigatorが最新要求と読込/メタデータ寿命を所有し、Documents内のDocumentNavigationが位置/短い一致の検証を担当する。既存タブの再読込や全文コピーを避ける性能上の境界と、選択/本文版/入力世代で後着を不採用にする信頼性上の境界である。理由・利点/不利点・影響/移行順は[詳細設計04の6.1](detailed-design/04-documents-tabs.md)に記載する。新しい層や共有基盤は追加しない。
 
@@ -192,7 +192,7 @@ ContractsからPresentation、Operationsの具体実装、Avalonia、本文ラ�
 src/codeView/
   Program.cs / App.axaml(.cs)   # 起動組立・テーマ初期化・終了コード管理
   Presentation/                 # Views・ViewModels・Markdown・テーマ/UI部品
-  Operations/                   # AppOperations・TabManager・SearchCoordinator・StartupOpenQueue等
+  Operations/                   # AppOperations・TabManager・SearchCoordinator・GitOperationsCoordinator・StartupOpenQueue等
   Documents/                    # DocumentAdapter・SyntaxHighlighting・BracketHighlighting・有界試作契約
   Files/                        # SourceAccess・FileReader・DirectoryReader
   Search/                       # LiteralMatcher・RegexLineMatcher・WorkspaceSearch・InFileSearch
@@ -332,6 +332,7 @@ UIのDispatcherへ結果1件ごとの仕事を登録しない。キューを取�
 | ツリー列挙           | 全体で1件を初期案とする | 同一ノードの要求を集約し、閉鎖・ルート切替時に取消。待機数に上限を設ける                   |
 | ファイル内検索       | 全体で1件を初期案とする | アクティブタブの最新条件を優先。確定済みのタブ別結果は保持上限内で維持する                 |
 | クイックファイルオープン（#112・実装済） | 全体で1件（専用枠）     | 100〜150ms デバウンス後に新要求が旧要求を取消し最新1件だけを残す。Gitブランチ切替排他中は新規受付を停止し完了待機する |
+| Git読み取り操作（#143・実装済） | 用途別に1件（`GitOperationsCoordinator`） | ワークスペース・本文（Diff/Blame）・履歴・Diff ビューアの 4 枠を所有。後続要求が旧要求 CTS を取消・置換し、ブランチ切替排他（8 段階・`AppOperations` 所有）中は新規受付・結果採用を停止する |
 
 ここでの枠は論理的な同時実行数であり、処理ごとに専用常駐スレッドを増やすものではない。読み込みの途中で新要求が届いても旧処理のI/Oが終わるまでは枠を再利用せず、新しいワーカーを無制限に作らない。「取消受付済み・停止待ち」を表示できるようにする。
 
@@ -350,6 +351,7 @@ UIのDispatcherへ結果1件ごとの仕事を登録しない。キューを取�
 | 横断検索セッション       | 列挙器、現在のストリーム、チャンク、キュー、取消資源、集計                           | 各ファイルの終了、処理完了・取消。画面に採用済み結果だけは残せる       |
 | 結果パネル               | 上限付きの小さな結果レコード                                                         | 次の検索、ルート切替、明示クリア                                       |
 | ファイル内検索セッション | 読取ビューの利用権、上限付き一致位置                                                 | 完了・取消。タブ閉鎖時は利用終了後に本文を解放                         |
+| Git読み取りコーディネーター（`GitOperationsCoordinator`） | 遅延生成 `GitClient`、4 つの用途別 `SemaphoreSlim`、6 つの要求世代 `OperationIdentity`、7 つの要求 CTS、active/retired `Task` | 後続要求置換・`CancelAll`（ワークスペース閉鎖・ブランチ切替 Stage 3）・`Dispose`（`SemaphoreSlim` は解放中の取消ワーカー保護のため未 Dispose） |
 
 所有権の移譲は一度だけとし、採用されなかった資源をUI任せにしない。ストリーム・列挙器・取消資源は正常終了でも例外時でも解放する。表示文書・読取ビューの利用終了が競合する場合は寿命を追跡し、閉じた本文を恒久保持しない。タブを捕捉するイベント購読やコールバックも切り離す。
 
@@ -499,12 +501,12 @@ AvaloniaEdit / TextMateの採否は基本設計書8.3のPhase 2評価で判断�
 
 ## 13. 決定済み事項と継続検証事項
 
-| 事項                   | 現状（2026-12-22時点）                                                                 | 状況         |
+| 事項                   | 現状（2026-12-25時点）                                                                 | 状況         |
 | ---------------------- | -------------------------------------------------------------------------------------- | ------------ |
 | SDK・ライブラリ版      | .NET 10 / Avalonia 12.1.6 / AvaloniaEdit 12.0.0 / TextMateSharp 2.0.4 / MarkView.Avalonia 12.4.1 を採用 | 決定・実装済 |
 | アプリ専用書込の範囲   | 設定JSON・最近開いた履歴・Reading Trail・C/C++タグ/意味解析キャッシュをアプリ専用領域へ分離（ソース書込禁止） | 決定・実装済 |
 | 本文境界・構文ハイライト | AvaloniaEdit境界・段階的先行適用（120ms＋継続）・文法キャッシュ上限2・タブキャッシュを実装 | 決定・実装済 |
-| Operationsの分割       | `TabManager` / `SearchCoordinator` / `StartupOpenQueue` / `TreeSession` / `SearchResultNavigator` 等へ分離 | 決定・実装済 |
+| Operationsの分割       | `TabManager` / `SearchCoordinator` / `StartupOpenQueue` / `TreeSession` / `SearchResultNavigator` / `GitOperationsCoordinator`（#143）等へ分離 | 決定・段階実装中（#138） |
 | 探索の精度と範囲       | C#/C++の簡易宣言スキャン・C/C++定義タグキャッシュに加え、Roslyn/clangd による意味解析を実装 | 決定・実装済 |
 | 起動時の競合・テーマ制御 | `StartupOpenQueue` による調停と、初期テーマの50ms先読み（ちらつき防止）を実装        | 決定・実装済 |
 | 例外境界・終了コード   | `Program.MarkFailed` によるプロセス失敗状態保持と操作境界での回復を実装                | 決定・実装済 |
