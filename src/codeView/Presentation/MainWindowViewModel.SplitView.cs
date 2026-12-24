@@ -112,13 +112,12 @@ internal sealed partial class MainWindowViewModel
     internal EditorPaneViewModel GetPane(EditorPaneId paneId) =>
         paneId == EditorPaneId.Right && _rightPane is not null ? _rightPane : LeftPane;
 
-    private void EnsureRightPaneLifecycle()
+    private EditorPaneViewModel? EnsureRightPaneLifecycle()
     {
         if (IsSplit && _rightPane is null)
         {
             _rightPane = CreatePane(EditorPaneId.Right);
-            Changed(nameof(RightPane), nameof(IsSplit), nameof(CanSwitchActivePane), nameof(SplitToggleMenuLabel));
-            RightPaneCreated?.Invoke(_rightPane);
+            return _rightPane;
         }
         else if (!IsSplit && _rightPane is { } right)
         {
@@ -127,6 +126,7 @@ internal sealed partial class MainWindowViewModel
             _rightPane = null;
             Changed(nameof(RightPane), nameof(IsSplit), nameof(CanSwitchActivePane), nameof(SplitToggleMenuLabel));
         }
+        return null;
     }
 
     public bool ToggleSplit() => IsSplit ? Unsplit() : SplitToRight();
@@ -305,6 +305,69 @@ internal sealed partial class MainWindowViewModel
                 tab, transfer, restoreVisibilityIfActive: ReferenceEquals(tab, _tabManager.GetActiveTab(targetPane)));
         }
 
+        DisplayActiveTab();
+        ActivePaneChanged?.Invoke(ActivePaneId);
+        return true;
+    }
+
+    public bool ReorderTab(TabState tab, int targetIndex)
+    {
+        ArgumentNullException.ThrowIfNull(tab);
+        if (_stopping || IsBranchSwitchInProgress || !_tabManager.ReorderTab(tab, targetIndex))
+            return false;
+
+        SyncTabs();
+        return true;
+    }
+
+    public bool SplitByMovingTab(TabState tab, EditorPaneId targetPane)
+    {
+        ArgumentNullException.ThrowIfNull(tab);
+        if (_stopping || IsBranchSwitchInProgress || IsSplit
+            || targetPane is not (EditorPaneId.Left or EditorPaneId.Right)
+            || tab.Pane != EditorPaneId.Left
+            || _tabManager.LeftTabs.Count < 2 || !_tabManager.Contains(tab))
+        {
+            return false;
+        }
+
+        // 1. 読取専用スナップショット（ここでは InFileSearch を変更しない）
+        var oldLeftActive = _tabManager.LeftActiveTab;
+        var tabsMovingToRight = targetPane == EditorPaneId.Right
+            ? [tab]
+            : _tabManager.LeftTabs.Where(t => !ReferenceEquals(t, tab)).ToArray();
+
+        // 2. 先に TabManager 側の分割・移動を確定（失敗時は完全非破壊）
+        if (!_tabManager.SplitByMovingTab(tab, targetPane))
+            return false;
+
+        // 3. DisplayActiveTab() の InFileSearch.Attach() より前に移動タブの検索状態を抽出
+        var transfers = new List<(TabState Tab, InFileSearchTransferState State)>();
+        var movedOldLeftActive = false;
+        foreach (var moved in tabsMovingToRight)
+        {
+            if (ReferenceEquals(moved, oldLeftActive))
+                movedOldLeftActive = true;
+            if (LeftPane.InFileSearch.ExtractTabState(moved) is { } state)
+                transfers.Add((moved, state));
+        }
+
+        // 旧アクティブタブが右へ移った場合、左ペインの backing _visible リークを防止
+        if (movedOldLeftActive)
+            LeftPane.InFileSearch.IsVisible = false;
+
+        // 4. 最終タブ状態で SyncTabs()（RightPaneCreated 発火・右ペイン生成）
+        SyncTabs();
+
+        // 5. 抽出した検索状態を右ペインへ取込（Reloading 中でも backing _visible を維持）
+        if (_rightPane is { } rightPane && transfers.Count > 0)
+        {
+            var rightActive = _tabManager.RightActiveTab;
+            foreach (var (moved, state) in transfers)
+                rightPane.InFileSearch.ImportTabState(moved, state, restoreVisibilityIfActive: ReferenceEquals(moved, rightActive));
+        }
+
+        // 6. 最終表示同期・通知
         DisplayActiveTab();
         ActivePaneChanged?.Invoke(ActivePaneId);
         return true;

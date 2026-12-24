@@ -619,6 +619,113 @@ internal sealed class TabManager : IDisposable
         return true;
     }
 
+    public bool ReorderTab(TabState tab, int targetIndex)
+    {
+        ArgumentNullException.ThrowIfNull(tab);
+        if (_disposed || _faulted || _isIntakePaused || !Contains(tab))
+            return false;
+
+        var list = GetMutableTabs(tab.Pane);
+        if (list.Count < 2 || targetIndex < 0 || targetIndex >= list.Count)
+            return false;
+
+        var sourceIndex = list.IndexOf(tab);
+        if (sourceIndex < 0 || sourceIndex == targetIndex)
+            return false;
+
+        list.RemoveAt(sourceIndex);
+        list.Insert(targetIndex, tab);
+        return true; // 順序のみ更新。SharedDocumentEntry・SelectionEpoch・TabLoadRequest は不変
+    }
+
+    public bool SplitByMovingTab(TabState tab, EditorPaneId targetPane)
+    {
+        ArgumentNullException.ThrowIfNull(tab);
+        // 1. 事前検証（不正 targetPane・!IsSplit［_rightTabs.Count == 0 保証］・単独タブ・RightTab 空前提）
+        if (_disposed || _faulted || _isIntakePaused || IsSplit
+            || targetPane is not (EditorPaneId.Left or EditorPaneId.Right)
+            || tab.Pane != EditorPaneId.Left || _leftTabs.Count < 2 || !Contains(tab))
+        {
+            return false;
+        }
+
+        var sourceIndex = _leftTabs.IndexOf(tab);
+        if (sourceIndex < 0)
+            return false;
+
+        foreach (var candidate in _leftTabs)
+        {
+            if (candidate.Entry.RightTab is not null)
+                return false;
+        }
+
+        var previousLeftActive = LeftActiveTab;
+
+        // 2. ペイン構成とタブ配列の一括更新（Left 解除 → Right 設定の順を厳守）
+        if (targetPane == EditorPaneId.Right)
+        {
+            // SplitRight: 対象タブのみ右ペインへ移動、残りは元の相対順序で左ペインに維持
+            _leftTabs.RemoveAt(sourceIndex);
+            tab.Entry.SetTab(EditorPaneId.Left, null);
+            tab.Pane = EditorPaneId.Right;
+            tab.Entry.SetTab(EditorPaneId.Right, tab);
+            _rightTabs.Add(tab);
+
+            if (_requests.TryGetValue(tab.Entry, out var req))
+                req.MoveWaiter(EditorPaneId.Left, EditorPaneId.Right, tab);
+
+            // 3. 選択状態を確定
+            LeftActiveTab = previousLeftActive is not null && !ReferenceEquals(previousLeftActive, tab)
+                ? previousLeftActive
+                : _leftTabs[Math.Min(sourceIndex, _leftTabs.Count - 1)];
+            RightActiveTab = tab;
+            ActivePane = EditorPaneId.Right;
+        }
+        else if (targetPane == EditorPaneId.Left)
+        {
+            // SplitLeft: 対象タブを左ペインに残し、残り全タブを元の相対順序で右ペインへ移動
+            var movingToRight = new List<TabState>(_leftTabs.Count - 1);
+            for (var i = 0; i < _leftTabs.Count; i++)
+            {
+                if (i != sourceIndex)
+                    movingToRight.Add(_leftTabs[i]);
+            }
+
+            _leftTabs.Clear();
+            _leftTabs.Add(tab);
+
+            foreach (var moved in movingToRight)
+            {
+                moved.Entry.SetTab(EditorPaneId.Left, null);
+                moved.Pane = EditorPaneId.Right;
+                moved.Entry.SetTab(EditorPaneId.Right, moved);
+                _rightTabs.Add(moved);
+
+                if (_requests.TryGetValue(moved.Entry, out var req))
+                    req.MoveWaiter(EditorPaneId.Left, EditorPaneId.Right, moved);
+            }
+
+            // 3. 選択状態を確定
+            LeftActiveTab = tab;
+            RightActiveTab = previousLeftActive is not null && !ReferenceEquals(previousLeftActive, tab)
+                ? previousLeftActive
+                : _rightTabs[Math.Min(sourceIndex, _rightTabs.Count - 1)];
+            ActivePane = EditorPaneId.Left;
+        }
+
+        SelectionEpoch = checked(SelectionEpoch + 1);
+
+        // 4. 最終アクティブタブ確定後に共有画像 LRU 保護を 1 回だけ適用
+        if (LeftActiveTab is { Image.HasHandle: true } leftImg)
+            TouchResidentImage(leftImg.Entry);
+        if (RightActiveTab is { Image.HasHandle: true } rightImg)
+            TouchResidentImage(rightImg.Entry);
+        if (LeftActiveTab is not { Image.HasHandle: true } && RightActiveTab is not { Image.HasHandle: true })
+            TrimResidentImages();
+
+        return true;
+    }
+
     public bool PinTab(TabState tab)
     {
         if (_disposed || !Contains(tab) || !tab.IsPreviewTab)

@@ -3196,6 +3196,251 @@ internal sealed partial class GuiPerformanceProbe
             if (extra is null) break;
             _viewModel.CloseTab(extra);
         }
+        await Frame(ct);
+
+        // 6. #159: 1 ペイン単独タブ無効・タブ順序入れ替え・非アクティブ押下キャンセル選択維持・Released 再判定・タブ閉鎖中断・1 ペイン左右ドロップ分割
+        {
+            var leftTabList = _window.FindControl<ListBox>("TabList")!;
+            var sourceSurface = _window.FindControl<Grid>("SourceSurface")!;
+            var ghostLayer = _window.FindControl<Canvas>("TabDragGhostLayer")!;
+            var insertIndicator = _window.FindControl<Border>("TabDragInsertIndicator")!;
+            var splitPreview = _window.FindControl<Border>("SinglePaneSplitPreviewOverlay")!;
+            var splitPreviewLabel = _window.FindControl<TextBlock>("SinglePaneSplitPreviewLabel")!;
+            var leftDropOverlay = _window.FindControl<Border>("LeftPaneDropOverlay")!;
+            var rightDropOverlay = _window.FindControl<Border>("RightPaneDropOverlay")!;
+
+            void RaisePtr(Control target, PointerEventArgs args)
+            {
+                _scriptedRowPointer = args;
+                try { target.RaiseEvent(args); }
+                finally { _scriptedRowPointer = null; }
+            }
+            Point RootCenter(Control target) => target.TranslatePoint(new Rect(target.Bounds.Size).Center, _window)!.Value;
+            Point RootPoint(Control target, double rx, double ry) =>
+                target.TranslatePoint(new Point(target.Bounds.Width * rx, target.Bounds.Height * ry), _window)!.Value;
+            ListBoxItem FindItem(ListBox list, string fullPath)
+            {
+                var items = (System.Collections.IList)list.ItemsSource!;
+                for (var i = 0; i < items.Count; i++)
+                {
+                    if (items[i] is TabViewModel vm && string.Equals(vm.FullPath, fullPath, StringComparison.OrdinalIgnoreCase))
+                        return (ListBoxItem)list.ContainerFromIndex(i)!;
+                }
+                throw new InvalidOperationException($"Tab item not found: {fullPath}");
+            }
+
+            var firstPath = _viewModel.LeftPane.Tabs[0].FullPath;
+
+            // (a) 1 ペイン単独タブ時はドラッグ無効
+            using (var ptr = new Pointer(100201, PointerType.Mouse, isPrimary: true))
+            {
+                var soloItem = FindItem(leftTabList, firstPath);
+                var soloText = soloItem.GetVisualDescendants().OfType<TextBlock>().First();
+                var p0 = RootCenter(soloText);
+                RaisePtr(soloText, new PointerPressedEventArgs(
+                    soloText, ptr, _window, p0, 0,
+                    new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed),
+                    KeyModifiers.None));
+                RaisePtr(soloText, new PointerEventArgs(
+                    InputElement.PointerMovedEvent, soloText, ptr, _window, p0 + new Point(40, 0), 0,
+                    new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.Other),
+                    KeyModifiers.None));
+                await Frame(ct);
+                require(!_viewModel.IsSplit && mainWindow.IsTabDragIdle && !ghostLayer.IsVisible,
+                    "split-view-tab-drag-single-tab-disabled");
+                RaisePtr(_window, new PointerReleasedEventArgs(
+                    _window, ptr, _window, p0 + new Point(40, 0), 0,
+                    new PointerPointProperties(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased),
+                    KeyModifiers.None, MouseButton.Left));
+            }
+
+            // 3 タブ状態にする（firstPath, secondaryPath, thirdPath）
+            var thirdPath = Path.Combine(Path.GetDirectoryName(secondaryPath)!, "CallSubSymbol.cs");
+            await _viewModel.OpenFilesAsync([secondaryPath, thirdPath], OpenOrigin.Menu);
+            await Frame(ct);
+            await Frame(ct);
+
+            // (b) 非アクティブタブ（firstPath）を押下 → ドラッグ → Esc キャンセルで押下後選択維持
+            //     続けて PointerMoved（No-op）と異なる PointerReleased（右端）で再判定されて入れ替え成功
+            //     さらにドラッグ中の対象タブ閉鎖で非破壊キャンセル
+            var overlaysNonHit = !ghostLayer.IsHitTestVisible && !insertIndicator.IsHitTestVisible
+                && !splitPreview.IsHitTestVisible && !leftDropOverlay.IsHitTestVisible && !rightDropOverlay.IsHitTestVisible;
+            using (var ptr = new Pointer(100202, PointerType.Mouse, isPrimary: true))
+            {
+                var firstItem = FindItem(leftTabList, firstPath);
+                var firstText = firstItem.GetVisualDescendants().OfType<TextBlock>().First();
+                var thirdItem = FindItem(leftTabList, thirdPath);
+                var pFirst = RootCenter(firstText);
+                var pThirdRight = RootPoint(thirdItem, 0.85, 0.5);
+
+                RaisePtr(firstText, new PointerPressedEventArgs(
+                    firstText, ptr, _window, pFirst, 0,
+                    new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed),
+                    KeyModifiers.None));
+                RaisePtr(firstText, new PointerEventArgs(
+                    InputElement.PointerMovedEvent, firstText, ptr, _window, pThirdRight, 0,
+                    new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.Other),
+                    KeyModifiers.None));
+                await Frame(ct);
+                var showedIndicator = mainWindow.IsTabDragActive && insertIndicator.IsVisible && !splitPreview.IsVisible;
+                RaiseSearchKey(_window, new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape });
+                await Frame(ct);
+                var keptSelectionAfterCancel = showedIndicator && mainWindow.IsTabDragIdle && !insertIndicator.IsVisible
+                    && string.Equals(_viewModel.LeftPane.SelectedTab?.FullPath, firstPath, StringComparison.OrdinalIgnoreCase)
+                    && _viewModel.LeftPane.Tabs.Select(t => t.FullPath).SequenceEqual([firstPath, secondaryPath, thirdPath]);
+
+                // PointerMoved は元の位置付近、PointerReleased は 3 番目タブの右端 -> リリース座標で再判定して末尾へ移動
+                RaisePtr(firstText, new PointerPressedEventArgs(
+                    firstText, ptr, _window, pFirst, 0,
+                    new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed),
+                    KeyModifiers.None));
+                RaisePtr(firstText, new PointerEventArgs(
+                    InputElement.PointerMovedEvent, firstText, ptr, _window, pFirst + new Point(10, 0), 0,
+                    new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.Other),
+                    KeyModifiers.None));
+                await Frame(ct);
+                RaisePtr(_window, new PointerReleasedEventArgs(
+                    _window, ptr, _window, pThirdRight, 0,
+                    new PointerPointProperties(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased),
+                    KeyModifiers.None, MouseButton.Left));
+                await Frame(ct);
+                var reorderedByRelease = _viewModel.LeftPane.Tabs.Select(t => t.FullPath)
+                    .SequenceEqual([secondaryPath, thirdPath, firstPath]);
+
+                // 元の順序 [firstPath, secondaryPath, thirdPath] へ戻す
+                AssertReorderBack();
+                void AssertReorderBack()
+                {
+                    var fTab = _viewModel.LeftPane.Tabs.First(t => string.Equals(t.FullPath, firstPath, StringComparison.OrdinalIgnoreCase)).State;
+                    _viewModel.ReorderTab(fTab, 0);
+                }
+                await Frame(ct);
+
+                // ドラッグ中の対象タブ閉鎖 -> 非破壊キャンセル
+                var secItem = FindItem(leftTabList, secondaryPath);
+                var secText = secItem.GetVisualDescendants().OfType<TextBlock>().First();
+                var pSec = RootCenter(secText);
+                RaisePtr(secText, new PointerPressedEventArgs(
+                    secText, ptr, _window, pSec, 0,
+                    new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed),
+                    KeyModifiers.None));
+                RaisePtr(secText, new PointerEventArgs(
+                    InputElement.PointerMovedEvent, secText, ptr, _window, pSec + new Point(40, 0), 0,
+                    new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.Other),
+                    KeyModifiers.None));
+                await Frame(ct);
+                var secVm = _viewModel.LeftPane.Tabs.First(t => string.Equals(t.FullPath, secondaryPath, StringComparison.OrdinalIgnoreCase));
+                _viewModel.CloseTab(secVm);
+                RaisePtr(_window, new PointerReleasedEventArgs(
+                    _window, ptr, _window, RootPoint(sourceSurface, 0.85, 0.5), 0,
+                    new PointerPointProperties(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased),
+                    KeyModifiers.None, MouseButton.Left));
+                await Frame(ct);
+                var closedDuringDragCancelled = mainWindow.IsTabDragIdle && !_viewModel.IsSplit
+                    && _viewModel.LeftPane.Tabs.Select(t => t.FullPath).SequenceEqual([firstPath, thirdPath]);
+
+                require(overlaysNonHit && keptSelectionAfterCancel && reorderedByRelease && closedDuringDragCancelled,
+                    "split-view-tab-drag-reorder-and-cancel-preserves-selection");
+            }
+
+            // (c) 1 ペイン 3 タブでのコード領域中央帯キャンセル・右 40% ドロップ（50% プレビュー）・左 40% ドロップ（50% プレビュー・順序維持）
+            await _viewModel.OpenFilesAsync([secondaryPath], OpenOrigin.Menu);
+            await Frame(ct);
+            await Frame(ct);
+            // 現在 [firstPath, thirdPath, secondaryPath]
+            using (var ptr = new Pointer(100203, PointerType.Mouse, isPrimary: true))
+            {
+                var pCenter = RootPoint(sourceSurface, 0.50, 0.50);
+                var pRight = RootPoint(sourceSurface, 0.85, 0.50);
+                var pLeft = RootPoint(sourceSurface, 0.15, 0.50);
+
+                // 中央 20% 帯はプレビュー非表示・ドロップキャンセル
+                var secItem = FindItem(leftTabList, secondaryPath);
+                var secText = secItem.GetVisualDescendants().OfType<TextBlock>().First();
+                var pSec = RootCenter(secText);
+                RaisePtr(secText, new PointerPressedEventArgs(
+                    secText, ptr, _window, pSec, 0,
+                    new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed),
+                    KeyModifiers.None));
+                RaisePtr(secText, new PointerEventArgs(
+                    InputElement.PointerMovedEvent, secText, ptr, _window, pCenter, 0,
+                    new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.Other),
+                    KeyModifiers.None));
+                await Frame(ct);
+                var centerNoPreview = mainWindow.IsTabDragActive && !splitPreview.IsVisible && !insertIndicator.IsVisible;
+                RaisePtr(_window, new PointerReleasedEventArgs(
+                    _window, ptr, _window, pCenter, 0,
+                    new PointerPointProperties(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased),
+                    KeyModifiers.None, MouseButton.Left));
+                await Frame(ct);
+                var centerCancelled = centerNoPreview && !_viewModel.IsSplit && mainWindow.IsTabDragIdle;
+
+                // 右 40% ドロップ: 50% 右プレビュー確認 -> secondaryPath のみ右ペインへ
+                RaisePtr(secText, new PointerPressedEventArgs(
+                    secText, ptr, _window, pSec, 0,
+                    new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed),
+                    KeyModifiers.None));
+                RaisePtr(secText, new PointerEventArgs(
+                    InputElement.PointerMovedEvent, secText, ptr, _window, pRight, 0,
+                    new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.Other),
+                    KeyModifiers.None));
+                await Frame(ct);
+                var rightPreviewOk = splitPreview.IsVisible
+                    && splitPreviewLabel.Text == UiStrings.DropSplitRight
+                    && Math.Abs(splitPreview.Width - sourceSurface.Bounds.Width * 0.5) < 1.5;
+                RaisePtr(_window, new PointerReleasedEventArgs(
+                    _window, ptr, _window, pRight, 0,
+                    new PointerPointProperties(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased),
+                    KeyModifiers.None, MouseButton.Left));
+                await Frame(ct);
+                var splitRightOk = rightPreviewOk && _viewModel.IsSplit
+                    && _viewModel.ActivePaneId == EditorPaneId.Right
+                    && _viewModel.LeftPane.Tabs.Select(t => t.FullPath).SequenceEqual([firstPath, thirdPath])
+                    && _viewModel.RightPane!.Tabs.Select(t => t.FullPath).SequenceEqual([secondaryPath]);
+
+                // 一度分割解除 -> 左 40% ドロップ: 50% 左プレビュー確認 -> firstPath のみ左ペイン・残り [thirdPath, secondaryPath] を右ペインへ
+                _viewModel.Unsplit();
+                await Frame(ct);
+                var firstItem = FindItem(leftTabList, firstPath);
+                var firstText = firstItem.GetVisualDescendants().OfType<TextBlock>().First();
+                var pFirst = RootCenter(firstText);
+                RaisePtr(firstText, new PointerPressedEventArgs(
+                    firstText, ptr, _window, pFirst, 0,
+                    new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed),
+                    KeyModifiers.None));
+                RaisePtr(firstText, new PointerEventArgs(
+                    InputElement.PointerMovedEvent, firstText, ptr, _window, pLeft, 0,
+                    new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.Other),
+                    KeyModifiers.None));
+                await Frame(ct);
+                var leftPreviewOk = splitPreview.IsVisible
+                    && splitPreviewLabel.Text == UiStrings.DropSplitLeft
+                    && Math.Abs(splitPreview.Width - sourceSurface.Bounds.Width * 0.5) < 1.5;
+                RaisePtr(_window, new PointerReleasedEventArgs(
+                    _window, ptr, _window, pLeft, 0,
+                    new PointerPointProperties(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased),
+                    KeyModifiers.None, MouseButton.Left));
+                await Frame(ct);
+                var splitLeftOk = leftPreviewOk && _viewModel.IsSplit
+                    && _viewModel.ActivePaneId == EditorPaneId.Left
+                    && _viewModel.LeftPane.Tabs.Select(t => t.FullPath).SequenceEqual([firstPath])
+                    && _viewModel.RightPane!.Tabs.Select(t => t.FullPath).SequenceEqual([thirdPath, secondaryPath]);
+
+                require(centerCancelled && splitRightOk && splitLeftOk,
+                    "split-view-tab-drag-single-pane-split-left-right-and-center-cancel");
+            }
+
+            // 後続テスト用に 1 ペイン・firstPath のみに戻す
+            _viewModel.Unsplit();
+            await Frame(ct);
+            while (_viewModel.LeftPane.Tabs.Count > 1)
+            {
+                var extra = _viewModel.LeftPane.Tabs.LastOrDefault(t => !string.Equals(t.FullPath, firstPath, StringComparison.OrdinalIgnoreCase));
+                if (extra is null) break;
+                _viewModel.CloseTab(extra);
+            }
+            await Frame(ct);
+        }
         _editor.TextArea.ClearSelection();
         _editor.CaretOffset = 0;
         _editor.TextArea.Focus();

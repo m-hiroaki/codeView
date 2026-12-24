@@ -300,6 +300,45 @@ internal sealed class SplitViewControlTests
         });
     }
 
+    // SV-18: #159 挿入バー・1 ペイン左右分割プレビュー XAML（IsHitTestVisible=False・Z 順）と文言リソース
+    [Test]
+    public void SV18_XamlDefinesReorderIndicatorSplitPreviewOverlayAndUiStrings()
+    {
+        var mainDoc = XDocument.Load(FindSourceFile("Presentation", "MainWindow.axaml"));
+
+        var ghostLayer = FindByName(mainDoc, "Canvas", "TabDragGhostLayer")!;
+        var previewOverlay = FindByName(mainDoc, "Border", "SinglePaneSplitPreviewOverlay");
+        var previewLabel = FindByName(mainDoc, "TextBlock", "SinglePaneSplitPreviewLabel");
+        var insertIndicator = FindByName(mainDoc, "Border", "TabDragInsertIndicator");
+        var ghostChip = FindByName(mainDoc, "Border", "TabDragGhostChip");
+        var children = ghostLayer.Elements().Select(e => (string?)e.Attributes().FirstOrDefault(a => a.Name == XamlNs + "Name")).ToList();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(ghostLayer.Attribute("IsVisible")?.Value, Is.EqualTo("False"));
+            Assert.That(ghostLayer.Attribute("IsHitTestVisible")?.Value, Is.EqualTo("False"));
+
+            Assert.That(previewOverlay?.Attribute("IsVisible")?.Value, Is.EqualTo("False"));
+            Assert.That(previewOverlay?.Attribute("IsHitTestVisible")?.Value, Is.EqualTo("False"));
+            Assert.That(previewLabel, Is.Not.Null);
+
+            Assert.That(insertIndicator?.Attribute("IsVisible")?.Value, Is.EqualTo("False"));
+            Assert.That(insertIndicator?.Attribute("IsHitTestVisible")?.Value, Is.EqualTo("False"));
+            Assert.That(ghostChip, Is.Not.Null);
+
+            // Z 順（背面 -> 前面）: SinglePaneSplitPreviewOverlay -> TabDragInsertIndicator -> TabDragGhostChip
+            Assert.That(children, Is.EqualTo(new[]
+            {
+                "SinglePaneSplitPreviewOverlay",
+                "TabDragInsertIndicator",
+                "TabDragGhostChip"
+            }));
+
+            Assert.That(UiStrings.DropSplitLeft, Is.EqualTo("左に分割して表示"));
+            Assert.That(UiStrings.DropSplitRight, Is.EqualTo("右に分割して表示"));
+        });
+    }
+
     // レビュー指摘 #5: ObservingTextInputMethodClient が TextArea / TextBox 共通で preedit 開始・確定・リセットを追跡すること
     [Test]
     public void SV09_ObservingTextInputMethodClientTracksPreeditAndReset()

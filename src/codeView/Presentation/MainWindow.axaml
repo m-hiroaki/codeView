@@ -705,6 +705,25 @@
                     </Border>
                     <Canvas x:Name="TabDragGhostLayer" Grid.ColumnSpan="3"
                             IsVisible="False" IsHitTestVisible="False" ClipToBounds="True">
+                        <Border x:Name="SinglePaneSplitPreviewOverlay"
+                                IsVisible="False" IsHitTestVisible="False"
+                                CornerRadius="6"
+                                BorderBrush="{DynamicResource ReadingAccent}" BorderThickness="2"
+                                Background="{DynamicResource DropOverlayInnerBackground}">
+                            <Border HorizontalAlignment="Center" VerticalAlignment="Center"
+                                    Padding="18,10" CornerRadius="8"
+                                    Background="{DynamicResource DropOverlayCardBackground}"
+                                    BorderBrush="{DynamicResource ReadingAccent}" BorderThickness="1"
+                                    BoxShadow="{DynamicResource PopupShadow}">
+                                <TextBlock x:Name="SinglePaneSplitPreviewLabel"
+                                           FontSize="13" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource ReadingForeground}" />
+                            </Border>
+                        </Border>
+                        <Border x:Name="TabDragInsertIndicator"
+                                IsVisible="False" IsHitTestVisible="False"
+                                Width="3" CornerRadius="1.5"
+                                Background="{DynamicResource ReadingAccent}" />
                         <Border x:Name="TabDragGhostChip"
                                 Padding="10,5" CornerRadius="6"
                                 Background="{DynamicResource DropOverlayCardBackground}"

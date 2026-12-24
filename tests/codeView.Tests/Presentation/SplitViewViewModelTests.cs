@@ -607,6 +607,96 @@ internal sealed class SplitViewViewModelTests
         }
     });
 
+    // SV-17: SplitByMovingTab の不正引数拒否時非破壊・SplitLeft 通知順・旧アクティブ検索バー非リーク・Reloading 中の backing _visible 維持
+    [Test]
+    public void SV17_ViewModelSplitByMovingTabPreservesNotificationOrderAndSearchState() => SingleThreadTestContext.Run(async () =>
+    {
+        var fileA = WriteFile("OrderA.cs", "class OrderA { void FindA() {} }\n");
+        var fileB = WriteFile("OrderB.cs", "class OrderB { void FindB() {} }\n");
+        var fileC = WriteFile("OrderC.cs", "class OrderC { void FindC() {} }\n");
+        using var source = new BlockingReadSource();
+        var operations = new AppOperations(new FileReader(source), new AvaloniaEditDocumentAdapter(), new DirectoryReader(source));
+        var settingsStore = new SettingsStore(new(Path.Combine(_tempDir, "portable.json"), Path.Combine(_tempDir, "user.json")));
+        var vm = new MainWindowViewModel(operations, settingsStore);
+
+        using (operations)
+        {
+            await vm.InitializeAsync([]);
+            await vm.OpenFilesAsync([fileA, fileB, fileC], OpenOrigin.Menu);
+            await vm.PendingWork;
+
+            var tabA = vm.LeftPane.Tabs[0].State;
+            var tabB = vm.LeftPane.Tabs[1].State;
+            var tabC = vm.LeftPane.Tabs[2].State;
+
+            // 各タブに検索状態を設定し、C をアクティブ＋表示中にする
+            vm.LeftPane.SelectedTab = vm.LeftPane.Tabs[0];
+            vm.LeftPane.InFileSearch.Query = "FindA";
+            vm.LeftPane.SelectedTab = vm.LeftPane.Tabs[2];
+            vm.LeftPane.InFileSearch.IsVisible = true;
+            vm.LeftPane.InFileSearch.Query = "FindC";
+
+            // 通知順とイベント時点の状態検証
+            var events = new List<string>();
+            vm.RightPaneCreated += right =>
+            {
+                events.Add($"RightPaneCreated:{vm.IsSplit}:{vm.LeftPane.Tabs.Count}:{right.Tabs.Count}");
+                Assert.That(vm.LeftPane.Tabs.Select(t => t.State), Is.EqualTo(new[] { tabA }));
+                Assert.That(right.Tabs.Select(t => t.State), Is.EqualTo(new[] { tabB, tabC }));
+            };
+            vm.ActivePaneChanged += pane => events.Add($"ActivePaneChanged:{pane}");
+
+            // 異常系: 不正 targetPane は検索状態・通知・順序を一切変更せず false
+            Assert.That(vm.SplitByMovingTab(tabA, (EditorPaneId)42), Is.False);
+            Assert.Multiple(() =>
+            {
+                Assert.That(events, Is.Empty);
+                Assert.That(vm.IsSplit, Is.False);
+                Assert.That(vm.LeftPane.InFileSearch.IsVisible, Is.True);
+                Assert.That(vm.LeftPane.InFileSearch.Query, Is.EqualTo("FindC"));
+            });
+
+            // ReorderTab の同期確認
+            Assert.That(vm.ReorderTab(tabC, 1), Is.True);
+            Assert.That(vm.LeftPane.Tabs.Select(t => t.State), Is.EqualTo(new[] { tabA, tabC, tabB }));
+            Assert.That(vm.ReorderTab(tabC, 2), Is.True);
+
+            // C を Reloading 中にして SplitLeft（旧アクティブ C が右へ移動、A は左に残る）
+            source.HoldFileName = "OrderC.cs";
+            var reloadTask = vm.ReloadAsync();
+            await source.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.That(tabC.Status, Is.EqualTo(TabStatus.Reloading));
+
+            Assert.That(vm.SplitByMovingTab(tabA, EditorPaneId.Left), Is.True);
+            Assert.Multiple(() =>
+            {
+                Assert.That(events, Is.EqualTo(new[]
+                {
+                    "RightPaneCreated:True:1:2",
+                    "ActivePaneChanged:Left"
+                }));
+                Assert.That(vm.LeftPane.DisplayedTab, Is.SameAs(tabA));
+                Assert.That(vm.LeftPane.InFileSearch.IsVisible, Is.False, "旧アクティブ C の検索バー表示が左 A へリークしないこと");
+                Assert.That(vm.LeftPane.InFileSearch.Query, Is.EqualTo("FindA"));
+                Assert.That(vm.RightPane!.DisplayedTab, Is.SameAs(tabC));
+            });
+
+            // Reloading 完了後に右ペインの C の検索バー表示要求が復元されること
+            source.Release.Set();
+            await reloadTask;
+            await vm.PendingWork;
+            Assert.Multiple(() =>
+            {
+                Assert.That(vm.RightPane!.InFileSearch.CanOpen, Is.True);
+                Assert.That(vm.RightPane.InFileSearch.IsVisible, Is.True);
+                Assert.That(vm.RightPane.InFileSearch.Query, Is.EqualTo("FindC"));
+            });
+
+            vm.Stop();
+            await vm.PendingWork;
+        }
+    });
+
     private sealed class BlockingReadSource : ISourceAccess, IDisposable
     {
         private readonly SourceAccess _inner = new();
