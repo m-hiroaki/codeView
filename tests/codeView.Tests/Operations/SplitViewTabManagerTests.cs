@@ -463,6 +463,164 @@ internal sealed class SplitViewTabManagerTests
         });
     });
 
+    // SV-14: TabManager.MoveTabToPane の !IsSplit 補完によるケース③④昇格・重複マージ・非同期完了先
+    [Test]
+    public void SV14_MoveTabToPaneSupportsLeftLastTabPromotionDuplicateMergeAndInFlightWaiters() => SingleThreadTestContext.Run(async () =>
+    {
+        // 1. 1 ペイン単独左タブの右移動は引き続き拒否されること
+        using (var load = new Loader())
+        using (var slot = new SemaphoreSlim(1))
+        using (var tabs = new TabManager(load.Load, slot))
+        {
+            var solo = (await tabs.OpenAsync(PathOf("solo.cs"))).Value;
+            Assert.That(tabs.MoveTabToPane(solo, EditorPaneId.Right), Is.False);
+            Assert.That(tabs.IsSplit, Is.False);
+            Assert.That(tabs.LeftTabs, Is.EqualTo(new[] { solo }));
+            Assert.That(load.Calls, Has.Count.EqualTo(1));
+        }
+
+        // 2. ケース③: 2 ペイン左最後 1 タブ（非重複）を右へ移動 -> 右全タブ昇格して 1 ペイン復帰、追加読込 0 回
+        using (var load = new Loader())
+        using (var slot = new SemaphoreSlim(1))
+        using (var tabs = new TabManager(load.Load, slot))
+        {
+            var leftA = (await tabs.OpenAsync(PathOf("a.cs"))).Value;
+            var rightB = (await tabs.OpenAsync(PathOf("b.cs"), targetPane: EditorPaneId.Right)).Value;
+            var rightC = (await tabs.OpenAsync(PathOf("c.cs"), targetPane: EditorPaneId.Right)).Value;
+            var loadsBefore = load.Calls.Count;
+
+            Assert.That(tabs.MoveTabToPane(leftA, EditorPaneId.Right), Is.True);
+            Assert.Multiple(() =>
+            {
+                Assert.That(tabs.IsSplit, Is.False);
+                Assert.That(tabs.ActivePane, Is.EqualTo(EditorPaneId.Left));
+                Assert.That(tabs.LeftActiveTab, Is.SameAs(leftA));
+                Assert.That(tabs.LeftTabs, Is.EqualTo(new[] { rightB, rightC, leftA }));
+                Assert.That(leftA.Pane, Is.EqualTo(EditorPaneId.Left));
+                Assert.That(rightB.Pane, Is.EqualTo(EditorPaneId.Left));
+                Assert.That(rightC.Pane, Is.EqualTo(EditorPaneId.Left));
+                Assert.That(load.Calls.Count, Is.EqualTo(loadsBefore));
+            });
+        }
+
+        // 3. ケース③（読込中）: 進行中 TabLoadRequest の待機先が移動＆昇格して完了採用されること
+        using (var load = new Loader())
+        using (var slot = new SemaphoreSlim(1))
+        using (var tabs = new TabManager(load.Load, slot))
+        {
+            load.HoldName = "wait.cs";
+            var waitTask = tabs.OpenAsync(PathOf("wait.cs"));
+            await load.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var leftWait = tabs.LeftTabs[0];
+            var rightOtherTask = tabs.OpenAsync(PathOf("other.cs"), targetPane: EditorPaneId.Right);
+
+            Assert.That(tabs.MoveTabToPane(leftWait, EditorPaneId.Right), Is.True);
+            Assert.That(tabs.IsSplit, Is.False);
+            Assert.That(leftWait.Pane, Is.EqualTo(EditorPaneId.Left));
+
+            load.Release.Set();
+            var waitResult = await waitTask;
+            var otherResult = await rightOtherTask;
+            Assert.Multiple(() =>
+            {
+                Assert.That(waitResult.Status, Is.EqualTo(OperationStatus.Success));
+                Assert.That(waitResult.Value, Is.SameAs(leftWait));
+                Assert.That(otherResult.Status, Is.EqualTo(OperationStatus.Success));
+                Assert.That(leftWait.Status, Is.EqualTo(TabStatus.Ready));
+                Assert.That(load.Calls.Count(c => c == "wait.cs"), Is.EqualTo(1));
+            });
+        }
+
+        // 4. ケース④: 2 ペイン左最後 1 タブ（重複）を右へ移動 -> 移動元閉鎖・参照数 2→1 非破棄・右昇格・移動先ビュー維持
+        using (var load = new Loader())
+        using (var slot = new SemaphoreSlim(1))
+        using (var tabs = new TabManager(load.Load, slot))
+        {
+            var leftA = (await tabs.OpenAsync(PathOf("dup.cs"))).Value;
+            var rightA = tabs.SplitActiveTabToRight()!;
+            var rightB = (await tabs.OpenAsync(PathOf("b.cs"), targetPane: EditorPaneId.Right)).Value;
+            tabs.SaveView(leftA, new(2, 3), 10, 20);
+            tabs.SaveView(rightA, new(5, 7), 30, 40);
+            var sharedDoc = leftA.File!.Document;
+            var loadsBefore = load.Calls.Count;
+
+            Assert.That(tabs.MoveTabToPane(leftA, EditorPaneId.Right), Is.True);
+            Assert.Multiple(() =>
+            {
+                Assert.That(tabs.IsSplit, Is.False);
+                Assert.That(leftA.IsClosed, Is.True);
+                Assert.That(rightA.IsClosed, Is.False);
+                Assert.That(rightA.Pane, Is.EqualTo(EditorPaneId.Left));
+                Assert.That(rightA.Entry.ReferenceCount, Is.EqualTo(1));
+                Assert.That(sharedDoc.IsReleased, Is.False);
+                Assert.That(tabs.LeftActiveTab, Is.SameAs(rightA));
+                Assert.That(tabs.LeftTabs, Is.EqualTo(new[] { rightA, rightB }));
+                Assert.That(rightA.Position, Is.EqualTo(new TextPosition(5, 7)));
+                Assert.That(rightA.HorizontalOffset, Is.EqualTo(30));
+                Assert.That(rightA.VerticalOffset, Is.EqualTo(40));
+                Assert.That(load.Calls.Count, Is.EqualTo(loadsBefore));
+            });
+        }
+
+        // 5. ケース④（読込中）: 移動元ウェーターのみ Cancelled、移動先タブへ Success 完了
+        using (var load = new Loader())
+        using (var slot = new SemaphoreSlim(1))
+        using (var tabs = new TabManager(load.Load, slot))
+        {
+            load.HoldName = "dupwait.cs";
+            var leftTask = tabs.OpenAsync(PathOf("dupwait.cs"));
+            await load.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var leftTab = tabs.LeftTabs[0];
+            var rightTask = tabs.OpenAsync(PathOf("dupwait.cs"), targetPane: EditorPaneId.Right);
+            var rightTab = tabs.RightTabs[0];
+
+            Assert.That(tabs.MoveTabToPane(leftTab, EditorPaneId.Right), Is.True);
+            Assert.That((await leftTask).Status, Is.EqualTo(OperationStatus.Cancelled));
+            load.Release.Set();
+            var rightResult = await rightTask;
+            Assert.Multiple(() =>
+            {
+                Assert.That(rightResult.Status, Is.EqualTo(OperationStatus.Success));
+                Assert.That(rightResult.Value, Is.SameAs(rightTab));
+                Assert.That(tabs.IsSplit, Is.False);
+                Assert.That(rightTab.Pane, Is.EqualTo(EditorPaneId.Left));
+                Assert.That(rightTab.Status, Is.EqualTo(TabStatus.Ready));
+                Assert.That(load.Calls.Count(c => c == "dupwait.cs"), Is.EqualTo(1));
+            });
+        }
+
+        // 6. ケース②（昇格なし重複マージ: 左右双方向）および右最後 1 タブの左移動復帰
+        using (var load = new Loader())
+        using (var slot = new SemaphoreSlim(1))
+        using (var tabs = new TabManager(load.Load, slot))
+        {
+            var leftA = (await tabs.OpenAsync(PathOf("a.cs"))).Value;
+            var leftB = (await tabs.OpenAsync(PathOf("b.cs"))).Value;
+            var rightA = (await tabs.OpenAsync(PathOf("a.cs"), targetPane: EditorPaneId.Right)).Value;
+            tabs.SaveView(leftA, new(1, 1), 0, 10);
+            tabs.SaveView(rightA, new(4, 2), 15, 80);
+
+            Assert.That(tabs.MoveTabToPane(leftA, EditorPaneId.Right), Is.True);
+            Assert.Multiple(() =>
+            {
+                Assert.That(tabs.IsSplit, Is.True);
+                Assert.That(leftA.IsClosed, Is.True);
+                Assert.That(tabs.RightActiveTab, Is.SameAs(rightA));
+                Assert.That(rightA.Position, Is.EqualTo(new TextPosition(4, 2)));
+                Assert.That(rightA.Entry.ReferenceCount, Is.EqualTo(1));
+            });
+
+            // 右最後 1 タブを左へ移動 -> 自動 1 ペイン復帰
+            Assert.That(tabs.MoveTabToPane(rightA, EditorPaneId.Left), Is.True);
+            Assert.Multiple(() =>
+            {
+                Assert.That(tabs.IsSplit, Is.False);
+                Assert.That(tabs.LeftActiveTab, Is.SameAs(rightA));
+                Assert.That(tabs.LeftTabs, Is.EqualTo(new[] { leftB, rightA }));
+            });
+        }
+    });
+
     private sealed class TrackingDisposable : IDisposable
     {
         public bool Disposed { get; private set; }

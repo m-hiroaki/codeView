@@ -323,4 +323,311 @@ internal sealed class SplitViewViewModelTests
             await vm.PendingWork;
         }
     });
+
+    // SV-14: MoveTabToPane の 4 ケース非破壊 InFileSearch 移管・重複破棄・失敗時保持・仮想 Diff 取得中移動
+    [Test]
+    public void SV14_MoveTabToPaneTransfersAndPreservesInFileSearchAcrossAllCases() => SingleThreadTestContext.Run(async () =>
+    {
+        var fileA = WriteFile("MoveA.cs", "class MoveA { void Alpha() {} }\n");
+        var fileB = WriteFile("MoveB.cs", "class MoveB { void Beta() {} }\n");
+        var fileC = WriteFile("MoveC.cs", "class MoveC { void Gamma() {} }\n");
+
+        // ケース①: Left(2+) -> Right と Right(2+) -> Left の双方向 InFileSearch 移管
+        {
+            var vm = CreateViewModel(out var operations);
+            using (operations)
+            {
+                await vm.InitializeAsync([]);
+                await vm.OpenFilesAsync([fileA, fileB], OpenOrigin.Menu);
+                await vm.PendingWork;
+                await vm.OpenPathInRightPaneAsync(SourcePath.Create(fileC, _tempDir));
+                await vm.PendingWork;
+
+                Assert.That(vm.SetActivePane(EditorPaneId.Left), Is.True);
+                var leftB = vm.LeftPane.Tabs.Single(t => t.FullPath == fileB).State;
+                vm.LeftPane.SelectedTab = vm.LeftPane.Tabs.Single(t => ReferenceEquals(t.State, leftB));
+                vm.LeftPane.InFileSearch.IsVisible = true;
+                vm.LeftPane.InFileSearch.Query = "Beta";
+                vm.LeftPane.InFileSearch.MatchCase = true;
+                vm.LeftPane.InFileSearch.WholeWord = true;
+
+                // Left(2) -> Right
+                Assert.That(vm.MoveTabToPane(leftB, EditorPaneId.Right), Is.True);
+                Assert.Multiple(() =>
+                {
+                    Assert.That(vm.IsSplit, Is.True);
+                    Assert.That(vm.ActivePaneId, Is.EqualTo(EditorPaneId.Right));
+                    Assert.That(vm.RightPane!.DisplayedTab, Is.SameAs(leftB));
+                    Assert.That(vm.RightPane.InFileSearch.IsVisible, Is.True);
+                    Assert.That(vm.RightPane.InFileSearch.Query, Is.EqualTo("Beta"));
+                    Assert.That(vm.RightPane.InFileSearch.MatchCase, Is.True);
+                    Assert.That(vm.RightPane.InFileSearch.WholeWord, Is.True);
+                    Assert.That(vm.LeftPane.InFileSearch.Query, Is.Empty);
+                });
+
+                // Right(2) -> Left
+                Assert.That(vm.MoveTabToPane(leftB, EditorPaneId.Left), Is.True);
+                Assert.Multiple(() =>
+                {
+                    Assert.That(vm.IsSplit, Is.True);
+                    Assert.That(vm.ActivePaneId, Is.EqualTo(EditorPaneId.Left));
+                    Assert.That(vm.LeftPane.DisplayedTab, Is.SameAs(leftB));
+                    Assert.That(vm.LeftPane.InFileSearch.IsVisible, Is.True);
+                    Assert.That(vm.LeftPane.InFileSearch.Query, Is.EqualTo("Beta"));
+                    Assert.That(vm.LeftPane.InFileSearch.MatchCase, Is.True);
+                    Assert.That(vm.LeftPane.InFileSearch.WholeWord, Is.True);
+                });
+
+                // 失敗時非破壊: IntakePaused 中の移動拒否で InFileSearch が一切失われないこと
+                operations.Tabs.SetIntakePaused(true);
+                try
+                {
+                    Assert.That(vm.MoveTabToPane(leftB, EditorPaneId.Right), Is.False);
+                }
+                finally
+                {
+                    operations.Tabs.SetIntakePaused(false);
+                }
+                Assert.Multiple(() =>
+                {
+                    Assert.That(vm.LeftPane.InFileSearch.IsVisible, Is.True);
+                    Assert.That(vm.LeftPane.InFileSearch.Query, Is.EqualTo("Beta"));
+                    Assert.That(vm.LeftPane.InFileSearch.MatchCase, Is.True);
+                    Assert.That(vm.LeftPane.InFileSearch.WholeWord, Is.True);
+                });
+
+                vm.Stop();
+                await vm.PendingWork;
+            }
+        }
+
+        // ケース②: 重複マージ（昇格なし）-> 移動先 InFileSearch を維持し、移動元検索状態は破棄
+        {
+            var vm = CreateViewModel(out var operations);
+            using (operations)
+            {
+                await vm.InitializeAsync([]);
+                await vm.OpenFilesAsync([fileA, fileB], OpenOrigin.Menu);
+                await vm.PendingWork;
+                await vm.OpenPathInRightPaneAsync(SourcePath.Create(fileB, _tempDir));
+                await vm.PendingWork;
+
+                vm.RightPane!.InFileSearch.IsVisible = true;
+                vm.RightPane.InFileSearch.Query = "DestQuery";
+                Assert.That(vm.SetActivePane(EditorPaneId.Left), Is.True);
+                var leftB = vm.LeftPane.Tabs.Single(t => t.FullPath == fileB).State;
+                vm.LeftPane.SelectedTab = vm.LeftPane.Tabs.Single(t => ReferenceEquals(t.State, leftB));
+                vm.LeftPane.InFileSearch.IsVisible = true;
+                vm.LeftPane.InFileSearch.Query = "SrcQuery";
+
+                Assert.That(vm.MoveTabToPane(leftB, EditorPaneId.Right), Is.True);
+                Assert.Multiple(() =>
+                {
+                    Assert.That(vm.IsSplit, Is.True);
+                    Assert.That(vm.ActivePaneId, Is.EqualTo(EditorPaneId.Right));
+                    Assert.That(vm.RightPane.InFileSearch.IsVisible, Is.True);
+                    Assert.That(vm.RightPane.InFileSearch.Query, Is.EqualTo("DestQuery"));
+                    Assert.That(leftB.IsClosed, Is.True);
+                    Assert.That(vm.LeftPane.InFileSearch.Query, Is.Empty);
+                });
+
+                vm.Stop();
+                await vm.PendingWork;
+            }
+        }
+
+        // ケース③: 左最後 1 タブ（非重複）-> 右へ移動で右全タブ昇格し、双方の検索状態を保持
+        {
+            var vm = CreateViewModel(out var operations);
+            using (operations)
+            {
+                await vm.InitializeAsync([]);
+                await vm.OpenFilesAsync([fileA], OpenOrigin.Menu);
+                await vm.PendingWork;
+                await vm.OpenPathInRightPaneAsync(SourcePath.Create(fileB, _tempDir));
+                await vm.PendingWork;
+
+                var leftA = vm.LeftPane.Tabs[0].State;
+                var rightB = vm.RightPane!.Tabs[0].State;
+                vm.LeftPane.InFileSearch.IsVisible = true;
+                vm.LeftPane.InFileSearch.Query = "Alpha";
+                vm.RightPane.InFileSearch.IsVisible = true;
+                vm.RightPane.InFileSearch.Query = "Beta";
+
+                Assert.That(vm.MoveTabToPane(leftA, EditorPaneId.Right), Is.True);
+                Assert.Multiple(() =>
+                {
+                    Assert.That(vm.IsSplit, Is.False);
+                    Assert.That(vm.RightPane, Is.Null);
+                    Assert.That(vm.LeftPane.DisplayedTab, Is.SameAs(leftA));
+                    Assert.That(vm.LeftPane.InFileSearch.Query, Is.EqualTo("Alpha"));
+                    Assert.That(vm.LeftPane.InFileSearch.IsVisible, Is.True);
+                });
+
+                vm.LeftPane.SelectedTab = vm.LeftPane.Tabs.Single(t => ReferenceEquals(t.State, rightB));
+                Assert.That(vm.LeftPane.InFileSearch.Query, Is.EqualTo("Beta"));
+
+                vm.Stop();
+                await vm.PendingWork;
+            }
+        }
+
+        // ケース④: 左最後 1 タブ（重複）-> 閉鎖元検索バー表示が残留せず、移動先の検索状態（非表示含む）を維持
+        {
+            var vm = CreateViewModel(out var operations);
+            using (operations)
+            {
+                await vm.InitializeAsync([]);
+                await vm.OpenFilesAsync([fileA], OpenOrigin.Menu);
+                await vm.PendingWork;
+                Assert.That(vm.ToggleSplit(), Is.True);
+                var leftA = vm.LeftPane.Tabs[0].State;
+                var rightA = vm.RightPane!.Tabs[0].State;
+
+                // 左（閉鎖元）は検索バー表示中、右（移動先）は検索バー非表示
+                vm.LeftPane.InFileSearch.IsVisible = true;
+                vm.LeftPane.InFileSearch.Query = "ClosedLeftQuery";
+                vm.RightPane.InFileSearch.IsVisible = false;
+                vm.RightPane.InFileSearch.Query = "KeepRightQuery";
+
+                Assert.That(vm.MoveTabToPane(leftA, EditorPaneId.Right), Is.True);
+                Assert.Multiple(() =>
+                {
+                    Assert.That(vm.IsSplit, Is.False);
+                    Assert.That(vm.RightPane, Is.Null);
+                    Assert.That(leftA.IsClosed, Is.True);
+                    Assert.That(vm.LeftPane.DisplayedTab, Is.SameAs(rightA));
+                    Assert.That(vm.LeftPane.InFileSearch.IsVisible, Is.False, "閉鎖元タブの検索バー表示状態が残留しないこと");
+                    Assert.That(vm.LeftPane.InFileSearch.Query, Is.EqualTo("KeepRightQuery"));
+                });
+
+                vm.Stop();
+                await vm.PendingWork;
+            }
+        }
+
+        // 1 ペイン単独左タブ移動拒否でも InFileSearch が保持されること + 仮想 Diff 取得中移動
+        {
+            var vm = CreateViewModel(out var operations);
+            using (operations)
+            {
+                await vm.InitializeAsync([]);
+                await vm.OpenFilesAsync([fileA], OpenOrigin.Menu);
+                await vm.PendingWork;
+                var solo = vm.LeftPane.Tabs[0].State;
+                vm.LeftPane.InFileSearch.IsVisible = true;
+                vm.LeftPane.InFileSearch.Query = "KeepSolo";
+
+                Assert.That(vm.MoveTabToPane(solo, EditorPaneId.Right), Is.False);
+                Assert.Multiple(() =>
+                {
+                    Assert.That(vm.LeftPane.InFileSearch.IsVisible, Is.True);
+                    Assert.That(vm.LeftPane.InFileSearch.Query, Is.EqualTo("KeepSolo"));
+                });
+
+                // 仮想 Diff 取得中移動: 移動後も同一 TabState で ApplyDiffDocument を採用
+                var diffRef = new CodeView.Git.GitDiffRef(
+                    CodeView.Git.GitDiffTargetKind.WorkingTreeVsHead, "HEAD", null, "MoveB.cs", "MoveB.cs", "HEAD");
+                var diffTab = operations.Tabs.OpenDiffTab(SourcePath.Create(fileB, _tempDir), diffRef, isPreview: true)!;
+                Assert.That(diffTab.Status, Is.EqualTo(TabStatus.Loading));
+                Assert.That(vm.MoveTabToPane(diffTab, EditorPaneId.Right), Is.True);
+                Assert.That(vm.IsSplit, Is.True);
+                Assert.That(diffTab.Pane, Is.EqualTo(EditorPaneId.Right));
+
+                var diffDoc = new CodeView.Git.GitUnifiedDiffDocument(
+                    CodeView.Git.GitFetchState.Complete, CodeView.Git.GitDiffContentKind.Diff,
+                    1, 1, IsTruncated: false, [], [], [], "utf-8");
+                Assert.That(operations.Tabs.ApplyDiffDocument(diffTab, diffDoc, CodeView.Git.GitDiffContextMode.Compact, isStale: false), Is.True);
+                Assert.That(diffTab.Status, Is.EqualTo(TabStatus.Ready));
+                Assert.That(vm.RightPane!.DisplayedTab, Is.SameAs(diffTab));
+
+                vm.Stop();
+                await vm.PendingWork;
+            }
+        }
+    });
+
+    // PR #158 レビュー指摘 (P2): ケース④で移動先タブが Reloading 中（CanOpen == false で IsVisible == false）でも
+    // backing field の検索バー表示要求が失われず、再読込完了後に再表示されること
+    [Test]
+    public void SV14_Case4PreservesDestinationSearchVisibilityRequestDuringReloading() => SingleThreadTestContext.Run(async () =>
+    {
+        var fileA = WriteFile("ReloadDup.cs", "class ReloadDup { void KeepReloadQuery() {} }\n");
+        using var source = new BlockingReadSource();
+        var operations = new AppOperations(new FileReader(source), new AvaloniaEditDocumentAdapter(), new DirectoryReader(source));
+        var settingsStore = new SettingsStore(new(Path.Combine(_tempDir, "portable.json"), Path.Combine(_tempDir, "user.json")));
+        var vm = new MainWindowViewModel(operations, settingsStore);
+
+        using (operations)
+        {
+            await vm.InitializeAsync([]);
+            await vm.OpenFilesAsync([fileA], OpenOrigin.Menu);
+            await vm.PendingWork;
+
+            Assert.That(vm.ToggleSplit(), Is.True);
+            var leftA = vm.LeftPane.Tabs[0].State;
+            var rightA = vm.RightPane!.Tabs[0].State;
+
+            vm.RightPane.InFileSearch.IsVisible = true;
+            vm.RightPane.InFileSearch.Query = "KeepReloadQuery";
+            vm.RightPane.InFileSearch.MatchCase = true;
+
+            source.HoldFileName = "ReloadDup.cs";
+            var reloadTask = vm.ReloadAsync();
+            await source.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(rightA.Status, Is.EqualTo(TabStatus.Reloading));
+                Assert.That(vm.RightPane.InFileSearch.CanOpen, Is.False);
+                Assert.That(vm.RightPane.InFileSearch.IsVisible, Is.False);
+            });
+
+            // Reloading 中に左最後 1 タブを重複移動（ケース④）
+            Assert.That(vm.MoveTabToPane(leftA, EditorPaneId.Right), Is.True);
+
+            source.Release.Set();
+            await reloadTask;
+            await vm.PendingWork;
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(vm.IsSplit, Is.False);
+                Assert.That(vm.RightPane, Is.Null);
+                Assert.That(vm.LeftPane.DisplayedTab, Is.SameAs(rightA));
+                Assert.That(rightA.Status, Is.EqualTo(TabStatus.Ready));
+                Assert.That(vm.LeftPane.InFileSearch.CanOpen, Is.True);
+                Assert.That(vm.LeftPane.InFileSearch.IsVisible, Is.True, "Reloading 完了後に検索バー表示要求が維持されていること");
+                Assert.That(vm.LeftPane.InFileSearch.Query, Is.EqualTo("KeepReloadQuery"));
+                Assert.That(vm.LeftPane.InFileSearch.MatchCase, Is.True);
+            });
+
+            vm.Stop();
+            await vm.PendingWork;
+        }
+    });
+
+    private sealed class BlockingReadSource : ISourceAccess, IDisposable
+    {
+        private readonly SourceAccess _inner = new();
+        public string? HoldFileName { get; set; }
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public ManualResetEventSlim Release { get; } = new();
+
+        public OperationResult<FileStream> OpenRead(SourcePath path, CancellationToken ct)
+        {
+            if (HoldFileName is not null && Path.GetFileName(path.FullPath) == HoldFileName)
+            {
+                Entered.TrySetResult();
+                Release.Wait(ct);
+            }
+            return _inner.OpenRead(path, ct);
+        }
+
+        public OperationResult<SourceEntry> InspectPath(SourcePath path, CancellationToken ct) => _inner.InspectPath(path, ct);
+        public OperationResult<SourcePath> ResolveDirectory(SourcePath path, CancellationToken ct) => _inner.ResolveDirectory(path, ct);
+        public IEnumerable<SourceEntry> EnumerateChildren(SourcePath path, CancellationToken ct) => _inner.EnumerateChildren(path, ct);
+        public SourceStamp GetStamp(SourcePath path) => _inner.GetStamp(path);
+        public void Dispose() => Release.Dispose();
+    }
 }

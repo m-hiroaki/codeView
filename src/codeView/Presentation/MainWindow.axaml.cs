@@ -389,6 +389,7 @@ internal sealed partial class MainWindow : Window
             checkingTrailClose = false;
             if (!canClose) return;
             _closing = true;
+            CancelTabDrag();
             _rightPaneControl?.DetachAndDispose();
             _rightPaneControl = null;
             _rightPaneHost.Content = null;

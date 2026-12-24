@@ -29,7 +29,7 @@
 | [クイックファイルオープン（実装済 #112）](14-quick-file-open.md) | `FileTreePane` 上部インクリメンタル絞り込み、部分一致＋空白区切り AND・5 段階ランキング・有界 Top-K、`DirectoryReader.WalkFiles`＋有界パスキャッシュ（50,000 件）、`Ctrl+K`/`Cmd+K`・IME・Git Phase 4 排他統合（#112） |
 | [仮想 compile_commands.json 自動生成（Tier 1 実装済 #127）](15-synthetic-compile-commands.md) | `.sln`/`.vcxproj`・`c_cpp_properties.json`・`compile_flags.txt`・`#include` 逆算ハイブリッド、ゼロ Open コスト＆1-Click 有効化、専用キャッシュ分離・公式 DB 自動昇格、macOS スタブ回避・ヘッダオンリー対応、Git Phase 4 排他統合（#127） |
 | [コール階層表示機能（Phase 1 設計案 #126）](16-call-hierarchy.md) | 下部ペイン・サンキー風コールフロー（±1 階層・Avalonia 12 ネイティブ描画）、`CallHierarchyItem` 不透明 `data` 保持・安定識別子、Roslyn `_vs_getProjectContexts`・受け入れゲート、方向別 `fromRanges` URI、LSP 応答上限打ち切り、F12/F1 優先 `_gate` 調停、Git Phase 4 排他統合（#126） |
-| [左右 2 ペイン限定のエディタ分割（Split View 設計案 #121）](17-split-view.md) | 最大 2 ペイン（左右横並び）、`SharedDocumentEntry`＋ペイン別タブ管理（参照カウント解放・重複読込なし）、Diff 全体一意／ペイン間移動・履歴プレビュー枠所属ペイン更新、画像 LRU 表示中最大 2 枚優先保護、狭幅動的最小幅縮退（`SplitLayoutMath`）、右ペイン遅延生成・`DetachAndDispose()`、1 ペイン許容回帰幅（#121） |
+| [左右 2 ペイン限定のエディタ分割（Split View 設計案 #121 / タブドラッグ移動 #157）](17-split-view.md) | 最大 2 ペイン（左右横並び）、`SharedDocumentEntry`＋ペイン別タブ管理（参照カウント解放・重複読込なし）、Diff 全体一意／ペイン間移動・履歴プレビュー枠所属ペイン更新、画像 LRU 表示中最大 2 枚優先保護、狭幅動的最小幅縮退（`SplitLayoutMath`）、右ペイン遅延生成・`DetachAndDispose()`、1 ペイン許容回帰幅（#121）、ペイン間タブドラッグ移動（`TabDragMath`・ウィンドウ内ポインタ制御、#157） |
 | [問題解析用の軽量ログ出力モード（Phase 1 設計案 #147）](18-diagnostic-logging.md) | `Diagnostics` モジュール新設・`ArchUnitNET` 単方向依存、CLI 引数分離（`StartupArguments`）、`[InterpolatedStringHandler]` ゼロコスト判定、有界 `Channel`（2,048 件・`DropWrite`・`AllowSynchronousContinuations=false`）＋適応タイマーフラッシュ、10 MiB / 5 世代・リパースポイント検証・500ms 終了フラッシュ、Phase 1 意味解析優先計装（#147） |
 | [ステータスバーへの意味解析進行中表示（設計案 #151）](19-semantic-progress-status.md) | ステータスバー既存 `Grid.Column="5"` 軽量テキスト表示（ポーリング・アニメーションなし）、`clangd` `backgroundIndexProgress`・`Roslyn` `workspace/projectInitializationComplete` 状態遷移重複排除、`onReset` フック＋`Epoch`/セッション参照ガードによる即時クリア（#151） |
 
@@ -95,7 +95,7 @@ Operationsの将来のCoordinator分割やDocumentNavigatorの分離は実施し
 | クイックファイルオープン（実装済 #112） | 14・02・03・05 | `FileTreePane` 上部絞り込み、`Ctrl+K`/`Cmd+K`、専用 1 枠・120ms デバウンス、50,000 件有界パスキャッシュ＆有界 Top-K フォールバック、Git Phase 4 排他統合 |
 | 仮想 compile_commands.json 自動生成（Tier 1 実装済 #127） | 15・02・03・06・07・12 | 優先順位パイプライン＋ハイブリッド `#include` 逆算、専用 1 枠・キャッシュ分離・公式 DB 自動昇格、1-Click 有効化＆`clangd（推定設定）` 表示、Git Phase 4 排他統合 |
 | コール階層表示機能（Phase 1 設計案 #126） | 16・02・06・12・15 | 下部ペイン・サンキー風コールフロー（±1 階層・Avalonia 12 ネイティブ描画）、`CallHierarchyItem` 不透明 `data`・安定識別子・方向別 `fromRanges` URI、LSP 応答上限打ち切り、F12/F1 優先 `_gate` 調停、Roslyn 固定フィクスチャ受け入れゲート、Git Phase 4 排他統合 |
-| 左右 2 ペイン限定のエディタ分割（Split View 設計案 #121） | 17・02・04・11・12 | 左右 2 ペイン限定・`EditorPaneControl` / `EditorPaneViewModel`・右ペイン遅延生成／`DetachAndDispose()`、`SharedDocumentEntry` 参照カウント共有、Diff 全体一意・履歴プレビュー所属ペイン更新、画像 LRU 表示中最大 2 枚優先保護、狭幅動的最小幅縮退、`Ctrl+\`/`Cmd+\` 配列差吸収・`F6` 切替 |
+| 左右 2 ペイン限定のエディタ分割（Split View 設計案 #121 / タブドラッグ移動 #157） | 17・02・04・11・12 | 左右 2 ペイン限定・`EditorPaneControl` / `EditorPaneViewModel`・右ペイン遅延生成／`DetachAndDispose()`、`SharedDocumentEntry` 参照カウント共有、Diff 全体一意・履歴プレビュー所属ペイン更新、画像 LRU 表示中最大 2 枚優先保護、狭幅動的最小幅縮退、`Ctrl+\`/`Cmd+\` 配列差吸収・`F6` 切替、ペイン間タブドラッグ移動（`TabDragMath`・ウィンドウ内ポインタ制御、#157） |
 | 問題解析用の軽量ログ出力モード（設計案 #147） | 18・02・06・07・08 | `Diagnostics` モジュール新設・`ArchUnitNET` 単方向依存、`StartupArguments` 事前分離、`[InterpolatedStringHandler]` ゼロコスト判定、有界 `Channel`（2,048 件・`DropWrite`）・10 MiB / 5 世代・500ms 終了フラッシュ、Phase 1 意味解析（Roslyn / clangd / LSP `stderr`）優先計装 |
 | 意味解析の進行中ステータス表示（設計案 #151） | 19・02・06 | ステータスバー既存 `Grid.Column="5"` 軽量テキスト表示、`clangd`/`Roslyn` 状態遷移重複排除、`onReset` フック＋`Epoch`/セッション参照ガードによる即時クリア、既存レイヤ維持 |
 

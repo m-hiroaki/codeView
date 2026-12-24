@@ -12,18 +12,34 @@ namespace CodeView.Presentation;
 
 internal sealed partial class MainWindow
 {
+    private enum TabDragPhase { Idle, Pending, Dragging }
+
     private Grid _splitWorkspaceGrid = null!;
     private Grid _leftPaneRoot = null!;
     private GridSplitter _splitViewSplitter = null!;
     private Border _rightPaneContainer = null!;
     private ContentControl _rightPaneHost = null!;
+    private Border _leftPaneDropOverlay = null!;
+    private Border _rightPaneDropOverlay = null!;
+    private Canvas _tabDragGhostLayer = null!;
+    private Border _tabDragGhostChip = null!;
+    private TextBlock _tabDragGhostLabel = null!;
     private EditorPaneControl? _rightPaneControl;
     private double _savedLeftRatio = SplitLayoutLimits.DefaultLeftRatio;
     private Action? _refreshPanelLimits;
     private ObservingTextInputMethodClient? _activeImeClient;
     private bool _isImePreeditActive;
+    private TabDragPhase _tabDragPhase;
+    private IPointer? _tabDragPointer;
+    private TabState? _tabDragTab;
+    private string _tabDragLabel = "";
+    private EditorPaneId _tabDragSourcePane;
+    private Point _tabDragPressOrigin;
+    private EditorPaneId? _tabDragCurrentTarget;
 
     internal EditorPaneControl? RightPaneControl => _rightPaneControl;
+    internal bool IsTabDragIdle => _tabDragPhase == TabDragPhase.Idle;
+    internal bool IsTabDragActive => _tabDragPhase == TabDragPhase.Dragging;
 
     private bool IsRightPaneActive => _viewModel.ActivePaneId == EditorPaneId.Right && _rightPaneControl is not null;
 
@@ -37,6 +53,12 @@ internal sealed partial class MainWindow
         _splitViewSplitter = this.FindControl<GridSplitter>("SplitViewSplitter")!;
         _rightPaneContainer = this.FindControl<Border>("RightPaneContainer")!;
         _rightPaneHost = this.FindControl<ContentControl>("RightPaneHost")!;
+        _leftPaneDropOverlay = this.FindControl<Border>("LeftPaneDropOverlay")!;
+        _rightPaneDropOverlay = this.FindControl<Border>("RightPaneDropOverlay")!;
+        _tabDragGhostLayer = this.FindControl<Canvas>("TabDragGhostLayer")!;
+        _tabDragGhostChip = this.FindControl<Border>("TabDragGhostChip")!;
+        _tabDragGhostLabel = this.FindControl<TextBlock>("TabDragGhostLabel")!;
+        ConfigureTabDrag();
 
         this.FindControl<MenuItem>("SplitEditorMenu")!.InputGesture = new KeyGesture(Key.OemPipe, modifier);
         this.FindControl<MenuItem>("SwitchActivePaneMenu")!.InputGesture = new KeyGesture(Key.F6);
@@ -148,6 +170,198 @@ internal sealed partial class MainWindow
         _viewModel.RightPaneCreated += OnRightPaneCreated;
         _viewModel.RightPaneClosing += OnRightPaneClosing;
         _viewModel.ActivePaneChanged += OnActivePaneChanged;
+        _viewModel.PropertyChanged += (_, change) =>
+        {
+            if (change.PropertyName == nameof(MainWindowViewModel.IsBranchSwitchInProgress)
+                && _viewModel.IsBranchSwitchInProgress)
+            {
+                CancelTabDrag();
+            }
+        };
+    }
+
+    private void ConfigureTabDrag()
+    {
+        var leftTabList = this.FindControl<ListBox>("TabList")!;
+        leftTabList.AddHandler(PointerPressedEvent, (_, args) => TryBeginTabDrag(EditorPaneId.Left, leftTabList, args), RoutingStrategies.Tunnel);
+
+        AddHandler(PointerPressedEvent, OnWindowTabDragSecondaryPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(PointerMovedEvent, OnWindowTabDragPointerMoved, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(PointerReleasedEvent, OnWindowTabDragPointerReleased, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(KeyDownEvent, OnWindowTabDragKeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
+        Deactivated += (_, _) => EndTabDrag();
+        _splitWorkspaceGrid.PointerCaptureLost += (_, _) => EndTabDrag();
+    }
+
+    internal void TryBeginTabDrag(EditorPaneId sourcePane, ListBox tabList, PointerPressedEventArgs args)
+    {
+        if (_closing || !_viewModel.IsSplit || _viewModel.IsBranchSwitchInProgress
+            || _lightboxOverlay.IsVisible || args.ClickCount != 1
+            || !args.GetCurrentPoint(_splitWorkspaceGrid).Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+
+        if (!TryFindDraggableTab(args.Source as Visual, tabList, out var tabVm) || tabVm is null || tabVm.State.IsClosed)
+            return;
+
+        _tabDragPhase = TabDragPhase.Pending;
+        _tabDragPointer = args.Pointer;
+        _tabDragTab = tabVm.State;
+        _tabDragLabel = tabVm.Label;
+        _tabDragSourcePane = sourcePane;
+        _tabDragPressOrigin = args.GetPosition(_splitWorkspaceGrid);
+        _tabDragCurrentTarget = null;
+    }
+
+    private static bool TryFindDraggableTab(Visual? source, Visual stopAt, out TabViewModel? tab)
+    {
+        tab = null;
+        for (var current = source; current is not null && !ReferenceEquals(current, stopAt); current = current.GetVisualParent())
+        {
+            if (current is Button or ScrollBar or Thumb or RepeatButton)
+                return false;
+            if (current is ListBoxItem { Content: TabViewModel vm })
+            {
+                tab = vm;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void OnWindowTabDragSecondaryPointerPressed(object? sender, PointerPressedEventArgs args)
+    {
+        if (_tabDragPhase == TabDragPhase.Idle) return;
+        EndTabDrag();
+    }
+
+    private void OnWindowTabDragPointerMoved(object? sender, PointerEventArgs args)
+    {
+        if (_tabDragPhase == TabDragPhase.Idle || !ReferenceEquals(args.Pointer, _tabDragPointer))
+            return;
+
+        if (_closing || !_viewModel.IsSplit || _viewModel.IsBranchSwitchInProgress
+            || _lightboxOverlay.IsVisible || _tabDragTab is not { IsClosed: false }
+            || !args.GetCurrentPoint(_splitWorkspaceGrid).Properties.IsLeftButtonPressed)
+        {
+            EndTabDrag();
+            return;
+        }
+
+        var pos = args.GetPosition(_splitWorkspaceGrid);
+        if (_tabDragPhase == TabDragPhase.Pending)
+        {
+            if (!TabDragMath.HasExceededDragThreshold(_tabDragPressOrigin, pos))
+                return;
+
+            _tabDragPhase = TabDragPhase.Dragging;
+            args.Pointer.Capture(_splitWorkspaceGrid);
+            _tabDragGhostLabel.Text = _tabDragLabel;
+            _tabDragGhostLayer.IsVisible = true;
+        }
+
+        args.Handled = true;
+        UpdateTabDragVisuals(pos);
+    }
+
+    private void UpdateTabDragVisuals(Point pos)
+    {
+        var chipSize = _tabDragGhostChip.Bounds.Width > 0 && _tabDragGhostChip.Bounds.Height > 0
+            ? _tabDragGhostChip.Bounds.Size
+            : MeasureGhostChip();
+        var chipPos = TabDragMath.ClampChipPosition(pos, chipSize, _splitWorkspaceGrid.Bounds.Size);
+        Canvas.SetLeft(_tabDragGhostChip, chipPos.X);
+        Canvas.SetTop(_tabDragGhostChip, chipPos.Y);
+
+        var target = TabDragMath.ResolveDropTargetPane(
+            _tabDragSourcePane, pos, _leftPaneRoot.Bounds, _rightPaneContainer.Bounds, _viewModel.IsSplit);
+        if (_tabDragCurrentTarget != target)
+        {
+            _tabDragCurrentTarget = target;
+            _leftPaneDropOverlay.IsVisible = target == EditorPaneId.Left;
+            _rightPaneDropOverlay.IsVisible = target == EditorPaneId.Right;
+        }
+
+        Size MeasureGhostChip()
+        {
+            if (_tabDragGhostChip.DesiredSize.Width <= 0 || _tabDragGhostChip.DesiredSize.Height <= 0)
+                _tabDragGhostChip.Measure(Size.Infinity);
+            return _tabDragGhostChip.DesiredSize;
+        }
+    }
+
+    private void OnWindowTabDragPointerReleased(object? sender, PointerReleasedEventArgs args)
+    {
+        if (_tabDragPhase == TabDragPhase.Idle || !ReferenceEquals(args.Pointer, _tabDragPointer))
+            return;
+
+        if (_tabDragPhase == TabDragPhase.Pending)
+        {
+            EndTabDrag();
+            return;
+        }
+
+        var committedTab = _tabDragTab;
+        var targetPane = (args.InitialPressMouseButton == MouseButton.Left
+            && committedTab is { IsClosed: false }
+            && _viewModel.IsSplit && !_closing && !_viewModel.IsBranchSwitchInProgress)
+            ? TabDragMath.ResolveDropTargetPane(
+                _tabDragSourcePane, args.GetPosition(_splitWorkspaceGrid),
+                _leftPaneRoot.Bounds, _rightPaneContainer.Bounds, _viewModel.IsSplit)
+            : null;
+
+        EndTabDrag();
+        args.Handled = true;
+
+        if (targetPane is { } dest && committedTab is not null)
+        {
+            Run(() =>
+            {
+                if (_viewModel.MoveTabToPane(committedTab, dest))
+                    FocusActiveDocument();
+            });
+        }
+    }
+
+    private void OnWindowTabDragKeyDown(object? sender, KeyEventArgs args)
+    {
+        if (_tabDragPhase == TabDragPhase.Idle || args.Key != Key.Escape || args.KeyModifiers != KeyModifiers.None)
+            return;
+
+        var wasDragging = _tabDragPhase == TabDragPhase.Dragging;
+        EndTabDrag();
+        if (wasDragging)
+            args.Handled = true;
+    }
+
+    internal void CancelTabDrag() => EndTabDrag();
+
+    private void EndTabDrag()
+    {
+        if (_tabDragPhase == TabDragPhase.Idle
+            && _tabDragPointer is null
+            && _tabDragTab is null
+            && !_tabDragGhostLayer.IsVisible
+            && !_leftPaneDropOverlay.IsVisible
+            && !_rightPaneDropOverlay.IsVisible)
+        {
+            return;
+        }
+
+        var pointer = _tabDragPointer;
+        _tabDragPhase = TabDragPhase.Idle;
+        _tabDragPointer = null;
+        _tabDragTab = null;
+        _tabDragLabel = "";
+        _tabDragCurrentTarget = null;
+
+        _leftPaneDropOverlay.IsVisible = false;
+        _rightPaneDropOverlay.IsVisible = false;
+        _tabDragGhostLayer.IsVisible = false;
+
+        if (pointer is not null && ReferenceEquals(pointer.Captured, _splitWorkspaceGrid))
+            pointer.Capture(null);
     }
 
     private void OnRightPaneCreated(EditorPaneViewModel rightPane)
@@ -164,6 +378,7 @@ internal sealed partial class MainWindow
 
     private void OnRightPaneClosing(EditorPaneViewModel rightPane)
     {
+        CancelTabDrag();
         _activeImeClient?.Detach();
         _activeImeClient = null;
         _isImePreeditActive = false;

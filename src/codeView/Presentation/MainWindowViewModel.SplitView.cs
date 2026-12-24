@@ -242,26 +242,69 @@ internal sealed partial class MainWindowViewModel
     public bool MoveTabToPane(TabState tab, EditorPaneId targetPane)
     {
         ArgumentNullException.ThrowIfNull(tab);
-        if (_stopping || IsBranchSwitchInProgress) return false;
+        if (_stopping || IsBranchSwitchInProgress || !_tabManager.Contains(tab))
+            return false;
 
-        List<(TabState Target, InFileSearchTransferState State)>? transfers = null;
-        if (IsSplit && tab.Pane == EditorPaneId.Right && targetPane == EditorPaneId.Left && _rightPane is not null)
+        var sourcePane = tab.Pane;
+        if (sourcePane == targetPane)
         {
-            if (_rightPane.InFileSearch.ExtractTabState(tab) is { } state)
-                transfers = [(tab, state)];
-        }
-        else if (IsSplit && tab.Pane == EditorPaneId.Left && targetPane == EditorPaneId.Right
-            && _tabManager.LeftTabs.Count == 1 && _rightPane is not null)
-        {
-            // 左最後の 1 タブを右へ移すと結果的に全右タブが左へ昇格する
-            transfers = CollectAllRightPaneInFileSearchTransfers();
+            if (!_tabManager.MoveTabToPane(tab, targetPane)) return false;
+            SyncTabs();
+            DisplayActiveTab();
+            ActivePaneChanged?.Invoke(ActivePaneId);
+            return true;
         }
 
-        if (!_tabManager.MoveTabToPane(tab, targetPane)) return false;
+        // 1. 読取専用スナップショット（ここでは InFileSearch を一切変更しない）
+        var existingInTarget = tab.Entry.GetTab(targetPane);
+        var willPromoteRightToLeft = IsSplit && sourcePane == EditorPaneId.Left
+            && targetPane == EditorPaneId.Right && _tabManager.LeftTabs.Count == 1;
+        var rightTabsBeforeMove = willPromoteRightToLeft ? _tabManager.RightTabs.ToArray() : null;
 
-        if (transfers is not null)
-            ApplyInFileSearchTransfersToLeft(transfers);
+        // 2. 先に TabManager 側の移動を確定する
+        //    失敗時（_disposed / _faulted / _isIntakePaused / !Contains / 1 ペイン単独左タブ）は検索状態を完全保持したまま終了
+        if (!_tabManager.MoveTabToPane(tab, targetPane))
+            return false;
+
+        // 3. 移動成功後・SyncTabs()（_rightPane 破棄）前に InFileSearch 状態を抽出する
+        List<(TabState Target, InFileSearchTransferState State)>? promotedTransfers = null;
+        InFileSearchTransferState? movedSearch = null;
+
+        if (willPromoteRightToLeft && rightTabsBeforeMove is not null)
+        {
+            promotedTransfers = CollectInFileSearchTransfers(rightTabsBeforeMove);
+            if (existingInTarget is not null)
+                _ = LeftPane.InFileSearch.ExtractTabState(tab); // 重複元タブの検索状態は破棄
+        }
+        else if (existingInTarget is not null)
+        {
+            // 重複マージ時は移動先既存タブの状態を優先維持し、移動元検索状態のみ破棄
+            _ = GetPane(sourcePane).InFileSearch.ExtractTabState(tab);
+        }
+        else
+        {
+            movedSearch = GetPane(sourcePane).InFileSearch.ExtractTabState(tab);
+        }
+
+        // 4. タブ一覧と右ペイン寿命（生成／破棄）を確定
         SyncTabs();
+
+        // 5. 抽出した検索状態を移動先へ取込
+        if (promotedTransfers is not null)
+        {
+            // ケース④: 先に閉鎖元左タブ由来の _visible をクリアしたうえで移管を取り込む。
+            // ExtractTabState は backing field _visible を WasVisible として保存するため、
+            // 移動先タブが Reloading 中（CanOpen == false で IsVisible == false）でも表示要求が維持される。
+            if (existingInTarget is not null)
+                LeftPane.InFileSearch.IsVisible = false;
+            ApplyInFileSearchTransfersToLeft(promotedTransfers);
+        }
+        else if (movedSearch is { } transfer)
+        {
+            GetPane(targetPane).InFileSearch.ImportTabState(
+                tab, transfer, restoreVisibilityIfActive: ReferenceEquals(tab, _tabManager.GetActiveTab(targetPane)));
+        }
+
         DisplayActiveTab();
         ActivePaneChanged?.Invoke(ActivePaneId);
         return true;
@@ -318,11 +361,15 @@ internal sealed partial class MainWindowViewModel
         return result;
     }
 
-    private List<(TabState Target, InFileSearchTransferState State)> CollectAllRightPaneInFileSearchTransfers()
+    private List<(TabState Target, InFileSearchTransferState State)> CollectAllRightPaneInFileSearchTransfers() =>
+        CollectInFileSearchTransfers(_tabManager.RightTabs);
+
+    private List<(TabState Target, InFileSearchTransferState State)> CollectInFileSearchTransfers(
+        IReadOnlyList<TabState> rightTabs)
     {
         var result = new List<(TabState, InFileSearchTransferState)>();
         if (_rightPane is null) return result;
-        foreach (var rt in _tabManager.RightTabs)
+        foreach (var rt in rightTabs)
         {
             if (_rightPane.InFileSearch.ExtractTabState(rt) is { } state)
                 result.Add((rt, state));

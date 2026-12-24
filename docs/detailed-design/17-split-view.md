@@ -1,8 +1,8 @@
-[索引](README.md) / 関連：[02 起動・操作・画面状態](02-runtime-ui.md), [04 本文・タブ・表示](04-documents-tabs.md), [11 Git 連携 Phase 3](11-git-diff.md), [12 Git 連携 Phase 4](12-git-branch-switch.md), [16 コール階層表示機能](16-call-hierarchy.md) / 上位：[基本設計 4.5 節](../basic-design.md#45-左右-2-ペイン限定のエディタ分割split-view121設計案), Issue #121, PR #146
+[索引](README.md) / 関連：[02 起動・操作・画面状態](02-runtime-ui.md), [04 本文・タブ・表示](04-documents-tabs.md), [11 Git 連携 Phase 3](11-git-diff.md), [12 Git 連携 Phase 4](12-git-branch-switch.md), [16 コール階層表示機能](16-call-hierarchy.md) / 上位：[基本設計 4.5 節](../basic-design.md#45-左右-2-ペイン限定のエディタ分割split-view121設計案), Issue #121, PR #146 / Issue #157, PR #158
 
-# 17. 左右 2 ペイン限定のエディタ分割（Split View）（設計案 #121）
+# 17. 左右 2 ペイン限定のエディタ分割（Split View）（設計案 #121 / タブドラッグ移動 #157）
 
-本書は、最大 2 ペイン（左・右の横並び）に限定したエディタ分割表示（Split View）の内部詳細設計を定義する。[基本設計 4.5 節](../basic-design.md#45-左右-2-ペイン限定のエディタ分割split-view121設計案) および PR #146 の基本設計レビュー指摘 4 件・詳細設計レビュー指摘 6 件を反映している。
+本書は、最大 2 ペイン（左・右の横並び）に限定したエディタ分割表示（Split View）の内部詳細設計を定義する。[基本設計 4.5 節](../basic-design.md#45-左右-2-ペイン限定のエディタ分割split-view121設計案)（タブドラッグ移動については 4.5.7 節）および PR #146 の基本設計レビュー指摘 4 件・詳細設計レビュー指摘 6 件、PR #158 の基本設計レビュー指摘 6 件・詳細設計レビュー指摘 3 件を反映している。
 
 ---
 
@@ -14,18 +14,19 @@
 
 | 層・配置先 | 新規／拡張コンポーネント | 責務 |
 | --- | --- | --- |
-| `Operations/` | `TabManager.cs`（拡張） | `EditorPaneId`（`Left`/`Right`）、共有ドキュメント所有層（`SharedDocumentEntry`・参照スロット 2 件）、ペイン別タブリスト、分割／統合／自動 1 ペイン復帰（左 0 件時の昇格含む）、Diff 一意性・移動・履歴プレビュー枠所有、共有画像 LRU（表示中最大 2 枚優先保護）、`ContentEpoch` 同期無効化 |
+| `Operations/` | `TabManager.cs`（拡張） | `EditorPaneId`（`Left`/`Right`）、共有ドキュメント所有層（`SharedDocumentEntry`・参照スロット 2 件）、ペイン別タブリスト、分割／統合／自動 1 ペイン復帰（左 0 件時の昇格含む）、Diff 一意性・移動・履歴プレビュー枠所有、共有画像 LRU（表示中最大 2 枚優先保護）、`ContentEpoch` 同期無効化、`MoveTabToPane` の 1 ペイン単独タブ拒否条件への `!IsSplit` 補完（#157） |
 | `Operations/` | `AppOperations.cs`（拡張） | アクティブペイン基準の既存入口（`CurrentFile` / `Tabs`）維持、ペイン指定 Open／分割／統合／移動の調整入口、Git Phase 4 排他時の両ペイン再同期優先制御 |
 | `Operations/` | `SearchResultNavigator.cs`（軽微拡張） | 検索結果・定義ジャンプ・参照一覧・コール階層ジャンプの適用先をアクティブペインへ接続 |
 | `Documents/` | `DocumentAdapter.cs`（契約確認・必要時軽微補足） | 読み取り専用 `DocumentHandle` を同一 UI スレッド上の複数 `TextEditor` へ接続する際の `ClaimForDisplay()` 冪等性と参照解放契約の明確化 |
 | `Presentation/` | `EditorPaneViewModel.cs`（新規） | 1 ペイン分の表示状態（`Tabs`・`SelectedTab`・`Document`・`ActiveImage`・`ViewEpoch`・`InFileSearch`・`DiffViewer`・構文ハイライト要求・過去リビジョン／不在タブ状態・表示イベント）をカプセル化 |
-| `Presentation/` | `EditorPaneControl.axaml(.cs)`（新規） | 1 ペイン分の再利用 UI 部品（`TabList`・`VirtualRevisionBanner`・`InFileSearchBar`・`SourceSurface`［`TextEditor`・`StickyScrollHeader`・`IdentifierScrollMarkers`］・`MarkdownSurface`・`DiffSurfaceHost`・`ImageSurface`・`MissingOnBranchOverlay`・`GoToLineBar`）および確実な `DetachAndDispose()` |
+| `Presentation/` | `EditorPaneControl.axaml(.cs)`（新規） | 1 ペイン分の再利用 UI 部品（`TabList`・`VirtualRevisionBanner`・`InFileSearchBar`・`SourceSurface`［`TextEditor`・`StickyScrollHeader`・`IdentifierScrollMarkers`］・`MarkdownSurface`・`DiffSurfaceHost`・`ImageSurface`・`MissingOnBranchOverlay`・`GoToLineBar`）、右ペイン `PaneTabList` のタブドラッグ開始フック（#157）、および確実な `DetachAndDispose()`（進行中ドラッグのキャンセル・購読解除含む） |
 | `Presentation/` | `SplitLayoutMath.cs`（新規・GUI 非依存） | 通常幅／狭幅時の有効ペイン最小幅、サイドバー最大幅との調停、`GridSplitter` ドラッグクランプ、分割比率保存・復元、狭幅 Diff 初期モード判定の純粋計算（単体テスト可能） |
-| `Presentation/` | `MainWindowViewModel.cs` / `MainWindowViewModel.Git.cs` / `MainWindowViewModel.ReadingTrail.cs` / `MainWindowViewModel.CallHierarchy.cs`（拡張） | `LeftPane`（常設）・`RightPane`（遅延生成・解除時破棄）・`ActivePane` の調停、既存プロパティのアクティブペイン委譲、タイトルバー／ステータスバー／右サイドバー／コール階層の連動 |
-| `Presentation/` | `MainWindow.axaml` / `MainWindow.axaml.cs` / 各種 partial（拡張） | 中央領域の 3 列構成（`LeftPaneHost`・`SplitViewSplitter`・`RightPaneHost`）、右ペインの遅延生成・即時破棄、アクティブペイン視覚明示、ショートカット（`Ctrl+\`/`Cmd+\` の配列差吸収、`F6`）、タブ・ツリー・クイックオープン・検索結果のコンテキストメニュー |
+| `Presentation/` | `TabDragMath.cs`（新規・GUI 非依存、#157） | 統一座標系（`SplitWorkspaceGrid` 論理 DIP）でのユークリッド距離しきい値判定（`6.0` DIP）、半開区間ペインヒットテスト、ドロップ先解決、タブチップ位置クランプの純粋計算（単体テスト可能） |
+| `Presentation/` | `MainWindowViewModel.cs` / `MainWindowViewModel.Git.cs` / `MainWindowViewModel.ReadingTrail.cs` / `MainWindowViewModel.CallHierarchy.cs` / `MainWindowViewModel.SplitView.cs`（拡張） | `LeftPane`（常設）・`RightPane`（遅延生成・解除時破棄）・`ActivePane` の調停、既存プロパティのアクティブペイン委譲、タイトルバー／ステータスバー／右サイドバー／コール階層の連動、`MoveTabToPane` の `Left ↔ Right` 双方向 `InFileSearch` 移管・重複統合時クリーンアップ補完（#157） |
+| `Presentation/` | `MainWindow.axaml` / `MainWindow.axaml.cs` / 各種 partial（拡張） | 中央領域の 3 列構成（`LeftPaneHost`・`SplitViewSplitter`・`RightPaneHost`）、右ペインの遅延生成・即時破棄、アクティブペイン視覚明示、ショートカット（`Ctrl+\`/`Cmd+\` の配列差吸収、`F6`）、タブ・ツリー・クイックオープン・検索結果のコンテキストメニュー、`MainWindow`（`TopLevel`）での `Tunnel` 一元購読によるウィンドウ内ポインタタブドラッグ状態機械・`SplitWorkspaceGrid` キャプチャ・冪等な `EndTabDrag()`・ドロップハイライト＆タブチップオーバーレイ（#157） |
 | `Presentation/` | `TabViewModel.cs`（軽微拡張） | 所属ペイン（`Pane`）およびタブコンテキストメニュー用コマンド状態（`CanOpenInOtherPane` / `IsMoveOnlyTab`）の公開 |
-| `App.axaml` | テーマリソース（拡張） | Dark / Light テーマ別のアクティブペイン強調ライン・非アクティブペインディム表現用ブラシ定義 |
-| `Resources/` | `UiStrings.resx`（拡張） | 分割・解除・ペイン切替・右／左ペインで開く／移動するメニュー文言およびアクセシビリティ名 |
+| `App.axaml` | テーマリソース（拡張） | Dark / Light テーマ別のアクティブペイン強調ライン・非アクティブペインディム表現用ブラシ定義（#157 のドロップハイライト・タブチップは既存 `DropOverlay*` / `ReadingAccent` / `PopupShadow` リソースを再利用） |
+| `Resources/` | `UiStrings.resx`（拡張） | 分割・解除・ペイン切替・右／左ペインで開く／移動するメニュー文言、アクセシビリティ名、およびタブドラッグ移動ガイド文言（`DropMoveToLeftPane` / `DropMoveToRightPane`、#157） |
 | `Contracts/` / `Files/` / `Search/` / `Navigation/` / `Git/` / `Settings/` | **変更なし** | 既存モジュール・設定 JSON（`schemaVersion = 1`）をそのまま維持する |
 
 ```mermaid
@@ -849,7 +850,7 @@ sequenceDiagram
     MWVM->>MWVM: LeftPane.InFileSearch.ImportTabState() で回収済み検索状態を左ペインへ移管
     MWVM-->>MW: RightPaneClosing イベント通知
     MW->>RPC: DetachAndDispose()
-    Note over RPC: 1. _detached = true<br/>2. Editor.Document = null<br/>3. LineTransformers / BackgroundRenderers / LeftMargins 除去<br/>4. Caret / ScrollOffset / Pointer / ContextMenu イベント全解除<br/>5. ShowMarkdownPreview(false)（MarkView 破棄）<br/>6. DiffSurface.Detach()<br/>7. ImageDisplay.Source = null・画像イベント解除<br/>8. StickyScroll / IdentifierMarkers / GoToLineBar クリア<br/>9. DataContext = null
+    Note over RPC: 1. _detached = true・_host.CancelTabDrag()（冪等キャンセル）<br/>2. Editor.Document = null<br/>3. LineTransformers / BackgroundRenderers / LeftMargins 除去<br/>4. Caret / ScrollOffset / Pointer（_tabDragPointerPressedHandler 含む） / ContextMenu イベント全解除<br/>5. ShowMarkdownPreview(false)（MarkView 破棄）<br/>6. DiffSurface.Detach()<br/>7. ImageDisplay.Source = null・画像イベント解除<br/>8. StickyScroll / IdentifierMarkers / GoToLineBar クリア<br/>9. DataContext = null
     MW->>MW: RightPaneHost.Content = null<br/>SplitViewSplitter.IsVisible = false<br/>SplitWorkspaceGrid 列幅を *,0,0 へ復帰
     MWVM->>RPVM: Dispose()
     MWVM->>MWVM: _rightPane = null<br/>ActivePane = LeftPane 同期・フォーカス復帰
@@ -899,3 +900,393 @@ sequenceDiagram
 | `SV-10` | `ArchitectureRules` | 単体 | 既存 `ArchUnitNET` ルール（`Operations` の UI/Avalonia 非依存等）およびフォルダ／名前空間整合の全通過 |
 | `SV-11` | GUI（`tests/GuiProbe` / 実ウィンドウ） | 結合・受入 | 両 OS 実ウィンドウで 1 ペイン右ペイン未生成確認、2 ペイン分割・`GridSplitter` 最小幅端ドラッグ・`680` DIP＋両サイドバー狭幅レイアウト破綻なし、US / JIS 実機キーボードの `¥`・`\ ろ` キー実値確認、異なるファイル／同一ファイル／Markdown 生+プレビュー／Diff／画像 2 枚併用、`F1`/`F12`/`F2`/`Ctrl+G`/`Ctrl+F`/Trail 連動 |
 | `SV-12` | 性能・リーク | 性能・受入 | 対象 RID ごとの事前固定 `main` ベースライン（コミット SHA・機材記録付き）に対する 8.1 判定式（`max(比率, 絶対値)`）での 1 ペイン起動時間・初期／定常メモリ・`tabs-50x5` 回帰判定（未取得 RID／未測定項目は「未判定」扱い）、大容量画像 2 枚同時表示ピークメモリと解除後回収、分割／解除反復後の右ペイン参照残留なし |
+| `SV-13` | `Presentation`（`TabDragMath`・#157） | 単体 | ユークリッド距離しきい値（`5.99` 未満・`6.0` 軸／斜め `(3.6, 4.8)` 一致・`6.01` 超過、`NaN`/`Infinity` 拒否）、`SplitWorkspaceGrid` 論理 DIP 半開区間 `[X, Right) × [Y, Bottom)` ヒットテスト（左端／上端内・右端／下端外・スプリッタ `6` DIP 上・自ペイン・領域外・負幅／`0` 幅・`isSplit == false`）、タブチップ位置クランプ（端・狭幅・非有限値） |
+| `SV-14` | `Presentation` / `Operations`（`MainWindowViewModel.MoveTabToPane` / `TabManager`・#157） | 単体 | `Left → Right` / `Right → Left` 双方向移動時の `InFileSearch` 双方向移管（`ExtractTabState` / `ImportTabState`）、`TabManager.MoveTabToPane` の `!IsSplit` 補完による 2 ペイン左最後 1 タブ移動（ケース③非重複・ケース④重複マージ双方の到達および 1 ペイン昇格確認）と 1 ペイン単独左タブ拒否、重複タブマージ（移動先既存タブのビュー／検索／画像状態維持、移動元タブ・検索状態破棄、ケース④で移動先既存タブの検索バー非表示時に移動元検索バー表示状態が残留しないこと・`Reloading` 中でも表示要求が失われないこと、`SharedDocumentEntry.ReferenceCount` `2→1` 非破棄、読込中 `TabLoadRequest` の移動元のみ `Cancelled`・移動先 `Success` 完了）、移動失敗時（`_isIntakePaused == true`・1 ペイン単独タブ等）に `InFileSearch` の検索語・オプション・表示状態（`IsVisible`）が一切失われないこと（非破壊順序の保証）、非重複の読込中移動（`MoveWaiter`・追加読込呼出 `0` 回）、仮想 Diff の取得中移動（`TabState` 維持・`ApplyDiffDocument` 採用）、右最後 1 タブ移動による自動 1 ペイン復帰、ブランチ切替中・閉鎖済みタブ拒否 |
+| `SV-15` | `Presentation` / GUI（`MainWindow` / `EditorPaneControl`・#157） | 結合・受入 | `PointerPressed` での選択維持と `Pending → Dragging` 遷移、`Pending` 中に `SplitWorkspaceGrid` 外（ツリー／タイトルバー等）へ出てからしきい値を超えて `Dragging` 遷移するケース、`Pending` 中に `SplitWorkspaceGrid` 外でリリースして `Idle` へ戻るケース、`Pending` 中にウィンドウ外へ出てリリース後に戻った際（`!IsLeftButtonPressed` 検知／`Deactivated`）に `Pending` が残留しないケース、`×` ボタン・スクロールバー・ダブルクリック・右クリックの非干渉、`Esc`／領域外リリース／右クリック／`PointerCaptureLost`／`Deactivated`／`RightPaneClosing`／`DetachAndDispose` 重複発火時の `EndTabDrag()` 冪等性（二重移動なし・オーバーレイ／チップ／キャプチャ／購読の確実解放）、OS ファイルドロップ（`FileDropOverlay`）との非干渉、両 OS ローカル GUI テスト（`./test-gui-mac.sh` / `test-gui-windows.bat`） |
+
+---
+
+## 10. ペイン間のタブドラッグ移動（詳細設計 #157）
+
+本章は、[基本設計 4.5.7 節](../basic-design.md#457-ペイン間のタブドラッグ移動157設計案) および PR #158 レビュー指摘 6 件に基づき、2 ペイン分割表示中のウィンドウ内ポインタベース・タブドラッグ移動（案 A）の内部契約・状態機械・UI 構成・重複マージ／非同期整合・実装段階を定義する。
+
+### 10.1 内部契約・統一座標系・純粋判定関数（`Presentation/TabDragMath.cs`）
+
+- **統一座標系と DPI 一貫性**：
+  - 押下位置・移動位置（`args.GetPosition(_splitWorkspaceGrid)`）、左右ペイン矩形（`_leftPaneRoot.Bounds` / `_rightPaneContainer.Bounds`）、ドロップ先ヒットテスト、およびタブチップ表示座標（`TabDragGhostLayer` は `_splitWorkspaceGrid` の `Grid.ColumnSpan="3"` に配置）のすべてを **`_splitWorkspaceGrid` の論理座標系（Avalonia DIP：デバイス非依存ピクセル）** に統一する。
+  - OS のディスプレイ倍率（100% / 125% / 150% / 200%・Retina・マルチモニタ混在環境）が変わっても、すべての座標・しきい値・矩形が同一論理空間で評価されるため判定結果が一貫する。
+- **しきい値・境界条件**：
+  - 開始しきい値は **ユークリッド距離 `6.0` DIP**（浮動小数点平方根を避け `dx * dx + dy * dy >= 36.0` で判定）。
+  - 境界は `< 6.0` DIP で未開始、`>= 6.0` DIP（`== 6.0` を含む）で開始、非有限値（`NaN` / `Infinity`）は未開始とする。
+  - ペイン領域ヒットテストは **半開区間 `[X, Right) × [Y, Bottom)`** とし、幅 `6` DIP のスプリッタ領域（`SplitViewSplitter`）は左右どちらにも属さないドロップ対象外として二重一致を防ぐ。
+
+```csharp
+using Avalonia;
+using CodeView.Operations;
+
+namespace CodeView.Presentation;
+
+internal static class TabDragMath
+{
+    internal const double DragStartThresholdDip = 6.0;
+    internal const double DragStartThresholdSquaredDip = DragStartThresholdDip * DragStartThresholdDip; // 36.0
+    internal const double ChipOffsetX = 12.0;
+    internal const double ChipOffsetY = 12.0;
+
+    /// <summary>
+    /// 押下原点から現在位置までのユークリッド距離が開始しきい値（6.0 DIP）以上か判定する。
+    /// 非有限座標は安全側として未超過（false）を返す。
+    /// </summary>
+    internal static bool HasExceededDragThreshold(Point origin, Point current)
+    {
+        if (!IsFinite(origin) || !IsFinite(current))
+            return false;
+
+        var dx = current.X - origin.X;
+        var dy = current.Y - origin.Y;
+        return dx * dx + dy * dy >= DragStartThresholdSquaredDip;
+    }
+
+    /// <summary>
+    /// 半開区間 [X, Right) × [Y, Bottom) による矩形内判定。
+    /// 隣接ペインやスプリッタ境界での二重一致を防ぐ。
+    /// </summary>
+    internal static bool ContainsPointHalfOpen(Rect bounds, Point point)
+    {
+        if (!IsFinite(point) || !IsFinite(bounds.X) || !IsFinite(bounds.Y)
+            || !double.IsFinite(bounds.Width) || !double.IsFinite(bounds.Height)
+            || bounds.Width <= 0 || bounds.Height <= 0)
+        {
+            return false;
+        }
+
+        return point.X >= bounds.X && point.X < bounds.Right
+            && point.Y >= bounds.Y && point.Y < bounds.Bottom;
+    }
+
+    /// <summary>
+    /// SplitWorkspaceGrid 論理座標系上のポインタ位置からドロップ先ペインを解決する。
+    /// 1 ペイン時・移動元ペイン上・スプリッタ領域上・領域外・非有限値は null を返す。
+    /// </summary>
+    internal static EditorPaneId? ResolveDropTargetPane(
+        EditorPaneId sourcePane,
+        Point pointerInWorkspace,
+        Rect leftPaneBounds,
+        Rect rightPaneBounds,
+        bool isSplit)
+    {
+        if (!isSplit || !IsFinite(pointerInWorkspace))
+            return null;
+
+        return sourcePane switch
+        {
+            EditorPaneId.Left when ContainsPointHalfOpen(rightPaneBounds, pointerInWorkspace) => EditorPaneId.Right,
+            EditorPaneId.Right when ContainsPointHalfOpen(leftPaneBounds, pointerInWorkspace) => EditorPaneId.Left,
+            _ => null
+        };
+    }
+
+    /// <summary>
+    /// ポインタ追従タブチップの左上座標を SplitWorkspaceGrid 範囲内へクランプする。
+    /// </summary>
+    internal static Point ClampChipPosition(Point pointerInWorkspace, Size chipSize, Size workspaceSize)
+    {
+        if (!IsFinite(pointerInWorkspace))
+            return default;
+
+        var chipWidth = double.IsFinite(chipSize.Width) && chipSize.Width > 0 ? chipSize.Width : 0;
+        var chipHeight = double.IsFinite(chipSize.Height) && chipSize.Height > 0 ? chipSize.Height : 0;
+        var maxX = double.IsFinite(workspaceSize.Width) ? Math.Max(0, workspaceSize.Width - chipWidth) : 0;
+        var maxY = double.IsFinite(workspaceSize.Height) ? Math.Max(0, workspaceSize.Height - chipHeight) : 0;
+
+        return new Point(
+            Math.Clamp(pointerInWorkspace.X + ChipOffsetX, 0, maxX),
+            Math.Clamp(pointerInWorkspace.Y + ChipOffsetY, 0, maxY));
+    }
+
+    private static bool IsFinite(Point point) => double.IsFinite(point.X) && double.IsFinite(point.Y);
+}
+```
+
+### 10.2 クリック選択・ドラッグ状態機械とポインタキャプチャ・冪等終了処理
+
+`MainWindow.SplitView.cs` にウィンドウ単位のタブドラッグ状態を 1 組だけ保持する。
+
+```csharp
+private enum TabDragPhase { Idle, Pending, Dragging }
+
+private TabDragPhase _tabDragPhase;
+private IPointer? _tabDragPointer;
+private TabState? _tabDragTab;
+private EditorPaneId _tabDragSourcePane;
+private Point _tabDragPressOrigin;
+private EditorPaneId? _tabDragCurrentTarget;
+```
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Pending : PointerPressed（左単発・除外対象外・IsSplit）\n※選択は ListBox 標準でそのまま確定\n※キャプチャ未取得
+    Pending --> Idle : MainWindow Tunnel Released / !IsLeftButtonPressed\n/ 非左ボタン / 別ポインタ / Esc / Deactivated\n/ RightPaneClosing / ブランチ切替 / タブ閉鎖
+    Pending --> Dragging : MainWindow Tunnel PointerMoved\n（SplitWorkspaceGrid 外含む・距離 >= 6.0 DIP）\n※SplitWorkspaceGrid で Capture 取得・チップ表示
+    Dragging --> Dragging : MainWindow Tunnel PointerMoved\n※チップ追従・反対側ペインのみハイライト
+    Dragging --> Idle : MainWindow Tunnel Released → 1) 確定可否と移動先を退避\n2) EndTabDrag()（先に Idle 化・非表示・Capture 解放）\n3) 移動先ありなら MoveTabToPane()
+    Dragging --> Idle : Esc / 右クリック / CaptureLost / Deactivated\n/ RightPaneClosing / ブランチ切替 / Closing\n→ EndTabDrag()（押下時の選択状態は維持）
+```
+
+#### イベント経路・除外判定・再入安全
+
+1. **タブ押下フック（左 `TabList` / 右 `PaneTabList`）**：
+   - `PointerPressedEvent` を `RoutingStrategies.Tunnel`（`handledEventsToo: false`）で購読する。
+   - `TryFindDraggableTab(Visual? source, Visual stopAt, out TabViewModel? tab)` が `source` から `stopAt`（`ListBox`）までビジュアルツリーを遡る。途中で `Button`（閉じるボタン `×`）または `ScrollBar` / `Thumb` / `RepeatButton` に到達した場合は即座に `false` を返し、`ListBoxItem { Content: TabViewModel vm }` に到達した場合のみ `true` を返す。
+   - 開始前提ガード：`!_closing && _viewModel.IsSplit && !_viewModel.IsBranchSwitchInProgress && !_lightboxOverlay.IsVisible && args.ClickCount == 1 && args.GetCurrentPoint(_splitWorkspaceGrid).Properties.IsLeftButtonPressed`。
+   - **重要**：`PointerPressed` では `args.Handled = true` にせず、ポインタキャプチャも取得しない。そのため `ListBox` 標準のタブ選択・ペインアクティブ化・`×` ボタン押下・ダブルクリック（プレビュータブ固定）・右クリック（コンテキストメニュー）を一切妨げない。
+   - 押下時は `_tabDragPhase = TabDragPhase.Pending`、`_tabDragPointer = args.Pointer`、`_tabDragTab = tab.State`、`_tabDragSourcePane = sourcePane`、`_tabDragPressOrigin = args.GetPosition(_splitWorkspaceGrid)` のみを記録する。
+
+2. **移動・リリース・キャンセルフック（`MainWindow`［`TopLevel`］一元購読＋`_splitWorkspaceGrid` キャプチャ）**：
+   - `Pending` 中はポインタキャプチャを取得しないため、最初の移動イベントが `SplitWorkspaceGrid` の外（ファイルツリー・タイトルバー・右サイドバー・ステータスバー等）で発生しても取りこぼさないよう、`Pending` / `Dragging` の追跡イベントは **`MainWindow`（`TopLevel`）側で `RoutingStrategies.Tunnel`・`handledEventsToo: true` で一元購読**する。
+
+| 購読先 | イベント / 経路 | 処理内容・対象ポインタ照合 |
+| --- | --- | --- |
+| `MainWindow`（`TopLevel`） | `PointerMovedEvent`（`Tunnel`, `handledEventsToo: true`） | 先頭で `if (_tabDragPhase == TabDragPhase.Idle \|\| !ReferenceEquals(args.Pointer, _tabDragPointer)) return;`。`!_viewModel.IsSplit \|\| _closing \|\| _viewModel.IsBranchSwitchInProgress \|\| _tabDragTab is not { IsClosed: false } \|\| !args.GetCurrentPoint(_splitWorkspaceGrid).Properties.IsLeftButtonPressed` なら `EndTabDrag()`。`Pending` で `HasExceededDragThreshold(_tabDragPressOrigin, args.GetPosition(_splitWorkspaceGrid))` が `true` なら `Dragging` へ遷移し `_splitWorkspaceGrid` で `Capture` 取得＋タブチップ表示＋`args.Handled = true`。`Dragging` ならチップ追従＋ドロップハイライト更新＋`args.Handled = true` |
+| `MainWindow`（`TopLevel`） | `PointerReleasedEvent`（`Tunnel`, `handledEventsToo: true`） | 先頭で `Idle` または別ポインタを即時無視。`Pending` なら `EndTabDrag()` のみ呼び `args.Handled` は設定しない（通常クリック操作を妨げない）。`Dragging` ならローカル退避 → `EndTabDrag()` 完了 → `args.Handled = true` → 移動先ありなら `MoveTabToPane()` |
+| `MainWindow`（`TopLevel`） | `PointerPressedEvent`（`Tunnel`, `handledEventsToo: true`） | `Pending` / `Dragging` 中に右ボタン等の非左ボタンまたは別ポインタの押下を検知した場合は `EndTabDrag()`（通常の右クリックメニュー等は妨げない） |
+| `MainWindow`（`TopLevel`） | `KeyDownEvent`（`Tunnel`, `handledEventsToo: true`） | `Pending` / `Dragging` 中に `Key.Escape && KeyModifiers.None` を受けたら `EndTabDrag()`（`Dragging` 時は `args.Handled = true` にしてファイル内検索や GoToLine を誤って閉じない） |
+| `_splitWorkspaceGrid` | `PointerCaptureLostEvent` | `Dragging` 遷移時にキャプチャ取得する常設コンテナ側で監視し、`EndTabDrag()` を呼ぶ（仮想化対象の `ListBoxItem` や破棄対象の `EditorPaneControl` にはキャプチャを持たせない） |
+| `MainWindow` / 状態遷移 | `Deactivated`・`Closing`・`OnRightPaneClosing`・Git ブランチ切替開始 | すべて `EndTabDrag()` を呼ぶ |
+
+   - **`Pending` 中に `SplitWorkspaceGrid` 外・ウィンドウ外へ出た場合の挙動保証**：
+     - **Grid 外へ出てからしきい値（`6.0` DIP）超過**：`MainWindow` の `Tunnel` `PointerMoved` が受信し、`args.GetPosition(_splitWorkspaceGrid)`（Grid 外でも有効な論理 DIP 座標を返す）で判定して `Dragging` へ遷移し `_splitWorkspaceGrid` へキャプチャを取得する。
+     - **Grid 外（ウィンドウ内）でリリース**：`MainWindow` の `Tunnel` `PointerReleased` が受信し、`EndTabDrag()` で `Idle` へ戻す（`args.Handled` は設定しない）。
+     - **ウィンドウ外へ出てリリース後に戻る**：キャプチャ未取得のためリリース自体は届かないが、別アプリ操作時は `MainWindow.Deactivated` で `EndTabDrag()`、そのままウィンドウへ戻った場合は次の `MainWindow` `Tunnel` `PointerMoved` の `!IsLeftButtonPressed` チェックで即座に `EndTabDrag()` され、`Pending` の残留を確実に防ぐ（画面端での素早いドラッグの誤キャンセルを避けるため `PointerExited` ではキャンセルしない）。
+   - **ドロップ確定の実行順（`Dragging` 中の `PointerReleased`）**：
+     1. 確定可否と移動先をローカル変数へ退避する：
+        `var committedTab = _tabDragTab;`
+        `var targetPane = (args.InitialPressMouseButton == MouseButton.Left && committedTab is { IsClosed: false } && _viewModel.IsSplit && !_closing && !_viewModel.IsBranchSwitchInProgress) ? TabDragMath.ResolveDropTargetPane(_tabDragSourcePane, args.GetPosition(_splitWorkspaceGrid), _leftPaneRoot.Bounds, _rightPaneContainer.Bounds, _viewModel.IsSplit) : null;`
+     2. **移動実行前に必ず `EndTabDrag()` を完了する**（先に `Idle` 化・オーバーレイ非表示・キャプチャ解放を済ませるため、同期的な `PointerCaptureLost` や `MoveTabToPane` による `OnRightPaneClosing` 再入が無操作になる）。
+     3. `args.Handled = true`。
+     4. `if (targetPane is { } dest && committedTab is not null) Run(() => { if (_viewModel.MoveTabToPane(committedTab, dest)) FocusActiveDocument(); });`
+   - 押下時に確定した移動元ペイン上の選択状態はキャンセル時も維持し、巻き戻さない。
+
+3. **冪等な終了処理 `EndTabDrag()`（C# 設計表記）**：
+
+```csharp
+internal void CancelTabDrag() => EndTabDrag();
+
+private void EndTabDrag()
+{
+    if (_tabDragPhase == TabDragPhase.Idle
+        && _tabDragPointer is null
+        && _tabDragTab is null
+        && !_tabDragGhostLayer.IsVisible
+        && !_leftPaneDropOverlay.IsVisible
+        && !_rightPaneDropOverlay.IsVisible)
+    {
+        return;
+    }
+
+    // 1. 先に状態を Idle 化し一時参照をクリア（Capture(null) の同期 PointerCaptureLost 再入を無害化）
+    var pointer = _tabDragPointer;
+    _tabDragPhase = TabDragPhase.Idle;
+    _tabDragPointer = null;
+    _tabDragTab = null;
+    _tabDragCurrentTarget = null;
+
+    // 2. オーバーレイ・タブチップを非表示化
+    _leftPaneDropOverlay.IsVisible = false;
+    _rightPaneDropOverlay.IsVisible = false;
+    _tabDragGhostLayer.IsVisible = false;
+
+    // 3. _splitWorkspaceGrid がキャプチャを保持中なら解放
+    if (pointer is not null && ReferenceEquals(pointer.Captured, _splitWorkspaceGrid))
+        pointer.Capture(null);
+}
+```
+
+### 10.3 UI 構造・テーマリソース・文言リソース
+
+- **`MainWindow.axaml`（`SplitWorkspaceGrid` 内に追加。`RightPaneContainer` の直後・`WelcomeBackground` の手前）**：
+  - 全要素を初期 `IsVisible="False"` かつ `IsHitTestVisible="False"` とし、1 ペイン時や通常表示時のレイアウト・ヒットテスト・OS ファイルドロップ（`FileDropOverlay`）に影響させない。
+  - テーマ配色は既存の Dark / Light リソース（`DropOverlayInnerBackground`・`DropOverlayCardBackground`・`ReadingAccent`・`ReadingForeground`・`PopupShadow`）を再利用し、新規ブラシ追加を最小限にする。
+
+```xml
+<Border x:Name="LeftPaneDropOverlay" Grid.Column="0"
+        IsVisible="False" IsHitTestVisible="False"
+        Margin="2" CornerRadius="6"
+        BorderBrush="{DynamicResource ReadingAccent}" BorderThickness="2"
+        Background="{DynamicResource DropOverlayInnerBackground}">
+    <Border HorizontalAlignment="Center" VerticalAlignment="Center"
+            Padding="18,10" CornerRadius="8"
+            Background="{DynamicResource DropOverlayCardBackground}"
+            BorderBrush="{DynamicResource ReadingAccent}" BorderThickness="1"
+            BoxShadow="{DynamicResource PopupShadow}">
+        <TextBlock Text="{resources:UiText DropMoveToLeftPane}"
+                   FontSize="13" FontWeight="SemiBold"
+                   Foreground="{DynamicResource ReadingForeground}" />
+    </Border>
+</Border>
+<Border x:Name="RightPaneDropOverlay" Grid.Column="2"
+        IsVisible="False" IsHitTestVisible="False"
+        Margin="2" CornerRadius="6"
+        BorderBrush="{DynamicResource ReadingAccent}" BorderThickness="2"
+        Background="{DynamicResource DropOverlayInnerBackground}">
+    <Border HorizontalAlignment="Center" VerticalAlignment="Center"
+            Padding="18,10" CornerRadius="8"
+            Background="{DynamicResource DropOverlayCardBackground}"
+            BorderBrush="{DynamicResource ReadingAccent}" BorderThickness="1"
+            BoxShadow="{DynamicResource PopupShadow}">
+        <TextBlock Text="{resources:UiText DropMoveToRightPane}"
+                   FontSize="13" FontWeight="SemiBold"
+                   Foreground="{DynamicResource ReadingForeground}" />
+    </Border>
+</Border>
+<Canvas x:Name="TabDragGhostLayer" Grid.ColumnSpan="3"
+        IsVisible="False" IsHitTestVisible="False" ClipToBounds="True">
+    <Border x:Name="TabDragGhostChip"
+            Padding="10,5" CornerRadius="6"
+            Background="{DynamicResource DropOverlayCardBackground}"
+            BorderBrush="{DynamicResource ReadingAccent}" BorderThickness="1"
+            BoxShadow="{DynamicResource PopupShadow}">
+        <TextBlock x:Name="TabDragGhostLabel" FontSize="12" MaxWidth="230"
+                   TextTrimming="CharacterEllipsis"
+                   Foreground="{DynamicResource ReadingForeground}" />
+    </Border>
+</Canvas>
+```
+
+- **`Resources/UiStrings.resx` 追加キー**：
+  - `DropMoveToLeftPane`：`左ペインへ移動`
+  - `DropMoveToRightPane`：`右ペインへ移動`
+
+### 10.4 `TabManager.MoveTabToPane` の補完と `MainWindowViewModel.MoveTabToPane` の非破壊状態移管
+
+#### A. `Operations/TabManager.cs`（1 行条件補完）
+
+現行の `TabManager.MoveTabToPane` は、コメント上「1 ペイン（左に 1 タブのみ）」の拒否を意図しているにもかかわらず条件に `!IsSplit` が欠落しているため、2 ペイン表示中に左最後 1 タブを右へ移動するケース③④（右全タブを左へ昇格して 1 ペイン復帰）へ到達できない。以下へ最小修正する（データ構造・依存方向・公開 API は不変）。
+
+```csharp
+// 1 ペイン（左に 1 タブのみ）で右へ移動しようとした場合は空の左ペインを作らない
+// 2 ペイン（IsSplit == true）時は重複統合 Close(tab) / PromoteRightPaneToLeft で右全タブを左へ昇格させる
+if (!IsSplit && sourcePane == EditorPaneId.Left && targetPane == EditorPaneId.Right && sourceList.Count <= 1)
+    return false;
+```
+
+#### B. `MainWindowViewModel.MoveTabToPane`（失敗時非破壊の 4 ケース網羅アルゴリズム）
+
+現行の `MainWindowViewModel.MoveTabToPane` は「左（2 件以上）→右」の `InFileSearch` 移管と重複マージ時の検索状態破棄が不足している。さらに移動前に `ExtractTabState` を呼ぶと、`_tabManager.MoveTabToPane` が `_disposed` / `_faulted` / `_isIntakePaused` / `!Contains` 等で `false` を返した場合に元ペインの検索状態が失われてしまう。
+
+`_tabManager.MoveTabToPane` 自体は `_rightPane` を破棄しない（破棄は後続の `SyncTabs()` → `EnsureRightPaneLifecycle()` で実行される）こと、および `InFileSearchViewModel._tabs` が `TabState` 参照キー（`tab.Pane` 非依存）であることを利用し、**「読取専用スナップショット → `_tabManager.MoveTabToPane` 確定（失敗時は即時 `return false`） → `InFileSearch` 抽出 → `SyncTabs()` → `InFileSearch` 取込」** の非破壊順序を採用する。
+
+| ケース | 前提条件 | 移動確定後の `InFileSearch` 抽出（`SyncTabs()` 前） | `_tabManager.MoveTabToPane` の挙動 | `SyncTabs()` 後の `InFileSearch` 取込 |
+| --- | --- | --- | --- | --- |
+| ① 非重複・通常移動 | `existingInTarget == null` かつ `!willPromoteRightToLeft` | `ExtractTabState(tab)`（元ペイン）を退避 | スロット付替え、`TabLoadRequest.MoveWaiter`、移動元が右最後 1 件なら自動 1 ペイン復帰 | 退避した検索状態を移動先ペイン（`targetPane`）へ `ImportTabState` |
+| ② 重複マージ・昇格なし | `existingInTarget != null` かつ `!willPromoteRightToLeft` | 元ペインの `ExtractTabState(tab)` を**呼出して破棄**（移動先既存タブへ上書きしない） | 元タブを `Close(tab)`（`ReferenceCount` `2→1` 非破棄、読込中は `CancelWaiter(sourcePane)` のみ）、`existingInTarget` をアクティブ化 | なし（移動先既存タブのビュー・検索状態をそのまま維持） |
+| ③ 非重複・左最後 1 件→右（右全タブ昇格） | `existingInTarget == null` かつ `willPromoteRightToLeft` | `rightTabsBeforeMove` 全件を `_rightPane.InFileSearch` から抽出退避（`tab` 自身は左に留まるため抽出不要） | 右全タブを左へ昇格、1 ペイン復帰、`tab` を `LeftActiveTab` に設定 | 退避した右全タブの検索状態を `LeftPane.InFileSearch` へ `ImportTabState` |
+| ④ 重複マージ・左最後 1 件→右（右全タブ昇格） | `existingInTarget != null` かつ `willPromoteRightToLeft` | `rightTabsBeforeMove` 全件（`existingInTarget` 含む）を `_rightPane.InFileSearch` から抽出退避。さらに `LeftPane.InFileSearch.ExtractTabState(tab)` を**呼出して破棄** | `tab` を `Close(tab)`（`ReferenceCount` `2→1`、左ウェーター `Cancelled`）、右全タブを左へ昇格、`existingInTarget` を `LeftActiveTab` に設定 | 先に `LeftPane.InFileSearch.IsVisible = false` で閉鎖元左タブ由来の `_visible` をクリアしてから `ApplyInFileSearchTransfersToLeft` を実行する（`ExtractTabState` は backing field `_visible` を保存するため、`Reloading` 中でも表示要求が維持される） |
+
+```csharp
+public bool MoveTabToPane(TabState tab, EditorPaneId targetPane)
+{
+    ArgumentNullException.ThrowIfNull(tab);
+    if (_stopping || IsBranchSwitchInProgress || !_tabManager.Contains(tab))
+        return false;
+
+    var sourcePane = tab.Pane;
+    if (sourcePane == targetPane)
+    {
+        if (!_tabManager.MoveTabToPane(tab, targetPane)) return false;
+        SyncTabs();
+        DisplayActiveTab();
+        ActivePaneChanged?.Invoke(ActivePaneId);
+        return true;
+    }
+
+    // 1. 読取専用スナップショット（ここでは InFileSearch を一切変更しない）
+    var existingInTarget = tab.Entry.GetTab(targetPane);
+    var willPromoteRightToLeft = IsSplit && sourcePane == EditorPaneId.Left
+        && targetPane == EditorPaneId.Right && _tabManager.LeftTabs.Count == 1;
+    var rightTabsBeforeMove = willPromoteRightToLeft ? _tabManager.RightTabs.ToArray() : null;
+
+    // 2. 先に TabManager 側の移動を確定する
+    //    失敗時（_disposed / _faulted / _isIntakePaused / !Contains / 1 ペイン単独左タブ）は検索状態を完全保持したまま終了
+    if (!_tabManager.MoveTabToPane(tab, targetPane))
+        return false;
+
+    // 3. 移動成功後・SyncTabs()（_rightPane 破棄）前に InFileSearch 状態を抽出する
+    List<(TabState Target, InFileSearchTransferState State)>? promotedTransfers = null;
+    InFileSearchTransferState? movedSearch = null;
+
+    if (willPromoteRightToLeft && rightTabsBeforeMove is not null)
+    {
+        promotedTransfers = CollectInFileSearchTransfers(rightTabsBeforeMove);
+        if (existingInTarget is not null)
+            _ = LeftPane.InFileSearch.ExtractTabState(tab); // 重複元タブの検索状態は破棄
+    }
+    else if (existingInTarget is not null)
+    {
+        // 重複マージ時は移動先既存タブの状態を優先維持し、移動元検索状態のみ破棄
+        _ = GetPane(sourcePane).InFileSearch.ExtractTabState(tab);
+    }
+    else
+    {
+        movedSearch = GetPane(sourcePane).InFileSearch.ExtractTabState(tab);
+    }
+
+    // 4. タブ一覧と右ペイン寿命（生成／破棄）を確定
+    SyncTabs();
+
+    // 5. 抽出した検索状態を移動先へ取込
+    if (promotedTransfers is not null)
+    {
+        // ケース④: 先に閉鎖元左タブ由来の _visible をクリアしたうえで移管を取り込む。
+        // ExtractTabState は backing field _visible を WasVisible として保存するため、
+        // 移動先タブが Reloading 中（CanOpen == false で IsVisible == false）でも表示要求が維持される。
+        if (existingInTarget is not null)
+            LeftPane.InFileSearch.IsVisible = false;
+        ApplyInFileSearchTransfersToLeft(promotedTransfers);
+    }
+    else if (movedSearch is { } transfer)
+    {
+        GetPane(targetPane).InFileSearch.ImportTabState(
+            tab, transfer, restoreVisibilityIfActive: ReferenceEquals(tab, _tabManager.GetActiveTab(targetPane)));
+    }
+
+    DisplayActiveTab();
+    ActivePaneChanged?.Invoke(ActivePaneId);
+    return true;
+}
+
+private List<(TabState Target, InFileSearchTransferState State)> CollectInFileSearchTransfers(
+    IReadOnlyList<TabState> rightTabs)
+{
+    var result = new List<(TabState, InFileSearchTransferState)>();
+    if (_rightPane is null) return result;
+    foreach (var rt in rightTabs)
+    {
+        if (_rightPane.InFileSearch.ExtractTabState(rt) is { } state)
+            result.Add((rt, state));
+    }
+    return result;
+}
+```
+
+#### 非同期処理・共有リソースの整合保証
+
+- **`SharedDocumentEntry`**：重複マージ時は `ReferenceCount` が `2 → 1` へ減るのみ（`isLastReference == false` のため `DocumentHandle` / `LoadedImage` / `GitFileDiff` を破棄しない）。非重複移動時は `1 → 1` のままスロット付け替えのみ行い、追加のファイル読込・本文複製・構文再解析・画像再デコードを発生させない。
+- **`TabLoadRequest`（`Loading` / `Reloading`）**：重複マージ時は `CancelWaiter(sourcePane)` により移動元の待機 Task のみ `Cancelled` となり、進行中 I/O は継続して残存する移動先タブ（`existingInTarget`）へ完了反映される。非重複移動時は `MoveWaiter(sourcePane, targetPane, tab)`（左最後 1 件による自動昇格時は `PromoteRightWaiterToLeft`）で待機先を追従させる。
+- **共有画像 LRU**：`ActivateInPane` 内の `TouchResidentImage` により、移動／マージ後のアクティブ画像は最優先保護対象として維持され、非表示へ落ちた画像のみ `TrimResidentImages()` で `128 MiB` 予算内へ回収される。
+- **仮想 Diff タブ**：全体一意性により重複マージは発生しない。Diff 取得中（`Loading`）に移動した場合でも、`FetchDiffForTabCoreAsync` は同一 `TabState` 参照を保持したまま `_tabManager.ApplyDiffDocument(tab, ...)` を呼ぶため、完了時に移動先ペインへそのまま描画される。
+
+### 10.5 `EditorPaneControl` 連携・`DetachAndDispose()`・排他ライフサイクル
+
+- 右ペイン `EditorPaneControl` は `_tabList` に `_tabDragPointerPressedHandler`（`RoutingStrategies.Tunnel`）を登録し、`_host.TryBeginTabDrag(EditorPaneId.Right, _tabList, args)` へ委譲する。
+- `EditorPaneControl.DetachAndDispose()` の Step 1（`_detached = true` 直後）で `_host.CancelTabDrag()` を呼び、Step 4 で `_tabList.RemoveHandler(PointerPressedEvent, _tabDragPointerPressedHandler)` を解除する。
+- `MainWindow.SplitView.cs` の `OnRightPaneClosing`、Git ブランチ切替開始時（`IsBranchSwitchInProgress` 遷移時）、および `MainWindow.OnClosing` でも `CancelTabDrag()` を呼び出し、いかなる順序でイベントが重なってもオーバーレイ・キャプチャ・一時参照が残留しないようにする。
+
+### 10.6 実装段階（Phase 分割案）
+
+| 段階 | 主な実装範囲 | 完了条件 |
+| --- | --- | --- |
+| Phase 1 | `Presentation/TabDragMath.cs`（新規）＋`tests/codeView.Tests/Presentation/TabDragMathTests.cs` | `SV-13` 全通過 |
+| Phase 2 | `Operations/TabManager.cs`（`MoveTabToPane` の `!IsSplit` 条件補完）＋`Presentation/MainWindowViewModel.SplitView.cs`（`MoveTabToPane` 失敗時非破壊 4 ケース整理）＋`SplitViewViewModelTests.cs` / `SplitViewTabManagerTests.cs` | 既存 Split View テスト＋`SV-14` 全通過 |
+| Phase 3 | `MainWindow.axaml` / `MainWindow.SplitView.cs` / `EditorPaneControl.axaml.cs` / `Resources/UiStrings.resx`＋`SplitViewControlTests.cs`＋`ArchUnitNET`＋ローカル GUI テスト＋`README.md` 更新 | `SV-15`・`ArchUnitNET`・ビルド（AOT 警告ゼロ）・GUI テスト全通過 |
