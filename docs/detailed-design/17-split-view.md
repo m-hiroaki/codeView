@@ -2,7 +2,7 @@
 
 # 17. 左右 2 ペイン限定のエディタ分割（Split View）（設計案 #121 / タブドラッグ移動 #157 / 順序入れ替え・ドロップ分割 #159）
 
-本書は、最大 2 ペイン（左・右の横並び）に限定したエディタ分割表示（Split View）の内部詳細設計を定義する。[基本設計 4.5 節](../basic-design.md#45-左右-2-ペイン限定のエディタ分割split-view121設計案)（タブドラッグ移動は 4.5.7 節、順序入れ替え・1 ペインからのドロップ分割表示は 4.5.8 節）および PR #146 の基本設計レビュー指摘 4 件・詳細設計レビュー指摘 6 件、PR #158 の基本設計レビュー指摘 6 件・詳細設計レビュー指摘 3 件、PR #160 の基本設計レビュー指摘 5 件を反映している。
+本書は、最大 2 ペイン（左・右の横並び）に限定したエディタ分割表示（Split View）の内部詳細設計を定義する。[基本設計 4.5 節](../basic-design.md#45-左右-2-ペイン限定のエディタ分割split-view121設計案)（タブドラッグ移動は 4.5.7 節、順序入れ替え・1 ペインからのドロップ分割表示は 4.5.8 節）および PR #146 の基本設計レビュー指摘 4 件・詳細設計レビュー指摘 6 件、PR #158 の基本設計レビュー指摘 6 件・詳細設計レビュー指摘 3 件、PR #160 の基本設計レビュー指摘 5 件・詳細設計レビュー指摘 6 件を反映している。
 
 ---
 
@@ -903,9 +903,9 @@ sequenceDiagram
 | `SV-13` | `Presentation`（`TabDragMath`・#157） | 単体 | ユークリッド距離しきい値（`5.99` 未満・`6.0` 軸／斜め `(3.6, 4.8)` 一致・`6.01` 超過、`NaN`/`Infinity` 拒否）、`SplitWorkspaceGrid` 論理 DIP 半開区間 `[X, Right) × [Y, Bottom)` ヒットテスト（左端／上端内・右端／下端外・スプリッタ `6` DIP 上・自ペイン・領域外・負幅／`0` 幅・`isSplit == false`）、タブチップ位置クランプ（端・狭幅・非有限値） |
 | `SV-14` | `Presentation` / `Operations`（`MainWindowViewModel.MoveTabToPane` / `TabManager`・#157） | 単体 | `Left → Right` / `Right → Left` 双方向移動時の `InFileSearch` 双方向移管（`ExtractTabState` / `ImportTabState`）、`TabManager.MoveTabToPane` の `!IsSplit` 補完による 2 ペイン左最後 1 タブ移動（ケース③非重複・ケース④重複マージ双方の到達および 1 ペイン昇格確認）と 1 ペイン単独左タブ拒否、重複タブマージ（移動先既存タブのビュー／検索／画像状態維持、移動元タブ・検索状態破棄、ケース④で移動先既存タブの検索バー非表示時に移動元検索バー表示状態が残留しないこと・`Reloading` 中でも表示要求が失われないこと、`SharedDocumentEntry.ReferenceCount` `2→1` 非破棄、読込中 `TabLoadRequest` の移動元のみ `Cancelled`・移動先 `Success` 完了）、移動失敗時（`_isIntakePaused == true`・1 ペイン単独タブ等）に `InFileSearch` の検索語・オプション・表示状態（`IsVisible`）が一切失われないこと（非破壊順序の保証）、非重複の読込中移動（`MoveWaiter`・追加読込呼出 `0` 回）、仮想 Diff の取得中移動（`TabState` 維持・`ApplyDiffDocument` 採用）、右最後 1 タブ移動による自動 1 ペイン復帰、ブランチ切替中・閉鎖済みタブ拒否 |
 | `SV-15` | `Presentation` / GUI（`MainWindow` / `EditorPaneControl`・#157） | 結合・受入 | `PointerPressed` での選択維持と `Pending → Dragging` 遷移、`Pending` 中に `SplitWorkspaceGrid` 外（ツリー／タイトルバー等）へ出てからしきい値を超えて `Dragging` 遷移するケース、`Pending` 中に `SplitWorkspaceGrid` 外でリリースして `Idle` へ戻るケース、`Pending` 中にウィンドウ外へ出てリリース後に戻った際（`!IsLeftButtonPressed` 検知／`Deactivated`）に `Pending` が残留しないケース、`×` ボタン・スクロールバー・ダブルクリック・右クリックの非干渉、`Esc`／領域外リリース／右クリック／`PointerCaptureLost`／`Deactivated`／`RightPaneClosing`／`DetachAndDispose` 重複発火時の `EndTabDrag()` 冪等性（二重移動なし・オーバーレイ／チップ／キャプチャ／購読の確実解放）、OS ファイルドロップ（`FileDropOverlay`）との非干渉、両 OS ローカル GUI テスト（`./test-gui-mac.sh` / `test-gui-windows.bat`） |
-| `SV-16` | `Presentation`（`TabDragMath`・#159） | 単体 | 非表示タブを含む仮想化タブバーでの 5 段階変換（全 6 タブ・可視 `[2,3,4]` の前方／後方移動・末尾可視タブ右半分で `last.CollectionIndex + 1`、`insertSlot == sourceIndex` / `sourceIndex + 1` の No-op、挿入バー座標 `ComputeReorderBarRect`）、同一ペイン内の隣接／先頭↔末尾移動、1 ペインコード領域 40%/20%/40% 判定の境界値（`X - 0.01`, `X`, `leftLimit - 0.01`, `leftLimit`, `leftLimit + 0.01`, `rightStart - 0.01`, `rightStart`, `rightStart + 0.01`, `Right - 0.01`, `Right`）、50%/50% プレビュー矩形算出（判定領域 40% との分離確認）、優先順位統合（タブバー > 1 ペイン左右分割 > 2 ペイン反対側移動）、スプリッタ幅 `6` DIP 上・タブバー下マージン上限（`contentRect.Y` クランプ）・バナー／検索欄隙間・領域外・`NaN`/`Infinity`・`0`/負幅の安全拒否 |
-| `SV-17` | `Operations` / `Presentation`（`TabManager` / `MainWindowViewModel`・#159） | 単体 | `TabManager.ReorderTab`（1/2 ペイン・全タブ種別・再読込 0 回・ビュー／検索／`TabLoadRequest` 維持・同位置 No-op 時の `SelectionEpoch` 不変・範囲外／閉鎖済み／`_isIntakePaused` 拒否時の完全非破壊）、`TabManager.SplitByMovingTab`（`SplitRight`＝対象のみ右へ・`SplitLeft`＝対象のみ左へ＋残りタブ相対順序維持で右へ・`Left` スロット先解除による仮想 Diff 最大 1 スロット不変条件維持・`MoveWaiter` 付替え・両アクティブ画像 LRU 保護・単独タブ／2 ペイン状態／`_isIntakePaused` 拒否時の非破壊）、`MainWindowViewModel.SplitByMovingTab`（`SplitLeft` の複数タブ移動における順序・選択・通知順［`RightPaneCreated` 発火前に `TabManager` 最終状態確定、`DisplayActiveTab()` 前に `ExtractTabState`、旧アクティブタブ移動時の `LeftPane.InFileSearch.IsVisible = false` リセット、`Reloading` 中の backing `_visible` 維持］） |
-| `SV-18` | `Presentation` / GUI（`MainWindow` / `EditorPaneControl`・#159） | 結合・受入 | 非アクティブタブ押下（`Tunnel`）→`Bubble` 標準選択→ドラッグ移動対象が押下タブであることおよびキャンセル（`Esc`／領域外／中央中立帯／`CaptureLost`／`Deactivated`）時に押下後選択状態を維持（押下前タブへ巻き戻さない）すること、1 ペイン単独タブ時の早期リターン（ドラッグ無効）、全視覚要素（`TabDragGhostLayer`・`SinglePaneSplitPreviewOverlay`・`TabDragInsertIndicator`・`TabDragGhostChip`・`LeftPaneDropOverlay`・`RightPaneDropOverlay`）の `IsHitTestVisible == false` とオーバーレイ非干渉、1 ペイン／2 ペインでのタブバー入れ替え（横スクロール発生時の非表示タブ混在含む）、1 ペイン左右ドロップ分割（40%/60% 判定と 50%/50% プレビュー）、`EndTabDrag()` 冪等終了、OS ファイルドロップ・既存クリック／×／ダブルクリック／右クリック非干渉、両 OS ローカル GUI テスト（`./test-gui-mac.sh` / `test-gui-windows.bat`） |
+| `SV-16` | `Presentation`（`TabDragMath`・#159） | 単体 | 非表示タブを含む仮想化タブバーでの 5 段階変換（全 6 タブ・可視 `[2,3,4]` の前方／後方移動・末尾可視タブ右半分で `last.CollectionIndex + 1`、`insertSlot == sourceIndex` / `sourceIndex + 1` の No-op、挿入バー座標 `ComputeReorderBarRect`）、左／右端の部分クリップ（`ClipVisibleTabSlot`・`TranslatePoint` 失敗／非有限／0 幅／範囲外除外）、同一ペイン内の隣接／先頭↔末尾移動、1 ペインコード領域 40%/20%/40% 判定の境界値（`X - 0.01`, `X`, `leftLimit - 0.01`, `leftLimit`, `leftLimit + 0.01`, `rightStart - 0.01`, `rightStart`, `rightStart + 0.01`, `Right - 0.01`, `Right`）、50%/50% プレビュー矩形算出（判定領域 40% との分離確認）、優先順位統合（タブバー > 1 ペイン左右分割 > 2 ペイン反対側移動）、スプリッタ幅 `6` DIP 上・タブバー下 `6.0` DIP 延長（1/2 ペイン共通・`sourcePaneBounds.Bottom` クランプ）・バナー／検索欄隙間・領域外・`NaN`/`Infinity`・`0`/負幅の安全拒否 |
+| `SV-17` | `Operations` / `Presentation`（`TabManager` / `MainWindowViewModel`・#159） | 単体 | `TabManager.ReorderTab`（1/2 ペイン・全タブ種別・再読込 0 回・ビュー／検索／`TabLoadRequest` 維持・同位置 No-op 時の `SelectionEpoch` 不変・範囲外／閉鎖済み／`_isIntakePaused` 拒否時の完全非破壊）、`TabManager.SplitByMovingTab`（不正 `targetPane` 拒否時の完全非破壊、`SplitRight`＝対象のみ右へ、`SplitLeft`＝対象のみ左へ＋残りタブ相対順序維持で右へ・右アクティブ選択［先頭／中間／末尾／2 タブ／操作前別タブアクティブ］・`Left` スロット先解除による仮想 Diff 最大 1 スロット不変条件維持・`MoveWaiter` 付替え・両アクティブ画像 LRU 保護・単独タブ／2 ペイン状態／`_isIntakePaused` 拒否時の非破壊）、`MainWindowViewModel.SplitByMovingTab`（不正 `targetPane` 拒否時の検索状態／通知不変、`SplitLeft` の複数タブ移動における順序・選択・通知順固定［`RightPaneCreated` 発火前に `TabManager` 最終状態確定、`DisplayActiveTab()` 前に `ExtractTabState`、旧アクティブタブ移動時の `LeftPane.InFileSearch.IsVisible = false` リセット、`Reloading` 中の backing `_visible` 維持、`ActivePaneChanged` が最後］） |
+| `SV-18` | `Presentation` / GUI（`MainWindow` / `EditorPaneControl`・#159） | 結合・受入 | 非アクティブタブ押下（`Tunnel`）→`Bubble` 標準選択→ドラッグ移動対象が押下タブであることおよびキャンセル（`Esc`／領域外／中央中立帯／`CaptureLost`／`Deactivated`）時に押下後選択状態を維持（押下前タブへ巻き戻さない）すること、1 ペイン単独タブ時の早期リターン（ドラッグ無効）、`PointerMoved` と `PointerReleased` 座標が異なる場合にリリース座標で再判定されること、ドラッグ中のタブ閉鎖・タブ数変化・所属変化時の非破壊キャンセル、全視覚要素（`TabDragGhostLayer`・`SinglePaneSplitPreviewOverlay`・`TabDragInsertIndicator`・`TabDragGhostChip`・`LeftPaneDropOverlay`・`RightPaneDropOverlay`）の `IsHitTestVisible == false` とオーバーレイ非干渉、1 ペイン／2 ペインでのタブバー入れ替え（横スクロール発生時の非表示タブ混在・部分クリップ含む）、1 ペイン左右ドロップ分割（40%/60% 判定と 50%/50% プレビュー）、`EndTabDrag()` 冪等終了、OS ファイルドロップ・既存クリック／×／ダブルクリック／右クリック非干渉、両 OS ローカル GUI テスト（`./test-gui-mac.sh` / `test-gui-windows.bat`） |
 
 ---
 
@@ -1346,7 +1346,7 @@ internal readonly record struct TabDragResolution(
 `TabDragMath` へ以下の定数を追加する：
 
 - `internal const double SplitEdgeZoneRatio = 0.40;`（入力判定：左 40% / 中央 20% 中立帯 / 右 40%）
-- `internal const double TabBarVerticalToleranceDip = 6.0;`（タブバー下方向の上下ブレ吸収上限。ただし `contentRect.Y` を絶対に超えない）
+- `internal const double TabBarVerticalToleranceDip = 6.0;`（1/2 ペイン共通のタブバー下方向延長上限。ただし `sourcePaneBounds.Bottom` を超えない）
 - `internal const double InsertIndicatorWidthDip = 3.0;`（垂直挿入バー幅）
 
 #### 仮想化タブの挿入位置算出（5 段階パイプライン・PR #160 指摘 1 対応）
@@ -1367,7 +1367,12 @@ flowchart LR
   - 移動元が `sourceIndex = 4` で `insertSlot = 2`（タブ `2` 左半分）→ `insertSlot < sourceIndex` → `targetIndex = 2`（移動後配列 `[0, 1, 4, 2, 3, 5]`）。
 
 ```csharp
-internal static Rect ComputeReorderTabBarZone(Rect tabBarBounds, Rect? contentBounds)
+/// <summary>
+/// 1 ペイン・2 ペイン共通で、タブバー下端を最大 TabBarVerticalToleranceDip（6.0 DIP）延長した
+/// 入れ替え判定領域を返す（下端は sourcePaneBounds.Bottom でクランプ）。
+/// バナー／検索欄／コード領域の上端 6.0 DIP と重なる部分は優先 1（タブバー入れ替え）が優先する。
+/// </summary>
+internal static Rect ComputeReorderTabBarZone(Rect tabBarBounds, Rect sourcePaneBounds)
 {
     if (!IsFinite(tabBarBounds.X) || !IsFinite(tabBarBounds.Y)
         || !double.IsFinite(tabBarBounds.Width) || !double.IsFinite(tabBarBounds.Height)
@@ -1377,10 +1382,31 @@ internal static Rect ComputeReorderTabBarZone(Rect tabBarBounds, Rect? contentBo
     }
 
     var bottom = tabBarBounds.Bottom + TabBarVerticalToleranceDip;
-    if (contentBounds is { } cb && double.IsFinite(cb.Y) && cb.Y >= tabBarBounds.Bottom)
-        bottom = Math.Min(bottom, cb.Y);
+    if (double.IsFinite(sourcePaneBounds.Bottom) && sourcePaneBounds.Bottom >= tabBarBounds.Bottom)
+        bottom = Math.Min(bottom, sourcePaneBounds.Bottom);
 
     return new Rect(tabBarBounds.X, tabBarBounds.Y, tabBarBounds.Width, Math.Max(0, bottom - tabBarBounds.Y));
+}
+
+/// <summary>
+/// 実体化済みコンテナのタブ座標をタブバー可視範囲 [tabBarBounds.X, tabBarBounds.Right] へ部分クリップする。
+/// 範囲外・非有限・幅 0 以下・非交差の項目は null を返す。
+/// </summary>
+internal static VisibleTabSlot? ClipVisibleTabSlot(int collectionIndex, int totalCount, double left, double right, Rect tabBarBounds)
+{
+    if (totalCount < 2 || collectionIndex < 0 || collectionIndex >= totalCount
+        || !double.IsFinite(left) || !double.IsFinite(right) || right <= left
+        || !double.IsFinite(tabBarBounds.X) || !double.IsFinite(tabBarBounds.Width)
+        || tabBarBounds.Width <= 0)
+    {
+        return null;
+    }
+
+    var clippedLeft = Math.Max(left, tabBarBounds.X);
+    var clippedRight = Math.Min(right, tabBarBounds.Right);
+    return clippedRight > clippedLeft
+        ? new VisibleTabSlot(collectionIndex, clippedLeft, clippedRight)
+        : null;
 }
 
 internal static TabReorderTarget? ResolveReorderTarget(
@@ -1495,11 +1521,11 @@ internal static TabDragResolution ResolveTabDragTarget(
     if (!IsFinite(pointerInWorkspace))
         return TabDragResolution.None;
 
-    // 優先 1: 移動元ペインのタブバー入れ替えゾーン（2 件以上）
+    // 優先 1: 移動元ペインのタブバー入れ替えゾーン（2 件以上・1/2 ペイン共通で最大 6.0 DIP 延長）
     if (sourceTabCount >= 2)
     {
-        var contentForClamp = isSplit ? (Rect?)null : singlePaneContentBounds;
-        var reorderZone = ComputeReorderTabBarZone(sourceTabBarBounds, contentForClamp);
+        var sourcePaneBounds = sourcePane == EditorPaneId.Left ? leftPaneBounds : rightPaneBounds;
+        var reorderZone = ComputeReorderTabBarZone(sourceTabBarBounds, sourcePaneBounds);
         if (ContainsPointHalfOpen(reorderZone, pointerInWorkspace))
         {
             var reorder = ResolveReorderTarget(sourceIndex, sourceTabCount, visibleSourceSlots, pointerInWorkspace, reorderZone);
@@ -1534,7 +1560,7 @@ internal static TabDragResolution ResolveTabDragTarget(
 #### スプリッタ境界・バナー隙間・オーバーレイ非干渉（PR #160 指摘 5 対応）
 
 - **スプリッタ幅 `6` DIP**：`[leftPaneBounds.Right, rightPaneBounds.X)` は `ContainsPointHalfOpen` のいずれにも該当せず `TabDragResolution.None` を返す。
-- **タブバーとコード領域の間（過去リビジョンバナー `Grid.Row="1"` / ファイル内検索欄 `Grid.Row="2"`）**：`ComputeReorderTabBarZone` が `contentBounds.Y` で下端をクランプし、`singlePaneContentBounds` は `Grid.Row="3"` のみに限定するため、どちらにも該当しない位置は `TabDragResolution.None` となる。
+- **タブバー下端 `6.0` DIP 延長とバナー／検索欄の境界（PR #160 指摘 6 対応）**：`ComputeReorderTabBarZone` は 1 ペイン・2 ペイン共通で `Math.Min(tabBarBounds.Bottom + 6.0, sourcePaneBounds.Bottom)` を返す。バナー（`Grid.Row="1"`）・検索欄（`Grid.Row="2"`）・コード領域（`Grid.Row="3"`）の上端 `6.0` DIP と重なる帯は優先 1（タブバー入れ替え）が優先し、`>= tabBarBounds.Bottom + 6.0` のバナー／検索欄領域は `TabDragResolution.None` となる。
 - **オーバーレイ非干渉**：`TabDragGhostLayer`・`SinglePaneSplitPreviewOverlay`・`TabDragInsertIndicator`・`TabDragGhostChip`・`LeftPaneDropOverlay`・`RightPaneDropOverlay` のすべてに `IsHitTestVisible="False"` を設定し、ドロップ判定は `InputHitTest` を使わず論理矩形計算のみで行う。
 
 ### 11.2 アクティブタブのスナップショット取得時点・ドラッグ状態機械と冪等終了処理（`MainWindow.SplitView.cs`）
@@ -1547,16 +1573,30 @@ internal static TabDragResolution ResolveTabDragTarget(
 | 2 | 同一イベントの `ListBox` 標準処理（`Bubble`） | Avalonia がポインタ直下の `ListBoxItem` を選択 | **非アクティブタブを押下した場合でも、ここで `_tabDragTab` がアクティブタブへ確定する** |
 | 3 | `MainWindow` `PointerMoved`（`Tunnel`, 距離 `>= 6.0` DIP） | `Pending → Dragging` 遷移、`_splitWorkspaceGrid` でキャプチャ取得、チップ表示 | `_tabDragTab` がアクティブな状態を維持 |
 | 4a | キャンセル（`Esc` / 中央中立帯 / スプリッタ / 領域外 / 右クリック / `CaptureLost` / `Deactivated`） | `EndTabDrag()` で `Idle` 化・視覚非表示・キャプチャ解放 | **タブ移動・並び替えは行わず、2 で確定した選択状態を維持（押下前タブへ巻き戻さない）** |
-| 4b | ドロップ確定（有効な `TabDragResolution`） | 確定情報をローカル退避 → `EndTabDrag()` 完了 → `ReorderTab` / `SplitByMovingTab` / `MoveTabToPane` 実行 | 各操作の確定規則に従い選択・フォーカスを更新 |
+| 4b | ドロップ確定（`PointerReleased`） | 最後の `PointerMoved` 結果を使わず、`args.GetPosition(_splitWorkspaceGrid)` と最新状態（生存・所属ペイン一致・現在 `sourceIndex`・最新タブ数・最新矩形）で再判定。有効なら操作内容をローカル退避 → `EndTabDrag()` 完了 → `ReorderTab` / `SplitByMovingTab` / `MoveTabToPane` 実行。無効・No-op なら `EndTabDrag()` のみで非破壊キャンセル | 各操作の確定規則に従い選択・フォーカスを更新 |
 
-#### 有効条件拡張と可視タブスロット収集
+```mermaid
+flowchart TD
+  A[PointerReleased] --> B[現在の座標・タブ所属・状態を検証]
+  B --> C{有効なドロップ先か}
+  C -- No --> D[EndTabDrag・移動なし]
+  C -- Yes --> E[対象と操作内容を退避]
+  E --> F[EndTabDrag]
+  F --> G[TabManager で検証・更新]
+  G --> H{成功}
+  H -- No --> I[検索状態・通知は変更しない]
+  H -- Yes --> J[検索状態移管・表示同期・通知]
+```
+
+#### 有効条件拡張と可視タブスロット収集（`O(V)` 列挙・契約明確化、PR #160 指摘 4 対応）
 
 - **`TryBeginTabDrag` 開始ガード**：
   - 変更前：`if (_closing || !_viewModel.IsSplit || ...)`
   - 変更後：`if (_closing || (!_viewModel.IsSplit && _viewModel.LeftPane.Tabs.Count < 2) || ...)`（**1 ペイン単独タブ時は即座に早期リターン**）。
-- **可視タブスロット収集 `CollectVisibleTabSlots(ListBox tabList, int totalCount)`**：
-  - `tabList.ContainerFromIndex(i)` を `i = 0..totalCount - 1` で参照（**非実体化項目は `null` のため強制実体化しない**）し、`container.TranslatePoint(new Point(0, 0), _splitWorkspaceGrid)` と `container.Bounds.Width` から `VisibleTabSlot(i, left, right)` を組み立てる。
-  - タブバー矩形（`tabBarBounds`）と水平方向に交差しないスロット（`right <= tabBarBounds.X || left >= tabBarBounds.Right`）は除外し、表示範囲内にあるタブのみを返す。
+- **可視タブスロット収集 `CollectVisibleTabSlots(ListBox tabList, int totalCount, Rect tabBarBounds)`**：
+  - 全件 `ContainerFromIndex` ループ（`O(N)`）を避け、Avalonia の **`tabList.GetRealizedContainers()`** ＋ **`tabList.IndexFromContainer(container)`** で実体化済みコンテナのみ **`O(V)` 列挙**（`V ≪ N`）する。
+  - フィールド保持の `_visibleTabSlotsBuffer` を `Clear()` 再利用してポインタ移動ごとのリスト割当を抑える。
+  - `container.TranslatePoint(new Point(0, 0), _splitWorkspaceGrid)` が `null`・座標／幅が非有限または `<= 0`・`index < 0 || index >= totalCount`・タブバー可視範囲 `[tabBarBounds.X, tabBarBounds.Right]` と非交差の項目を除外し、左／右端で部分的に切れたタブは `TabDragMath.ClipVisibleTabSlot` で部分クリップしたうえで **`CollectionIndex` 昇順（同値時は `Left` 昇順）** にソートして返す。
 
 #### 統合終了処理 `EndTabDrag()`（冪等）
 
@@ -1603,7 +1643,17 @@ private void EndTabDrag()
   - `DropSplitLeft`：`左に分割して表示`
   - `DropSplitRight`：`右に分割して表示`
 
-### 11.4 Operations / ViewModel 状態遷移・`SplitLeft` 複数タブ移動の整合性（PR #160 指摘 3 対応）
+### 11.4 Operations / ViewModel 状態遷移・`SplitLeft` 複数タブ移動の整合性（PR #160 指摘 1・2・3・5 対応）
+
+- **引数検証と前提条件（指摘 1・2）**：
+  - `TabManager.SplitByMovingTab` と `MainWindowViewModel.SplitByMovingTab` の双方で、先頭に `targetPane is not (EditorPaneId.Left or EditorPaneId.Right)` を検証し、不正値は一切の状態変更・通知を行わず `false` を返す。
+  - `IsSplit => _rightTabs.Count > 0` のため、`!IsSplit` 通過時点で `_rightTabs.Count == 0` が保証される。さらに事前検証で全移動対象エントリの `RightTab is null` を確認し、`SharedDocumentEntry.SetTab` の仮想 Diff 例外条件を事前に排除する。
+  - 残余タブ群（`SplitRight` では左ペイン、`SplitLeft` では右ペイン）のアクティブ選択規則：① 操作前 `previousLeftActive` が対象タブ以外の残余タブなら維持、② 対象タブ自身（通常 UI 押下時は常にこちら）または `null` なら除去後残余リストの `remaining[Math.Min(sourceIndex, remaining.Count - 1)]`（「元の次（右隣）、末尾だった場合は直前（左隣）」）を選択する。
+- **既存実装との照合に基づく整合保証（指摘 5）**：
+  - `SetTab(Left, null)` の後に `SetTab(Right, moved)` を呼ぶため、仮想 Diff 最大 1 スロット不変条件が更新途中も含めて破られない。
+  - `MoveWaiter` は `!IsSplit` 前提で `_rightWaiter == null` かつ `TaskCompletionSource` に `RunContinuationsAsynchronously` が指定されているため同期再入を起こさず、`PumpAsync` 継続も UI スレッド直列で実行されるため途中状態を参照しない。
+  - `TouchResidentImage` / `TrimResidentImages` は最終 `LeftActiveTab` / `RightActiveTab` 確定後にのみ実行し、`TabManager` 自体はイベントを発火しない。
+  - 未知の致命例外は握り潰さず基本設計 10 章の例外境界へ伝播する。
 
 #### A. `Operations/TabManager.cs`（`ReorderTab`・`SplitByMovingTab`）
 
@@ -1630,9 +1680,10 @@ public bool ReorderTab(TabState tab, int targetIndex)
 public bool SplitByMovingTab(TabState tab, EditorPaneId targetPane)
 {
     ArgumentNullException.ThrowIfNull(tab);
-    // 1. 事前検証（ここでのみ拒否し、状態は一切変更しない）
-    if (_disposed || _faulted || _isIntakePaused || IsSplit || tab.Pane != EditorPaneId.Left
-        || _leftTabs.Count < 2 || !Contains(tab))
+    // 1. 事前検証（不正 targetPane・!IsSplit・単独タブ・RightTab 空前提を検証し、拒否時は完全非破壊）
+    if (_disposed || _faulted || _isIntakePaused || IsSplit
+        || targetPane is not (EditorPaneId.Left or EditorPaneId.Right)
+        || tab.Pane != EditorPaneId.Left || _leftTabs.Count < 2 || !Contains(tab))
     {
         return false;
     }
@@ -1641,9 +1692,15 @@ public bool SplitByMovingTab(TabState tab, EditorPaneId targetPane)
     if (sourceIndex < 0)
         return false;
 
+    foreach (var candidate in _leftTabs)
+    {
+        if (candidate.Entry.RightTab is not null)
+            return false;
+    }
+
     var previousLeftActive = LeftActiveTab;
 
-    // 2. ペイン構成とタブ配列の一括更新（UI スレッド直列・途中失敗不能）
+    // 2. ペイン構成とタブ配列の一括更新（Left 解除 → Right 設定の順を厳守）
     if (targetPane == EditorPaneId.Right)
     {
         // SplitRight: 対象タブのみ右ペインへ移動、残りは元の相対順序で左ペインに維持
@@ -1657,13 +1714,13 @@ public bool SplitByMovingTab(TabState tab, EditorPaneId targetPane)
             req.MoveWaiter(EditorPaneId.Left, EditorPaneId.Right, tab);
 
         // 3. 選択状態を確定
-        LeftActiveTab = ReferenceEquals(previousLeftActive, tab)
-            ? _leftTabs[Math.Min(sourceIndex, _leftTabs.Count - 1)]
-            : previousLeftActive;
+        LeftActiveTab = previousLeftActive is not null && !ReferenceEquals(previousLeftActive, tab)
+            ? previousLeftActive
+            : _leftTabs[Math.Min(sourceIndex, _leftTabs.Count - 1)];
         RightActiveTab = tab;
         ActivePane = EditorPaneId.Right;
     }
-    else
+    else if (targetPane == EditorPaneId.Left)
     {
         // SplitLeft: 対象タブを左ペインに残し、残り全タブを元の相対順序で右ペインへ移動
         var movingToRight = new List<TabState>(_leftTabs.Count - 1);
@@ -1678,7 +1735,6 @@ public bool SplitByMovingTab(TabState tab, EditorPaneId targetPane)
 
         foreach (var moved in movingToRight)
         {
-            // 必ず Left スロット解除後に Right スロット設定（仮想 Diff 最大 1 スロット不変条件を常時維持）
             moved.Entry.SetTab(EditorPaneId.Left, null);
             moved.Pane = EditorPaneId.Right;
             moved.Entry.SetTab(EditorPaneId.Right, moved);
@@ -1749,7 +1805,9 @@ public bool ReorderTab(TabState tab, int targetIndex)
 public bool SplitByMovingTab(TabState tab, EditorPaneId targetPane)
 {
     ArgumentNullException.ThrowIfNull(tab);
-    if (_stopping || IsBranchSwitchInProgress || IsSplit || tab.Pane != EditorPaneId.Left
+    if (_stopping || IsBranchSwitchInProgress || IsSplit
+        || targetPane is not (EditorPaneId.Left or EditorPaneId.Right)
+        || tab.Pane != EditorPaneId.Left
         || _tabManager.LeftTabs.Count < 2 || !_tabManager.Contains(tab))
     {
         return false;
