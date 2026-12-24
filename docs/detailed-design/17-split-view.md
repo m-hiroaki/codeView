@@ -901,7 +901,7 @@ sequenceDiagram
 | `SV-11` | GUI（`tests/GuiProbe` / 実ウィンドウ） | 結合・受入 | 両 OS 実ウィンドウで 1 ペイン右ペイン未生成確認、2 ペイン分割・`GridSplitter` 最小幅端ドラッグ・`680` DIP＋両サイドバー狭幅レイアウト破綻なし、US / JIS 実機キーボードの `¥`・`\ ろ` キー実値確認、異なるファイル／同一ファイル／Markdown 生+プレビュー／Diff／画像 2 枚併用、`F1`/`F12`/`F2`/`Ctrl+G`/`Ctrl+F`/Trail 連動 |
 | `SV-12` | 性能・リーク | 性能・受入 | 対象 RID ごとの事前固定 `main` ベースライン（コミット SHA・機材記録付き）に対する 8.1 判定式（`max(比率, 絶対値)`）での 1 ペイン起動時間・初期／定常メモリ・`tabs-50x5` 回帰判定（未取得 RID／未測定項目は「未判定」扱い）、大容量画像 2 枚同時表示ピークメモリと解除後回収、分割／解除反復後の右ペイン参照残留なし |
 | `SV-13` | `Presentation`（`TabDragMath`・#157） | 単体 | ユークリッド距離しきい値（`5.99` 未満・`6.0` 軸／斜め `(3.6, 4.8)` 一致・`6.01` 超過、`NaN`/`Infinity` 拒否）、`SplitWorkspaceGrid` 論理 DIP 半開区間 `[X, Right) × [Y, Bottom)` ヒットテスト（左端／上端内・右端／下端外・スプリッタ `6` DIP 上・自ペイン・領域外・負幅／`0` 幅・`isSplit == false`）、タブチップ位置クランプ（端・狭幅・非有限値） |
-| `SV-14` | `Presentation` / `Operations`（`MainWindowViewModel.MoveTabToPane` / `TabManager`・#157） | 単体 | `Left → Right` / `Right → Left` 双方向移動時の `InFileSearch` 双方向移管（`ExtractTabState` / `ImportTabState`）、`TabManager.MoveTabToPane` の `!IsSplit` 補完による 2 ペイン左最後 1 タブ移動（ケース③非重複・ケース④重複マージ双方の到達および 1 ペイン昇格確認）と 1 ペイン単独左タブ拒否、重複タブマージ（移動先既存タブのビュー／検索／画像状態維持、移動元タブ・検索状態破棄、ケース④で移動先既存タブの検索バー非表示時に移動元検索バー表示状態が残留しないこと、`SharedDocumentEntry.ReferenceCount` `2→1` 非破棄、読込中 `TabLoadRequest` の移動元のみ `Cancelled`・移動先 `Success` 完了）、移動失敗時（`_isIntakePaused == true`・1 ペイン単独タブ等）に `InFileSearch` の検索語・オプション・表示状態（`IsVisible`）が一切失われないこと（非破壊順序の保証）、非重複の読込中移動（`MoveWaiter`・追加読込呼出 `0` 回）、仮想 Diff の取得中移動（`TabState` 維持・`ApplyDiffDocument` 採用）、右最後 1 タブ移動による自動 1 ペイン復帰、ブランチ切替中・閉鎖済みタブ拒否 |
+| `SV-14` | `Presentation` / `Operations`（`MainWindowViewModel.MoveTabToPane` / `TabManager`・#157） | 単体 | `Left → Right` / `Right → Left` 双方向移動時の `InFileSearch` 双方向移管（`ExtractTabState` / `ImportTabState`）、`TabManager.MoveTabToPane` の `!IsSplit` 補完による 2 ペイン左最後 1 タブ移動（ケース③非重複・ケース④重複マージ双方の到達および 1 ペイン昇格確認）と 1 ペイン単独左タブ拒否、重複タブマージ（移動先既存タブのビュー／検索／画像状態維持、移動元タブ・検索状態破棄、ケース④で移動先既存タブの検索バー非表示時に移動元検索バー表示状態が残留しないこと・`Reloading` 中でも表示要求が失われないこと、`SharedDocumentEntry.ReferenceCount` `2→1` 非破棄、読込中 `TabLoadRequest` の移動元のみ `Cancelled`・移動先 `Success` 完了）、移動失敗時（`_isIntakePaused == true`・1 ペイン単独タブ等）に `InFileSearch` の検索語・オプション・表示状態（`IsVisible`）が一切失われないこと（非破壊順序の保証）、非重複の読込中移動（`MoveWaiter`・追加読込呼出 `0` 回）、仮想 Diff の取得中移動（`TabState` 維持・`ApplyDiffDocument` 採用）、右最後 1 タブ移動による自動 1 ペイン復帰、ブランチ切替中・閉鎖済みタブ拒否 |
 | `SV-15` | `Presentation` / GUI（`MainWindow` / `EditorPaneControl`・#157） | 結合・受入 | `PointerPressed` での選択維持と `Pending → Dragging` 遷移、`Pending` 中に `SplitWorkspaceGrid` 外（ツリー／タイトルバー等）へ出てからしきい値を超えて `Dragging` 遷移するケース、`Pending` 中に `SplitWorkspaceGrid` 外でリリースして `Idle` へ戻るケース、`Pending` 中にウィンドウ外へ出てリリース後に戻った際（`!IsLeftButtonPressed` 検知／`Deactivated`）に `Pending` が残留しないケース、`×` ボタン・スクロールバー・ダブルクリック・右クリックの非干渉、`Esc`／領域外リリース／右クリック／`PointerCaptureLost`／`Deactivated`／`RightPaneClosing`／`DetachAndDispose` 重複発火時の `EndTabDrag()` 冪等性（二重移動なし・オーバーレイ／チップ／キャプチャ／購読の確実解放）、OS ファイルドロップ（`FileDropOverlay`）との非干渉、両 OS ローカル GUI テスト（`./test-gui-mac.sh` / `test-gui-windows.bat`） |
 
 ---
@@ -1182,7 +1182,7 @@ if (!IsSplit && sourcePane == EditorPaneId.Left && targetPane == EditorPaneId.Ri
 | ① 非重複・通常移動 | `existingInTarget == null` かつ `!willPromoteRightToLeft` | `ExtractTabState(tab)`（元ペイン）を退避 | スロット付替え、`TabLoadRequest.MoveWaiter`、移動元が右最後 1 件なら自動 1 ペイン復帰 | 退避した検索状態を移動先ペイン（`targetPane`）へ `ImportTabState` |
 | ② 重複マージ・昇格なし | `existingInTarget != null` かつ `!willPromoteRightToLeft` | 元ペインの `ExtractTabState(tab)` を**呼出して破棄**（移動先既存タブへ上書きしない） | 元タブを `Close(tab)`（`ReferenceCount` `2→1` 非破棄、読込中は `CancelWaiter(sourcePane)` のみ）、`existingInTarget` をアクティブ化 | なし（移動先既存タブのビュー・検索状態をそのまま維持） |
 | ③ 非重複・左最後 1 件→右（右全タブ昇格） | `existingInTarget == null` かつ `willPromoteRightToLeft` | `rightTabsBeforeMove` 全件を `_rightPane.InFileSearch` から抽出退避（`tab` 自身は左に留まるため抽出不要） | 右全タブを左へ昇格、1 ペイン復帰、`tab` を `LeftActiveTab` に設定 | 退避した右全タブの検索状態を `LeftPane.InFileSearch` へ `ImportTabState` |
-| ④ 重複マージ・左最後 1 件→右（右全タブ昇格） | `existingInTarget != null` かつ `willPromoteRightToLeft` | `rightTabsBeforeMove` 全件（`existingInTarget` 含む）を `_rightPane.InFileSearch` から抽出退避。さらに `LeftPane.InFileSearch.ExtractTabState(tab)` を**呼出して破棄** | `tab` を `Close(tab)`（`ReferenceCount` `2→1`、左ウェーター `Cancelled`）、右全タブを左へ昇格、`existingInTarget` を `LeftActiveTab` に設定 | 退避した右全タブ（`existingInTarget` 含む）の検索状態を `LeftPane.InFileSearch` へ `ImportTabState`。さらに `LeftPane.InFileSearch.IsVisible = destinationWasVisible` で閉鎖元検索バーの残留を防止 |
+| ④ 重複マージ・左最後 1 件→右（右全タブ昇格） | `existingInTarget != null` かつ `willPromoteRightToLeft` | `rightTabsBeforeMove` 全件（`existingInTarget` 含む）を `_rightPane.InFileSearch` から抽出退避。さらに `LeftPane.InFileSearch.ExtractTabState(tab)` を**呼出して破棄** | `tab` を `Close(tab)`（`ReferenceCount` `2→1`、左ウェーター `Cancelled`）、右全タブを左へ昇格、`existingInTarget` を `LeftActiveTab` に設定 | 先に `LeftPane.InFileSearch.IsVisible = false` で閉鎖元左タブ由来の `_visible` をクリアしてから `ApplyInFileSearchTransfersToLeft` を実行する（`ExtractTabState` は backing field `_visible` を保存するため、`Reloading` 中でも表示要求が維持される） |
 
 ```csharp
 public bool MoveTabToPane(TabState tab, EditorPaneId targetPane)
@@ -1206,9 +1206,6 @@ public bool MoveTabToPane(TabState tab, EditorPaneId targetPane)
     var willPromoteRightToLeft = IsSplit && sourcePane == EditorPaneId.Left
         && targetPane == EditorPaneId.Right && _tabManager.LeftTabs.Count == 1;
     var rightTabsBeforeMove = willPromoteRightToLeft ? _tabManager.RightTabs.ToArray() : null;
-    var destinationWasVisible = willPromoteRightToLeft && existingInTarget is not null
-        && _rightPane is not null && _rightPane.InFileSearch.IsVisible
-        && ReferenceEquals(_rightPane.DisplayedTab, existingInTarget);
 
     // 2. 先に TabManager 側の移動を確定する
     //    失敗時（_disposed / _faulted / _isIntakePaused / !Contains / 1 ペイン単独左タブ）は検索状態を完全保持したまま終了
@@ -1238,12 +1235,15 @@ public bool MoveTabToPane(TabState tab, EditorPaneId targetPane)
     // 4. タブ一覧と右ペイン寿命（生成／破棄）を確定
     SyncTabs();
 
-    // 5. 抽出した検索状態を移動先へ取込（ケース④は閉鎖元検索バー表示の残留を防ぐ）
+    // 5. 抽出した検索状態を移動先へ取込
     if (promotedTransfers is not null)
     {
-        ApplyInFileSearchTransfersToLeft(promotedTransfers);
+        // ケース④: 先に閉鎖元左タブ由来の _visible をクリアしたうえで移管を取り込む。
+        // ExtractTabState は backing field _visible を WasVisible として保存するため、
+        // 移動先タブが Reloading 中（CanOpen == false で IsVisible == false）でも表示要求が維持される。
         if (existingInTarget is not null)
-            LeftPane.InFileSearch.IsVisible = destinationWasVisible;
+            LeftPane.InFileSearch.IsVisible = false;
+        ApplyInFileSearchTransfersToLeft(promotedTransfers);
     }
     else if (movedSearch is { } transfer)
     {

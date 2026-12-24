@@ -260,9 +260,6 @@ internal sealed partial class MainWindowViewModel
         var willPromoteRightToLeft = IsSplit && sourcePane == EditorPaneId.Left
             && targetPane == EditorPaneId.Right && _tabManager.LeftTabs.Count == 1;
         var rightTabsBeforeMove = willPromoteRightToLeft ? _tabManager.RightTabs.ToArray() : null;
-        var destinationWasVisible = willPromoteRightToLeft && existingInTarget is not null
-            && _rightPane is not null && _rightPane.InFileSearch.IsVisible
-            && ReferenceEquals(_rightPane.DisplayedTab, existingInTarget);
 
         // 2. 先に TabManager 側の移動を確定する
         //    失敗時（_disposed / _faulted / _isIntakePaused / !Contains / 1 ペイン単独左タブ）は検索状態を完全保持したまま終了
@@ -292,12 +289,15 @@ internal sealed partial class MainWindowViewModel
         // 4. タブ一覧と右ペイン寿命（生成／破棄）を確定
         SyncTabs();
 
-        // 5. 抽出した検索状態を移動先へ取込（ケース④は閉鎖元検索バー表示の残留を防ぐ）
+        // 5. 抽出した検索状態を移動先へ取込
         if (promotedTransfers is not null)
         {
-            ApplyInFileSearchTransfersToLeft(promotedTransfers);
+            // ケース④: 先に閉鎖元左タブ由来の _visible をクリアしたうえで移管を取り込む。
+            // ExtractTabState は backing field _visible を WasVisible として保存するため、
+            // 移動先タブが Reloading 中（CanOpen == false で IsVisible == false）でも表示要求が維持される。
             if (existingInTarget is not null)
-                LeftPane.InFileSearch.IsVisible = destinationWasVisible;
+                LeftPane.InFileSearch.IsVisible = false;
+            ApplyInFileSearchTransfersToLeft(promotedTransfers);
         }
         else if (movedSearch is { } transfer)
         {

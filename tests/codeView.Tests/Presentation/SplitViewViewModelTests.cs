@@ -546,4 +546,88 @@ internal sealed class SplitViewViewModelTests
             }
         }
     });
+
+    // PR #158 レビュー指摘 (P2): ケース④で移動先タブが Reloading 中（CanOpen == false で IsVisible == false）でも
+    // backing field の検索バー表示要求が失われず、再読込完了後に再表示されること
+    [Test]
+    public void SV14_Case4PreservesDestinationSearchVisibilityRequestDuringReloading() => SingleThreadTestContext.Run(async () =>
+    {
+        var fileA = WriteFile("ReloadDup.cs", "class ReloadDup { void KeepReloadQuery() {} }\n");
+        using var source = new BlockingReadSource();
+        var operations = new AppOperations(new FileReader(source), new AvaloniaEditDocumentAdapter(), new DirectoryReader(source));
+        var settingsStore = new SettingsStore(new(Path.Combine(_tempDir, "portable.json"), Path.Combine(_tempDir, "user.json")));
+        var vm = new MainWindowViewModel(operations, settingsStore);
+
+        using (operations)
+        {
+            await vm.InitializeAsync([]);
+            await vm.OpenFilesAsync([fileA], OpenOrigin.Menu);
+            await vm.PendingWork;
+
+            Assert.That(vm.ToggleSplit(), Is.True);
+            var leftA = vm.LeftPane.Tabs[0].State;
+            var rightA = vm.RightPane!.Tabs[0].State;
+
+            vm.RightPane.InFileSearch.IsVisible = true;
+            vm.RightPane.InFileSearch.Query = "KeepReloadQuery";
+            vm.RightPane.InFileSearch.MatchCase = true;
+
+            source.HoldFileName = "ReloadDup.cs";
+            var reloadTask = vm.ReloadAsync();
+            await source.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(rightA.Status, Is.EqualTo(TabStatus.Reloading));
+                Assert.That(vm.RightPane.InFileSearch.CanOpen, Is.False);
+                Assert.That(vm.RightPane.InFileSearch.IsVisible, Is.False);
+            });
+
+            // Reloading 中に左最後 1 タブを重複移動（ケース④）
+            Assert.That(vm.MoveTabToPane(leftA, EditorPaneId.Right), Is.True);
+
+            source.Release.Set();
+            await reloadTask;
+            await vm.PendingWork;
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(vm.IsSplit, Is.False);
+                Assert.That(vm.RightPane, Is.Null);
+                Assert.That(vm.LeftPane.DisplayedTab, Is.SameAs(rightA));
+                Assert.That(rightA.Status, Is.EqualTo(TabStatus.Ready));
+                Assert.That(vm.LeftPane.InFileSearch.CanOpen, Is.True);
+                Assert.That(vm.LeftPane.InFileSearch.IsVisible, Is.True, "Reloading 完了後に検索バー表示要求が維持されていること");
+                Assert.That(vm.LeftPane.InFileSearch.Query, Is.EqualTo("KeepReloadQuery"));
+                Assert.That(vm.LeftPane.InFileSearch.MatchCase, Is.True);
+            });
+
+            vm.Stop();
+            await vm.PendingWork;
+        }
+    });
+
+    private sealed class BlockingReadSource : ISourceAccess, IDisposable
+    {
+        private readonly SourceAccess _inner = new();
+        public string? HoldFileName { get; set; }
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public ManualResetEventSlim Release { get; } = new();
+
+        public OperationResult<FileStream> OpenRead(SourcePath path, CancellationToken ct)
+        {
+            if (HoldFileName is not null && Path.GetFileName(path.FullPath) == HoldFileName)
+            {
+                Entered.TrySetResult();
+                Release.Wait(ct);
+            }
+            return _inner.OpenRead(path, ct);
+        }
+
+        public OperationResult<SourceEntry> InspectPath(SourcePath path, CancellationToken ct) => _inner.InspectPath(path, ct);
+        public OperationResult<SourcePath> ResolveDirectory(SourcePath path, CancellationToken ct) => _inner.ResolveDirectory(path, ct);
+        public IEnumerable<SourceEntry> EnumerateChildren(SourcePath path, CancellationToken ct) => _inner.EnumerateChildren(path, ct);
+        public SourceStamp GetStamp(SourcePath path) => _inner.GetStamp(path);
+        public void Dispose() => Release.Dispose();
+    }
 }
