@@ -90,6 +90,8 @@ internal static class TabDragMath
     /// <summary>
     /// 実体化済みコンテナのタブ座標をタブバー可視範囲 [tabBarBounds.X, tabBarBounds.Right] へ部分クリップする。
     /// 範囲外・非有限・幅 0 以下・非交差の項目は null を返す。
+    /// 自動横スクロール非採用のため、部分クリップされた端タブの前後双方への到達性を保つ目的で
+    /// <see cref="ResolveReorderTarget"/> はクリップ後の可視部分の中心（(Left + Right) / 2）で前後判定する。
     /// </summary>
     internal static VisibleTabSlot? ClipVisibleTabSlot(int collectionIndex, int totalCount, double left, double right, Rect tabBarBounds)
     {
@@ -111,6 +113,8 @@ internal static class TabDragMath
     /// <summary>
     /// 可視タブスロットから全タブコレクション上の挿入スロットおよび移動元削除補正後インデックスを算出する。
     /// 末尾可視タブの右半分は totalCount ではなく last.CollectionIndex + 1 を返す。
+    /// 部分クリップされた端タブでも前／後ろ双方への挿入到達性を保つため、
+    /// 元タブ全体ではなく可視部分 [slot.Left, slot.Right] の中心 midX で前後判定する（挿入バーは常時リアルタイム表示）。
     /// </summary>
     internal static TabReorderTarget? ResolveReorderTarget(
         int sourceIndex,

@@ -205,6 +205,55 @@ internal sealed class TabDragMathTests
         });
     }
 
+    // SV-16 (PR #160 コードレビュー): 部分クリップ時は可視部分の中心で前後判定し、端タブの前後双方への到達性を保つ
+    [Test]
+    public void SV16_ResolveReorderTargetUsesVisibleMidpointForPartiallyClippedTabs()
+    {
+        var tabBar = new Rect(100, 10, 300, 28); // 可視範囲 [100, 400]
+        var zone = TabDragMath.ComputeReorderTabBarZone(tabBar, new Rect(100, 10, 300, 500));
+
+        // 左端クリップ [40, 160] -> 可視 [100, 160] (midX = 130)、右端クリップ [350, 470] -> 可視 [350, 400] (midX = 375)
+        var slots = new[]
+        {
+            TabDragMath.ClipVisibleTabSlot(0, 4, 40, 160, tabBar)!.Value,
+            TabDragMath.ClipVisibleTabSlot(1, 4, 160, 255, tabBar)!.Value,
+            TabDragMath.ClipVisibleTabSlot(2, 4, 255, 350, tabBar)!.Value,
+            TabDragMath.ClipVisibleTabSlot(3, 4, 350, 470, tabBar)!.Value,
+        };
+
+        // 半分以上隠れた端タブ: 左端 [20, 140] -> 可視 [100, 140] (midX = 120)、右端 [360, 480] -> 可視 [360, 400] (midX = 380)
+        var heavilyClippedSlots = new[]
+        {
+            TabDragMath.ClipVisibleTabSlot(0, 4, 20, 140, tabBar)!.Value,
+            TabDragMath.ClipVisibleTabSlot(1, 4, 140, 250, tabBar)!.Value,
+            TabDragMath.ClipVisibleTabSlot(2, 4, 250, 360, tabBar)!.Value,
+            TabDragMath.ClipVisibleTabSlot(3, 4, 360, 480, tabBar)!.Value,
+        };
+
+        Assert.Multiple(() =>
+        {
+            // 左端クリップ [40, 160] -> 可視 [100, 160], midX = 130 (source=2 として前=0 / 後=1 を判定)
+            var leftBefore = TabDragMath.ResolveReorderTarget(2, 4, slots, new Point(129.99, 20), zone);
+            var leftAfter = TabDragMath.ResolveReorderTarget(2, 4, slots, new Point(130.0, 20), zone);
+            Assert.That(leftBefore?.InsertSlot, Is.EqualTo(0));
+            Assert.That(leftBefore?.TargetIndex, Is.EqualTo(0));
+            Assert.That(leftAfter?.InsertSlot, Is.EqualTo(1));
+            Assert.That(leftAfter?.TargetIndex, Is.EqualTo(1));
+
+            // 右端クリップ [350, 470] -> 可視 [350, 400], midX = 375 (source=1 として前=3 / 後=4 を判定)
+            var rightBefore = TabDragMath.ResolveReorderTarget(1, 4, slots, new Point(374.99, 20), zone);
+            var rightAfter = TabDragMath.ResolveReorderTarget(1, 4, slots, new Point(375.0, 20), zone);
+            Assert.That(rightBefore?.InsertSlot, Is.EqualTo(3));
+            Assert.That(rightBefore?.TargetIndex, Is.EqualTo(2));
+            Assert.That(rightAfter?.InsertSlot, Is.EqualTo(4));
+            Assert.That(rightAfter?.TargetIndex, Is.EqualTo(3));
+
+            // 半分以上隠れていても可視部分中心により左端の前 (insertSlot=0)・右端の後ろ (insertSlot=4) へ到達可能
+            Assert.That(TabDragMath.ResolveReorderTarget(2, 4, heavilyClippedSlots, new Point(119.99, 20), zone)?.InsertSlot, Is.EqualTo(0));
+            Assert.That(TabDragMath.ResolveReorderTarget(1, 4, heavilyClippedSlots, new Point(380.0, 20), zone)?.InsertSlot, Is.EqualTo(4));
+        });
+    }
+
     // SV-16: 1 ペイン左右分割の判定領域（40%/20%/40%）境界値と 50%/50% プレビュー矩形の分離
     [Test]
     public void SV16_SinglePaneSplitZoneAndPreviewRectRespectExactBoundaries()
