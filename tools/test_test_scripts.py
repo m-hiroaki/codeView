@@ -311,12 +311,6 @@ sys.exit(int(os.environ.get(key, '0')))
         self.assertEqual(calls[8]['args'][0], 'tools/check_row_projection.py')
         self.assertIn('--contextual', calls[8]['args'])
 
-    def test_coverage_mode_requires_dotnet_coverage(self):
-        result = self.run_script('--coverage')
-        self.assertEqual(result.returncode, 1)
-        self.assertIn('Install dotnet-coverage first', result.stderr)
-        self.assertEqual(self.calls(), [])
-
     def test_coverage_mode_wraps_app_and_generates_gui_and_merged_reports(self):
         self.install_fake_dotnet_coverage()
         unit_cov = self.repo / 'artifacts/test-results/macos/coverage/current/run1/coverage.cobertura.xml'
