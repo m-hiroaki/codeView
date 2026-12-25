@@ -1,7 +1,9 @@
 using System.ComponentModel;
 using System.Globalization;
 using Avalonia.Collections;
+using CodeView.Contracts;
 using CodeView.Git;
+using CodeView.Operations;
 using CodeView.Resources;
 
 namespace CodeView.Presentation;
@@ -47,8 +49,30 @@ internal sealed class GitCommitFileRow(
     public string AccessibleName { get; } = accessibleName;
 }
 
-internal sealed class GitHistoryPanelViewModel : INotifyPropertyChanged
+internal sealed class GitHistoryPanelViewModel : INotifyPropertyChanged, IDisposable
 {
+    private readonly Func<WorkspaceState?>? _getWorkspace;
+    private readonly Func<GitWorkspaceSnapshot?>? _getSnapshot;
+    private readonly Func<TabState?>? _getActiveTab;
+    private readonly Func<bool>? _isStopping;
+    private readonly Func<bool>? _canShowHistory;
+    private readonly Func<GitWorkspaceSnapshot, SourcePath, string?>? _tryResolveTrackedRepoRelativePath;
+    private readonly Func<WorkspaceState, GitHistoryScope, string?, int, int, bool, CancellationToken, Task<GitCommitPage?>>? _fetchCommitHistory;
+    private readonly Func<WorkspaceState, string, CancellationToken, Task<GitCommitDetail?>>? _fetchCommitDetail;
+    private readonly Action? _onCancelPreviewDiff;
+    private readonly Func<GitCommitRow, GitCommitDetail, Task>? _onOpenAutoCommitDiff;
+    private readonly TimeProvider? _timeProvider;
+    private readonly CancellationToken _lifetimeToken;
+    private readonly List<Task> _retiredWork = [];
+
+    private CancellationTokenSource? _listUiCts;
+    private CancellationTokenSource? _detailUiCts;
+    private long _listGeneration;
+    private long _detailGeneration;
+    private bool _hasOpenedOnce;
+    private string? _lastTargetKey;
+    private bool _disposed;
+
     private bool _isVisible;
     private GitHistoryScope _scope = GitHistoryScope.CurrentFile;
     private bool _isLoadingList;
@@ -66,6 +90,45 @@ internal sealed class GitHistoryPanelViewModel : INotifyPropertyChanged
     private GitCommitRow? _selectedCommit;
     private GitCommitFileRow? _selectedFile;
     private GitCommitDetail? _currentDetail;
+
+    public GitHistoryPanelViewModel()
+        : this(null, null, null, null, null, null, null, null, null, null, null, default)
+    {
+    }
+
+    internal GitHistoryPanelViewModel(
+        Func<WorkspaceState?>? getWorkspace = null,
+        Func<GitWorkspaceSnapshot?>? getSnapshot = null,
+        Func<TabState?>? getActiveTab = null,
+        Func<bool>? isStopping = null,
+        Func<bool>? canShowHistory = null,
+        Func<GitWorkspaceSnapshot, SourcePath, string?>? tryResolveTrackedRepoRelativePath = null,
+        Func<WorkspaceState, GitHistoryScope, string?, int, int, bool, CancellationToken, Task<GitCommitPage?>>? fetchCommitHistory = null,
+        Func<WorkspaceState, string, CancellationToken, Task<GitCommitDetail?>>? fetchCommitDetail = null,
+        Action? onCancelPreviewDiff = null,
+        Func<GitCommitRow, GitCommitDetail, Task>? onOpenAutoCommitDiff = null,
+        TimeProvider? timeProvider = null,
+        CancellationToken lifetimeToken = default)
+    {
+        _getWorkspace = getWorkspace;
+        _getSnapshot = getSnapshot;
+        _getActiveTab = getActiveTab;
+        _isStopping = isStopping;
+        _canShowHistory = canShowHistory;
+        _tryResolveTrackedRepoRelativePath = tryResolveTrackedRepoRelativePath;
+        _fetchCommitHistory = fetchCommitHistory;
+        _fetchCommitDetail = fetchCommitDetail;
+        _onCancelPreviewDiff = onCancelPreviewDiff;
+        _onOpenAutoCommitDiff = onOpenAutoCommitDiff;
+        _timeProvider = timeProvider;
+        _lifetimeToken = lifetimeToken;
+    }
+
+    internal Task PendingWork => _retiredWork.Count == 0
+        ? Task.CompletedTask
+        : _retiredWork.Count == 1
+            ? _retiredWork[0]
+            : Task.WhenAll(_retiredWork.ToArray());
 
     public bool IsVisible
     {
@@ -214,7 +277,10 @@ internal sealed class GitHistoryPanelViewModel : INotifyPropertyChanged
             _selectedCommit = value;
             Changed(nameof(SelectedCommit), nameof(HasSelectedCommit));
             if (!_suppressSelectionChanged)
+            {
+                HandleSelectedCommitChanged(value);
                 SelectedCommitChanged?.Invoke(value);
+            }
         }
     }
 
@@ -404,6 +470,400 @@ internal sealed class GitHistoryPanelViewModel : INotifyPropertyChanged
         SelectedCommit = null;
         ClearDetail();
         Changed(nameof(HasCommits), nameof(CanLoadMore), nameof(IsLimitReached), nameof(ShowRetry));
+    }
+
+    internal void SetVisible(bool visible)
+    {
+        if (_disposed || _isStopping?.Invoke() == true)
+            return;
+
+        if (visible && !(_canShowHistory?.Invoke() ?? true))
+            visible = false;
+
+        if (IsVisible == visible)
+            return;
+
+        if (!visible)
+        {
+            CancelPendingWork();
+            IsVisible = false;
+            return;
+        }
+
+        if (!_hasOpenedOnce)
+        {
+            _hasOpenedOnce = true;
+            Scope = _getActiveTab?.Invoke() is not null ? GitHistoryScope.CurrentFile : GitHistoryScope.Workspace;
+        }
+
+        IsVisible = true;
+        _ = StartListLoadAsync(append: false, immediate: true, bypassCache: false);
+    }
+
+    internal void SetScope(GitHistoryScope scope)
+    {
+        if (_disposed || _isStopping?.Invoke() == true || Scope == scope)
+            return;
+
+        Scope = scope;
+        if (IsVisible)
+            _ = StartListLoadAsync(append: false, immediate: true, bypassCache: false);
+    }
+
+    internal Task LoadMoreAsync()
+    {
+        if (_disposed || _isStopping?.Invoke() == true || !IsVisible || !CanLoadMore)
+            return Task.CompletedTask;
+
+        return StartListLoadAsync(append: true, immediate: true, bypassCache: false);
+    }
+
+    internal void HandleSelectedCommitChanged(GitCommitRow? row)
+    {
+        if (_disposed || _isStopping?.Invoke() == true || !IsVisible)
+            return;
+
+        _ = RequestCommitDetailAsync(row, immediate: false, autoOpenPreviewDiff: row is not null);
+    }
+
+    internal Task OpenCommitPreviewDiffAsync(GitCommitRow? row)
+    {
+        if (_disposed || _isStopping?.Invoke() == true || !IsVisible || row is null)
+            return Task.CompletedTask;
+
+        return RequestCommitDetailAsync(row, immediate: true, autoOpenPreviewDiff: true);
+    }
+
+    internal void OnActiveTabChanged(TabState? currentTab)
+    {
+        if (_disposed || _isStopping?.Invoke() == true || !IsVisible || Scope != GitHistoryScope.CurrentFile)
+            return;
+
+        if (currentTab is { IsVirtual: true })
+            return;
+
+        if (currentTab is null)
+        {
+            if (_lastTargetKey is null && HasListStatusMessage)
+                return;
+            CancelPendingWork();
+            _lastTargetKey = null;
+            SetInfoMessage(UiStrings.GitHistoryNoDocument);
+            return;
+        }
+
+        var nextKey = currentTab.Path.FullPath;
+        if (string.Equals(_lastTargetKey, nextKey, StringComparison.Ordinal))
+            return;
+
+        _lastTargetKey = nextKey;
+        _ = StartListLoadAsync(append: false, immediate: false, bypassCache: false);
+    }
+
+    internal Task StartListLoadAsync(bool append, bool immediate, bool bypassCache)
+    {
+        if (_disposed
+            || _isStopping?.Invoke() == true
+            || !IsVisible
+            || _getWorkspace?.Invoke() is not { Status: WorkspaceStatus.Ready } workspace
+            || _fetchCommitHistory is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        if (_getSnapshot?.Invoke() is not { } snapshot || snapshot.FetchState == GitFetchState.NotAvailable)
+        {
+            CancelPendingWork();
+            SetVisible(false);
+            return Task.CompletedTask;
+        }
+
+        if (snapshot.FetchState == GitFetchState.Failed || snapshot.Repository is null)
+        {
+            CancelPendingWork();
+            SetInfoMessage(UiStrings.GitHistoryFailed, showRetry: true);
+            return Task.CompletedTask;
+        }
+
+        if (!snapshot.Repository.HasHeadCommit)
+        {
+            CancelPendingWork();
+            SetInfoMessage(UiStrings.GitHistoryEmpty, showRetry: false);
+            return Task.CompletedTask;
+        }
+
+        var scope = Scope;
+        string? repoRelativePath = null;
+        if (scope == GitHistoryScope.CurrentFile)
+        {
+            var tab = _getActiveTab?.Invoke();
+            if (tab is null)
+            {
+                CancelPendingWork();
+                _lastTargetKey = null;
+                SetInfoMessage(UiStrings.GitHistoryNoDocument);
+                return Task.CompletedTask;
+            }
+
+            if (_tryResolveTrackedRepoRelativePath?.Invoke(snapshot, tab.Path) is { } trackedRel)
+            {
+                repoRelativePath = trackedRel;
+            }
+            else if (tab.Revision is { } rev && GitPathHelper.TryValidateRepoRelativePath(rev.RepoRelativePath, out var revRel))
+            {
+                repoRelativePath = revRel;
+            }
+            else
+            {
+                CancelPendingWork();
+                _lastTargetKey = tab.Path.FullPath;
+                SetInfoMessage(UiStrings.GitHistoryUntrackedFile);
+                return Task.CompletedTask;
+            }
+
+            _lastTargetKey = tab.Path.FullPath;
+        }
+        else
+        {
+            _lastTargetKey = "";
+        }
+
+        var skip = append ? Commits.Count : 0;
+        var cacheKey = scope == GitHistoryScope.Workspace ? "" : repoRelativePath!;
+        if (skip == 0 && !bypassCache && workspace.GitHistoryCache.TryGet(scope, cacheKey, out var cachedPage))
+        {
+            CancelPendingWork();
+            ApplyPageAndLoadFirstDetail(cachedPage, append: false);
+            return Task.CompletedTask;
+        }
+
+        ReplaceListRequest();
+        if (!append)
+            ReplaceDetailRequest();
+
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(workspace.Token, _lifetimeToken);
+        _listUiCts = cts;
+        var generation = checked(++_listGeneration);
+        var work = StartListLoadCoreAsync(workspace, scope, repoRelativePath, skip, append, immediate, bypassCache, generation, cts);
+        TrackWork(work);
+        return work;
+    }
+
+    private async Task StartListLoadCoreAsync(
+        WorkspaceState workspace,
+        GitHistoryScope scope,
+        string? repoRelativePath,
+        int skip,
+        bool append,
+        bool immediate,
+        bool bypassCache,
+        long generation,
+        CancellationTokenSource cts)
+    {
+        try
+        {
+            BeginListLoading(append);
+
+            if (!immediate)
+                await Task.Delay(GitLimits.HistoryTabSwitchDebounce, _timeProvider ?? TimeProvider.System, cts.Token);
+
+            if (!CanApply())
+                return;
+
+            var page = await _fetchCommitHistory!(
+                workspace, scope, repoRelativePath, skip, GitLimits.HistoryPageSize, bypassCache, cts.Token);
+
+            if (page is null || !CanApply())
+                return;
+
+            ApplyPageAndLoadFirstDetail(page, append);
+        }
+        catch (OperationCanceledException) when (
+            cts.IsCancellationRequested
+            || _disposed
+            || _isStopping?.Invoke() == true
+            || _lifetimeToken.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            if (ReferenceEquals(_listUiCts, cts))
+            {
+                _listUiCts = null;
+                EndListLoading();
+            }
+            cts.Dispose();
+        }
+
+        bool CanApply() => !_disposed
+            && _isStopping?.Invoke() != true
+            && !cts.IsCancellationRequested
+            && _listGeneration == generation
+            && ReferenceEquals(_listUiCts, cts)
+            && IsVisible
+            && ReferenceEquals(_getWorkspace?.Invoke(), workspace);
+    }
+
+    private void ApplyPageAndLoadFirstDetail(GitCommitPage page, bool append)
+    {
+        var now = (_timeProvider ?? TimeProvider.System).GetUtcNow();
+        ApplyCommitsPage(page, append, now);
+        if (!append && SelectedCommit is { } firstCommit)
+            _ = RequestCommitDetailAsync(firstCommit, immediate: true, autoOpenPreviewDiff: false);
+    }
+
+    internal Task RequestCommitDetailAsync(GitCommitRow? row, bool immediate, bool autoOpenPreviewDiff = false)
+    {
+        ReplaceDetailRequest();
+        if (autoOpenPreviewDiff)
+            _onCancelPreviewDiff?.Invoke();
+
+        if (_disposed
+            || _isStopping?.Invoke() == true
+            || !IsVisible
+            || row is null
+            || _getWorkspace?.Invoke() is not { Status: WorkspaceStatus.Ready } workspace
+            || _getSnapshot?.Invoke()?.Repository is null
+            || _fetchCommitDetail is null)
+        {
+            if (row is null)
+                ClearDetail();
+            return Task.CompletedTask;
+        }
+
+        if (CurrentDetail is { FetchState: GitFetchState.Complete or GitFetchState.Partial } existing
+            && string.Equals(existing.CommitHash, row.Commit.CommitHash, StringComparison.OrdinalIgnoreCase))
+        {
+            if (autoOpenPreviewDiff && _onOpenAutoCommitDiff is not null)
+                return _onOpenAutoCommitDiff(row, existing);
+            return Task.CompletedTask;
+        }
+
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(workspace.Token, _lifetimeToken);
+        _detailUiCts = cts;
+        var generation = checked(++_detailGeneration);
+        var work = RequestCommitDetailCoreAsync(workspace, row, immediate, autoOpenPreviewDiff, generation, cts);
+        TrackWork(work);
+        return work;
+    }
+
+    private async Task RequestCommitDetailCoreAsync(
+        WorkspaceState workspace,
+        GitCommitRow row,
+        bool immediate,
+        bool autoOpenPreviewDiff,
+        long generation,
+        CancellationTokenSource cts)
+    {
+        try
+        {
+            BeginDetailLoading(row);
+
+            if (!immediate)
+                await Task.Delay(GitLimits.HistoryCommitSelectDebounce, _timeProvider ?? TimeProvider.System, cts.Token);
+
+            if (!CanApply())
+                return;
+
+            var detail = await _fetchCommitDetail!(workspace, row.Commit.CommitHash, cts.Token);
+            if (detail is null || !CanApply())
+                return;
+
+            ApplyCommitDetail(detail);
+            if (autoOpenPreviewDiff
+                && _onOpenAutoCommitDiff is not null
+                && (detail.FetchState == GitFetchState.Complete || detail.FetchState == GitFetchState.Partial))
+            {
+                await _onOpenAutoCommitDiff(row, detail);
+            }
+        }
+        catch (OperationCanceledException) when (
+            cts.IsCancellationRequested
+            || _disposed
+            || _isStopping?.Invoke() == true
+            || _lifetimeToken.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            if (ReferenceEquals(_detailUiCts, cts))
+            {
+                _detailUiCts = null;
+                EndDetailLoading();
+            }
+            cts.Dispose();
+        }
+
+        bool CanApply() => !_disposed
+            && _isStopping?.Invoke() != true
+            && !cts.IsCancellationRequested
+            && _detailGeneration == generation
+            && ReferenceEquals(_detailUiCts, cts)
+            && IsVisible
+            && ReferenceEquals(SelectedCommit, row)
+            && ReferenceEquals(_getWorkspace?.Invoke(), workspace);
+    }
+
+    internal void CancelPendingWork()
+    {
+        CancelList();
+        CancelDetail();
+    }
+
+    internal void ResetWorkspaceState()
+    {
+        CancelPendingWork();
+        _hasOpenedOnce = false;
+        _lastTargetKey = null;
+        IsVisible = false;
+        Clear();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
+        CancelPendingWork();
+    }
+
+    private void ReplaceListRequest()
+    {
+        _listGeneration = checked(_listGeneration + 1);
+        CancelAndReplace(ref _listUiCts);
+    }
+
+    private void ReplaceDetailRequest()
+    {
+        _detailGeneration = checked(_detailGeneration + 1);
+        CancelAndReplace(ref _detailUiCts);
+    }
+
+    private void CancelList()
+    {
+        ReplaceListRequest();
+        EndListLoading();
+    }
+
+    private void CancelDetail()
+    {
+        ReplaceDetailRequest();
+        EndDetailLoading();
+    }
+
+    private void TrackWork(Task task)
+    {
+        _retiredWork.RemoveAll(static t => t.IsCompletedSuccessfully);
+        _retiredWork.Add(task);
+    }
+
+    private static void CancelAndReplace(ref CancellationTokenSource? field)
+    {
+        var previous = Interlocked.Exchange(ref field, null);
+        if (previous is null)
+            return;
+        try { previous.Cancel(); }
+        catch (ObjectDisposedException) { }
     }
 
     private static GitCommitRow CreateCommitRow(GitCommitSummary commit, DateTimeOffset now)
