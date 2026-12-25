@@ -487,14 +487,17 @@ internal sealed class GitHistoryPresentationTests
     {
         var xamlPath = FindPresentationFile("MainWindow.axaml");
         var doc = XDocument.Load(xamlPath);
+        var historyDoc = XDocument.Load(FindPresentationFile("GitHistoryPanelControl.axaml"));
 
         var historyButton = FindByName(doc, "Button", "GitHistoryButton");
         var historyMenu = FindByName(doc, "MenuItem", "GitHistoryMenu");
         var banner = FindByName(doc, "Border", "VirtualRevisionBanner");
         var openWorkingTreeBtn = FindByName(doc, "Button", "OpenWorkingTreeButton");
-        var historyPane = FindByName(doc, "Border", "GitHistoryPane");
-        var historySplitter = FindByName(doc, "GridSplitter", "GitHistoryHeightSplitter");
-        var splitGrid = FindByName(doc, "Grid", "GitHistorySplitGrid");
+        XNamespace vmNs = "using:CodeView.Presentation";
+        var historyPane = historyDoc is null ? null : doc.Descendants(vmNs + "GitHistoryPanelControl")
+            .FirstOrDefault(e => e.Attribute(XamlNs + "Name")?.Value == "GitHistoryPane");
+        var historySplitter = FindByName(historyDoc!, "GridSplitter", "GitHistoryHeightSplitter");
+        var splitGrid = FindByName(historyDoc!, "Grid", "GitHistorySplitGrid");
         var readOnlyStatus = FindByName(doc, "TextBlock", "ReadOnlyStatus");
         var inFileSearchBar = FindByName(doc, "Border", "InFileSearchBar");
         var sourceSurface = FindByName(doc, "Grid", "SourceSurface");
@@ -515,7 +518,8 @@ internal sealed class GitHistoryPresentationTests
             Assert.That(markdownSurface?.Attribute("Grid.Row")?.Value, Is.EqualTo("3"));
             Assert.That(welcomeView?.Attribute("Grid.ColumnSpan")?.Value, Is.EqualTo("3"));
             Assert.That(emptyWorkspaceView?.Attribute("Grid.ColumnSpan")?.Value, Is.EqualTo("3"));
-            Assert.That(historyPane?.Attribute("IsVisible")?.Value, Is.EqualTo("{Binding GitHistoryPanel.IsVisible}"));
+            Assert.That(historyPane?.Attribute("DataContext")?.Value, Is.EqualTo("{Binding GitHistoryPanel}"));
+            Assert.That(historyPane?.Attribute("IsVisible")?.Value, Is.EqualTo("{Binding IsVisible}"));
             Assert.That(splitGrid?.Attribute("RowDefinitions")?.Value, Is.EqualTo("1.2*,8,1*"));
             Assert.That(historySplitter?.Attribute("ResizeDirection")?.Value, Is.EqualTo("Rows"));
             Assert.That(historySplitter?.Attribute("ResizeBehavior")?.Value, Is.EqualTo("PreviousAndNext"));

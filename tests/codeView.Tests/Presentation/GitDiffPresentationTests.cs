@@ -324,6 +324,16 @@ internal sealed class GitDiffPresentationTests
         var sourceSurface = mainDoc.Descendants()
             .Single(e => (string?)e.Attributes().FirstOrDefault(a => a.Name == XamlNs + "Name" || a.Name.LocalName == "Name") == "SourceSurface");
 
+        var historyDoc = XDocument.Load(FindPresentationFile("GitHistoryPanelControl.axaml"));
+        var historyNames = historyDoc.Descendants()
+            .Select(e => (string?)e.Attributes().FirstOrDefault(a => a.Name == XamlNs + "Name" || a.Name.LocalName == "Name"))
+            .Where(n => !string.IsNullOrEmpty(n))
+            .ToHashSet(StringComparer.Ordinal);
+        var historyClickHandlers = historyDoc.Descendants()
+            .Select(e => (string?)e.Attribute("Click"))
+            .Where(c => !string.IsNullOrEmpty(c))
+            .ToHashSet(StringComparer.Ordinal);
+
         Assert.Multiple(() =>
         {
             Assert.That(mainNames, Does.Contain("DiffSurfaceHost"));
@@ -334,8 +344,8 @@ internal sealed class GitDiffPresentationTests
             Assert.That(sourceSurface.Attribute("IsVisible"), Is.Null);
             Assert.That(mainNames, Does.Contain("FileTreeContextMenu"));
             Assert.That(mainNames, Does.Contain("EditorContextShowHeadDiff"));
-            Assert.That(mainNames, Does.Contain("GitHistoryFilesContextMenu"));
-            Assert.That(clickHandlers, Does.Contain("OpenRevisionFileClicked"));
+            Assert.That(historyNames, Does.Contain("GitHistoryFilesContextMenu"));
+            Assert.That(historyClickHandlers, Does.Contain("OpenRevisionFileClicked"));
         });
 
         var appDoc = XDocument.Load(FindAppAxaml());

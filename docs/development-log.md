@@ -1066,4 +1066,16 @@ Windows実機が未確保という環境条件だけで、macOS上の共通実�
   - [GitWorkspaceUiCoordinatorTests.cs](../tests/codeView.Tests/Presentation/GitWorkspaceUiCoordinatorTests.cs) および [GitDiffUiCoordinatorTests.cs](../tests/codeView.Tests/Presentation/GitDiffUiCoordinatorTests.cs) を新設（OS 非依存の `Path.Combine(Path.GetTempPath(), ...)` を徹底）。
   - ローカル検証結果：`dotnet build src/codeView/codeView.csproj -p:CodeViewPerformanceProbe=true`（0 警告 / 0 エラー）、`./test-mac.sh` の単体テスト全件（**2,174 件合格 / 0 件失敗 / 1 件スキップ**、`ArchitectureRulesTests`・`GitWorkspaceUiCoordinatorTests`・`GitDiffUiCoordinatorTests`・既存 Git Presentation/BranchSwitch テスト全通過）、Python `tools` テスト（142/143 合格。`test_coverage_mode_requires_dotnet_coverage` はローカルのグローバル `dotnet-coverage` 導入環境差分）、`./test-gui-mac.sh`（`reference-1` 310 項目・`trail` 28 項目・`readonly` 3 ラウンド・`row-projection` 3 ラウンドすべて合格）。
 
+## 2026-12-25：Git UI Control 抽出と Phase 5 完了（Issue #166 / #140 Phase 5-3）
+
+- 親 Issue #140 の段階分離方針（第 3 弾・最終）に従い、[GitHistoryPanelControl.axaml](../src/codeView/Presentation/GitHistoryPanelControl.axaml) / [.cs](../src/codeView/Presentation/GitHistoryPanelControl.axaml.cs) および [GitBranchSwitcherControl.axaml](../src/codeView/Presentation/GitBranchSwitcherControl.axaml) / [.cs](../src/codeView/Presentation/GitBranchSwitcherControl.axaml.cs) を抽出し、[MainWindow.axaml](../src/codeView/Presentation/MainWindow.axaml)・[MainWindow.GitHistory.cs](../src/codeView/Presentation/MainWindow.GitHistory.cs)・[MainWindow.GitBranchSwitch.cs](../src/codeView/Presentation/MainWindow.GitBranchSwitch.cs) から Git 固有 XAML・入力・スプリッター比率・確認ダイアログを局所化した（[Issue #166](https://github.com/m-hiroaki/codeView/issues/166)）。
+- **移管した責務・不変条件**:
+  - `GitHistoryPanelControl`：履歴ペイン XAML、一覧/ファイルリストのポインター・キーボード処理、右クリックメニュー有効制御、スプリッター比率（`_savedCommitsHeight` / `_savedDetailsHeight`）を所有し、型付きイベントで `MainWindow` と接続。
+  - `GitBranchSwitcherControl`：ブランチ切替ポップアップ XAML、フィルタ/リスト入力処理、detached HEAD 確認ダイアログ（`ConfirmDetachedHeadSwitchAsync`）を所有し、型付きイベントで `MainWindow` と接続。
+  - 既存の `x:Name`・アクセシビリティ名・`DynamicResource`・キーボード操作・レイアウト・テーマ・`GuiReferenceChecks.cs` 検証対象を維持。
+- **設計書更新**: [architecture-map.md](architecture-map.md)（§1.1 論理ビュー最終形・§1.2・§3.2）、[architecture.md](architecture.md)（§3.2・§3.4：Phase 5 完了および後続パネル Markdown → Symbols → Search → File Tree の推奨移行順）。
+- **テスト・検証結果**:
+  - [GitPanelControlsTests.cs](../tests/codeView.Tests/Presentation/GitPanelControlsTests.cs) を新設し、[GitHistoryPresentationTests.cs](../tests/codeView.Tests/Presentation/GitHistoryPresentationTests.cs)・[GitDiffPresentationTests.cs](../tests/codeView.Tests/Presentation/GitDiffPresentationTests.cs)・[GitBranchSwitchOperationsTests.cs](../tests/codeView.Tests/Git/GitBranchSwitchOperationsTests.cs) の XAML 検証を新 Control 構成へ追従。
+  - ローカル検証結果：`dotnet build src/codeView/codeView.csproj -p:CodeViewPerformanceProbe=true`（0 警告 / 0 エラー）、`./test-mac.sh` の単体テスト全件（**2,177 件合格 / 0 件失敗 / 1 件スキップ**、`ArchitectureRulesTests`・`GitPanelControlsTests`・更新済み Git XAML テスト・既存 Git 全テスト通過）、Python `tools` テスト（142/143 合格。`test_coverage_mode_requires_dotnet_coverage` はローカルのグローバル `dotnet-coverage` 導入環境差分）、`./test-gui-mac.sh`（初回はデスクトップフォーカス/タイミング系と思われる `method-definition-excludes-comment-and-string` で中断したが再実行で全項目合格：`reference-1` 310 項目・`trail` 28 項目・`readonly` 3 ラウンド・`row-projection` 3 ラウンド）。
+
 
