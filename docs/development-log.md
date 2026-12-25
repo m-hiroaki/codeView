@@ -1053,4 +1053,17 @@ Windows実機が未確保という環境条件だけで、macOS上の共通実�
   - [GitBranchSwitcherViewModelTests.cs](../tests/codeView.Tests/Presentation/GitBranchSwitcherViewModelTests.cs) を拡充し、[GitHistoryPanelViewModelTests.cs](../tests/codeView.Tests/Presentation/GitHistoryPanelViewModelTests.cs) を新設（正常系・異常系・キャンセル・旧世代結果拒否・通知バナー切替中ガード・`Format*Message` 全分岐・`LoadMoreAsync` 詳細 CTS 非破壊・仮想タブ境界・`Dispose` 冪等性）。
   - ローカル検証結果：`dotnet build src/codeView/codeView.csproj -p:CodeViewPerformanceProbe=true`（0 警告 / 0 エラー）、`./test-mac.sh` の単体テスト全件（**2,167 件合格 / 0 件失敗 / 1 件スキップ**、`ArchitectureRulesTests`・`GitHistoryPanelViewModelTests`・`GitBranchSwitcherViewModelTests`・既存 Git Presentation/BranchSwitch テスト全通過）、Python `tools` テスト（142/143 合格。`test_coverage_mode_requires_dotnet_coverage` はローカルのグローバル `dotnet-coverage` 導入環境差分）、`./test-gui-mac.sh`（`reference-1` 310 項目・`trail` 28 項目・`readonly` 3 ラウンド・`row-projection` 3 ラウンドすべて合格）。
 
+## 2026-12-25：GitWorkspaceUiCoordinator と GitDiffUiCoordinator の抽出（Issue #165 / #140 Phase 5-2）
+
+- 親 Issue #140 の段階分離方針（第 2 弾）に従い、[GitWorkspaceUiCoordinator.cs](../src/codeView/Presentation/GitWorkspaceUiCoordinator.cs) および [GitDiffUiCoordinator.cs](../src/codeView/Presentation/GitDiffUiCoordinator.cs) を新設し、[MainWindowViewModel.Git.cs](../src/codeView/Presentation/MainWindowViewModel.Git.cs) から `_gitSnapshot`・Blame/Gutter・Diff ビューアの非同期制御・CTS・世代・全コンテキスト不可タブ管理を分離した（[Issue #165](https://github.com/m-hiroaki/codeView/issues/165)）。
+- **移管した責務・不変条件**:
+  - `GitWorkspaceUiCoordinator`：`_snapshot`（唯一の UI 所有者）・3 CTS（workspace / diff / blame）・Blame 状態（targetKey / enabled / summary / tooltip）・鮮度/スキップフラグ・ガター Diff 更新・`FileTree` / `QuickFileOpen` 伝播コールバック・`FormatRelativeTime` / `FormatBlameDisplay`・`PendingWork` / `CancelPendingWork()` / `Dispose()`。
+  - `GitDiffUiCoordinator`：`_diffViewerUiCts` / `_contextProbeUiCts`・`_diffViewerGeneration`・`_fullContextDisallowedTabIds`・`GitDiffRef` 組立/検証・コンテキストモード切替/サイズプローブ・`OpenAutoCommitDiffAsync` / `OpenCommitFileDiffAsync` / `OpenWorkingTreeHeadDiffAsync` / `RefreshDiffTabAsync` / `OpenWorkingTreeForActiveDiffAsync`・`PendingWork` / `CancelPendingWork()` / `Dispose()`。
+  - `EditorPaneViewModel.UpdateDiffSurface` / `UpdateDiffViewerState` の引数を `IReadOnlySet<long>` へ緩和し、未生成時は `GitDiffUiCoordinator.EmptyDisallowedTabIds` をゼロ割当で参照。
+  - 一方向 DAG：`MainWindowViewModel --> {GitHistoryPanelViewModel, GitBranchSwitcherViewModel, GitDiffUiCoordinator} -.-> GitWorkspaceUiCoordinator`。4 コンポーネントすべての遅延生成と `MainWindowViewModel.Stop()` での統一 `Dispose()` を維持。
+- **設計書更新**: [architecture-map.md](architecture-map.md)（§1.1 論理ビュー・§1.2 責務表・§2.2 非同期処理枠・§3.2 ソース配置）、[architecture.md](architecture.md)（§3.2・§3.4）。
+- **テスト・検証結果**:
+  - [GitWorkspaceUiCoordinatorTests.cs](../tests/codeView.Tests/Presentation/GitWorkspaceUiCoordinatorTests.cs) および [GitDiffUiCoordinatorTests.cs](../tests/codeView.Tests/Presentation/GitDiffUiCoordinatorTests.cs) を新設（OS 非依存の `Path.Combine(Path.GetTempPath(), ...)` を徹底）。
+  - ローカル検証結果：`dotnet build src/codeView/codeView.csproj -p:CodeViewPerformanceProbe=true`（0 警告 / 0 エラー）、`./test-mac.sh` の単体テスト全件（**2,174 件合格 / 0 件失敗 / 1 件スキップ**、`ArchitectureRulesTests`・`GitWorkspaceUiCoordinatorTests`・`GitDiffUiCoordinatorTests`・既存 Git Presentation/BranchSwitch テスト全通過）、Python `tools` テスト（142/143 合格。`test_coverage_mode_requires_dotnet_coverage` はローカルのグローバル `dotnet-coverage` 導入環境差分）、`./test-gui-mac.sh`（`reference-1` 310 項目・`trail` 28 項目・`readonly` 3 ラウンド・`row-projection` 3 ラウンドすべて合格）。
+
 

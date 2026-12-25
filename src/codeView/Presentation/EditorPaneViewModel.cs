@@ -412,7 +412,7 @@ internal sealed class EditorPaneViewModel : INotifyPropertyChanged, IDisposable
     internal void UpdateDiffSurface(
         bool isStopping,
         bool isSplit,
-        HashSet<long> fullContextDisallowedTabIds,
+        IReadOnlySet<long> fullContextDisallowedTabIds,
         CancellationToken lifetimeToken,
         Action<Task> trackGitWork)
     {
@@ -457,7 +457,7 @@ internal sealed class EditorPaneViewModel : INotifyPropertyChanged, IDisposable
             RefreshDiffSyntax(tab, doc, isStopping, lifetimeToken, trackGitWork);
     }
 
-    internal void UpdateDiffViewerState(TabState tab, HashSet<long> fullContextDisallowedTabIds)
+    internal void UpdateDiffViewerState(TabState tab, IReadOnlySet<long> fullContextDisallowedTabIds)
     {
         var canFull = tab.DiffDocument is not { IsTruncated: true } && !fullContextDisallowedTabIds.Contains(tab.Id);
         DiffViewer.UpdateState(

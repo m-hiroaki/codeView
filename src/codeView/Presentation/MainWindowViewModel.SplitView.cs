@@ -491,7 +491,7 @@ internal sealed partial class MainWindowViewModel
             return;
 
         _tabManager.SaveDiffViewMode(tab, mode, overriddenByUser);
-        pane.UpdateDiffSurface(_stopping, IsSplit, _diffFullContextDisallowedTabIds, _lifetime.Token, TrackPresentationGitWork);
+        pane.UpdateDiffSurface(_stopping, IsSplit, DiffFullContextDisallowedTabIds, _lifetime.Token, TrackPresentationGitWork);
     }
 
     public void NavigatePaneDiffHunk(EditorPaneId paneId, int delta)
@@ -506,7 +506,7 @@ internal sealed partial class MainWindowViewModel
         var current = tab.CurrentDiffHunkIndex < 0 ? 0 : tab.CurrentDiffHunkIndex;
         var next = Math.Clamp(current + delta, 0, doc.Hunks.Count - 1);
         tab.CurrentDiffHunkIndex = next;
-        pane.UpdateDiffViewerState(tab, _diffFullContextDisallowedTabIds);
+        pane.UpdateDiffViewerState(tab, DiffFullContextDisallowedTabIds);
         pane.EmitDiffHunkScroll(next);
     }
 
@@ -518,21 +518,17 @@ internal sealed partial class MainWindowViewModel
         if (_tabManager.PinTab(tab))
         {
             SyncTabs();
-            pane.UpdateDiffViewerState(tab, _diffFullContextDisallowedTabIds);
+            pane.UpdateDiffViewerState(tab, DiffFullContextDisallowedTabIds);
         }
     }
 
     public Task RefreshPaneDiffTabAsync(EditorPaneId paneId)
     {
         var pane = GetPane(paneId);
-        if (_stopping || pane.DisplayedTab is not { IsVirtualDiff: true, Diff: { } diffRef } tab
-            || operations.Workspace is not { Status: WorkspaceStatus.Ready } workspace)
-        {
+        if (_stopping || pane.DisplayedTab is not { IsVirtualDiff: true })
             return Task.CompletedTask;
-        }
 
-        var workingTreePath = diffRef.TargetKind == GitDiffTargetKind.WorkingTreeVsHead ? tab.Path : null;
-        return TrackManualAsync(FetchDiffForTabCoreAsync(workspace, tab, diffRef, tab.DiffContextMode, workingTreePath, expectedWorkingTreeStamp: null));
+        return TrackManualAsync(GitDiffUi.RefreshDiffTabAsync(pane.DisplayedTab));
     }
 
     public Task SetPaneDiffContextModeAsync(EditorPaneId paneId, GitDiffContextMode mode)

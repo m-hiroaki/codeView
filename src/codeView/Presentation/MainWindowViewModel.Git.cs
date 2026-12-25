@@ -11,22 +11,15 @@ namespace CodeView.Presentation;
 
 internal sealed partial class MainWindowViewModel
 {
-    private CancellationTokenSource? _gitWorkspaceUiCts;
-    private CancellationTokenSource? _gitDiffUiCts;
-    private CancellationTokenSource? _gitBlameUiCts;
-    private CancellationTokenSource? _gitDiffViewerUiCts;
     private CancellationTokenSource? _branchSwitchPreStartCts;
     private Task<GitBranchSwitchResult>? _activeBranchSwitchTask;
     private readonly List<Task> _retiredPresentationGitWork = [];
-    private readonly HashSet<long> _diffFullContextDisallowedTabIds = [];
-    private (long TabId, long DocumentVersion, int Line)? _gitBlameTargetKey;
-    private GitWorkspaceSnapshot? _gitSnapshot;
-    private bool _isGitBlameEnabled;
-    private bool _isCurrentFileGitSkipped;
-    private bool _isGitStale;
-    private long _gitDiffViewerGeneration;
-    private string _gitBlameSummary = "";
-    private string _gitBlameTooltip = "";
+
+    private GitWorkspaceUiCoordinator? _gitWorkspaceUi;
+    private GitWorkspaceUiCoordinator GitWorkspaceUi => _gitWorkspaceUi ??= CreateGitWorkspaceUi();
+
+    private GitDiffUiCoordinator? _gitDiffUi;
+    private GitDiffUiCoordinator GitDiffUi => _gitDiffUi ??= CreateGitDiffUi();
 
     private GitHistoryPanelViewModel? _gitHistoryPanel;
     public GitHistoryPanelViewModel GitHistoryPanel => _gitHistoryPanel ??= CreateGitHistoryPanel();
@@ -34,15 +27,60 @@ internal sealed partial class MainWindowViewModel
     private GitBranchSwitcherViewModel? _branchSwitcher;
     public GitBranchSwitcherViewModel BranchSwitcher => _branchSwitcher ??= CreateBranchSwitcher();
 
+    private GitWorkspaceSnapshot? CurrentGitSnapshot => _gitWorkspaceUi?.Snapshot;
+    private IReadOnlySet<long> DiffFullContextDisallowedTabIds =>
+        _gitDiffUi?.FullContextDisallowedTabIds ?? GitDiffUiCoordinator.EmptyDisallowedTabIds;
+
     public DiffViewerViewModel DiffViewer => ActivePane.DiffViewer;
 
     internal event Action<GitDiffRef?, GitUnifiedDiffDocument?, GitDiffViewMode, int, SyntaxHighlighting?, SyntaxHighlighting?, SyntaxHighlighting?>? DiffSurfaceUpdated;
     internal event Action<SyntaxHighlighting?, SyntaxHighlighting?, SyntaxHighlighting?>? DiffSyntaxUpdated;
     internal event Action<int>? DiffHunkScrollRequested;
 
+    private GitWorkspaceUiCoordinator CreateGitWorkspaceUi() => new(
+        getWorkspace: () => operations.Workspace,
+        isStopping: () => _stopping,
+        getActiveTab: () => _displayedTab,
+        getHasDocument: () => HasDocument,
+        getOriginalSourceOffsetsAvailable: () => _originalSourceOffsetsAvailable,
+        getCaretLine: () => _line,
+        refreshWorkspaceGit: operations.RefreshWorkspaceGitAsync,
+        fetchTabGitDiff: operations.FetchTabGitDiffAsync,
+        fetchTabGitBlame: operations.FetchTabGitBlameAsync,
+        onSnapshotAdopted: AdoptGitSnapshot,
+        emitActivePaneDiff: (visible, hunks) => ActivePane.EmitGitDiffChanged(visible, hunks),
+        syncOtherSplitPaneDiff: SyncOtherSplitPaneDiff,
+        onBlameSummaryChanged: () => Changed(nameof(GitBlameSummary), nameof(GitBlameTooltip), nameof(ShowGitBlameSummary)),
+        onStateChanged: NotifyGitBranchAndBlameProperties,
+        timeProvider: timeProvider,
+        lifetimeToken: _lifetime.Token);
+
+    private GitDiffUiCoordinator CreateGitDiffUi() => new(
+        getWorkspace: () => operations.Workspace,
+        getSnapshot: () => CurrentGitSnapshot,
+        getActiveTab: () => _displayedTab,
+        isStopping: () => _stopping,
+        getBaseDirectory: () => _baseDirectory,
+        openDiffTab: (virtualPath, diffRef, isPreview) => _tabManager.OpenDiffTab(virtualPath, diffRef, isPreview),
+        applyDiffDocument: (tab, doc, contextMode, isStale) => _tabManager.ApplyDiffDocument(tab, doc, contextMode, isStale),
+        findOpenWorkingTreeTabStamp: workingTreePath =>
+            _tabManager.AllTabs.FirstOrDefault(t => !t.IsVirtual && StringComparer.Ordinal.Equals(t.Path.FullPath, workingTreePath.FullPath))?.File?.Stamp,
+        fetchDiffViewer: operations.FetchGitDiffViewerAsync,
+        checkFileLength: operations.CheckFileLengthAsync,
+        fetchDiffBlobLength: operations.FetchGitDiffBlobLengthAsync,
+        syncAndDisplayActiveTab: () =>
+        {
+            SyncTabs();
+            DisplayActiveTab();
+        },
+        refreshActiveDiffSurface: RefreshActiveDiffSurface,
+        setStatus: SetStatus,
+        loadWorkingTreeFile: sourcePath => LoadAsync(sourcePath, opened: null, discardFailedTab: true),
+        lifetimeToken: _lifetime.Token);
+
     private GitHistoryPanelViewModel CreateGitHistoryPanel() => new(
         getWorkspace: () => operations.Workspace,
-        getSnapshot: () => _gitSnapshot,
+        getSnapshot: () => CurrentGitSnapshot,
         getActiveTab: () => _displayedTab,
         isStopping: () => _stopping,
         canShowHistory: () => ShowGitHistoryButton,
@@ -50,8 +88,9 @@ internal sealed partial class MainWindowViewModel
             operations.TryResolveTrackedRepoRelativePath(snapshot, path, out var rel) ? rel : null,
         fetchCommitHistory: operations.FetchGitCommitHistoryAsync,
         fetchCommitDetail: operations.FetchGitCommitDetailAsync,
-        onCancelPreviewDiff: () => CancelAndReplace(ref _gitDiffViewerUiCts),
-        onOpenAutoCommitDiff: OpenAutoCommitDiffAsync,
+        onCancelPreviewDiff: () => _gitDiffUi?.CancelPendingWork(),
+        onOpenAutoCommitDiff: (row, detail) =>
+            GitDiffUi.OpenAutoCommitDiffAsync(row, detail, _gitHistoryPanel?.Scope ?? GitHistoryScope.CurrentFile),
         timeProvider: timeProvider,
         lifetimeToken: _lifetime.Token);
 
@@ -59,7 +98,7 @@ internal sealed partial class MainWindowViewModel
     {
         var switcher = new GitBranchSwitcherViewModel(
             getWorkspace: () => operations.Workspace,
-            getSnapshot: () => _gitSnapshot,
+            getSnapshot: () => CurrentGitSnapshot,
             isStopping: () => _stopping,
             isBranchSwitchInProgress: () => IsBranchSwitchInProgress,
             fetchLocalBranches: operations.FetchLocalBranchesAsync,
@@ -87,15 +126,11 @@ internal sealed partial class MainWindowViewModel
         }
     }
 
-    public bool HasGitBranch => _gitSnapshot is
-    {
-        FetchState: GitFetchState.Complete or GitFetchState.Partial,
-        Repository: not null
-    };
+    public bool HasGitBranch => _gitWorkspaceUi?.HasGitBranch == true;
 
     public bool IsGitRepositoryActive => HasGitBranch;
 
-    public bool ShowGitHistoryButton => HasWorkspace && _gitSnapshot is
+    public bool ShowGitHistoryButton => HasWorkspace && CurrentGitSnapshot is
     {
         FetchState: GitFetchState.Complete or GitFetchState.Partial or GitFetchState.Failed
     };
@@ -115,8 +150,8 @@ internal sealed partial class MainWindowViewModel
 
     public bool IsBranchSwitchInProgress => operations.IsBranchSwitchInProgress;
     public Task PendingGitWriteWork => operations.PendingGitWriteWork;
-    public bool IsDetachedHead => _gitSnapshot?.Repository?.IsDetachedHead == true;
-    public string CurrentDetachedShortHash => _gitSnapshot?.Repository?.HeadShortHash ?? "?";
+    public bool IsDetachedHead => _gitWorkspaceUi?.IsDetachedHead == true;
+    public string CurrentDetachedShortHash => _gitWorkspaceUi?.CurrentDetachedShortHash ?? "?";
 
     public bool IsGitBranchNoticeVisible => _branchSwitcher?.IsNoticeVisible ?? false;
     public string GitBranchNoticeText => _branchSwitcher?.NoticeText ?? "";
@@ -160,68 +195,28 @@ internal sealed partial class MainWindowViewModel
 
     public bool HasVirtualRevisionSubject => VirtualRevisionBannerSubject.Length > 0;
 
-    public string GitBranchLabel
-    {
-        get
-        {
-            if (!HasGitBranch || _gitSnapshot?.Repository is not { } repo)
-                return "";
-            return repo.IsDetachedHead
-                ? "@ " + (repo.HeadShortHash ?? "?")
-                : "⎇ " + (repo.BranchName ?? repo.HeadShortHash ?? "?");
-        }
-    }
+    public string GitBranchLabel => _gitWorkspaceUi?.GitBranchLabel ?? "";
+    public string GitBranchTooltip => _gitWorkspaceUi?.GitBranchTooltip ?? "";
+    public string GitBranchAccessibleName => _gitWorkspaceUi?.GitBranchAccessibleName ?? "";
 
-    public string GitBranchTooltip
-    {
-        get
-        {
-            if (!HasGitBranch || _gitSnapshot is not { Repository: { } repo } snapshot)
-                return "";
-
-            var localTime = snapshot.FetchedAtUtc is { } utc
-                ? utc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.CurrentCulture)
-                : "";
-            var partialNote = snapshot.FetchState == GitFetchState.Partial
-                ? UiStrings.GitBranchPartialNote
-                : "";
-
-            return repo.IsDetachedHead
-                ? string.Format(CultureInfo.CurrentCulture, UiStrings.GitBranchDetachedTooltip,
-                    repo.RepoRootPath, repo.HeadShortHash ?? "?", localTime, partialNote)
-                : string.Format(CultureInfo.CurrentCulture, UiStrings.GitBranchTooltip,
-                    repo.RepoRootPath, repo.BranchName ?? repo.HeadShortHash ?? "?", localTime, partialNote);
-        }
-    }
-
-    public string GitBranchAccessibleName => HasGitBranch
-        ? string.Format(CultureInfo.CurrentCulture, UiStrings.GitBranchAccessibleName, GitBranchLabel)
-        : "";
-
-    public bool IsGitBlameEnabled => _isGitBlameEnabled;
+    public bool IsGitBlameEnabled => _gitWorkspaceUi?.IsGitBlameEnabled == true;
 
     public bool ShowGitBlameToggle => IsGitRepositoryActive && HasDocument && _originalSourceOffsetsAvailable && !IsVirtualActive && !IsActiveTabMissingOnBranch;
 
     public bool CanToggleGitBlame => !_stopping
         && ShowGitBlameToggle
-        && _gitSnapshot?.Repository?.HasHeadCommit == true
-        && !_isCurrentFileGitSkipped
-        && !_isGitStale;
+        && CurrentGitSnapshot?.Repository?.HasHeadCommit == true
+        && _gitWorkspaceUi?.IsCurrentFileGitSkipped != true
+        && !IsGitStale;
 
-    public bool ShowGitBlameSummary => _isGitBlameEnabled
+    public bool ShowGitBlameSummary => IsGitBlameEnabled
         && ShowGitBlameToggle
-        && !_isGitStale
-        && !string.IsNullOrEmpty(_gitBlameSummary);
+        && !IsGitStale
+        && !string.IsNullOrEmpty(GitBlameSummary);
 
-    public string GitBlameSummary => _gitBlameSummary;
-
-    public string GitBlameTooltip => _isGitStale
-        ? UiStrings.GitBlameStaleHint
-        : !string.IsNullOrEmpty(_gitBlameTooltip)
-            ? _gitBlameTooltip
-            : UiStrings.GitBlameToggleTooltip;
-
-    public bool IsGitStale => _isGitStale;
+    public string GitBlameSummary => _gitWorkspaceUi?.GitBlameSummary ?? "";
+    public string GitBlameTooltip => _gitWorkspaceUi?.GitBlameTooltip ?? UiStrings.GitBlameToggleTooltip;
+    public bool IsGitStale => _gitWorkspaceUi?.IsGitStale == true;
 
     public event Action<bool, IReadOnlyList<GitDiffHunk>>? GitDiffChanged;
 
@@ -232,11 +227,19 @@ internal sealed partial class MainWindowViewModel
             var retired = _retiredPresentationGitWork.Count == 0
                 ? Task.CompletedTask
                 : Task.WhenAll(_retiredPresentationGitWork.ToArray());
+            var workspace = _gitWorkspaceUi?.PendingWork ?? Task.CompletedTask;
+            var diff = _gitDiffUi?.PendingWork ?? Task.CompletedTask;
             var history = _gitHistoryPanel?.PendingWork ?? Task.CompletedTask;
             var branch = _branchSwitcher?.PendingWork ?? Task.CompletedTask;
-            if (retired.IsCompletedSuccessfully && history.IsCompletedSuccessfully && branch.IsCompletedSuccessfully)
+            if (retired.IsCompletedSuccessfully
+                && workspace.IsCompletedSuccessfully
+                && diff.IsCompletedSuccessfully
+                && history.IsCompletedSuccessfully
+                && branch.IsCompletedSuccessfully)
+            {
                 return Task.CompletedTask;
-            return Task.WhenAll(retired, history, branch);
+            }
+            return Task.WhenAll(retired, workspace, diff, history, branch);
         }
     }
 
@@ -248,49 +251,15 @@ internal sealed partial class MainWindowViewModel
 
     public Task RefreshGitWorkspaceAsync() => TrackManualAsync(StartGitWorkspaceRefreshAsync());
 
-    internal Task StartGitWorkspaceRefreshAsync()
-    {
-        if (_stopping || operations.Workspace is not { Status: WorkspaceStatus.Ready } workspace)
-            return Task.CompletedTask;
-
-        CancelAndReplace(ref _gitWorkspaceUiCts);
-        var cts = CancellationTokenSource.CreateLinkedTokenSource(workspace.Token, _lifetime.Token);
-        _gitWorkspaceUiCts = cts;
-        var work = RefreshGitWorkspaceCoreAsync(workspace, cts);
-        TrackPresentationGitWork(work);
-        return work;
-    }
-
-    private async Task RefreshGitWorkspaceCoreAsync(WorkspaceState workspace, CancellationTokenSource cts)
-    {
-        try
-        {
-            var snapshot = await operations.RefreshWorkspaceGitAsync(workspace, cts.Token);
-            if (_stopping || cts.IsCancellationRequested || !ReferenceEquals(operations.Workspace, workspace))
-                return;
-
-            AdoptGitSnapshot(snapshot, workspace);
-            RefreshActiveTabGit();
-        }
-        catch (OperationCanceledException) when (cts.IsCancellationRequested || _stopping || _lifetime.IsCancellationRequested)
-        {
-        }
-        finally
-        {
-            if (ReferenceEquals(_gitWorkspaceUiCts, cts))
-                _gitWorkspaceUiCts = null;
-            cts.Dispose();
-        }
-    }
+    internal Task StartGitWorkspaceRefreshAsync() => GitWorkspaceUi.StartWorkspaceRefreshAsync();
 
     private void AdoptGitSnapshot(GitWorkspaceSnapshot? snapshot, WorkspaceState workspace)
     {
-        _gitSnapshot = snapshot;
         foreach (var entry in _tabManager.Entries)
             entry.ClearGitState();
         var workspaceRootPath = workspace.ResolvedPath?.FullPath ?? workspace.RequestedPath.FullPath;
-        FileTree.ApplyGitSnapshot(IsGitRepositoryActive ? _gitSnapshot : null, workspaceRootPath);
-        QuickFileOpen.ApplyGitSnapshot(IsGitRepositoryActive ? _gitSnapshot : null, workspaceRootPath);
+        FileTree.ApplyGitSnapshot(IsGitRepositoryActive ? snapshot : null, workspaceRootPath);
+        QuickFileOpen.ApplyGitSnapshot(IsGitRepositoryActive ? snapshot : null, workspaceRootPath);
         NotifyGitBranchAndBlameProperties();
 
         if (!ShowGitHistoryButton)
@@ -309,365 +278,64 @@ internal sealed partial class MainWindowViewModel
         if (_stopping)
             return;
 
-        _isGitBlameEnabled = !_isGitBlameEnabled;
-        if (!_isGitBlameEnabled)
-        {
-            CancelGitBlame();
-            ClearGitBlameSummary();
-        }
-        NotifyGitBranchAndBlameProperties();
-        if (_isGitBlameEnabled)
-            RefreshActiveTabBlame(immediate: true);
+        GitWorkspaceUi.ToggleBlame();
     }
 
     private void RefreshActiveTabGit()
     {
-        CancelGitDiff();
-        CancelGitBlame();
-        _isGitStale = false;
-        _isCurrentFileGitSkipped = false;
-        ClearGitBlameSummary();
-
-        var tab = _displayedTab;
-        var file = tab?.File;
-        if (_stopping || !IsGitRepositoryActive || tab is null || file is null || !_originalSourceOffsetsAvailable || tab.IsVirtual)
+        if (_gitWorkspaceUi is { } gitUi)
         {
-            ActivePane.EmitGitDiffChanged(false, []);
-            NotifyGitBranchAndBlameProperties();
+            gitUi.RefreshActiveTab();
             return;
         }
 
-        if (tab.GitDiff is { } cachedDiff && cachedDiff.DocumentVersion == tab.DocumentVersion && cachedDiff.Stamp == file.Stamp)
-        {
-            ApplyGitDiffResult(cachedDiff);
-            if (_isGitBlameEnabled)
-                RefreshActiveTabBlame(immediate: true);
-            return;
-        }
-
-        ActivePane.EmitGitDiffChanged(true, []);
+        ActivePane.EmitGitDiffChanged(false, []);
         NotifyGitBranchAndBlameProperties();
-
-        if (operations.Workspace is not { Status: WorkspaceStatus.Ready } workspace)
-            return;
-
-        var cts = CancellationTokenSource.CreateLinkedTokenSource(workspace.Token, _lifetime.Token);
-        _gitDiffUiCts = cts;
-        var version = tab.DocumentVersion;
-        var work = RefreshActiveTabDiffCoreAsync(workspace, tab, file, version, cts);
-        TrackPresentationGitWork(work);
-
-        if (_isGitBlameEnabled)
-            RefreshActiveTabBlame(immediate: true);
     }
 
     private void RefreshInactivePaneGitDiff(EditorPaneViewModel pane)
     {
-        var tab = pane.DisplayedTab;
-        var file = tab?.File;
-        if (_stopping || !IsGitRepositoryActive || tab is null || file is null || !pane.OriginalSourceOffsetsAvailable || tab.IsVirtual)
+        if (_gitWorkspaceUi is { } gitUi)
         {
-            pane.EmitGitDiffChanged(false, []);
+            gitUi.RefreshInactivePaneDiff(pane);
             return;
         }
 
-        if (tab.GitDiff is { } cachedDiff && cachedDiff.DocumentVersion == tab.DocumentVersion && cachedDiff.Stamp == file.Stamp && !cachedDiff.IsStale)
-        {
-            pane.EmitGitDiffChanged(true, cachedDiff.IsSkipped ? [] : cachedDiff.Hunks);
-            return;
-        }
+        pane.EmitGitDiffChanged(false, []);
+    }
 
-        pane.EmitGitDiffChanged(true, []);
-        if (operations.Workspace is not { Status: WorkspaceStatus.Ready } workspace)
+    private void SyncOtherSplitPaneDiff(IReadOnlyList<GitDiffHunk> hunks)
+    {
+        if (!IsSplit)
             return;
 
-        var version = tab.DocumentVersion;
-        var work = RefreshInactivePaneGitDiffCoreAsync(pane, workspace, tab, file, version);
-        TrackPresentationGitWork(work);
-    }
-
-    private async Task RefreshInactivePaneGitDiffCoreAsync(
-        EditorPaneViewModel pane,
-        WorkspaceState workspace,
-        TabState tab,
-        LoadedFile file,
-        long version)
-    {
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(workspace.Token, _lifetime.Token);
-        try
+        var otherPane = ReferenceEquals(ActivePane, LeftPane) ? _rightPane : LeftPane;
+        if (otherPane is not null && _displayedTab is { } activeTab
+            && otherPane.DisplayedTab is { } otherTab
+            && ReferenceEquals(otherTab.Entry, activeTab.Entry))
         {
-            var diff = await operations.FetchTabGitDiffAsync(workspace, tab, file, version, cts.Token);
-            if (_stopping || pane.IsDisposed || !ReferenceEquals(operations.Workspace, workspace)
-                || !ReferenceEquals(pane.DisplayedTab, tab)
-                || tab.DocumentVersion != version
-                || !ReferenceEquals(tab.File, file))
-            {
-                return;
-            }
-
-            pane.EmitGitDiffChanged(
-                IsGitRepositoryActive && pane.HasDocument && pane.OriginalSourceOffsetsAvailable,
-                diff is null || diff.IsStale || diff.IsSkipped ? [] : diff.Hunks);
-        }
-        catch (OperationCanceledException) when (cts.IsCancellationRequested || _stopping || _lifetime.IsCancellationRequested) { }
-    }
-
-    private async Task RefreshActiveTabDiffCoreAsync(
-        WorkspaceState workspace,
-        TabState tab,
-        LoadedFile file,
-        long version,
-        CancellationTokenSource cts)
-    {
-        try
-        {
-            var diff = await operations.FetchTabGitDiffAsync(workspace, tab, file, version, cts.Token);
-            if (_stopping || cts.IsCancellationRequested
-                || !ReferenceEquals(operations.Workspace, workspace)
-                || !ReferenceEquals(_displayedTab, tab)
-                || tab.DocumentVersion != version
-                || !ReferenceEquals(tab.File, file))
-            {
-                return;
-            }
-
-            if (diff is null)
-            {
-                ActivePane.EmitGitDiffChanged(IsGitRepositoryActive && HasDocument && _originalSourceOffsetsAvailable, []);
-                NotifyGitBranchAndBlameProperties();
-                return;
-            }
-
-            ApplyGitDiffResult(diff);
-        }
-        catch (OperationCanceledException) when (cts.IsCancellationRequested || _stopping || _lifetime.IsCancellationRequested)
-        {
-        }
-        finally
-        {
-            if (ReferenceEquals(_gitDiffUiCts, cts))
-                _gitDiffUiCts = null;
-            cts.Dispose();
+            otherPane.EmitGitDiffChanged(
+                IsGitRepositoryActive && otherPane.HasDocument && otherPane.OriginalSourceOffsetsAvailable,
+                hunks);
         }
     }
 
-    private void ApplyGitDiffResult(GitFileDiff diff)
-    {
-        if (diff.IsStale)
-        {
-            MarkGitStale();
-            return;
-        }
+    private void OnGitCaretLineChanged(int line) => _gitWorkspaceUi?.OnCaretLineChanged(line);
 
-        _isGitStale = false;
-        _isCurrentFileGitSkipped = diff.IsSkipped;
-        var marginActive = IsGitRepositoryActive && HasDocument && _originalSourceOffsetsAvailable;
-        ActivePane.EmitGitDiffChanged(marginActive, diff.IsSkipped ? [] : diff.Hunks);
-        // 同一ファイルを反対側ペインも表示中なら同期反映する
-        if (IsSplit)
-        {
-            var otherPane = ReferenceEquals(ActivePane, LeftPane) ? _rightPane : LeftPane;
-            if (otherPane is not null && _displayedTab is { } activeTab
-                && otherPane.DisplayedTab is { } otherTab
-                && ReferenceEquals(otherTab.Entry, activeTab.Entry))
-            {
-                otherPane.EmitGitDiffChanged(
-                    IsGitRepositoryActive && otherPane.HasDocument && otherPane.OriginalSourceOffsetsAvailable,
-                    diff.IsSkipped ? [] : diff.Hunks);
-            }
-        }
-        NotifyGitBranchAndBlameProperties();
-    }
+    internal static string FormatRelativeTime(DateTimeOffset authorTime, DateTimeOffset now) =>
+        GitWorkspaceUiCoordinator.FormatRelativeTime(authorTime, now);
 
-    private void MarkGitStale()
-    {
-        _isGitStale = true;
-        CancelGitBlame();
-        ClearGitBlameSummary();
-        ActivePane.EmitGitDiffChanged(IsGitRepositoryActive && HasDocument && _originalSourceOffsetsAvailable, []);
-        NotifyGitBranchAndBlameProperties();
-    }
-
-    private void OnGitCaretLineChanged(int line)
-    {
-        if (!_stopping && _isGitBlameEnabled)
-            RefreshActiveTabBlame(immediate: false, explicitLine: line);
-    }
-
-    private void RefreshActiveTabBlame(bool immediate, int? explicitLine = null)
-    {
-        if (_stopping || !_isGitBlameEnabled || !IsGitRepositoryActive || !HasDocument || !_originalSourceOffsetsAvailable)
-            return;
-
-        if (operations.Workspace is not { Status: WorkspaceStatus.Ready } workspace
-            || _displayedTab is not { Status: TabStatus.Ready, IsVirtual: false } tab
-            || tab.File is not { } file
-            || _gitSnapshot?.Repository?.HasHeadCommit != true
-            || _isCurrentFileGitSkipped)
-        {
-            ClearGitBlameSummary();
-            return;
-        }
-
-        var lineNumber = explicitLine ?? _line;
-        if (lineNumber < 1)
-            return;
-
-        var version = tab.DocumentVersion;
-        if (tab.GitBlame.TryGet(version, lineNumber, out var cachedLine))
-        {
-            CancelGitBlame();
-            ApplyGitBlameLine(cachedLine);
-            return;
-        }
-
-        var key = (tab.Id, version, lineNumber);
-        if (_gitBlameUiCts is { IsCancellationRequested: false } && _gitBlameTargetKey == key)
-            return;
-
-        CancelGitBlame();
-        var cts = CancellationTokenSource.CreateLinkedTokenSource(workspace.Token, _lifetime.Token);
-        _gitBlameUiCts = cts;
-        _gitBlameTargetKey = key;
-        var work = RefreshActiveTabBlameCoreAsync(workspace, tab, file, version, lineNumber, immediate, cts);
-        TrackPresentationGitWork(work);
-    }
-
-    private async Task RefreshActiveTabBlameCoreAsync(
-        WorkspaceState workspace,
-        TabState tab,
-        LoadedFile file,
-        long version,
-        int lineNumber,
-        bool immediate,
-        CancellationTokenSource cts)
-    {
-        try
-        {
-            if (!immediate)
-                await Task.Delay(GitLimits.BlameDebounce, timeProvider ?? TimeProvider.System, cts.Token);
-
-            if (_stopping || cts.IsCancellationRequested || !_isGitBlameEnabled
-                || !ReferenceEquals(operations.Workspace, workspace)
-                || !ReferenceEquals(_displayedTab, tab)
-                || tab.DocumentVersion != version
-                || !ReferenceEquals(tab.File, file)
-                || _line != lineNumber)
-            {
-                return;
-            }
-
-            var (blameLine, isStale) = await operations.FetchTabGitBlameAsync(workspace, tab, file, version, lineNumber, cts.Token);
-            if (_stopping || cts.IsCancellationRequested || !_isGitBlameEnabled
-                || !ReferenceEquals(operations.Workspace, workspace)
-                || !ReferenceEquals(_displayedTab, tab)
-                || tab.DocumentVersion != version
-                || !ReferenceEquals(tab.File, file)
-                || _line != lineNumber)
-            {
-                return;
-            }
-
-            if (isStale)
-            {
-                MarkGitStale();
-                return;
-            }
-
-            tab.GitBlame.Set(version, lineNumber, blameLine);
-            ApplyGitBlameLine(blameLine);
-        }
-        catch (OperationCanceledException) when (cts.IsCancellationRequested || _stopping || _lifetime.IsCancellationRequested)
-        {
-        }
-        finally
-        {
-            if (ReferenceEquals(_gitBlameUiCts, cts))
-            {
-                _gitBlameUiCts = null;
-                _gitBlameTargetKey = null;
-            }
-            cts.Dispose();
-        }
-    }
-
-    private void ApplyGitBlameLine(GitBlameLine? line)
-    {
-        if (line is null)
-        {
-            ClearGitBlameSummary();
-            return;
-        }
-
-        var now = (timeProvider ?? TimeProvider.System).GetUtcNow();
-        (_gitBlameSummary, _gitBlameTooltip) = FormatBlameDisplay(line, now);
-        Changed(nameof(GitBlameSummary), nameof(GitBlameTooltip), nameof(ShowGitBlameSummary));
-    }
-
-    internal static string FormatRelativeTime(DateTimeOffset authorTime, DateTimeOffset now)
-    {
-        if (authorTime == DateTimeOffset.MinValue || authorTime > now)
-            return authorTime == DateTimeOffset.MinValue
-                ? ""
-                : authorTime.ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-
-        var elapsed = now - authorTime;
-        if (elapsed < TimeSpan.FromMinutes(1))
-            return UiStrings.GitBlameJustNow;
-        if (elapsed < TimeSpan.FromHours(1))
-            return string.Format(CultureInfo.CurrentCulture, UiStrings.GitBlameMinutesAgo, (int)elapsed.TotalMinutes);
-        if (elapsed < TimeSpan.FromDays(1))
-            return string.Format(CultureInfo.CurrentCulture, UiStrings.GitBlameHoursAgo, (int)elapsed.TotalHours);
-        if (elapsed < TimeSpan.FromDays(30))
-            return string.Format(CultureInfo.CurrentCulture, UiStrings.GitBlameDaysAgo, (int)elapsed.TotalDays);
-
-        return authorTime.ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-    }
-
-    internal static (string Summary, string Tooltip) FormatBlameDisplay(GitBlameLine line, DateTimeOffset now)
-    {
-        if (line.IsUncommitted)
-            return (UiStrings.GitBlameUncommitted, UiStrings.GitBlameUncommitted);
-
-        var relative = FormatRelativeTime(line.AuthorTime, now);
-        var header = string.IsNullOrEmpty(relative)
-            ? line.Author
-            : $"{line.Author} · {relative}";
-        var summaryText = string.IsNullOrEmpty(line.Summary)
-            ? $"{header} · {line.ShortHash}"
-            : $"{header} · {line.ShortHash} {line.Summary}";
-
-        var fullTime = line.AuthorTime != DateTimeOffset.MinValue
-            ? line.AuthorTime.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.CurrentCulture)
-            : "";
-        var tooltip = string.Format(CultureInfo.CurrentCulture, UiStrings.GitBlameTooltip,
-            line.CommitHash, line.Author, fullTime, line.Summary);
-
-        return (summaryText, tooltip);
-    }
-
-    private void ClearGitBlameSummary()
-    {
-        if (_gitBlameSummary.Length == 0 && _gitBlameTooltip.Length == 0)
-            return;
-        _gitBlameSummary = "";
-        _gitBlameTooltip = "";
-        Changed(nameof(GitBlameSummary), nameof(GitBlameTooltip), nameof(ShowGitBlameSummary));
-    }
+    internal static (string Summary, string Tooltip) FormatBlameDisplay(GitBlameLine line, DateTimeOffset now) =>
+        GitWorkspaceUiCoordinator.FormatBlameDisplay(line, now);
 
     private void ClearGitWorkspaceState()
     {
-        CancelAndReplace(ref _gitWorkspaceUiCts);
-        CancelGitDiff();
-        CancelGitBlame();
-        CancelGitDiffViewer();
-        _gitSnapshot = null;
-        _isGitStale = false;
-        _isCurrentFileGitSkipped = false;
-        _diffFullContextDisallowedTabIds.Clear();
+        _gitWorkspaceUi?.ClearWorkspaceState();
+        _gitDiffUi?.ClearWorkspaceState();
+        LeftPane.CancelDiffSyntax();
+        _rightPane?.CancelDiffSyntax();
         _gitHistoryPanel?.ResetWorkspaceState();
         QuickFileOpen.ApplyGitSnapshot(null, null);
-        ClearGitBlameSummary();
         GitDiffChanged?.Invoke(false, []);
         NotifyGitBranchAndBlameProperties();
         OnBranchSwitchContextInvalidated();
@@ -676,25 +344,15 @@ internal sealed partial class MainWindowViewModel
     private void CancelGitPresentationWork()
     {
         ClearCallHierarchyOnWorkspaceOrBranchChange();
-        CancelAndReplace(ref _gitWorkspaceUiCts);
-        CancelGitDiff();
-        CancelGitBlame();
+        _gitWorkspaceUi?.CancelPendingWork();
         _gitHistoryPanel?.CancelPendingWork();
         CancelGitDiffViewer();
         _branchSwitcher?.CancelPendingWork();
     }
 
-    private void CancelGitDiff() => CancelAndReplace(ref _gitDiffUiCts);
-
-    private void CancelGitBlame()
-    {
-        _gitBlameTargetKey = null;
-        CancelAndReplace(ref _gitBlameUiCts);
-    }
-
     private void CancelGitDiffViewer()
     {
-        CancelAndReplace(ref _gitDiffViewerUiCts);
+        _gitDiffUi?.CancelPendingWork();
         LeftPane.CancelDiffSyntax();
         _rightPane?.CancelDiffSyntax();
     }
@@ -723,7 +381,7 @@ internal sealed partial class MainWindowViewModel
             return;
 
         operations.Workspace?.GitHistoryCache.Clear();
-        if (_gitSnapshot?.FetchState == GitFetchState.Failed)
+        if (CurrentGitSnapshot?.FetchState == GitFetchState.Failed)
         {
             _ = RefreshGitWorkspaceAsync();
             return;
@@ -755,85 +413,8 @@ internal sealed partial class MainWindowViewModel
     private void OnActiveTabChangedForGitHistory(TabState? currentTab) =>
         _gitHistoryPanel?.OnActiveTabChanged(currentTab);
 
-    private Task OpenAutoCommitDiffAsync(GitCommitRow row, GitCommitDetail detail)
-    {
-        if (_stopping || detail.Files.Count == 0)
-            return OpenEmptyCommitPreviewDiffAsync(row);
-
-        GitCommitFileEntry? target = null;
-        if (_gitHistoryPanel?.Scope == GitHistoryScope.CurrentFile && !string.IsNullOrEmpty(row.Commit.PathAtCommit))
-        {
-            target = detail.Files.FirstOrDefault(f =>
-                string.Equals(f.RepoRelativePath, row.Commit.PathAtCommit, StringComparison.Ordinal));
-        }
-
-        target ??= detail.Files[0];
-        return OpenCommitFileDiffAsync(target, row.Commit, isPreview: true);
-    }
-
-    private Task OpenEmptyCommitPreviewDiffAsync(GitCommitRow row)
-    {
-        if (_stopping || _gitSnapshot?.Repository is not { } repo)
-            return Task.CompletedTask;
-
-        var repoPath = !string.IsNullOrEmpty(row.Commit.PathAtCommit) && GitPathHelper.TryValidateRepoRelativePath(row.Commit.PathAtCommit, out var valid)
-            ? valid
-            : ".commit";
-        var fullPath = Path.GetFullPath(repoPath.Replace('/', Path.DirectorySeparatorChar), repo.RepoRootPath);
-        var virtualPath = SourcePath.Create(fullPath, repo.RepoRootPath);
-        var diffRef = new GitDiffRef(
-            GitDiffTargetKind.CommitVsParent,
-            $"{row.Commit.CommitHash}^1",
-            row.Commit.CommitHash,
-            row.Commit.ShortHash,
-            repoPath);
-
-        var tab = _tabManager.OpenDiffTab(virtualPath, diffRef, isPreview: true);
-        if (tab is null)
-            return Task.CompletedTask;
-
-        _tabManager.ApplyDiffDocument(tab, GitUnifiedDiffDocument.Empty(), GitDiffContextMode.Compact, isStale: false);
-        SyncTabs();
-        DisplayActiveTab();
-        return Task.CompletedTask;
-    }
-
     public Task OpenCommitFileDiffAsync(GitCommitFileEntry entry, GitCommitSummary commit, bool isPreview = true) =>
-        TrackManualAsync(OpenCommitFileDiffCoreAsync(entry, commit, isPreview));
-
-    private async Task OpenCommitFileDiffCoreAsync(GitCommitFileEntry entry, GitCommitSummary commit, bool isPreview)
-    {
-        ArgumentNullException.ThrowIfNull(entry);
-        ArgumentNullException.ThrowIfNull(commit);
-
-        if (_stopping || _gitSnapshot?.Repository is not { } repo || operations.Workspace is not { Status: WorkspaceStatus.Ready } workspace)
-            return;
-
-        if (!GitPathHelper.TryValidateRepoRelativePath(entry.RepoRelativePath, out var validRelative)
-            || !GitPathHelper.TryNormalizeCommitHash(commit.CommitHash, out var normalizedHash))
-        {
-            SetStatus(UiStrings.InvalidPath);
-            return;
-        }
-
-        var fullPath = Path.GetFullPath(validRelative.Replace('/', Path.DirectorySeparatorChar), repo.RepoRootPath);
-        if (!GitPathHelper.TryGetRelativeSlashPath(repo.RepoRootPath, fullPath, OperatingSystem.IsWindows(), out _))
-        {
-            SetStatus(UiStrings.InvalidPath);
-            return;
-        }
-
-        var virtualPath = SourcePath.Create(fullPath, repo.RepoRootPath);
-        var diffRef = new GitDiffRef(
-            GitDiffTargetKind.CommitVsParent,
-            $"{normalizedHash}^1",
-            normalizedHash,
-            commit.ShortHash,
-            validRelative,
-            entry.OriginalRepoRelativePath);
-
-        await LoadDiffIntoTabAsync(workspace, virtualPath, diffRef, GitDiffContextMode.Compact, isPreview, workingTreePath: null, expectedWorkingTreeStamp: null);
-    }
+        TrackManualAsync(GitDiffUi.OpenCommitFileDiffAsync(entry, commit, isPreview));
 
     public Task OpenWorkingTreeHeadDiffForActiveFileAsync()
     {
@@ -879,162 +460,12 @@ internal sealed partial class MainWindowViewModel
     }
 
     public Task OpenWorkingTreeHeadDiffAsync(SourcePath workingTreePath, GitFileStatus? knownStatus = null, SourceStamp? expectedWorkingTreeStamp = null) =>
-        TrackManualAsync(OpenWorkingTreeHeadDiffCoreAsync(workingTreePath, knownStatus, expectedWorkingTreeStamp));
-
-    private async Task OpenWorkingTreeHeadDiffCoreAsync(SourcePath workingTreePath, GitFileStatus? knownStatus, SourceStamp? expectedWorkingTreeStamp)
-    {
-        ArgumentNullException.ThrowIfNull(workingTreePath);
-        if (_stopping || operations.Workspace is not { Status: WorkspaceStatus.Ready } workspace
-            || _gitSnapshot is not { Repository: { } repo } snapshot)
-        {
-            return;
-        }
-
-        var ignoreCase = OperatingSystem.IsWindows();
-        if (!GitPathHelper.TryGetRelativeSlashPath(repo.RepoRootPath, workingTreePath.FullPath, ignoreCase, out var relative)
-            || !GitPathHelper.TryValidateRepoRelativePath(relative, out var validRelative))
-        {
-            SetStatus(UiStrings.InvalidPath);
-            return;
-        }
-
-        var status = knownStatus;
-        if (status is null && snapshot.TryGetFileStatus(relative, out var snapshotStatus))
-            status = snapshotStatus;
-
-        var diffRef = new GitDiffRef(
-            GitDiffTargetKind.WorkingTreeVsHead,
-            "HEAD",
-            null,
-            "HEAD",
-            validRelative,
-            status?.OriginalRepoRelativePath);
-
-        if (expectedWorkingTreeStamp is null)
-        {
-            var openTab = _tabManager.AllTabs.FirstOrDefault(t => !t.IsVirtual && StringComparer.Ordinal.Equals(t.Path.FullPath, workingTreePath.FullPath));
-            expectedWorkingTreeStamp = openTab?.File?.Stamp;
-        }
-
-        await LoadDiffIntoTabAsync(workspace, workingTreePath, diffRef, GitDiffContextMode.Compact, isPreview: false, workingTreePath, expectedWorkingTreeStamp);
-    }
-
-    private async Task LoadDiffIntoTabAsync(
-        WorkspaceState workspace,
-        SourcePath virtualPath,
-        GitDiffRef diffRef,
-        GitDiffContextMode contextMode,
-        bool isPreview,
-        SourcePath? workingTreePath,
-        SourceStamp? expectedWorkingTreeStamp)
-    {
-        var tab = _tabManager.OpenDiffTab(virtualPath, diffRef, isPreview);
-        if (tab is null)
-            return;
-
-        SyncTabs();
-        DisplayActiveTab();
-
-        await FetchDiffForTabCoreAsync(workspace, tab, diffRef, contextMode, workingTreePath, expectedWorkingTreeStamp);
-    }
-
-    private async Task FetchDiffForTabCoreAsync(
-        WorkspaceState workspace,
-        TabState tab,
-        GitDiffRef diffRef,
-        GitDiffContextMode contextMode,
-        SourcePath? workingTreePath,
-        SourceStamp? expectedWorkingTreeStamp)
-    {
-        CancelAndReplace(ref _gitDiffViewerUiCts);
-        var cts = CancellationTokenSource.CreateLinkedTokenSource(workspace.Token, _lifetime.Token);
-        _gitDiffViewerUiCts = cts;
-        var generation = checked(++_gitDiffViewerGeneration);
-
-        try
-        {
-            var result = await operations.FetchGitDiffViewerAsync(
-                workspace, diffRef, contextMode, workingTreePath, expectedWorkingTreeStamp, cts.Token);
-            if (_stopping || cts.IsCancellationRequested || generation != _gitDiffViewerGeneration
-                || !ReferenceEquals(operations.Workspace, workspace))
-            {
-                return;
-            }
-
-            if (result is null)
-                return;
-
-            if (result.Value.WorkingTreeByteLength is { } wtBytes && wtBytes > GitLimits.MaxFullContextFileBytes)
-                _diffFullContextDisallowedTabIds.Add(tab.Id);
-            else
-                _diffFullContextDisallowedTabIds.Remove(tab.Id);
-
-            if (_tabManager.ApplyDiffDocument(tab, result.Value.Document, contextMode, result.Value.IsStale))
-            {
-                SyncTabs();
-                DisplayActiveTab();
-            }
-        }
-        catch (OperationCanceledException) when (cts.IsCancellationRequested || _stopping || _lifetime.IsCancellationRequested)
-        {
-        }
-        finally
-        {
-            if (ReferenceEquals(_gitDiffViewerUiCts, cts))
-                _gitDiffViewerUiCts = null;
-            cts.Dispose();
-        }
-    }
+        TrackManualAsync(GitDiffUi.OpenWorkingTreeHeadDiffAsync(workingTreePath, knownStatus, expectedWorkingTreeStamp));
 
     public void SetDiffViewMode(GitDiffViewMode mode) => SetPaneDiffViewMode(ActivePaneId, mode, overriddenByUser: true);
 
     public Task SetDiffContextModeAsync(GitDiffContextMode mode) =>
-        TrackManualAsync(SetDiffContextModeCoreAsync(mode));
-
-    private async Task SetDiffContextModeCoreAsync(GitDiffContextMode mode)
-    {
-        if (_stopping || _displayedTab is not { IsVirtualDiff: true, Diff: { } diffRef } tab
-            || operations.Workspace is not { Status: WorkspaceStatus.Ready } workspace
-            || tab.DiffContextMode == mode)
-        {
-            return;
-        }
-
-        if (mode == GitDiffContextMode.Full)
-        {
-            if (tab.DiffDocument is { IsTruncated: true } || _diffFullContextDisallowedTabIds.Contains(tab.Id))
-            {
-                SetStatus(UiStrings.GitDiffContextFullTooLarge);
-                return;
-            }
-
-            using var probeCts = CancellationTokenSource.CreateLinkedTokenSource(workspace.Token, _lifetime.Token);
-            try
-            {
-                var length = diffRef.TargetKind == GitDiffTargetKind.WorkingTreeVsHead
-                    ? await operations.CheckFileLengthAsync(tab.Path, probeCts.Token)
-                    : await operations.FetchGitDiffBlobLengthAsync(workspace, diffRef, probeCts.Token);
-
-                if (_stopping || probeCts.IsCancellationRequested || !ReferenceEquals(_displayedTab, tab))
-                    return;
-
-                if (length is { } bytes && bytes > GitLimits.MaxFullContextFileBytes)
-                {
-                    _diffFullContextDisallowedTabIds.Add(tab.Id);
-                    RefreshActiveDiffSurface();
-                    SetStatus(UiStrings.GitDiffContextFullTooLarge);
-                    return;
-                }
-            }
-            catch (OperationCanceledException) when (probeCts.IsCancellationRequested || _stopping || _lifetime.IsCancellationRequested)
-            {
-                return;
-            }
-        }
-
-        var workingTreePath = diffRef.TargetKind == GitDiffTargetKind.WorkingTreeVsHead ? tab.Path : null;
-        await FetchDiffForTabCoreAsync(workspace, tab, diffRef, mode, workingTreePath, expectedWorkingTreeStamp: null);
-    }
+        TrackManualAsync(GitDiffUi.SetContextModeAsync(mode));
 
     public void NavigateDiffHunk(int delta) => NavigatePaneDiffHunk(ActivePaneId, delta);
 
@@ -1050,50 +481,24 @@ internal sealed partial class MainWindowViewModel
             SyncTabs();
             var pane = GetPane(tabRow.State.Pane);
             if (ReferenceEquals(pane.DisplayedTab, tabRow.State))
-                pane.UpdateDiffViewerState(tabRow.State, _diffFullContextDisallowedTabIds);
+                pane.UpdateDiffViewerState(tabRow.State, DiffFullContextDisallowedTabIds);
         }
     }
 
     public Task RefreshActiveDiffTabAsync()
     {
-        if (_stopping || _displayedTab is not { IsVirtualDiff: true, Diff: { } diffRef } tab
-            || operations.Workspace is not { Status: WorkspaceStatus.Ready } workspace)
-        {
+        if (_stopping || _displayedTab is not { IsVirtualDiff: true } tab)
             return Task.CompletedTask;
-        }
 
-        var workingTreePath = diffRef.TargetKind == GitDiffTargetKind.WorkingTreeVsHead ? tab.Path : null;
-        return TrackManualAsync(FetchDiffForTabCoreAsync(workspace, tab, diffRef, tab.DiffContextMode, workingTreePath, expectedWorkingTreeStamp: null));
+        return TrackManualAsync(GitDiffUi.RefreshDiffTabAsync(tab));
     }
 
     public Task OpenWorkingTreeForActiveDiffAsync() =>
-        TrackManualAsync(OpenWorkingTreeForActiveDiffCoreAsync());
-
-    private async Task OpenWorkingTreeForActiveDiffCoreAsync()
-    {
-        if (_stopping || _displayedTab is not { IsVirtualDiff: true, Diff: { } diff })
-            return;
-
-        var repoRoot = _gitSnapshot?.Repository?.RepoRootPath;
-        var candidatePath = !string.IsNullOrEmpty(repoRoot)
-            ? Path.GetFullPath(diff.RepoRelativePath.Replace('/', Path.DirectorySeparatorChar), repoRoot)
-            : _displayedTab.Path.FullPath;
-
-        if (!File.Exists(candidatePath))
-        {
-            SetStatus(UiStrings.GitWorkingTreeFileMissing);
-            return;
-        }
-
-        var sourcePath = SourcePath.Create(candidatePath, !string.IsNullOrEmpty(repoRoot) ? repoRoot : _baseDirectory);
-        var failure = await LoadAsync(sourcePath, opened: null, discardFailedTab: true);
-        if (!_stopping && failure is not null)
-            SetStatus(failure);
-    }
+        TrackManualAsync(GitDiffUi.OpenWorkingTreeForActiveDiffAsync());
 
     private void RefreshActiveDiffSurface()
     {
-        ActivePane.UpdateDiffSurface(_stopping, IsSplit, _diffFullContextDisallowedTabIds, _lifetime.Token, TrackPresentationGitWork);
+        ActivePane.UpdateDiffSurface(_stopping, IsSplit, DiffFullContextDisallowedTabIds, _lifetime.Token, TrackPresentationGitWork);
     }
 
     private void InvalidateDiffSyntaxCache()
@@ -1103,7 +508,7 @@ internal sealed partial class MainWindowViewModel
     }
 
     private void UpdateDiffViewerViewModel(TabState tab) =>
-        GetPane(tab.Pane).UpdateDiffViewerState(tab, _diffFullContextDisallowedTabIds);
+        GetPane(tab.Pane).UpdateDiffViewerState(tab, DiffFullContextDisallowedTabIds);
 
     public Task OpenRevisionTabAsync(GitCommitFileEntry entry, GitCommitSummary commit) =>
         TrackManualAsync(OpenRevisionTabCoreAsync(entry, commit));
@@ -1116,7 +521,7 @@ internal sealed partial class MainWindowViewModel
         if (_stopping || !entry.CanOpenRevision)
             return;
 
-        if (_gitSnapshot?.Repository is not { } repo)
+        if (CurrentGitSnapshot?.Repository is not { } repo)
             return;
 
         if (!GitPathHelper.TryValidateRepoRelativePath(entry.RepoRelativePath, out var validRelative)
@@ -1181,7 +586,7 @@ internal sealed partial class MainWindowViewModel
         if (_stopping || _displayedTab is not { IsVirtualRevision: true, Revision: { } rev })
             return;
 
-        var repoRoot = _gitSnapshot?.Repository?.RepoRootPath;
+        var repoRoot = CurrentGitSnapshot?.Repository?.RepoRootPath;
         var candidatePath = !string.IsNullOrEmpty(repoRoot)
             ? Path.GetFullPath(rev.RepoRelativePath.Replace('/', Path.DirectorySeparatorChar), repoRoot)
             : _displayedTab.Path.FullPath;
@@ -1290,7 +695,7 @@ internal sealed partial class MainWindowViewModel
     private async Task<GitBranchSwitchResult> SwitchLocalBranchCoreAsync(string targetBranchName)
     {
         if (_stopping || operations.Workspace is not { Status: WorkspaceStatus.Ready } workspace
-            || _gitSnapshot?.Repository is not { } repo)
+            || CurrentGitSnapshot?.Repository is not { } repo)
         {
             return new GitBranchSwitchResult(
                 GitBranchSwitchStatus.Blocked,
@@ -1312,7 +717,7 @@ internal sealed partial class MainWindowViewModel
                 repo.HeadShortHash,
                 repo.IsDetachedHead,
                 targetBranchName,
-                _gitSnapshot,
+                CurrentGitSnapshot,
                 HasIndexLock: false);
         }
 
@@ -1395,8 +800,8 @@ internal sealed partial class MainWindowViewModel
                     return result;
 
                 var workspaceRootPath = workspace.ResolvedPath?.FullPath ?? workspace.RequestedPath.FullPath;
-                FileTree.ApplyGitSnapshot(IsGitRepositoryActive ? _gitSnapshot : null, workspaceRootPath);
-                QuickFileOpen.ApplyGitSnapshot(IsGitRepositoryActive ? _gitSnapshot : null, workspaceRootPath);
+                FileTree.ApplyGitSnapshot(IsGitRepositoryActive ? CurrentGitSnapshot : null, workspaceRootPath);
+                QuickFileOpen.ApplyGitSnapshot(IsGitRepositoryActive ? CurrentGitSnapshot : null, workspaceRootPath);
 
                 await ReloadTabsAfterBranchSwitchAsync(result, workspace);
             }
@@ -1441,10 +846,7 @@ internal sealed partial class MainWindowViewModel
         _jumpIndex = 0;
         Changed(nameof(CanJumpBack), nameof(CanJumpForward));
 
-        _gitSnapshot = updatedSnapshot;
-        _isGitStale = false;
-        _isCurrentFileGitSkipped = false;
-        ClearGitBlameSummary();
+        GitWorkspaceUi.SetSnapshotForBranchSwitch(updatedSnapshot);
         LeftPane.EmitGitDiffChanged(false, []);
         _rightPane?.EmitGitDiffChanged(false, []);
 
@@ -1471,7 +873,7 @@ internal sealed partial class MainWindowViewModel
             {
                 var pane = GetPane(tab.Pane);
                 if (ReferenceEquals(pane.DisplayedTab, tab))
-                    pane.UpdateDiffSurface(_stopping, IsSplit, _diffFullContextDisallowedTabIds, _lifetime.Token, TrackPresentationGitWork);
+                    pane.UpdateDiffSurface(_stopping, IsSplit, DiffFullContextDisallowedTabIds, _lifetime.Token, TrackPresentationGitWork);
             }
         }
 

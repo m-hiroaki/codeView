@@ -1426,7 +1426,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             if (inactivePane is not null && (inactiveChange.ChangedDocument || inactiveChange.ChangedImage))
             {
                 RefreshInactivePaneGitDiff(inactivePane);
-                inactivePane.UpdateDiffSurface(_stopping, IsSplit, _diffFullContextDisallowedTabIds, _lifetime.Token, TrackPresentationGitWork);
+                inactivePane.UpdateDiffSurface(_stopping, IsSplit, DiffFullContextDisallowedTabIds, _lifetime.Token, TrackPresentationGitWork);
             }
         }
 
@@ -1510,7 +1510,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
 
         var previousPane = ActivePaneId;
         if (!_tabManager.Close(tab)) return;
-        _diffFullContextDisallowedTabIds.Remove(tab.Id);
+        _gitDiffUi?.RemoveDisallowedTab(tab.Id);
         if (promotedTransfers is not null)
             ApplyInFileSearchTransfersToLeft(promotedTransfers);
 
@@ -1599,6 +1599,8 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         Attempt(() => QuickFileOpen.Clear(clearGitSnapshot: true));
         Attempt(SymbolsPanel.Clear);
         Attempt(ClearGitWorkspaceState);
+        Attempt(() => _gitWorkspaceUi?.Dispose());
+        Attempt(() => _gitDiffUi?.Dispose());
         Attempt(() => _gitHistoryPanel?.Dispose());
         Attempt(() => _branchSwitcher?.Dispose());
         Attempt(WorkspaceChanged);
