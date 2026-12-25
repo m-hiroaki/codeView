@@ -1,10 +1,8 @@
 using Avalonia;
-using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
-using CodeView.Git;
 using CodeView.Operations;
 using CodeView.Resources;
 
@@ -14,10 +12,8 @@ internal sealed partial class MainWindow
 {
     private Button _gitHistoryButton = null!;
     private MenuItem _gitHistoryMenu = null!;
-    private Grid _gitHistorySplitGrid = null!;
+    private GitHistoryPanelControl _gitHistoryPane = null!;
     private DiffViewerControl _diffSurface = null!;
-    private GridLength _savedGitHistoryCommitsHeight = new(1.2, GridUnitType.Star);
-    private GridLength _savedGitHistoryDetailsHeight = new(1, GridUnitType.Star);
     private string _gitHistoryShortcut = "";
 
     internal static KeyGesture CreateGitHistoryGesture(KeyModifiers modifier) =>
@@ -27,7 +23,7 @@ internal sealed partial class MainWindow
     {
         _gitHistoryButton = this.FindControl<Button>("GitHistoryButton")!;
         _gitHistoryMenu = this.FindControl<MenuItem>("GitHistoryMenu")!;
-        _gitHistorySplitGrid = this.FindControl<Grid>("GitHistorySplitGrid")!;
+        _gitHistoryPane = this.FindControl<GitHistoryPanelControl>("GitHistoryPane")!;
         _diffSurface = this.FindControl<DiffViewerControl>("DiffSurface")!;
         _viewModel.LeftPane.DiffSurfaceUpdated += (diffRef, doc, viewMode, hunkIndex, leftSyn, rightSyn, unifiedSyn) =>
             _diffSurface.Attach(diffRef, doc, viewMode, leftSyn, rightSyn, unifiedSyn, hunkIndex);
@@ -41,16 +37,6 @@ internal sealed partial class MainWindow
         _diffSurface.OpenSourceRequested += async () => await RunAsync(() => _viewModel.OpenWorkingTreeForPaneDiffAsync(EditorPaneId.Left));
         _diffSurface.RefreshRequested += async () => await RunAsync(() => _viewModel.RefreshPaneDiffTabAsync(EditorPaneId.Left));
 
-        var refreshButton = this.FindControl<Button>("RefreshGitHistoryButton")!;
-        var hideButton = this.FindControl<Button>("HideGitHistoryButton")!;
-        var retryButton = this.FindControl<Button>("RetryGitHistoryButton")!;
-        var scopeFileButton = this.FindControl<Button>("GitHistoryScopeFileButton")!;
-        var scopeWorkspaceButton = this.FindControl<Button>("GitHistoryScopeWorkspaceButton")!;
-        var loadMoreButton = this.FindControl<Button>("GitHistoryLoadMoreButton")!;
-        var commitsList = this.FindControl<ListBox>("GitHistoryCommitList")!;
-        var filesList = this.FindControl<ListBox>("GitHistoryFilesList")!;
-        var filesContextMenu = this.FindControl<ContextMenu>("GitHistoryFilesContextMenu")!;
-        var filesOpenRevisionMenuItem = this.FindControl<MenuItem>("GitHistoryOpenFileMenuItem")!;
         var fileTreeList = this.FindControl<ListBox>("FileTreeList")!;
         var fileTreeContextMenu = this.FindControl<ContextMenu>("FileTreeContextMenu")!;
         var fileTreeOpenRightMenuItem = this.FindControl<MenuItem>("FileTreeContextOpenInRightPane")!;
@@ -65,13 +51,19 @@ internal sealed partial class MainWindow
 
         _gitHistoryButton.Click += (_, _) => Run(ToggleGitHistory);
         _gitHistoryMenu.Click += (_, _) => Run(ToggleGitHistory);
-        hideButton.Click += (_, _) => Run(() => _viewModel.SetGitHistoryVisible(false));
-        refreshButton.Click += (_, _) => Run(_viewModel.RefreshGitHistory);
-        retryButton.Click += (_, _) => Run(_viewModel.RefreshGitHistory);
-        scopeFileButton.Click += (_, _) => Run(() => _viewModel.SetGitHistoryScope(GitHistoryScope.CurrentFile));
-        scopeWorkspaceButton.Click += (_, _) => Run(() => _viewModel.SetGitHistoryScope(GitHistoryScope.Workspace));
-        loadMoreButton.Click += async (_, _) => await RunAsync(_viewModel.LoadMoreGitHistoryAsync);
         openWorkingTreeButton.Click += async (_, _) => await RunAsync(() => _viewModel.OpenWorkingTreeForPaneRevisionAsync(EditorPaneId.Left));
+
+        _gitHistoryPane.CanAcceptInput = () => !_closing;
+        _gitHistoryPane.ShouldOpenPreviewOnSelectedCommitClick = () => !_viewModel.IsVirtualDiffActive;
+        _gitHistoryPane.HideRequested += () => Run(() => _viewModel.SetGitHistoryVisible(false));
+        _gitHistoryPane.RefreshRequested += () => Run(_viewModel.RefreshGitHistory);
+        _gitHistoryPane.ScopeRequested += scope => Run(() => _viewModel.SetGitHistoryScope(scope));
+        _gitHistoryPane.LoadMoreRequested += () => RunAsync(_viewModel.LoadMoreGitHistoryAsync);
+        _gitHistoryPane.CommitPreviewDiffRequested += row => RunAsync(() => _viewModel.OpenCommitPreviewDiffAsync(row));
+        _gitHistoryPane.CommitFileDiffRequested += (entry, commit) =>
+            RunAsync(() => _viewModel.OpenCommitFileDiffAsync(entry, commit, isPreview: true));
+        _gitHistoryPane.CommitFileRevisionRequested += (entry, commit) =>
+            RunAsync(() => _viewModel.OpenRevisionTabAsync(entry, commit));
 
         AddHandler(KeyDownEvent, (_, key) =>
         {
@@ -80,91 +72,6 @@ internal sealed partial class MainWindow
             key.Handled = true;
             Run(ToggleGitHistory);
         }, RoutingStrategies.Tunnel, handledEventsToo: true);
-
-        GitCommitRow? pressedCommitTarget = null;
-        commitsList.AddHandler(PointerPressedEvent, (_, pointer) =>
-        {
-            pressedCommitTarget = pointer.GetCurrentPoint(commitsList).Properties.IsLeftButtonPressed
-                && pointer.KeyModifiers == KeyModifiers.None
-                ? FindGitCommitRow(pointer.Source)?.Row
-                : null;
-        }, RoutingStrategies.Tunnel, handledEventsToo: true);
-        commitsList.AddHandler(PointerReleasedEvent, async (_, pointer) =>
-        {
-            var pressed = pressedCommitTarget;
-            pressedCommitTarget = null;
-            if (pointer.InitialPressMouseButton != MouseButton.Left || pointer.KeyModifiers != KeyModifiers.None)
-                return;
-            if (FindGitCommitRow(pointer.Source) is not { } hit || !ReferenceEquals(pressed, hit.Row))
-                return;
-            if (!new Rect(hit.Item.Bounds.Size).Contains(pointer.GetPosition(hit.Item)))
-                return;
-            if (ReferenceEquals(_viewModel.GitHistoryPanel.SelectedCommit, hit.Row) && !_viewModel.IsVirtualDiffActive)
-                await RunAsync(() => _viewModel.OpenCommitPreviewDiffAsync(hit.Row));
-        }, RoutingStrategies.Bubble, handledEventsToo: true);
-        commitsList.AddHandler(PointerCaptureLostEvent, (_, _) => pressedCommitTarget = null,
-            RoutingStrategies.Bubble, handledEventsToo: true);
-
-        GitCommitFileRow? pressedFileTarget = null;
-        filesList.AddHandler(PointerPressedEvent, (_, pointer) =>
-        {
-            if (IsButtonClick(pointer.Source))
-            {
-                pressedFileTarget = null;
-                return;
-            }
-            var point = pointer.GetCurrentPoint(filesList);
-            if (point.Properties.IsRightButtonPressed && FindGitHistoryFileRow(pointer.Source) is { } rightHit)
-            {
-                filesList.SelectedItem = rightHit.Row;
-                pressedFileTarget = null;
-                return;
-            }
-            pressedFileTarget = point.Properties.IsLeftButtonPressed && pointer.KeyModifiers == KeyModifiers.None
-                ? FindGitHistoryFileRow(pointer.Source)?.Row
-                : null;
-        }, RoutingStrategies.Tunnel, handledEventsToo: true);
-        filesList.AddHandler(PointerReleasedEvent, async (_, pointer) =>
-        {
-            var pressed = pressedFileTarget;
-            pressedFileTarget = null;
-            if (pointer.InitialPressMouseButton != MouseButton.Left || pointer.KeyModifiers != KeyModifiers.None)
-                return;
-            if (IsButtonClick(pointer.Source) || FindGitHistoryFileRow(pointer.Source) is not { } hit)
-                return;
-            if (!ReferenceEquals(pressed, hit.Row)
-                || !new Rect(hit.Item.Bounds.Size).Contains(pointer.GetPosition(hit.Item)))
-                return;
-            if (_viewModel.GitHistoryPanel.SelectedCommit is not { } commit)
-                return;
-
-            pointer.Handled = true;
-            filesList.SelectedItem = hit.Row;
-            await RunAsync(() => _viewModel.OpenCommitFileDiffAsync(hit.Row.Entry, commit.Commit, isPreview: true));
-        }, RoutingStrategies.Bubble, handledEventsToo: true);
-        filesList.AddHandler(PointerCaptureLostEvent, (_, _) => pressedFileTarget = null,
-            RoutingStrategies.Bubble, handledEventsToo: true);
-
-        filesList.AddHandler(KeyDownEvent, async (_, key) =>
-        {
-            if (_closing || !_viewModel.GitHistoryPanel.IsVisible || key.KeyModifiers != KeyModifiers.None)
-                return;
-            if (key.Key == Key.Enter && filesList.SelectedItem is GitCommitFileRow row
-                && _viewModel.GitHistoryPanel.SelectedCommit is { } commit)
-            {
-                key.Handled = true;
-                await RunAsync(() => _viewModel.OpenCommitFileDiffAsync(row.Entry, commit.Commit, isPreview: true));
-            }
-        }, RoutingStrategies.Tunnel);
-
-        filesContextMenu.Opening += (_, args) =>
-        {
-            var canOpenRevision = !_closing && _viewModel.GitHistoryPanel.SelectedCommit is not null
-                && filesList.SelectedItem is GitCommitFileRow { CanOpenRevision: true };
-            filesOpenRevisionMenuItem.IsEnabled = canOpenRevision;
-            if (!canOpenRevision && args is System.ComponentModel.CancelEventArgs cancel)
-                cancel.Cancel = true;
-        };
 
         fileTreeList.AddHandler(PointerPressedEvent, (_, pointer) =>
         {
@@ -194,26 +101,16 @@ internal sealed partial class MainWindow
             if (change.PropertyName != nameof(GitHistoryPanelViewModel.IsVisible))
                 return;
 
-            var rows = _gitHistorySplitGrid.RowDefinitions;
-            if (_viewModel.GitHistoryPanel.IsVisible)
+            var visible = _viewModel.GitHistoryPanel.IsVisible;
+            _gitHistoryPane.OnPanelVisibilityChanged(visible);
+            if (visible)
             {
-                rows[0].Height = _savedGitHistoryCommitsHeight;
-                rows[2].Height = _savedGitHistoryDetailsHeight;
-
                 if (_viewModel.SymbolsPanel.IsRequested)
                     _viewModel.SymbolsPanel.IsRequested = false;
                 if (contentsPane.IsVisible)
                     SetMarkdownContents(false, moveFocus: false);
                 if (_viewModel.SearchPanel.IsVisible)
                     _viewModel.SearchPanel.IsVisible = false;
-            }
-            else
-            {
-                if (rows[0].Height.GridUnitType == GridUnitType.Star && rows[2].Height.GridUnitType == GridUnitType.Star)
-                {
-                    _savedGitHistoryCommitsHeight = rows[0].Height;
-                    _savedGitHistoryDetailsHeight = rows[2].Height;
-                }
             }
         };
 
@@ -241,46 +138,6 @@ internal sealed partial class MainWindow
         _viewModel.ToggleGitHistory();
     }
 
-    private async void OpenRevisionFileClicked(object? sender, RoutedEventArgs args)
-    {
-        args.Handled = true;
-        if (sender is Button { DataContext: GitCommitFileRow row } && row.CanOpenRevision
-            && _viewModel.GitHistoryPanel.SelectedCommit is { } commit)
-        {
-            await RunAsync(() => _viewModel.OpenRevisionTabAsync(row.Entry, commit.Commit));
-        }
-    }
-
-    private async void GitHistoryContextOpenFileClicked(object? sender, RoutedEventArgs args)
-    {
-        if (_viewModel.GitHistoryPanel.SelectedFile is { CanOpenRevision: true } row
-            && _viewModel.GitHistoryPanel.SelectedCommit is { } commit)
-        {
-            await RunAsync(() => _viewModel.OpenRevisionTabAsync(row.Entry, commit.Commit));
-        }
-    }
-
     private async void FileTreeShowHeadDiffClicked(object? sender, RoutedEventArgs args) =>
         await RunAsync(() => _viewModel.OpenWorkingTreeHeadDiffForTreeRowAsync(_viewModel.FileTree.SelectedRow));
-
-    private static bool IsButtonClick(object? source) =>
-        source is Visual visual && (visual is Button || visual.FindAncestorOfType<Button>() is not null);
-
-    private static (ListBoxItem Item, GitCommitRow Row)? FindGitCommitRow(object? source)
-    {
-        if (source is not Visual visual)
-            return null;
-
-        var item = visual as ListBoxItem ?? visual.FindAncestorOfType<ListBoxItem>();
-        return item is not null && item.DataContext is GitCommitRow row ? (item, row) : null;
-    }
-
-    private static (ListBoxItem Item, GitCommitFileRow Row)? FindGitHistoryFileRow(object? source)
-    {
-        if (source is not Visual visual)
-            return null;
-
-        var item = visual as ListBoxItem ?? visual.FindAncestorOfType<ListBoxItem>();
-        return item is not null && item.DataContext is GitCommitFileRow row ? (item, row) : null;
-    }
 }

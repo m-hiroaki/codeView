@@ -160,6 +160,7 @@ internal sealed partial class MainWindow : Window
         ConfigureImageViewer(modifier);
         ConfigureSymbols(editor, modifier);
         ConfigureGitHistory(modifier);
+        ConfigureGitBranchSwitcher();
         ConfigureQuickFileOpen(modifier);
         ConfigureDocumentFontSize(editor, modifier);
         ConfigureIdentifierClicks(editor);

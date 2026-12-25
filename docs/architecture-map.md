@@ -33,20 +33,30 @@ flowchart TB
     Bootstrap["Bootstrap<br/>Program / App"]
 
     subgraph UI["Presentation / UI"]
-        View["MainWindow<br/>画面・入力・描画"]
-        VM["MainWindowViewModel<br/>Panel / 各種 ViewModel"]
-        GitWsCoord["GitWorkspaceUiCoordinator<br/>_gitSnapshot唯一所有・Blame/Gutter・3 CTS"]
-        GitDiffCoord["GitDiffUiCoordinator<br/>Diff非同期・2 CTS・1世代"]
-        GitHistVM["GitHistoryPanelViewModel<br/>履歴一覧/詳細非同期・2 CTS・2世代"]
-        GitBranchVM["GitBranchSwitcherViewModel<br/>一覧読込・フィルタ・通知バナー"]
-        View --> VM
+        subgraph Shell["Shell（全体状態・パネル間調停）"]
+            View["MainWindow<br/>画面・入力・タブ・レイアウト"]
+            VM["MainWindowViewModel<br/>Workspace / Tab / 8段階ブランチ切替調停"]
+            View --> VM
+        end
+        subgraph GitUI["Git UI（機能単位で自律・一方向DAG）"]
+            GitHistCtrl["GitHistoryPanelControl<br/>履歴ペインXAML・入力"]
+            GitHistVM["GitHistoryPanelViewModel<br/>履歴一覧/詳細非同期・2 CTS・2世代"]
+            GitBranchCtrl["GitBranchSwitcherControl<br/>ポップアップXAML・確認UI"]
+            GitBranchVM["GitBranchSwitcherViewModel<br/>一覧読込・フィルタ・通知バナー"]
+            GitDiffCoord["GitDiffUiCoordinator<br/>Diff非同期・2 CTS・1世代"]
+            GitWsCoord["GitWorkspaceUiCoordinator<br/>_gitSnapshot唯一所有・Blame/Gutter・3 CTS"]
+            GitHistCtrl --> GitHistVM
+            GitBranchCtrl --> GitBranchVM
+            GitDiffCoord -. "snapshot参照" .-> GitWsCoord
+            GitHistVM -. "snapshot参照" .-> GitWsCoord
+            GitBranchVM -. "snapshot参照" .-> GitWsCoord
+        end
+        View --> GitHistCtrl
+        View --> GitBranchCtrl
         VM --> GitWsCoord
         VM --> GitDiffCoord
         VM --> GitHistVM
         VM --> GitBranchVM
-        GitDiffCoord -. "snapshot参照" .-> GitWsCoord
-        GitHistVM -. "snapshot参照" .-> GitWsCoord
-        GitBranchVM -. "snapshot参照" .-> GitWsCoord
     end
 
     subgraph UseCases["Operations / 操作調整"]
@@ -139,7 +149,7 @@ flowchart TB
 | コンポーネント | 主な実装 | 責務 |
 | --- | --- | --- |
 | Bootstrap | Program.cs / App.axaml.cs | Avalonia 起動、依存オブジェクトの組立、設定先読み、テーマ初期化、メインウィンドウ生成 |
-| Presentation | MainWindow、MainWindowViewModel、GitWorkspaceUiCoordinator、GitDiffUiCoordinator、GitHistoryPanelViewModel、GitBranchSwitcherViewModel、各 Panel / Renderer | 画面、入力、表示状態、タブ・ツリー・検索結果・シンボル一覧、Markdown / 画像 / PDF 表示（Phase 5-1 #164 / Phase 5-2 #165 で `GitWorkspaceUiCoordinator` が `_gitSnapshot`・3 CTS・Blame/Gutter、`GitDiffUiCoordinator` が Diff 非同期・2 CTS・1世代・全コンテキスト不可タブ管理、`GitHistoryPanelViewModel` が履歴一覧/詳細の 2 CTS・2世代、`GitBranchSwitcherViewModel` がブランチ一覧読込・通知バナー・文言整形を単一所有する一方向 DAG へ分離。8段階ブランチ切替調停は引き続き `MainWindowViewModel` が担当） |
+| Presentation | MainWindow、MainWindowViewModel、GitHistoryPanelControl、GitBranchSwitcherControl、GitWorkspaceUiCoordinator、GitDiffUiCoordinator、GitHistoryPanelViewModel、GitBranchSwitcherViewModel、DiffViewerControl / ViewModel、各 Panel / Renderer | 画面、入力、表示状態、タブ・ツリー・検索結果・シンボル一覧、Markdown / 画像 / PDF 表示（Phase 5 #140 完了：#164・#165・#166 で Git UI を Shell から分離し、`GitWorkspaceUiCoordinator`・`GitDiffUiCoordinator`・`GitHistoryPanelViewModel`・`GitBranchSwitcherViewModel` の一方向 DAG および `GitHistoryPanelControl`・`GitBranchSwitcherControl` へ整理。8段階ブランチ切替調停は `MainWindowViewModel` が担当） |
 | Operations | AppOperations、TabManager、SearchCoordinator、GitOperationsCoordinator、SemanticNavigationCoordinator、CallHierarchyCoordinator、WorkspaceState、TreeSession 等 | ユースケース調整、タブ・ワークスペース状態、要求世代、取消、処理枠、結果の採否、子プロセス寿命（Git 読み取り系は `GitOperationsCoordinator`、LSP・合成 DB・C++ 定義索引は `SemanticNavigationCoordinator`、Call Hierarchy 枠・取消・要求世代は `CallHierarchyCoordinator` へ分離。ブランチ切替の排他書き込みと F1/F12・Call Hierarchy 優先割り込み調停は `AppOperations` が担当） |
 | Documents | DocumentAdapter、DocumentHandle、DocumentNavigation、SyntaxHighlighting 等 | 本文文書の構築・表示接続・読取ビュー・位置変換・構文情報 |
 | Files | SourceAccess、FileReader、DirectoryReader、ImageFileReader | ローカル読取、文字コード判定と逐次デコード、ディレクトリ列挙、画像読込 |
@@ -281,7 +291,7 @@ flowchart TB
 ~~~text
 src/codeView/
   Program.cs / App.axaml(.cs)   # 起動、依存オブジェクトの組立
-  Presentation/                 # View、ViewModel、Git UI Coordinator 群（#164/#165）、UI部品、Markdown、PDF
+  Presentation/                 # Shell・Git UI Control/Coordinator/VM（#140 完了）・他 Panel・Markdown・PDF
   Operations/                   # AppOperations・TabManager・SearchCoordinator・GitOperationsCoordinator・SemanticNavigationCoordinator・CallHierarchyCoordinator 等
   Contracts/                    # 共有する小さなデータ契約
   Documents/                    # 本文モデル、表示アダプター、位置、構文情報

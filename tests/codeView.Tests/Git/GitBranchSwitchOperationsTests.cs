@@ -278,12 +278,18 @@ internal sealed class GitBranchSwitchOperationsTests
     {
         var repoRoot = Path.GetFullPath(Path.Combine(TestContext.CurrentContext.TestDirectory, "..", "..", "..", "..", ".."));
         var mainXaml = XDocument.Load(Path.Combine(repoRoot, "src", "codeView", "Presentation", "MainWindow.axaml"));
+        var switcherXaml = XDocument.Load(Path.Combine(repoRoot, "src", "codeView", "Presentation", "GitBranchSwitcherControl.axaml"));
         var appXaml = XDocument.Load(Path.Combine(repoRoot, "src", "codeView", "App.axaml"));
 
         XNamespace avalonia = "https://github.com/avaloniaui";
         XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
 
         var names = mainXaml.Descendants()
+            .Select(e => (string?)e.Attribute(x + "Name"))
+            .Where(n => !string.IsNullOrEmpty(n))
+            .ToHashSet(StringComparer.Ordinal);
+
+        var switcherNames = switcherXaml.Descendants()
             .Select(e => (string?)e.Attribute(x + "Name"))
             .Where(n => !string.IsNullOrEmpty(n))
             .ToHashSet(StringComparer.Ordinal);
@@ -296,9 +302,10 @@ internal sealed class GitBranchSwitchOperationsTests
         Assert.Multiple(() =>
         {
             Assert.That(names, Does.Contain("GitBranchButton"));
-            Assert.That(names, Does.Contain("GitBranchSwitcherPopup"));
-            Assert.That(names, Does.Contain("GitBranchFilterInput"));
-            Assert.That(names, Does.Contain("GitBranchList"));
+            Assert.That(names, Does.Contain("GitBranchSwitcher"));
+            Assert.That(switcherNames, Does.Contain("GitBranchSwitcherPopup"));
+            Assert.That(switcherNames, Does.Contain("GitBranchFilterInput"));
+            Assert.That(switcherNames, Does.Contain("GitBranchList"));
             Assert.That(names, Does.Contain("GitBranchNoticeBar"));
             Assert.That(names, Does.Contain("MissingOnBranchOverlay"));
             Assert.That(names, Does.Contain("MissingOnBranchSwitchBackButton"));
