@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using CodeView.Contracts;
 using CodeView.Diagnostics;
+using CodeView.Documents;
 using CodeView.Files;
 using CodeView.Navigation;
 using CodeView.Navigation.CallHierarchy;
@@ -29,7 +30,15 @@ internal enum CallHierarchyCancelReason
     WorkspaceChanged
 }
 
-internal sealed partial class AppOperations
+/// <summary>All entry points and continuations are owned by the serialized operation context.</summary>
+internal sealed class CallHierarchyCoordinator(
+    FileReader reader,
+    IDocumentAdapter documents,
+    SemanticNavigationCoordinator semantic,
+    Func<WorkspaceState?> workspace,
+    Func<bool>? isPaused = null,
+    Func<bool>? isStopping = null,
+    TimeProvider? timeProvider = null) : IDisposable
 {
     private sealed class CallHierarchyRequestState(CancellationTokenSource cts) : IDisposable
     {
@@ -47,23 +56,56 @@ internal sealed partial class AppOperations
         public void Dispose() => Cts.Dispose();
     }
 
-    private readonly SemaphoreSlim _callHierarchySlot = new(1, 1);
-    private readonly OperationIdentity _callHierarchyRequestIds = new();
-    private CallHierarchyRequestState? _callHierarchyRequest;
-    private SemanticLanguage? _activeCallHierarchyLanguage;
-    private Task _activeCallHierarchyWork = Task.CompletedTask;
-    private readonly List<Task> _retiredCallHierarchyWork = [];
+    private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
+    private readonly SemaphoreSlim _slot = new(1, 1);
+    private readonly OperationIdentity _requestIds = new();
+    private CallHierarchyRequestState? _request;
+    private SemanticLanguage? _activeLanguage;
+    private Task _activeWork = Task.CompletedTask;
+    private readonly List<Task> _retiredWork = [];
+    private bool _disposed;
 
-    internal Task PendingCallHierarchyWork => _retiredCallHierarchyWork.Count == 0
-        ? _activeCallHierarchyWork
-        : Task.WhenAll(_retiredCallHierarchyWork.Append(_activeCallHierarchyWork).ToArray());
+    private bool IsStopping => _disposed || isStopping?.Invoke() == true;
+    private bool IsPaused => isPaused?.Invoke() == true;
 
-    internal void CancelActiveCallHierarchy(SemanticLanguage? language = null, CallHierarchyCancelReason reason = CallHierarchyCancelReason.None)
+    internal Task PendingWork => _retiredWork.Count == 0
+        ? _activeWork
+        : Task.WhenAll(_retiredWork.Append(_activeWork).ToArray());
+
+    internal static bool SupportsCallHierarchyForFile(string? filePath) =>
+        filePath is not null && SemanticNavigationCoordinator.LanguageOf(filePath) is not null;
+
+    internal void CancelActive(SemanticLanguage? language = null, CallHierarchyCancelReason reason = CallHierarchyCancelReason.None)
     {
-        if (language is not null && _activeCallHierarchyLanguage is { } active && active != language)
+        if (language is not null && _activeLanguage is { } active && active != language)
             return;
-        var request = Interlocked.Exchange(ref _callHierarchyRequest, null);
+        var request = Interlocked.Exchange(ref _request, null);
         request?.Cancel(reason);
+    }
+
+    internal void CancelAll(List<Exception>? failures = null)
+    {
+        var request = Interlocked.Exchange(ref _request, null);
+        if (request is null) return;
+        try { request.Cancel(CallHierarchyCancelReason.None); }
+        catch (ObjectDisposedException) { }
+        catch (Exception error)
+        {
+            if (failures is not null) failures.Add(error);
+            else throw new AggregateException([error]);
+        }
+    }
+
+    internal void CollectIncompleteWork(List<Task> target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        if (!_activeWork.IsCompleted)
+            target.Add(_activeWork);
+        foreach (var retired in _retiredWork)
+        {
+            if (!retired.IsCompleted)
+                target.Add(retired);
+        }
     }
 
     private static CallHierarchyQueryResult CreateCancelledResult(CallHierarchyRequestState request) =>
@@ -72,10 +114,7 @@ internal sealed partial class AppOperations
                 ? "定義ジャンプ／参照検索を優先したためコール階層取得を中断しました。更新または F2 で再取得できます。"
                 : null);
 
-    internal bool SupportsCallHierarchyForFile(string? filePath) =>
-        filePath is not null && SemanticNavigationCoordinator.LanguageOf(filePath) is not null;
-
-    internal Task<CallHierarchyQueryResult> QueryCallHierarchyAsync(
+    internal Task<CallHierarchyQueryResult> QueryAsync(
         WorkspaceState owner,
         LoadedFile file,
         int offset,
@@ -86,14 +125,7 @@ internal sealed partial class AppOperations
         ArgumentNullException.ThrowIfNull(owner);
         ArgumentNullException.ThrowIfNull(file);
 
-        if (_tabs?.ActiveTab is { IsVirtual: true })
-        {
-            return Task.FromResult(new CallHierarchyQueryResult(
-                CallHierarchyCompletionKind.Unsupported, null,
-                "仮想タブではコール階層を表示できません。実ファイルタブで実行してください。"));
-        }
-
-        if (_stopping || _isBranchSwitching || !ReferenceEquals(Workspace, owner)
+        if (IsStopping || IsPaused || !ReferenceEquals(workspace(), owner)
             || !owner.CanSearch || owner.ResolvedPath is not { } root)
         {
             return Task.FromResult(new CallHierarchyQueryResult(CallHierarchyCompletionKind.Cancelled, null));
@@ -106,7 +138,7 @@ internal sealed partial class AppOperations
                 "このファイル形式はコール階層に対応していません（C/C++・C# が対象です）。"));
         }
 
-        if (SemanticOptions is not { } options || options.Executable(language) is not { } executable)
+        if (semantic.SemanticOptions is not { } options || options.Executable(language) is not { } executable)
         {
             var hint = language == SemanticLanguage.Cpp
                 ? "C/C++ のコール階層を表示するには clangd と compile_commands.json（または推定設定）を有効にしてください。"
@@ -126,22 +158,22 @@ internal sealed partial class AppOperations
             }
         }
 
-        CancelActiveCallHierarchy(reason: CallHierarchyCancelReason.Superseded);
+        CancelActive(reason: CallHierarchyCancelReason.Superseded);
         var requestState = new CallHierarchyRequestState(CancellationTokenSource.CreateLinkedTokenSource(owner.Token, ct));
-        _callHierarchyRequest = requestState;
-        _activeCallHierarchyLanguage = language;
-        var requestId = _callHierarchyRequestIds.Advance();
+        _request = requestState;
+        _activeLanguage = language;
+        var requestId = _requestIds.Advance();
         var epoch = owner.Epoch;
         var contentEpoch = owner.ContentEpoch;
 
-        var task = RunCallHierarchyFromPositionAsync(
+        var task = RunFromPositionAsync(
             owner, root, file, offset, revision, language, executable, csharpProject,
             epoch, contentEpoch, requestId, isPanelOpen, requestState);
-        TrackCallHierarchyWork(task);
+        TrackWork(task);
         return task;
     }
 
-    internal Task<CallHierarchyQueryResult> SwitchCallHierarchyOriginAsync(
+    internal Task<CallHierarchyQueryResult> SwitchOriginAsync(
         WorkspaceState owner,
         CallHierarchyNode node,
         long expectedSessionGeneration,
@@ -151,13 +183,13 @@ internal sealed partial class AppOperations
         ArgumentNullException.ThrowIfNull(owner);
         ArgumentNullException.ThrowIfNull(node);
 
-        if (_stopping || _isBranchSwitching || !ReferenceEquals(Workspace, owner)
+        if (IsStopping || IsPaused || !ReferenceEquals(workspace(), owner)
             || !owner.CanSearch || owner.ResolvedPath is not { } root)
         {
             return Task.FromResult(new CallHierarchyQueryResult(CallHierarchyCompletionKind.Cancelled, null));
         }
 
-        var language = SemanticNavigationCoordinator.LanguageOf(node.CanonicalPath) ?? _activeCallHierarchyLanguage;
+        var language = SemanticNavigationCoordinator.LanguageOf(node.CanonicalPath) ?? _activeLanguage;
         if (language is null)
         {
             return Task.FromResult(new CallHierarchyQueryResult(
@@ -165,7 +197,7 @@ internal sealed partial class AppOperations
                 "対象シンボルの言語はコール階層に対応していません。"));
         }
 
-        if (SemanticOptions is not { } options || options.Executable(language.Value) is not { } executable)
+        if (semantic.SemanticOptions is not { } options || options.Executable(language.Value) is not { } executable)
         {
             return Task.FromResult(new CallHierarchyQueryResult(
                 CallHierarchyCompletionKind.Unsupported, null,
@@ -184,30 +216,30 @@ internal sealed partial class AppOperations
             }
         }
 
-        CancelActiveCallHierarchy(reason: CallHierarchyCancelReason.Superseded);
+        CancelActive(reason: CallHierarchyCancelReason.Superseded);
         var requestState = new CallHierarchyRequestState(CancellationTokenSource.CreateLinkedTokenSource(owner.Token, ct));
-        _callHierarchyRequest = requestState;
-        _activeCallHierarchyLanguage = language.Value;
-        var requestId = _callHierarchyRequestIds.Advance();
+        _request = requestState;
+        _activeLanguage = language.Value;
+        var requestId = _requestIds.Advance();
         var epoch = owner.Epoch;
         var contentEpoch = owner.ContentEpoch;
 
-        var task = RunCallHierarchyFromItemAsync(
+        var task = RunFromItemAsync(
             owner, root, node, expectedSessionGeneration, language.Value, executable, csharpProject,
             epoch, contentEpoch, requestId, isPanelOpen, requestState);
-        TrackCallHierarchyWork(task);
+        TrackWork(task);
         return task;
     }
 
-    private void TrackCallHierarchyWork(Task task)
+    private void TrackWork(Task task)
     {
-        _retiredCallHierarchyWork.RemoveAll(static t => t.IsCompleted);
-        if (!_activeCallHierarchyWork.IsCompleted)
-            _retiredCallHierarchyWork.Add(_activeCallHierarchyWork);
-        _activeCallHierarchyWork = task;
+        _retiredWork.RemoveAll(static t => t.IsCompleted);
+        if (!_activeWork.IsCompleted)
+            _retiredWork.Add(_activeWork);
+        _activeWork = task;
     }
 
-    private async Task<CallHierarchyQueryResult> RunCallHierarchyFromPositionAsync(
+    private async Task<CallHierarchyQueryResult> RunFromPositionAsync(
         WorkspaceState owner,
         SourcePath root,
         LoadedFile file,
@@ -228,13 +260,12 @@ internal sealed partial class AppOperations
         try
         {
             await Task.Delay(TimeSpan.FromMilliseconds(CallHierarchyLimits.DebounceMilliseconds), _timeProvider, linked.Token).ConfigureAwait(false);
-            await _callHierarchySlot.WaitAsync(linked.Token).ConfigureAwait(false);
+            await _slot.WaitAsync(linked.Token).ConfigureAwait(false);
             entered = true;
             if (!CanAdopt())
                 return CreateCancelledResult(requestState);
 
-            if (_semantic is { } semanticForRetired)
-                await semanticForRetired.RetiredLanguageServers.WaitAsync(linked.Token).ConfigureAwait(false);
+            await semantic.RetiredLanguageServers.WaitAsync(linked.Token).ConfigureAwait(false);
             if (!CanAdopt())
                 return CreateCancelledResult(requestState);
 
@@ -247,13 +278,12 @@ internal sealed partial class AppOperations
             CallHierarchyQueryResult result;
             if (language == SemanticLanguage.CSharp)
             {
-                if (_semantic is { } semanticForRoslyn)
-                    await semanticForRoslyn.RoslynPreparation.WaitAsync(linked.Token).ConfigureAwait(false);
+                await semantic.RoslynPreparation.WaitAsync(linked.Token).ConfigureAwait(false);
                 if (!CanAdopt())
                     return CreateCancelledResult(requestState);
 
-                var roslyn = GetOrCreateRoslyn(owner, root.FullPath, csharpProject!);
-                var session = GetLanguageServer(owner, language, () => roslyn.CreateSession(executable));
+                var roslyn = semantic.GetOrCreateRoslyn(owner, root.FullPath, csharpProject!);
+                var session = semantic.GetLanguageServer(owner, language, () => roslyn.CreateSession(executable));
                 var provider = new RoslynCallHierarchyProvider(roslyn, reader);
                 result = await provider.QueryFromPositionAsync(
                     session, root, owner.Policy, file.Path, revision, originText, file.Stamp, offset, linked.Token)
@@ -263,9 +293,9 @@ internal sealed partial class AppOperations
             {
                 var syntheticMeta = owner.SyntheticDb is { Enabled: true } meta ? meta : null;
                 var syntheticPath = syntheticMeta is not null ? owner.SyntheticDatabasePath : null;
-                var clangd = GetOrCreateClangd(owner, root.FullPath, SemanticOptions?.CompilationDatabase,
+                var clangd = semantic.GetOrCreateClangd(owner, root.FullPath, semantic.SemanticOptions?.CompilationDatabase,
                     syntheticPath, syntheticMeta);
-                var session = GetLanguageServer(owner, language, () => clangd.CreateSession(executable));
+                var session = semantic.GetLanguageServer(owner, language, () => clangd.CreateSession(executable));
                 var provider = new ClangdCallHierarchyProvider(clangd, reader);
                 result = await provider.QueryFromPositionAsync(
                     session, root, owner.Policy, file.Path, revision, originText, file.Stamp, offset, linked.Token)
@@ -276,7 +306,7 @@ internal sealed partial class AppOperations
                 return CreateCancelledResult(requestState);
 
             if (result.Snapshot?.PromotedToOfficial == true)
-                HandleOfficialDbPromotion(owner);
+                semantic.HandleOfficialDbPromotion(owner);
 
             // 採用直前の SourceStamp 再検証（外部編集・削除を検出したら破棄）
             if (result.Snapshot is not null)
@@ -296,7 +326,7 @@ internal sealed partial class AppOperations
             AppLog.Info("Semantic.Search", $"call hierarchy finished mode=position language={language} status={result.Status} elapsedMs={watch?.ElapsedMilliseconds ?? 0}");
             return result;
         }
-        catch (OperationCanceledException) when (linked.IsCancellationRequested || _stopping || owner.Token.IsCancellationRequested)
+        catch (OperationCanceledException) when (linked.IsCancellationRequested || IsStopping || owner.Token.IsCancellationRequested)
         {
             AppLog.Info("Semantic.Search", $"call hierarchy cancelled mode=position language={language} reason={requestState.CancelReason} elapsedMs={watch?.ElapsedMilliseconds ?? 0}");
             return CreateCancelledResult(requestState);
@@ -308,24 +338,24 @@ internal sealed partial class AppOperations
         }
         finally
         {
-            if (entered) _callHierarchySlot.Release();
-            if (ReferenceEquals(Interlocked.CompareExchange(ref _callHierarchyRequest, null, requestState), requestState))
-                _activeCallHierarchyLanguage = null;
+            if (entered) _slot.Release();
+            if (ReferenceEquals(Interlocked.CompareExchange(ref _request, null, requestState), requestState))
+                _activeLanguage = null;
             requestState.Dispose();
         }
 
-        bool CanAdopt() => !_stopping
-            && !_isBranchSwitching
-            && ReferenceEquals(Workspace, owner)
+        bool CanAdopt() => !IsStopping
+            && !IsPaused
+            && ReferenceEquals(workspace(), owner)
             && owner.Epoch == epoch
             && owner.ContentEpoch == contentEpoch
-            && _callHierarchyRequestIds.Current == requestId
+            && _requestIds.Current == requestId
             && !linked.IsCancellationRequested
             && !owner.Token.IsCancellationRequested
             && (isPanelOpen is null || isPanelOpen());
     }
 
-    private async Task<CallHierarchyQueryResult> RunCallHierarchyFromItemAsync(
+    private async Task<CallHierarchyQueryResult> RunFromItemAsync(
         WorkspaceState owner,
         SourcePath root,
         CallHierarchyNode node,
@@ -345,26 +375,24 @@ internal sealed partial class AppOperations
         try
         {
             await Task.Delay(TimeSpan.FromMilliseconds(CallHierarchyLimits.DebounceMilliseconds), _timeProvider, linked.Token).ConfigureAwait(false);
-            await _callHierarchySlot.WaitAsync(linked.Token).ConfigureAwait(false);
+            await _slot.WaitAsync(linked.Token).ConfigureAwait(false);
             entered = true;
             if (!CanAdopt())
                 return CreateCancelledResult(requestState);
 
-            if (_semantic is { } semanticForRetired)
-                await semanticForRetired.RetiredLanguageServers.WaitAsync(linked.Token).ConfigureAwait(false);
+            await semantic.RetiredLanguageServers.WaitAsync(linked.Token).ConfigureAwait(false);
             if (!CanAdopt())
                 return CreateCancelledResult(requestState);
 
             CallHierarchyQueryResult result;
             if (language == SemanticLanguage.CSharp)
             {
-                if (_semantic is { } semanticForRoslyn)
-                    await semanticForRoslyn.RoslynPreparation.WaitAsync(linked.Token).ConfigureAwait(false);
+                await semantic.RoslynPreparation.WaitAsync(linked.Token).ConfigureAwait(false);
                 if (!CanAdopt())
                     return CreateCancelledResult(requestState);
 
-                var roslyn = GetOrCreateRoslyn(owner, root.FullPath, csharpProject!);
-                var session = GetLanguageServer(owner, language, () => roslyn.CreateSession(executable));
+                var roslyn = semantic.GetOrCreateRoslyn(owner, root.FullPath, csharpProject!);
+                var session = semantic.GetLanguageServer(owner, language, () => roslyn.CreateSession(executable));
                 var provider = new RoslynCallHierarchyProvider(roslyn, reader);
                 result = await provider.QueryFromItemAsync(
                     session, root, owner.Policy, node, expectedSessionGeneration, linked.Token)
@@ -374,9 +402,9 @@ internal sealed partial class AppOperations
             {
                 var syntheticMeta = owner.SyntheticDb is { Enabled: true } meta ? meta : null;
                 var syntheticPath = syntheticMeta is not null ? owner.SyntheticDatabasePath : null;
-                var clangd = GetOrCreateClangd(owner, root.FullPath, SemanticOptions?.CompilationDatabase,
+                var clangd = semantic.GetOrCreateClangd(owner, root.FullPath, semantic.SemanticOptions?.CompilationDatabase,
                     syntheticPath, syntheticMeta);
-                var session = GetLanguageServer(owner, language, () => clangd.CreateSession(executable));
+                var session = semantic.GetLanguageServer(owner, language, () => clangd.CreateSession(executable));
                 var provider = new ClangdCallHierarchyProvider(clangd, reader);
                 result = await provider.QueryFromItemAsync(
                     session, root, owner.Policy, node, expectedSessionGeneration, linked.Token)
@@ -387,7 +415,7 @@ internal sealed partial class AppOperations
                 return CreateCancelledResult(requestState);
 
             if (result.Snapshot?.PromotedToOfficial == true)
-                HandleOfficialDbPromotion(owner);
+                semantic.HandleOfficialDbPromotion(owner);
 
             // 採用直前の SourceStamp 再検証（ワークスペース内ファイルの外部編集・削除を検出したら破棄）
             if (result.Snapshot is { Origin.IsWithinWorkspace: true } snap)
@@ -408,7 +436,7 @@ internal sealed partial class AppOperations
             AppLog.Info("Semantic.Search", $"call hierarchy finished mode=item language={language} status={result.Status} elapsedMs={watch?.ElapsedMilliseconds ?? 0}");
             return result;
         }
-        catch (OperationCanceledException) when (linked.IsCancellationRequested || _stopping || owner.Token.IsCancellationRequested)
+        catch (OperationCanceledException) when (linked.IsCancellationRequested || IsStopping || owner.Token.IsCancellationRequested)
         {
             AppLog.Info("Semantic.Search", $"call hierarchy cancelled mode=item language={language} reason={requestState.CancelReason} elapsedMs={watch?.ElapsedMilliseconds ?? 0}");
             return CreateCancelledResult(requestState);
@@ -420,24 +448,24 @@ internal sealed partial class AppOperations
         }
         finally
         {
-            if (entered) _callHierarchySlot.Release();
-            if (ReferenceEquals(Interlocked.CompareExchange(ref _callHierarchyRequest, null, requestState), requestState))
-                _activeCallHierarchyLanguage = null;
+            if (entered) _slot.Release();
+            if (ReferenceEquals(Interlocked.CompareExchange(ref _request, null, requestState), requestState))
+                _activeLanguage = null;
             requestState.Dispose();
         }
 
-        bool CanAdopt() => !_stopping
-            && !_isBranchSwitching
-            && ReferenceEquals(Workspace, owner)
+        bool CanAdopt() => !IsStopping
+            && !IsPaused
+            && ReferenceEquals(workspace(), owner)
             && owner.Epoch == epoch
             && owner.ContentEpoch == contentEpoch
-            && _callHierarchyRequestIds.Current == requestId
+            && _requestIds.Current == requestId
             && !linked.IsCancellationRequested
             && !owner.Token.IsCancellationRequested
             && (isPanelOpen is null || isPanelOpen());
     }
 
-    internal async Task<CallHierarchyJumpResolution> ResolveCallHierarchyJumpAsync(
+    internal async Task<CallHierarchyJumpResolution> ResolveJumpAsync(
         WorkspaceState owner,
         string targetUri,
         LspRange range,
@@ -446,7 +474,7 @@ internal sealed partial class AppOperations
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(owner);
-        if (_stopping || _isBranchSwitching || !ReferenceEquals(Workspace, owner) || owner.ResolvedPath is not { } root)
+        if (IsStopping || IsPaused || !ReferenceEquals(workspace(), owner) || owner.ResolvedPath is not { } root)
             return new CallHierarchyJumpResolution(false, null, "ワークスペースが利用できません。");
 
         if (!LspFilePath.TryFromUri(targetUri, out var rawPath))
@@ -509,5 +537,13 @@ internal sealed partial class AppOperations
                 return true;
         }
         return false;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        // Cancelled workers still need _slot to release their slot.
+        CancelAll();
     }
 }

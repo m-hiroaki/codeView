@@ -48,6 +48,7 @@ flowchart TB
         ResultNav["SearchResultNavigator"]
         GitCoord["GitOperationsCoordinator<br/>Git読取枠・取消・要求世代"]
         SemanticCoord["SemanticNavigationCoordinator<br/>LSP寿命・合成DB・C++索引"]
+        CallHierCoord["CallHierarchyCoordinator<br/>Call Hierarchy枠・取消・要求世代"]
         AppOps --> Tab
         AppOps --> Workspace
         AppOps --> Startup
@@ -56,6 +57,8 @@ flowchart TB
         AppOps --> ResultNav
         AppOps --> GitCoord
         AppOps --> SemanticCoord
+        AppOps --> CallHierCoord
+        CallHierCoord --> SemanticCoord
     end
 
     subgraph Features["機能モジュール"]
@@ -84,7 +87,7 @@ flowchart TB
     AppOps --> Docs
     AppOps --> Files
     AppOps --> Search
-    AppOps -- "簡易探索 / CallHierarchy" --> Nav
+    AppOps -- "簡易探索" --> Nav
     AppOps -- "ブランチ切替の排他書込のみ" --> Git
 
     Search --> Files
@@ -100,6 +103,11 @@ flowchart TB
     SemanticCoord --> Docs
     SemanticCoord --> Contracts
     SemanticCoord -. "単方向参照" .-> Diagnostics
+    CallHierCoord --> Nav
+    CallHierCoord --> Files
+    CallHierCoord --> Docs
+    CallHierCoord --> Contracts
+    CallHierCoord -. "単方向参照" .-> Diagnostics
 
     AppOps --> Contracts
     Docs --> Contracts
@@ -121,7 +129,7 @@ flowchart TB
 | --- | --- | --- |
 | Bootstrap | Program.cs / App.axaml.cs | Avalonia 起動、依存オブジェクトの組立、設定先読み、テーマ初期化、メインウィンドウ生成 |
 | Presentation | MainWindow、MainWindowViewModel、各 Panel / Renderer | 画面、入力、表示状態、タブ・ツリー・検索結果・シンボル一覧、Markdown / 画像 / PDF 表示 |
-| Operations | AppOperations、TabManager、SearchCoordinator、GitOperationsCoordinator、SemanticNavigationCoordinator、WorkspaceState、TreeSession 等 | ユースケース調整、タブ・ワークスペース状態、要求世代、取消、処理枠、結果の採否、子プロセス寿命（Git 読み取り系は `GitOperationsCoordinator`、LSP・合成 DB・C++ 定義索引は `SemanticNavigationCoordinator` へ分離。ブランチ切替の排他書き込みと F1/F12・Call Hierarchy 優先割り込み調停は `AppOperations` が担当） |
+| Operations | AppOperations、TabManager、SearchCoordinator、GitOperationsCoordinator、SemanticNavigationCoordinator、CallHierarchyCoordinator、WorkspaceState、TreeSession 等 | ユースケース調整、タブ・ワークスペース状態、要求世代、取消、処理枠、結果の採否、子プロセス寿命（Git 読み取り系は `GitOperationsCoordinator`、LSP・合成 DB・C++ 定義索引は `SemanticNavigationCoordinator`、Call Hierarchy 枠・取消・要求世代は `CallHierarchyCoordinator` へ分離。ブランチ切替の排他書き込みと F1/F12・Call Hierarchy 優先割り込み調停は `AppOperations` が担当） |
 | Documents | DocumentAdapter、DocumentHandle、DocumentNavigation、SyntaxHighlighting 等 | 本文文書の構築・表示接続・読取ビュー・位置変換・構文情報 |
 | Files | SourceAccess、FileReader、DirectoryReader、ImageFileReader | ローカル読取、文字コード判定と逐次デコード、ディレクトリ列挙、画像読込 |
 | Search | TextSearch、WorkspaceSearch、InFileSearch、Matcher 群 | 本文・フォルダー横断の文字列照合、検索結果位置・抜粋の生成 |
@@ -158,7 +166,7 @@ flowchart TB
     subgraph AppProcess["codeView プロセス（.NET 10 / Native AOT または開発時 .NET）"]
         UIThread["Avalonia UI Dispatcher<br/>MainWindow / ViewModel"]
         OperationContext["Operations の直列化された操作入口<br/>世代・状態・要求の調停"]
-        Coordinators["Coordinator 群<br/>TabManager / SearchCoordinator<br/>GitOperationsCoordinator / SemanticNavigationCoordinator<br/>TreeSession / QuickFileOpenCoordinator"]
+        Coordinators["Coordinator 群<br/>TabManager / SearchCoordinator<br/>GitOperationsCoordinator / SemanticNavigationCoordinator<br/>CallHierarchyCoordinator / TreeSession / QuickFileOpenCoordinator"]
         Workers["バックグラウンド Task / Worker<br/>読込・検索・列挙・構文解析・変換"]
         DataModules["Documents / Files / Search<br/>Navigation / Git / Settings"]
         UIThread <--> OperationContext
@@ -196,7 +204,7 @@ flowchart TB
 | ファイルツリー列挙 | TreeSession | ワークスペース単位で列挙枠を制御。要求・キャッシュに上限を設ける |
 | クイックファイルオープン | QuickFileOpenCoordinator | 専用枠、デバウンス、最新要求優先。有界パスキャッシュ |
 | 構文ハイライト | AppOperations / Documents | 対象文法を遅延初期化。文法キャッシュは最大2文法 |
-| LSP要求 | SemanticNavigationCoordinator / LanguageServerSession | `SemanticNavigationCoordinator` が Roslyn / clangd セッション寿命・退役・活動通知・合成 DB 枠・C++ 定義索引を所有。`LanguageServerSession` 内で要求を直列化しタイムアウトと終了処理を持つ |
+| LSP要求 | SemanticNavigationCoordinator / CallHierarchyCoordinator / LanguageServerSession | `SemanticNavigationCoordinator` が Roslyn / clangd セッション寿命・退役・活動通知・合成 DB 枠・C++ 定義索引を所有。`CallHierarchyCoordinator` がコール階層のデバウンス・処理枠・要求世代・取消・ジャンプ検証を所有（一方向依存 DAG）。`LanguageServerSession` 内で要求を直列化しタイムアウトと終了処理を持つ |
 | Git操作 | GitOperationsCoordinator / AppOperations / Git Runner | 読み取り系は `GitOperationsCoordinator` がワークスペース・本文・履歴・Diff 等の用途別枠・要求世代・取消・Task 追跡を所有。ブランチ切替の排他書き込み経路（8 段階調停）は `AppOperations` が担当 |
 | 診断ログ出力（#147・設計案） | Diagnostics（AppLog / LogFileWriter） | 通常起動時は未起動（コストゼロ）。CLI 明示有効時のみ有界 Channel（2,048 件・DropWrite）＋単一非同期コンシューマ Task（専用 OS スレッド非占有）でバッチ書込し、終了時に上限 500ms でフラッシュ |
 
@@ -263,7 +271,7 @@ flowchart TB
 src/codeView/
   Program.cs / App.axaml(.cs)   # 起動、依存オブジェクトの組立
   Presentation/                 # View、ViewModel、UI部品、Markdown、PDF
-  Operations/                   # AppOperations・TabManager・SearchCoordinator・GitOperationsCoordinator・SemanticNavigationCoordinator 等
+  Operations/                   # AppOperations・TabManager・SearchCoordinator・GitOperationsCoordinator・SemanticNavigationCoordinator・CallHierarchyCoordinator 等
   Contracts/                    # 共有する小さなデータ契約
   Documents/                    # 本文モデル、表示アダプター、位置、構文情報
   Files/                        # ソース読取、デコード、ディレクトリ列挙、画像
