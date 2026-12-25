@@ -12,6 +12,7 @@ public sealed class GitHistoryPanelViewModelTests
 {
     private const string Hash1 = "1111111111111111111111111111111111111111";
     private const string Hash2 = "2222222222222222222222222222222222222222";
+    private static readonly string TestRepoRoot = Path.Combine(Path.GetTempPath(), "codeview-history-panel-test");
 
     [Test]
     public void SetVisibleAutoSelectsInitialScopeAndLoadsFirstCommitDetailWithoutPreviewDiff()
@@ -67,7 +68,7 @@ public sealed class GitHistoryPanelViewModelTests
 
         // Closing and resetting workspace resets _hasOpenedOnce so opening with a tab picks CurrentFile.
         vm.ResetWorkspaceState();
-        activeTab = CreateTab("/repo/A.cs");
+        activeTab = CreateTab("A.cs");
         vm.SetVisible(true);
         vm.PendingWork.GetAwaiter().GetResult();
 
@@ -225,7 +226,7 @@ public sealed class GitHistoryPanelViewModelTests
         var workspace = CreateReadyWorkspace();
         var repo = CreateRepo();
         var snapshot = CreateSnapshot(GitFetchState.NotAvailable, null);
-        TabState? activeTab = CreateTab("/repo/Untracked.cs");
+        TabState? activeTab = CreateTab("Untracked.cs");
         string? trackedPath = null;
         var listCalls = 0;
 
@@ -271,7 +272,7 @@ public sealed class GitHistoryPanelViewModelTests
         Assert.That(vm.ListStatusMessage, Is.EqualTo(UiStrings.GitHistoryUntrackedFile));
 
         // Virtual tab change does not overwrite current list/message.
-        var virtualTab = CreateVirtualTab("/repo/A.cs");
+        var virtualTab = CreateVirtualTab("A.cs");
         vm.OnActiveTabChanged(virtualTab);
         Assert.Multiple(() =>
         {
@@ -294,7 +295,7 @@ public sealed class GitHistoryPanelViewModelTests
 
     private static WorkspaceState CreateReadyWorkspace()
     {
-        var path = SourcePath.Create("/repo", "/repo");
+        var path = SourcePath.Create(TestRepoRoot, TestRepoRoot);
         var state = new WorkspaceState(path, SettingsSnapshot.Default, 1, CancellationToken.None);
         state.Resolve(path);
         state.Complete(new DirectoryListing(path, [], null));
@@ -302,7 +303,7 @@ public sealed class GitHistoryPanelViewModelTests
     }
 
     private static GitRepositoryInfo CreateRepo(bool hasHeadCommit = true) =>
-        new("/repo", "main", hasHeadCommit ? "1111111" : null, IsDetachedHead: false, HasHeadCommit: hasHeadCommit, IsWorktree: false);
+        new(TestRepoRoot, "main", hasHeadCommit ? "1111111" : null, IsDetachedHead: false, HasHeadCommit: hasHeadCommit, IsWorktree: false);
 
     private static GitWorkspaceSnapshot CreateSnapshot(GitFetchState state, GitRepositoryInfo? repo) => new(
         1,
@@ -326,16 +327,16 @@ public sealed class GitHistoryPanelViewModelTests
         [new GitCommitFileEntry("A.cs", GitChangeKind.Modified, "100644", "100644")],
         IsFilesTruncated: false);
 
-    private static TabState CreateTab(string path)
+    private static TabState CreateTab(string fileName)
     {
-        var sourcePath = SourcePath.Create(path, "/repo");
+        var sourcePath = SourcePath.Create(Path.Combine(TestRepoRoot, fileName), TestRepoRoot);
         return new TabState(1, new TabDocumentKey(sourcePath), EncodingChoice.Auto);
     }
 
-    private static TabState CreateVirtualTab(string path)
+    private static TabState CreateVirtualTab(string fileName)
     {
-        var sourcePath = SourcePath.Create(path, "/repo");
-        var revision = new GitRevisionRef(Hash1, "1111111", "A.cs", new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero), "subj");
+        var sourcePath = SourcePath.Create(Path.Combine(TestRepoRoot, fileName), TestRepoRoot);
+        var revision = new GitRevisionRef(Hash1, "1111111", fileName, new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero), "subj");
         return new TabState(2, new TabDocumentKey(sourcePath, Revision: revision), EncodingChoice.Auto);
     }
 

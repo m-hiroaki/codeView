@@ -11,8 +11,10 @@ namespace CodeView.Tests.Presentation;
 
 public sealed class GitBranchSwitcherViewModelTests
 {
+    private static readonly string TestRepoRoot = Path.Combine(Path.GetTempPath(), "codeview-branch-switcher-test");
+
     private static GitRepositoryInfo CreateRepo(bool hasHeadCommit = true) =>
-        new("/repo", "main", hasHeadCommit ? "1111111" : null, IsDetachedHead: false, HasHeadCommit: hasHeadCommit, IsWorktree: false);
+        new(TestRepoRoot, "main", hasHeadCommit ? "1111111" : null, IsDetachedHead: false, HasHeadCommit: hasHeadCommit, IsWorktree: false);
 
     private static GitLocalBranchEntry CreateBranch(
         string name,
@@ -524,7 +526,7 @@ public sealed class GitBranchSwitcherViewModelTests
 
     private static WorkspaceState CreateReadyWorkspace()
     {
-        var path = SourcePath.Create("/repo", "/repo");
+        var path = SourcePath.Create(TestRepoRoot, TestRepoRoot);
         var state = new WorkspaceState(path, SettingsSnapshot.Default, 1, CancellationToken.None);
         state.Resolve(path);
         state.Complete(new DirectoryListing(path, [], null));
