@@ -1599,6 +1599,8 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         Attempt(() => QuickFileOpen.Clear(clearGitSnapshot: true));
         Attempt(SymbolsPanel.Clear);
         Attempt(ClearGitWorkspaceState);
+        Attempt(() => _gitHistoryPanel?.Dispose());
+        Attempt(() => _branchSwitcher?.Dispose());
         Attempt(WorkspaceChanged);
         if (failures?.Count == 1) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failures[0]).Throw();
         if (failures is not null) throw new AggregateException(failures);

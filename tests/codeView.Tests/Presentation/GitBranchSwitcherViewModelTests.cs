@@ -1,14 +1,20 @@
 using System.ComponentModel;
+using CodeView.Contracts;
+using CodeView.Files;
 using CodeView.Git;
+using CodeView.Operations;
 using CodeView.Presentation;
 using CodeView.Resources;
+using CodeView.Settings;
 
 namespace CodeView.Tests.Presentation;
 
 public sealed class GitBranchSwitcherViewModelTests
 {
+    private static readonly string TestRepoRoot = Path.Combine(Path.GetTempPath(), "codeview-branch-switcher-test");
+
     private static GitRepositoryInfo CreateRepo(bool hasHeadCommit = true) =>
-        new("/repo", "main", hasHeadCommit ? "1111111" : null, IsDetachedHead: false, HasHeadCommit: hasHeadCommit, IsWorktree: false);
+        new(TestRepoRoot, "main", hasHeadCommit ? "1111111" : null, IsDetachedHead: false, HasHeadCommit: hasHeadCommit, IsWorktree: false);
 
     private static GitLocalBranchEntry CreateBranch(
         string name,
@@ -255,5 +261,275 @@ public sealed class GitBranchSwitcherViewModelTests
         };
         vm.SelectedBranch = vm.FilteredBranches[0];
         Assert.That(selectedChanges, Is.Zero);
+    }
+
+    [Test]
+    public void LoadLocalBranchesAsyncFetchesAndAppliesBranches()
+    {
+        var workspace = CreateReadyWorkspace();
+        var repo = CreateRepo();
+        var snapshot = CreateSnapshot(repo);
+        var fetched = new GitBranchListResult(
+            GitFetchState.Complete,
+            [
+                CreateBranch("main", "1111111", "Main commit", isCurrent: true),
+                CreateBranch("feat/ui", "2222222", "UI update")
+            ],
+            IsTruncated: false,
+            IsVersionUnsupported: false,
+            new GitVersionInfo(2, 45, 0, "git version 2.45.0"));
+
+        using var vm = new GitBranchSwitcherViewModel(
+            getWorkspace: () => workspace,
+            getSnapshot: () => snapshot,
+            fetchLocalBranches: (_, _) => Task.FromResult(fetched));
+
+        vm.LoadLocalBranchesAsync().GetAwaiter().GetResult();
+        vm.PendingWork.GetAwaiter().GetResult();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(vm.IsLoading, Is.False);
+            Assert.That(vm.HasErrorMessage, Is.False);
+            Assert.That(vm.FilteredBranches, Has.Count.EqualTo(2));
+            Assert.That(vm.SelectedBranch?.Name, Is.EqualTo("main"));
+        });
+    }
+
+    [Test]
+    public void LoadLocalBranchesAsyncRespectsGuardsAndHandlesFailure()
+    {
+        var workspace = CreateReadyWorkspace();
+        var calls = 0;
+
+        using var stoppingVm = new GitBranchSwitcherViewModel(
+            getWorkspace: () => workspace,
+            isStopping: () => true,
+            fetchLocalBranches: (_, _) => { calls++; return Task.FromResult(GitBranchListResult.Failed()); });
+        stoppingVm.LoadLocalBranchesAsync().GetAwaiter().GetResult();
+
+        using var switchingVm = new GitBranchSwitcherViewModel(
+            getWorkspace: () => workspace,
+            isBranchSwitchInProgress: () => true,
+            fetchLocalBranches: (_, _) => { calls++; return Task.FromResult(GitBranchListResult.Failed()); });
+        switchingVm.LoadLocalBranchesAsync().GetAwaiter().GetResult();
+
+        using var noWorkspaceVm = new GitBranchSwitcherViewModel(
+            getWorkspace: () => null,
+            fetchLocalBranches: (_, _) => { calls++; return Task.FromResult(GitBranchListResult.Failed()); });
+        noWorkspaceVm.LoadLocalBranchesAsync().GetAwaiter().GetResult();
+
+        Assert.That(calls, Is.Zero);
+
+        using var failVm = new GitBranchSwitcherViewModel(
+            getWorkspace: () => workspace,
+            getSnapshot: () => CreateSnapshot(CreateRepo()),
+            fetchLocalBranches: (_, _) => Task.FromResult(GitBranchListResult.Failed()));
+        failVm.LoadLocalBranchesAsync().GetAwaiter().GetResult();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(failVm.IsLoading, Is.False);
+            Assert.That(failVm.HasErrorMessage, Is.True);
+            Assert.That(failVm.ErrorMessage, Is.EqualTo(UiStrings.GitBranchListFailed));
+        });
+    }
+
+    [Test]
+    public void LoadLocalBranchesAsyncRejectsStaleResultsAndSupportsCancelAndDispose()
+    {
+        var workspace = CreateReadyWorkspace();
+        var repo = CreateRepo();
+        var snapshot = CreateSnapshot(repo);
+        var firstGate = new TaskCompletionSource<GitBranchListResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondGate = new TaskCompletionSource<GitBranchListResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var callIndex = 0;
+
+        using var vm = new GitBranchSwitcherViewModel(
+            getWorkspace: () => workspace,
+            getSnapshot: () => snapshot,
+            fetchLocalBranches: (_, _) => Interlocked.Increment(ref callIndex) == 1 ? firstGate.Task : secondGate.Task);
+
+        var firstTask = vm.LoadLocalBranchesAsync();
+        var secondTask = vm.LoadLocalBranchesAsync();
+
+        secondGate.SetResult(new GitBranchListResult(
+            GitFetchState.Complete,
+            [CreateBranch("new-branch", "2222222", "new")],
+            IsTruncated: false,
+            IsVersionUnsupported: false,
+            null));
+        secondTask.GetAwaiter().GetResult();
+
+        // Late completion of superseded request must be ignored.
+        firstGate.SetResult(new GitBranchListResult(
+            GitFetchState.Complete,
+            [CreateBranch("stale-branch", "1111111", "stale")],
+            IsTruncated: false,
+            IsVersionUnsupported: false,
+            null));
+        firstTask.GetAwaiter().GetResult();
+        vm.PendingWork.GetAwaiter().GetResult();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(vm.FilteredBranches, Has.Count.EqualTo(1));
+            Assert.That(vm.FilteredBranches[0].Name, Is.EqualTo("new-branch"));
+            Assert.That(vm.IsLoading, Is.False);
+        });
+
+        // CancelPendingWork clears loading flag while request is in flight.
+        var thirdGate = new TaskCompletionSource<GitBranchListResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var cancelVm = new GitBranchSwitcherViewModel(
+            getWorkspace: () => workspace,
+            getSnapshot: () => snapshot,
+            fetchLocalBranches: (_, ct) =>
+            {
+                ct.Register(() => thirdGate.TrySetCanceled(ct));
+                return thirdGate.Task;
+            });
+
+        var pending = cancelVm.LoadLocalBranchesAsync();
+        Assert.That(cancelVm.IsLoading, Is.True);
+        cancelVm.CancelPendingWork();
+        Assert.That(cancelVm.IsLoading, Is.False);
+        pending.GetAwaiter().GetResult();
+        cancelVm.PendingWork.GetAwaiter().GetResult();
+
+        // Dispose is idempotent and prevents subsequent loads without throwing.
+        cancelVm.ShowNotice("notice", isError: true, canDismiss: false);
+        cancelVm.Dispose();
+        cancelVm.Dispose();
+        cancelVm.LoadLocalBranchesAsync().GetAwaiter().GetResult();
+        Assert.Multiple(() =>
+        {
+            Assert.That(cancelVm.IsNoticeVisible, Is.False);
+            Assert.That(cancelVm.NoticeText, Is.EqualTo(""));
+            Assert.That(cancelVm.IsNoticeError, Is.False);
+            Assert.That(cancelVm.CanDismissNotice, Is.True);
+            Assert.That(cancelVm.PendingWork.IsCompletedSuccessfully, Is.True);
+        });
+    }
+
+    [Test]
+    public void NoticeBannerManagesStateAndRespectsSwitchInProgressGuard()
+    {
+        var switching = true;
+        using var vm = new GitBranchSwitcherViewModel(isBranchSwitchInProgress: () => switching);
+
+        var changed = new List<string?>();
+        vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+
+        vm.ShowNotice("Switching...", isError: false, canDismiss: false);
+        Assert.Multiple(() =>
+        {
+            Assert.That(vm.IsNoticeVisible, Is.True);
+            Assert.That(vm.NoticeText, Is.EqualTo("Switching..."));
+            Assert.That(vm.IsNoticeError, Is.False);
+            Assert.That(vm.CanDismissNotice, Is.False);
+            Assert.That(changed, Does.Contain(nameof(GitBranchSwitcherViewModel.IsNoticeVisible)));
+            Assert.That(changed, Does.Contain(nameof(GitBranchSwitcherViewModel.NoticeText)));
+            Assert.That(changed, Does.Contain(nameof(GitBranchSwitcherViewModel.CanDismissNotice)));
+        });
+
+        // Duplicate assignment emits no notifications.
+        changed.Clear();
+        vm.ShowNotice("Switching...", isError: false, canDismiss: false);
+        Assert.That(changed, Is.Empty);
+
+        // Cannot dismiss non-dismissable notice while switch is active.
+        vm.DismissNotice();
+        Assert.That(vm.IsNoticeVisible, Is.True);
+
+        // Once switch completes, dismiss succeeds.
+        switching = false;
+        vm.DismissNotice();
+        Assert.Multiple(() =>
+        {
+            Assert.That(vm.IsNoticeVisible, Is.False);
+            Assert.That(vm.NoticeText, Is.EqualTo(""));
+            Assert.That(vm.IsNoticeError, Is.False);
+            Assert.That(vm.CanDismissNotice, Is.True);
+        });
+
+        // Empty or null text hides notice.
+        vm.ShowNotice("Error!", isError: true, canDismiss: true);
+        vm.ShowNotice(null!, isError: false, canDismiss: true);
+        Assert.Multiple(() =>
+        {
+            Assert.That(vm.IsNoticeVisible, Is.False);
+            Assert.That(vm.NoticeText, Is.EqualTo(""));
+        });
+    }
+
+    [Test]
+    public void FormatMessagesCoverAllBlockReasonsOperationsAndFailureDetails()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(GitBranchSwitcherViewModel.FormatBlockMessage(MakeResult(GitBranchSwitchStatus.Blocked, GitBranchSwitchBlockReason.DirtyWorkingTree)),
+                Is.EqualTo(UiStrings.GitBranchBlockedDirty));
+            Assert.That(GitBranchSwitcherViewModel.FormatBlockMessage(MakeResult(GitBranchSwitchStatus.Blocked, GitBranchSwitchBlockReason.OperationInProgress, "rebase")),
+                Does.Contain(UiStrings.GitOperationRebase));
+            Assert.That(GitBranchSwitcherViewModel.FormatBlockMessage(MakeResult(GitBranchSwitchStatus.Blocked, GitBranchSwitchBlockReason.IndexLocked)),
+                Is.EqualTo(UiStrings.GitBranchBlockedIndexLocked));
+            Assert.That(GitBranchSwitcherViewModel.FormatBlockMessage(MakeResult(GitBranchSwitchStatus.Blocked, GitBranchSwitchBlockReason.ExternalFilterConfigured, "lfs")),
+                Does.Contain("lfs"));
+            Assert.That(GitBranchSwitcherViewModel.FormatBlockMessage(MakeResult(GitBranchSwitchStatus.Blocked, GitBranchSwitchBlockReason.UntrackedOrIgnoredCollision, "a.cs")),
+                Does.Contain("a.cs"));
+            Assert.That(GitBranchSwitcherViewModel.FormatBlockMessage(MakeResult(GitBranchSwitchStatus.DrainTimedOut, GitBranchSwitchBlockReason.DrainTimeout)),
+                Is.EqualTo(UiStrings.GitBranchBlockedDrainTimeout));
+            Assert.That(GitBranchSwitcherViewModel.FormatBlockMessage(MakeResult(GitBranchSwitchStatus.Blocked, GitBranchSwitchBlockReason.UnsupportedGitVersion)),
+                Is.EqualTo(UiStrings.GitBranchVersionUnsupported));
+            Assert.That(GitBranchSwitcherViewModel.FormatBlockMessage(MakeResult(GitBranchSwitchStatus.Blocked, GitBranchSwitchBlockReason.UnbornHead)),
+                Is.EqualTo(UiStrings.GitBranchUnbornHead));
+            Assert.That(GitBranchSwitcherViewModel.FormatBlockMessage(MakeResult(GitBranchSwitchStatus.Blocked, GitBranchSwitchBlockReason.SafetyCheckFailed)),
+                Is.EqualTo(UiStrings.GitBranchBlockedSafetyCheckFailed));
+
+            Assert.That(GitBranchSwitcherViewModel.FormatInProgressGitOperation("merge"), Is.EqualTo(UiStrings.GitOperationMerge));
+            Assert.That(GitBranchSwitcherViewModel.FormatInProgressGitOperation("rebase-apply"), Is.EqualTo(UiStrings.GitOperationRebaseApply));
+            Assert.That(GitBranchSwitcherViewModel.FormatInProgressGitOperation("cherry-pick"), Is.EqualTo(UiStrings.GitOperationCherryPick));
+            Assert.That(GitBranchSwitcherViewModel.FormatInProgressGitOperation("revert"), Is.EqualTo(UiStrings.GitOperationRevert));
+            Assert.That(GitBranchSwitcherViewModel.FormatInProgressGitOperation("bisect"), Is.EqualTo(UiStrings.GitOperationBisect));
+            Assert.That(GitBranchSwitcherViewModel.FormatInProgressGitOperation("unknown"), Is.EqualTo(UiStrings.GitOperationDefault));
+            Assert.That(GitBranchSwitcherViewModel.FormatInProgressGitOperation(null), Is.EqualTo(UiStrings.GitOperationDefault));
+
+            Assert.That(GitBranchSwitcherViewModel.FormatFailureMessage(MakeResult(GitBranchSwitchStatus.Failed, GitBranchSwitchBlockReason.None, "worktree-in-use", targetBranch: "dev")),
+                Does.Contain("dev"));
+            Assert.That(GitBranchSwitcherViewModel.FormatFailureMessage(MakeResult(GitBranchSwitchStatus.Failed, GitBranchSwitchBlockReason.None, "index-lock")),
+                Is.EqualTo(UiStrings.GitBranchBlockedIndexLocked));
+            Assert.That(GitBranchSwitcherViewModel.FormatFailureMessage(MakeResult(GitBranchSwitchStatus.Failed, GitBranchSwitchBlockReason.None, "external-change-conflict")),
+                Is.EqualTo(UiStrings.GitBranchBlockedDirty));
+            Assert.That(GitBranchSwitcherViewModel.FormatFailureMessage(MakeResult(GitBranchSwitchStatus.Indeterminate, GitBranchSwitchBlockReason.None, null, hasIndexLock: true)),
+                Is.EqualTo($"{UiStrings.GitBranchSwitchFailedIndeterminate} {UiStrings.GitBranchIndexLockManualHint}"));
+        });
+    }
+
+    private static GitBranchSwitchResult MakeResult(
+        GitBranchSwitchStatus status,
+        GitBranchSwitchBlockReason reason,
+        string? detail = null,
+        string targetBranch = "feat",
+        bool hasIndexLock = false) =>
+        new(status, reason, "main", "1111111", WasDetachedHead: false, targetBranch, UpdatedSnapshot: null, HasIndexLock: hasIndexLock, Detail: detail);
+
+    private static GitWorkspaceSnapshot CreateSnapshot(GitRepositoryInfo repo) => new(
+        1,
+        GitFetchState.Complete,
+        repo,
+        DateTimeOffset.UtcNow,
+        new Dictionary<string, GitFileStatus>(StringComparer.Ordinal),
+        null,
+        new HashSet<string>(StringComparer.Ordinal),
+        null,
+        0);
+
+    private static WorkspaceState CreateReadyWorkspace()
+    {
+        var path = SourcePath.Create(TestRepoRoot, TestRepoRoot);
+        var state = new WorkspaceState(path, SettingsSnapshot.Default, 1, CancellationToken.None);
+        state.Resolve(path);
+        state.Complete(new DirectoryListing(path, [], null));
+        return state;
     }
 }

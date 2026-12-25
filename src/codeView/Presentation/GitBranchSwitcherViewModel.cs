@@ -1,6 +1,8 @@
 using System.ComponentModel;
+using System.Globalization;
 using Avalonia.Collections;
 using CodeView.Git;
+using CodeView.Operations;
 using CodeView.Resources;
 
 namespace CodeView.Presentation;
@@ -19,17 +21,63 @@ internal sealed class GitBranchRowViewModel(GitLocalBranchEntry entry)
         : $"{Name} {ShortHash}";
 }
 
-internal sealed class GitBranchSwitcherViewModel : INotifyPropertyChanged
+internal sealed class GitBranchSwitcherViewModel : INotifyPropertyChanged, IDisposable
 {
+    private readonly Func<WorkspaceState?>? _getWorkspace;
+    private readonly Func<GitWorkspaceSnapshot?>? _getSnapshot;
+    private readonly Func<bool>? _isStopping;
+    private readonly Func<bool>? _isBranchSwitchInProgress;
+    private readonly Func<WorkspaceState, CancellationToken, Task<GitBranchListResult>>? _fetchLocalBranches;
+    private readonly CancellationToken _lifetimeToken;
     private readonly List<GitBranchRowViewModel> _allBranches = [];
+    private readonly List<Task> _retiredWork = [];
+    private CancellationTokenSource? _branchListUiCts;
+    private long _listGeneration;
+    private bool _disposed;
     private string _filterText = "";
     private bool _isLoading;
     private bool _isTruncated;
     private bool _isVersionUnsupported;
     private string _errorMessage = "";
     private GitBranchRowViewModel? _selectedBranch;
+    private bool _isNoticeVisible;
+    private string _noticeText = "";
+    private bool _isNoticeError;
+    private bool _canDismissNotice = true;
+
+    public GitBranchSwitcherViewModel()
+        : this(null, null, null, null, null, default)
+    {
+    }
+
+    internal GitBranchSwitcherViewModel(
+        Func<WorkspaceState?>? getWorkspace = null,
+        Func<GitWorkspaceSnapshot?>? getSnapshot = null,
+        Func<bool>? isStopping = null,
+        Func<bool>? isBranchSwitchInProgress = null,
+        Func<WorkspaceState, CancellationToken, Task<GitBranchListResult>>? fetchLocalBranches = null,
+        CancellationToken lifetimeToken = default)
+    {
+        _getWorkspace = getWorkspace;
+        _getSnapshot = getSnapshot;
+        _isStopping = isStopping;
+        _isBranchSwitchInProgress = isBranchSwitchInProgress;
+        _fetchLocalBranches = fetchLocalBranches;
+        _lifetimeToken = lifetimeToken;
+    }
 
     public AvaloniaList<GitBranchRowViewModel> FilteredBranches { get; } = [];
+
+    public bool IsNoticeVisible => _isNoticeVisible;
+    public string NoticeText => _noticeText;
+    public bool IsNoticeError => _isNoticeError;
+    public bool CanDismissNotice => _canDismissNotice;
+
+    internal Task PendingWork => _retiredWork.Count == 0
+        ? Task.CompletedTask
+        : _retiredWork.Count == 1
+            ? _retiredWork[0]
+            : Task.WhenAll(_retiredWork.ToArray());
 
     public string FilterText
     {
@@ -203,5 +251,174 @@ internal sealed class GitBranchSwitcherViewModel : INotifyPropertyChanged
 
         SelectedBranch = FilteredBranches.Count > 0 ? FilteredBranches[0] : null;
         PropertyChanged?.Invoke(this, new(nameof(ShowEmptyFilterMessage)));
+    }
+
+    public Task LoadLocalBranchesAsync()
+    {
+        if (_disposed
+            || _fetchLocalBranches is null
+            || _getWorkspace is null
+            || _isStopping?.Invoke() == true
+            || _isBranchSwitchInProgress?.Invoke() == true
+            || _getWorkspace() is not { Status: WorkspaceStatus.Ready } workspace)
+        {
+            return Task.CompletedTask;
+        }
+
+        CancelAndReplace(ref _branchListUiCts);
+        var generation = checked(++_listGeneration);
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(workspace.Token, _lifetimeToken);
+        _branchListUiCts = cts;
+        BeginLoading();
+
+        var work = LoadLocalBranchesCoreAsync(workspace, generation, cts);
+        TrackWork(work);
+        return work;
+    }
+
+    private async Task LoadLocalBranchesCoreAsync(
+        WorkspaceState workspace,
+        long generation,
+        CancellationTokenSource cts)
+    {
+        try
+        {
+            var result = await _fetchLocalBranches!(workspace, cts.Token);
+            if (_disposed
+                || _isStopping?.Invoke() == true
+                || cts.IsCancellationRequested
+                || _listGeneration != generation
+                || !ReferenceEquals(_branchListUiCts, cts)
+                || !ReferenceEquals(_getWorkspace!(), workspace))
+            {
+                return;
+            }
+
+            ApplyResult(result, _getSnapshot?.Invoke()?.Repository);
+        }
+        catch (OperationCanceledException) when (
+            cts.IsCancellationRequested
+            || _disposed
+            || _isStopping?.Invoke() == true
+            || _lifetimeToken.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            if (ReferenceEquals(_branchListUiCts, cts))
+            {
+                _branchListUiCts = null;
+                IsLoading = false;
+            }
+            cts.Dispose();
+        }
+    }
+
+    public void DismissNotice()
+    {
+        if (!_canDismissNotice && _isBranchSwitchInProgress?.Invoke() == true)
+            return;
+        ClearNotice();
+    }
+
+    internal void ClearNotice() => ShowNotice("", isError: false, canDismiss: true);
+
+    internal void ShowNotice(string text, bool isError, bool canDismiss)
+    {
+        var nextText = text ?? "";
+        var nextVisible = nextText.Length > 0;
+        if (_isNoticeVisible != nextVisible)
+        {
+            _isNoticeVisible = nextVisible;
+            PropertyChanged?.Invoke(this, new(nameof(IsNoticeVisible)));
+        }
+        if (!string.Equals(_noticeText, nextText, StringComparison.Ordinal))
+        {
+            _noticeText = nextText;
+            PropertyChanged?.Invoke(this, new(nameof(NoticeText)));
+        }
+        if (_isNoticeError != isError)
+        {
+            _isNoticeError = isError;
+            PropertyChanged?.Invoke(this, new(nameof(IsNoticeError)));
+        }
+        if (_canDismissNotice != canDismiss)
+        {
+            _canDismissNotice = canDismiss;
+            PropertyChanged?.Invoke(this, new(nameof(CanDismissNotice)));
+        }
+    }
+
+    internal void CancelPendingWork()
+    {
+        _listGeneration = checked(_listGeneration + 1);
+        CancelAndReplace(ref _branchListUiCts);
+        IsLoading = false;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
+        CancelPendingWork();
+        ClearNotice();
+    }
+
+    private void TrackWork(Task task)
+    {
+        _retiredWork.RemoveAll(static t => t.IsCompletedSuccessfully);
+        _retiredWork.Add(task);
+    }
+
+    private static void CancelAndReplace(ref CancellationTokenSource? field)
+    {
+        var previous = Interlocked.Exchange(ref field, null);
+        if (previous is null)
+            return;
+        try { previous.Cancel(); }
+        catch (ObjectDisposedException) { }
+    }
+
+    internal static string FormatBlockMessage(GitBranchSwitchResult result) => result.BlockReason switch
+    {
+        GitBranchSwitchBlockReason.DirtyWorkingTree => UiStrings.GitBranchBlockedDirty,
+        GitBranchSwitchBlockReason.OperationInProgress => string.Format(
+            CultureInfo.CurrentCulture, UiStrings.GitBranchBlockedOperationInProgress, FormatInProgressGitOperation(result.Detail)),
+        GitBranchSwitchBlockReason.IndexLocked => UiStrings.GitBranchBlockedIndexLocked,
+        GitBranchSwitchBlockReason.ExternalFilterConfigured => string.Format(
+            CultureInfo.CurrentCulture, UiStrings.GitBranchBlockedExternalFilter, result.Detail ?? "filter"),
+        GitBranchSwitchBlockReason.UntrackedOrIgnoredCollision => string.Format(
+            CultureInfo.CurrentCulture, UiStrings.GitBranchBlockedCollision, result.Detail ?? ""),
+        GitBranchSwitchBlockReason.DrainTimeout => UiStrings.GitBranchBlockedDrainTimeout,
+        GitBranchSwitchBlockReason.UnsupportedGitVersion => UiStrings.GitBranchVersionUnsupported,
+        GitBranchSwitchBlockReason.UnbornHead => UiStrings.GitBranchUnbornHead,
+        _ => UiStrings.GitBranchBlockedSafetyCheckFailed
+    };
+
+    internal static string FormatInProgressGitOperation(string? operationKey) => operationKey switch
+    {
+        "merge" => UiStrings.GitOperationMerge,
+        "rebase" => UiStrings.GitOperationRebase,
+        "rebase-apply" => UiStrings.GitOperationRebaseApply,
+        "cherry-pick" => UiStrings.GitOperationCherryPick,
+        "revert" => UiStrings.GitOperationRevert,
+        "bisect" => UiStrings.GitOperationBisect,
+        _ => UiStrings.GitOperationDefault
+    };
+
+    internal static string FormatFailureMessage(GitBranchSwitchResult result)
+    {
+        var baseMessage = result.Detail switch
+        {
+            "worktree-in-use" => string.Format(CultureInfo.CurrentCulture, UiStrings.GitBranchSwitchUsedByWorktree, result.TargetBranchName),
+            "index-lock" => UiStrings.GitBranchBlockedIndexLocked,
+            "external-change-conflict" => UiStrings.GitBranchBlockedDirty,
+            _ => UiStrings.GitBranchSwitchFailedIndeterminate
+        };
+
+        return result.HasIndexLock
+            ? $"{baseMessage} {UiStrings.GitBranchIndexLockManualHint}"
+            : baseMessage;
     }
 }
