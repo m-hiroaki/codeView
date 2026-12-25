@@ -38,7 +38,7 @@
 | `Navigation/` | `ClangdNavigation.cs`, `ClangdCompilationDatabase.cs`, `CallHierarchy/ClangdCallHierarchyProvider.cs` | `--log=info` 条件切替、DB 解決／無効エントリ内訳／昇格／構成変更再起動、`backgroundIndexProgress` 遷移、`publishDiagnostics` エラー要約 |
 | `Navigation/` | `SyntheticCompilationDatabaseGenerator.cs`, `VisualStudioProjectParser.cs`, `VsCodeCppPropertiesParser.cs`, `CompileFlagsParser.cs`, `SystemToolchainProbe.cs`, `IncludePathInferrer.cs` | ツールチェイン検出、採用種別・件数・スキップ理由・タイムアウト／上限到達・パース失敗の要約記録 |
 | `Navigation/` | `BundledLanguageServers.cs`, `SemanticSearchWorker.cs` | 同梱サーバー解決結果／欠落、意味解析クエリ結果・所要時間・捕捉例外詳細 |
-| `Operations/` | `AppOperations.cs`, `AppOperations.CallHierarchy.cs` | 自動 C# 準備結果・失敗捕捉、簡易探索フォールバック理由、コール階層キャンセル理由・所要時間・例外 |
+| `Operations/` | `AppOperations.cs`, `CallHierarchyCoordinator.cs` | 自動 C# 準備結果・失敗捕捉、簡易探索フォールバック理由、コール階層キャンセル理由・所要時間・例外 |
 | `tests/codeView.Tests/ArchitectureRules/` | `ArchitectureRuleSet.cs`, `ArchitectureRulesTests.cs`, `ArchitectureRuleFixtures.cs` | `Diagnostics` モジュール登録と許可／禁止依存・フィクスチャの更新 |
 | `Contracts/` / `Files/` / `Git/` / `Documents/` / `Search/` / `Settings/` / `Resources/` | **Phase 1 変更なし** | 既存契約・`SourceAccess` 読み取り専用性を維持（Phase 2 で必要箇所のみ計装追加） |
 
@@ -577,7 +577,7 @@ sequenceDiagram
 | `CompileFlagsParser.cs` | `Warn` / `Debug` | 検出 `compile_flags.txt` 数・読取失敗（件数上限 20 件） |
 | `IncludePathInferrer.cs` | `Info` / `Warn` | 走査件数・推論ディレクトリ数・未解決 include 数、`limitReached` / `timedOut` 時は `Warn` |
 
-#### (5) 入口・オーケストレーション（`AppOperations.cs` / `AppOperations.CallHierarchy.cs` / `BundledLanguageServers.cs` / `SemanticSearchWorker.cs`）
+#### (5) 入口・オーケストレーション（`AppOperations.cs` / `CallHierarchyCoordinator.cs` / `BundledLanguageServers.cs` / `SemanticSearchWorker.cs`）
 
 | ファイル・箇所 | レベル | 記録内容・制御 |
 | --- | --- | --- |
@@ -585,7 +585,7 @@ sequenceDiagram
 | `AppOperations.PrepareAutomaticCSharp` | `Info` / `Warn` | 自動起動対象 `project` 解決／スキップ理由、`_roslynPreparation` 内の捕捉例外詳細（従来コメントのみで破棄） |
 | `AppOperations.PrepareSemanticSearch` | `Debug` / `Warn` | 意味解析を使用せず簡易探索へフォールバックした理由（仮想タブ・ワークスペース未準備・言語対象外・実行ファイル未設定・プロジェクト未一意） |
 | `SemanticSearchWorker.RunAsync` | `Info` / `Warn` / `Error` | 開始／完了（`reason`, `config`, `total`, `partial`, `isSynthetic`, `promotedToOfficial`, `elapsedMs`）、67 行目で捕捉・メッセージ置換された例外詳細（型・要約）、予期せぬ例外（`fault`） |
-| `AppOperations.CallHierarchy.cs` | `Info` / `Warn` / `Error` | クエリ完了（`kind`, `cancelReason`［`PreemptedByNavigation` 等］, `elapsedMs`）、外部更新破棄、捕捉例外要約 |
+| `CallHierarchyCoordinator.cs` | `Info` / `Warn` / `Error` | クエリ完了（`kind`, `cancelReason`［`PreemptedByNavigation` 等］, `elapsedMs`）、外部更新破棄、捕捉例外要約 |
 
 ### 7.3 Phase 2 計装計画（後続拡張）
 

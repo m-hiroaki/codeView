@@ -7,6 +7,7 @@ using CodeView.Documents;
 using CodeView.Files;
 using CodeView.Git;
 using CodeView.Navigation;
+using CodeView.Navigation.CallHierarchy;
 using CodeView.Resources;
 using CodeView.Search;
 using CodeView.Settings;
@@ -38,7 +39,7 @@ internal readonly record struct SemanticActivitySnapshot(ClangdActivityState Cla
     internal bool HasActivity => ClangdState != ClangdActivityState.Idle || IsRoslynProjectLoading;
 }
 
-internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter documents, DirectoryReader directories,
+internal sealed class AppOperations(FileReader reader, IDocumentAdapter documents, DirectoryReader directories,
     string? semanticCacheDirectory = null, string? semanticAppDirectory = null, string? cppCacheDirectory = null,
     GitClient? gitClient = null, TimeProvider? timeProvider = null,
     Func<PreparedImage, ImageHandle>? decodeImage = null) : IDisposable
@@ -84,6 +85,57 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
     private SearchCoordinator? _searches;
     private QuickFileOpenCoordinator? _quickFileOpen;
     private SearchResultNavigator? _resultNavigator;
+    private CallHierarchyCoordinator? _callHierarchy;
+    private CallHierarchyCoordinator CallHierarchy => _callHierarchy ??= new(
+        reader,
+        documents,
+        Semantic,
+        () => Workspace,
+        () => _isBranchSwitching,
+        () => _stopping,
+        _timeProvider);
+    internal Task PendingCallHierarchyWork => _callHierarchy?.PendingWork ?? Task.CompletedTask;
+
+    internal void CancelActiveCallHierarchy(SemanticLanguage? language = null, CallHierarchyCancelReason reason = CallHierarchyCancelReason.None) =>
+        _callHierarchy?.CancelActive(language, reason);
+
+    internal bool SupportsCallHierarchyForFile(string? filePath) =>
+        CallHierarchyCoordinator.SupportsCallHierarchyForFile(filePath);
+
+    internal Task<CallHierarchyQueryResult> QueryCallHierarchyAsync(
+        WorkspaceState owner,
+        LoadedFile file,
+        int offset,
+        long revision,
+        Func<bool>? isPanelOpen = null,
+        CancellationToken ct = default)
+    {
+        if (_tabs?.ActiveTab is { IsVirtual: true })
+        {
+            return Task.FromResult(new CallHierarchyQueryResult(
+                CallHierarchyCompletionKind.Unsupported, null,
+                "仮想タブではコール階層を表示できません。実ファイルタブで実行してください。"));
+        }
+        return CallHierarchy.QueryAsync(owner, file, offset, revision, isPanelOpen, ct);
+    }
+
+    internal Task<CallHierarchyQueryResult> SwitchCallHierarchyOriginAsync(
+        WorkspaceState owner,
+        CallHierarchyNode node,
+        long expectedSessionGeneration,
+        Func<bool>? isPanelOpen = null,
+        CancellationToken ct = default) =>
+        CallHierarchy.SwitchOriginAsync(owner, node, expectedSessionGeneration, isPanelOpen, ct);
+
+    internal Task<CallHierarchyJumpResolution> ResolveCallHierarchyJumpAsync(
+        WorkspaceState owner,
+        string targetUri,
+        LspRange range,
+        string positionEncoding,
+        SourceStamp? expectedStamp = null,
+        CancellationToken ct = default) =>
+        CallHierarchy.ResolveJumpAsync(owner, targetUri, range, positionEncoding, expectedStamp, ct);
+
     private SemanticNavigationCoordinator? _semantic;
     private SemanticNavigationCoordinator Semantic => _semantic ??= CreateSemanticCoordinator();
     private SemanticNavigationCoordinator CreateSemanticCoordinator()
@@ -547,7 +599,12 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
     private void CancelWorkspace()
     {
         List<Exception>? failures = null;
-        CancelActiveCallHierarchy();
+        if (_callHierarchy is { } callHierarchy)
+        {
+            try { callHierarchy.CancelAll(failures); }
+            catch (AggregateException error) { (failures ??= []).AddRange(error.InnerExceptions); }
+            catch (Exception error) { (failures ??= []).Add(error); }
+        }
         if (_semantic is { } semantic)
         {
             try { semantic.CancelAll(failures); }
@@ -772,7 +829,7 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
 
             // Stage 3: cancel/retire in-flight work across subsystems
             _gitOperations?.CancelAll();
-            CancelActiveCallHierarchy();
+            _callHierarchy?.CancelAll();
             _semantic?.CancelSyntheticClangdGeneration();
             if (cancelPresentationWork is not null)
                 await cancelPresentationWork();
@@ -1081,9 +1138,7 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
         if (_quickFileOpen?.HasActiveWork == true)
             AddIfIncomplete(pending, _quickFileOpen.PendingWork);
         _semantic?.CollectIncompleteWork(pending);
-        AddIfIncomplete(pending, _activeCallHierarchyWork);
-        foreach (var retiredCh in _retiredCallHierarchyWork)
-            AddIfIncomplete(pending, retiredCh);
+        _callHierarchy?.CollectIncompleteWork(pending);
         _gitOperations?.CollectIncompleteWork(pending);
         AddIfIncomplete(pending, getPresentationPendingWork?.Invoke());
 
@@ -1244,6 +1299,7 @@ internal sealed partial class AppOperations(FileReader reader, IDocumentAdapter 
         Attempt(() => _quickFileOpen?.Dispose());
         Attempt(() => _tabs?.Dispose());
         Attempt(CloseWorkspace);
+        Attempt(() => _callHierarchy?.Dispose());
         Attempt(() => _gitOperations?.Dispose());
         Attempt(() => _semantic?.Dispose());
         Attempt(CloseFile);
