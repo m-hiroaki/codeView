@@ -1,4 +1,9 @@
 using System.Text.Json;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives.PopupPositioning;
+using Avalonia.Input;
+using Avalonia.Styling;
 using CodeView.Contracts;
 using CodeView.Navigation;
 using CodeView.Navigation.CallHierarchy;
@@ -156,5 +161,111 @@ internal sealed class CallFlowLayoutEngineTests
         Assert.That(vm.IsOpen, Is.False);
         Assert.That(vm.Snapshot, Is.Null);
         Assert.That(vm.CanGoBack, Is.False);
+    }
+
+    [Test]
+    public void TooltipAnchorRectKeepsVerticalClearanceAroundNodesAndRibbons()
+    {
+        var snapshot = MakeSnapshot(incomingCount: 1, outgoingCount: 1, incomingOverflow: 2);
+        var layout = CallFlowLayoutEngine.Compute(snapshot, viewportWidth: 800);
+
+        var incoming = layout.IncomingNodes[0];
+        var origin = layout.OriginNode;
+        var outgoing = layout.OutgoingNodes[0];
+        var pointer = new Point(320, 140);
+
+        foreach (var node in new[] { incoming, origin, outgoing })
+        {
+            var anchor = CallFlowCanvasControl.ComputeTooltipAnchorRect(new CallFlowHitTarget(node, null), pointer);
+            Assert.Multiple(() =>
+            {
+                Assert.That(anchor.X, Is.EqualTo(node.Bounds.X));
+                Assert.That(anchor.Width, Is.EqualTo(node.Bounds.Width));
+                Assert.That(anchor.Y, Is.EqualTo(node.Bounds.Y - 6.0));
+                Assert.That(anchor.Bottom, Is.EqualTo(node.Bounds.Bottom + 6.0));
+            });
+        }
+
+        var ribbonAnchor = CallFlowCanvasControl.ComputeTooltipAnchorRect(
+            new CallFlowHitTarget(null, layout.Ribbons[0]), pointer);
+        Assert.Multiple(() =>
+        {
+            Assert.That(ribbonAnchor.Left, Is.LessThan(pointer.X));
+            Assert.That(ribbonAnchor.Right, Is.GreaterThan(pointer.X));
+            Assert.That(ribbonAnchor.Top, Is.EqualTo(pointer.Y - 16.0));
+            Assert.That(ribbonAnchor.Bottom, Is.EqualTo(pointer.Y + 16.0));
+        });
+
+        var emptyAnchor = CallFlowCanvasControl.ComputeTooltipAnchorRect(default, pointer);
+        Assert.Multiple(() =>
+        {
+            Assert.That(emptyAnchor.Width, Is.GreaterThan(0.0));
+            Assert.That(emptyAnchor.Height, Is.GreaterThan(0.0));
+            Assert.That(emptyAnchor.Contains(pointer), Is.True);
+        });
+    }
+
+    [Test]
+    public void TooltipPlacementAnchorsAboveWithoutVerticalSlidingOverPointer()
+    {
+        var localAnchor = new Rect(24, 30, 180, 56);
+
+        // Normal origin
+        var normalPlacement = CallFlowCanvasControl.ComputeTooltipPlacement(localAnchor, new Point(10, 420));
+        Assert.Multiple(() =>
+        {
+            Assert.That(normalPlacement.AnchorRectangle, Is.EqualTo(new Rect(34, 450, 180, 56)));
+            Assert.That(normalPlacement.Anchor, Is.EqualTo(PopupAnchor.TopLeft));
+            Assert.That(normalPlacement.Gravity, Is.EqualTo(PopupGravity.TopRight));
+            Assert.That(normalPlacement.Offset, Is.EqualTo(default(Point)));
+            Assert.That(normalPlacement.ConstraintAdjustment,
+                Is.EqualTo(PopupPositionerConstraintAdjustment.FlipY | PopupPositionerConstraintAdjustment.SlideX));
+            Assert.That(normalPlacement.ConstraintAdjustment.HasFlag(PopupPositionerConstraintAdjustment.SlideY), Is.False);
+        });
+
+        // Scrolled origin (negative Y)
+        var scrolledPlacement = CallFlowCanvasControl.ComputeTooltipPlacement(localAnchor, new Point(10, -100));
+        Assert.That(scrolledPlacement.AnchorRectangle, Is.EqualTo(new Rect(34, -70, 180, 56)));
+    }
+
+    [Test]
+    public void HandCursorAppliesOnlyToClickableNodesAndRibbons()
+    {
+        var snapshot = MakeSnapshot(incomingCount: 1, outgoingCount: 1, incomingOverflow: 2);
+        var layout = CallFlowLayoutEngine.Compute(snapshot, viewportWidth: 800);
+        var overflowNode = layout.IncomingNodes[^1];
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(CallFlowCanvasControl.ShouldUseHandCursor(new CallFlowHitTarget(layout.IncomingNodes[0], null)), Is.True);
+            Assert.That(CallFlowCanvasControl.ShouldUseHandCursor(new CallFlowHitTarget(layout.OriginNode, null)), Is.True);
+            Assert.That(CallFlowCanvasControl.ShouldUseHandCursor(new CallFlowHitTarget(layout.OutgoingNodes[0], null)), Is.True);
+            Assert.That(CallFlowCanvasControl.ShouldUseHandCursor(new CallFlowHitTarget(null, layout.Ribbons[0])), Is.True);
+            Assert.That(overflowNode.IsOverflowSummary, Is.True);
+            Assert.That(CallFlowCanvasControl.ShouldUseHandCursor(new CallFlowHitTarget(overflowNode, null)), Is.False);
+            Assert.That(CallFlowCanvasControl.ShouldUseHandCursor(default), Is.False);
+        });
+    }
+
+    [Test]
+    public void CanvasControlConfiguresOverlayNonHitTestableCustomTooltip()
+    {
+        var canvas = new CallFlowCanvasControl();
+
+        var hasNonHitTestableToolTipStyle = canvas.Styles
+            .OfType<Style>()
+            .Any(style =>
+                style.Selector?.ToString().Contains(nameof(ToolTip), StringComparison.Ordinal) == true
+                && style.Setters.OfType<Setter>().Any(setter =>
+                    setter.Property == InputElement.IsHitTestVisibleProperty
+                    && setter.Value is false));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(ToolTip.GetPlacement(canvas), Is.EqualTo(PlacementMode.Custom));
+            Assert.That(ToolTip.GetShouldUseOverlayLayer(canvas), Is.True);
+            Assert.That(ToolTip.GetCustomPopupPlacementCallback(canvas), Is.Not.Null);
+            Assert.That(hasNonHitTestableToolTipStyle, Is.True);
+        });
     }
 }

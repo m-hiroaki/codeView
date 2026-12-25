@@ -1,12 +1,22 @@
 using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives.PopupPositioning;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using CodeView.Navigation.CallHierarchy;
 
 namespace CodeView.Presentation;
+
+internal readonly record struct CallFlowTooltipPlacement(
+    Rect AnchorRectangle,
+    PopupAnchor Anchor,
+    PopupGravity Gravity,
+    Point Offset,
+    PopupPositionerConstraintAdjustment ConstraintAdjustment);
 
 internal sealed class CallFlowCanvasControl : Control
 {
@@ -18,8 +28,12 @@ internal sealed class CallFlowCanvasControl : Control
     private List<StreamGeometry>? _ribbonGeometries;
     private StreamGeometry? _selfLoopGeometry;
     private const int DoubleClickDeferralMilliseconds = 260;
+    private const double TooltipAnchorGap = 6.0;
+    private const double RibbonTooltipBoxHalfSize = 10.0;
+    private static Cursor? s_handCursor;
     private Dictionary<FlowNodeVisual, (FormattedText Primary, FormattedText? Secondary)>? _textCache;
     private CallFlowHitTarget _hovered;
+    private Point _lastPointerPosition;
     private DispatcherTimer? _pendingClickTimer;
     private CallHierarchyNode? _pendingClickNode;
 
@@ -44,11 +58,86 @@ internal sealed class CallFlowCanvasControl : Control
     {
         ClipToBounds = true;
         Focusable = true;
+        ToolTip.SetPlacement(this, PlacementMode.Custom);
+        ToolTip.SetCustomPopupPlacementCallback(this, PlaceHoverTooltip);
+        ToolTip.SetShouldUseOverlayLayer(this, true);
+        ToolTip.AddToolTipOpeningHandler(this, OnToolTipOpening);
+        Styles.Add(new Style(x => x.OfType<ToolTip>())
+        {
+            Setters = { new Setter(IsHitTestVisibleProperty, false) }
+        });
         ActualThemeVariantChanged += (_, _) =>
         {
             _textCache = null;
             InvalidateVisual();
         };
+    }
+
+    private static Cursor GetHandCursor() =>
+        s_handCursor ??= new Cursor(StandardCursorType.Hand);
+
+    internal static bool ShouldUseHandCursor(CallFlowHitTarget hit) =>
+        hit.Node is { IsOverflowSummary: false } || hit.Ribbon is not null;
+
+    internal static Rect ComputeTooltipAnchorRect(CallFlowHitTarget hovered, Point pointerPosition)
+    {
+        if (hovered.Node is { } node)
+        {
+            return new Rect(
+                node.Bounds.X,
+                node.Bounds.Y - TooltipAnchorGap,
+                node.Bounds.Width,
+                node.Bounds.Height + TooltipAnchorGap * 2.0);
+        }
+
+        if (hovered.Ribbon is not null)
+        {
+            return new Rect(
+                pointerPosition.X - RibbonTooltipBoxHalfSize,
+                pointerPosition.Y - RibbonTooltipBoxHalfSize - TooltipAnchorGap,
+                RibbonTooltipBoxHalfSize * 2.0,
+                (RibbonTooltipBoxHalfSize + TooltipAnchorGap) * 2.0);
+        }
+
+        return new Rect(pointerPosition.X, pointerPosition.Y - TooltipAnchorGap, 1.0, TooltipAnchorGap * 2.0);
+    }
+
+    internal static CallFlowTooltipPlacement ComputeTooltipPlacement(
+        Rect localAnchorRect,
+        Point canvasOriginInTopLevel) =>
+        new(
+            new Rect(
+                canvasOriginInTopLevel.X + localAnchorRect.X,
+                canvasOriginInTopLevel.Y + localAnchorRect.Y,
+                localAnchorRect.Width,
+                localAnchorRect.Height),
+            PopupAnchor.TopLeft,
+            PopupGravity.TopRight,
+            default,
+            // SlideY を含めないことで、下端付近でカードやポインタ上にツールチップが被り
+            // PointerExited <-> PointerMoved のカーソルちらつきが再発するのを防ぐ。
+            PopupPositionerConstraintAdjustment.FlipY | PopupPositionerConstraintAdjustment.SlideX);
+
+    private void PlaceHoverTooltip(CustomPopupPlacement parameters)
+    {
+        var localAnchor = ComputeTooltipAnchorRect(_hovered, _lastPointerPosition);
+        var topLevel = TopLevel.GetTopLevel(this);
+        var topLeft = topLevel is not null ? this.TranslatePoint(localAnchor.TopLeft, topLevel) : null;
+        var placement = topLeft.HasValue
+            ? ComputeTooltipPlacement(new Rect(0, 0, localAnchor.Width, localAnchor.Height), topLeft.Value)
+            : ComputeTooltipPlacement(localAnchor, parameters.AnchorRectangle.TopLeft);
+
+        parameters.AnchorRectangle = placement.AnchorRectangle;
+        parameters.Anchor = placement.Anchor;
+        parameters.Gravity = placement.Gravity;
+        parameters.Offset = placement.Offset;
+        parameters.ConstraintAdjustment = placement.ConstraintAdjustment;
+    }
+
+    private void OnToolTipOpening(object? sender, CancelRoutedEventArgs e)
+    {
+        if (!_hovered.HasHit)
+            e.Cancel = true;
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
@@ -80,7 +169,7 @@ internal sealed class CallFlowCanvasControl : Control
         _ribbonGeometries = null;
         _selfLoopGeometry = null;
         _textCache = null;
-        _hovered = default;
+        ClearHoverState(invalidateVisual: false);
     }
 
     protected override Size MeasureOverride(Size availableSize)
@@ -101,17 +190,27 @@ internal sealed class CallFlowCanvasControl : Control
         base.OnPointerMoved(e);
         if (_layout is null) return;
         var pos = e.GetPosition(this);
+        _lastPointerPosition = pos;
         var hit = CallFlowLayoutEngine.HitTest(_layout, pos.X, pos.Y);
         if (hit == _hovered)
             return;
 
         _hovered = hit;
-        Cursor = (hit.Node is { IsOverflowSummary: false } || hit.Ribbon is not null)
-            ? new Cursor(StandardCursorType.Hand)
-            : Cursor.Default;
+        UpdateCursor(ShouldUseHandCursor(hit) ? GetHandCursor() : Cursor.Default);
 
         var tip = hit.Node?.TooltipText ?? hit.Ribbon?.TooltipText;
-        ToolTip.SetTip(this, tip);
+        if (ToolTip.GetIsOpen(this))
+        {
+            ToolTip.SetIsOpen(this, false);
+            ToolTip.SetTip(this, tip);
+            if (tip is not null)
+                ToolTip.SetIsOpen(this, true);
+        }
+        else
+        {
+            ToolTip.SetTip(this, tip);
+        }
+
         HoverTooltipChanged?.Invoke(tip);
         InvalidateVisual();
     }
@@ -119,13 +218,30 @@ internal sealed class CallFlowCanvasControl : Control
     protected override void OnPointerExited(PointerEventArgs e)
     {
         base.OnPointerExited(e);
-        if (_hovered.HasHit)
-        {
-            _hovered = default;
-            Cursor = Cursor.Default;
+        ClearHoverState(invalidateVisual: true);
+    }
+
+    private void UpdateCursor(Cursor desired)
+    {
+        if (!ReferenceEquals(Cursor, desired))
+            Cursor = desired;
+    }
+
+    private void ClearHoverState(bool invalidateVisual)
+    {
+        var hadHover = _hovered.HasHit;
+        _hovered = default;
+        UpdateCursor(Cursor.Default);
+        if (ToolTip.GetIsOpen(this))
+            ToolTip.SetIsOpen(this, false);
+        if (ToolTip.GetTip(this) is not null)
             ToolTip.SetTip(this, null);
+
+        if (hadHover)
+        {
             HoverTooltipChanged?.Invoke(null);
-            InvalidateVisual();
+            if (invalidateVisual)
+                InvalidateVisual();
         }
     }
 
@@ -200,6 +316,9 @@ internal sealed class CallFlowCanvasControl : Control
         var snap = Snapshot;
         if (snap is null || Bounds.Width <= 0)
             return;
+
+        // 透明な背景矩形を描画して、角丸余白やリボン当たり判定領域でのヒットテスト抜けを防ぐ。
+        context.DrawRectangle(Brushes.Transparent, null, new Rect(Bounds.Size));
 
         var width = Math.Max(CallFlowLayoutEngine.MinCanvasWidth, Bounds.Width);
         EnsureLayout(snap, width);

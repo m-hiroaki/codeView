@@ -464,11 +464,17 @@ UI フレームワーク型（`Avalonia.*`）を一切参照せず、`double` �
 ### 5.3 `CallFlowCanvasControl`（Avalonia 12 ネイティブ描画）
 
 - **描画キャッシュ**：`CallGraphSnapshot`・`Bounds.Width`・`ActualThemeVariant` のいずれかが変わったときだけ `CallFlowLayoutEngine.Compute(...)` を再実行し、各ノードの `FormattedText`（`MaxTextWidth = cardWidth - horizontalPadding`, `TextTrimming = TextTrimming.CharacterEllipsis`）および各リボンの `StreamGeometry`（`BeginFigure` → `CubicBezierTo` → `LineTo` → `CubicBezierTo` → `EndFigure(isClosed: true)`）を生成してキャッシュする。
+- **全面透明ヒットテスト領域**：`Control` を直接継承しているため、`Render` 冒頭で `Bounds.Size` 全体に対して `Brushes.Transparent` の矩形を描画し、カード角丸の余白やリボン当たり判定領域（最小 10 DIP 幅）で不要な `PointerExited` が発生しないようにする。
+- **カーソル・ツールチップのちらつき防止**：
+  - `Hand` カーソルは遅延生成した静的インスタンス（`s_handCursor`）を再利用し、同一カーソルへの再代入およびホバーごとの割り当てを避ける。
+  - ホバーツールチップは `ToolTip.ShouldUseOverlayLayer = true` かつ `IsHitTestVisible = false`（`Styles` で設定）で描画し、ポインタや `NSTrackingArea` のホバーを奪わないようにする。
+  - 配置は `PlacementMode.Custom`（`PopupAnchor.TopLeft` / `PopupGravity.TopRight` / `Offset = 0`）とし、ホバー中カード（リボン時はポインタ周囲）の上下に 6 DIP の余白を設けたアンカー矩形を基準に表示する。画面端補正は `FlipY | SlideX` のみとして `SlideY` を除外することで、画面下端付近でもツールチップがカードやポインタ上にスライドして `PointerExited` ↔ `PointerMoved` のカーソルちらつきループを起こさないようにする。
+  - ホバー対象が別のノード／リボンへ切り替わった場合は開いているツールチップを閉じてから内容を差し替え・再表示し、新しいアンカー位置へ追従させる。
 - **ホバー再描画の軽量化**：`PointerMoved` 時はキャッシュ済みの `CenterPolyline` とカード矩形のみでヒットテストを行い、ホバー対象が変わったときだけ `InvalidateVisual()` を呼ぶ（`FormattedText` や `StreamGeometry` の再生成および GC 割り当てはゼロ）。
 - **ヒットテスト優先順**：
   1. ノードカード矩形（最優先）
   2. リボン中心線折れ線との最短距離 `dist <= Math.Max(ribbon.Thickness / 2.0, CallHierarchyLimits.MinRibbonHitWidthDip / 2.0)`（細い帯でも最低 10 DIP 幅の当たり判定を確保）
-- **キャッシュ破棄**：`IsVisibleChanged`（`false` 遷移時）および `OnDetachedFromVisualTree` で描画キャッシュを即座に `null` クリアする。
+- **キャッシュ破棄**：`IsVisibleChanged`（`false` 遷移時）および `OnDetachedFromVisualTree` で描画キャッシュおよびホバー状態を即座にクリアする。
 
 ### 5.4 `CallFlowPanelViewModel` 公開プロパティ・コマンド（Compiled Bindings 対象）
 
