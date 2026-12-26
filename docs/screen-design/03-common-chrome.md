@@ -31,7 +31,11 @@
 読み取り専用（または過去リビジョン @ hash） / ブランチ（Git時） / 通知 / 構文状態 / 意味解析進行中 / Blame（ON時） / 行:列 / 文字コード（または画像情報） / Trail記録状態
 ```
 
-### 実画面レイアウト（ライトテーマ例）
+### 実画面レイアウト（番号コールアウト対応）
+
+![SC-0001 共通レイアウト（タイトルバー・ステータスバー）](images/00-common-chrome.png)
+
+### ライトテーマ全体表示例
 
 ![ライトテーマ全体レイアウト](../screenshot-light.png)
 
@@ -39,17 +43,17 @@
 
 ### 3.1 タイトルバー（`ChromeHeader`）
 
-| 項目 ID | 項目名（コントロール名） | 種別 | 入出力 | 表示条件・形式・制約 | データ元 |
-| --- | --- | --- | --- | --- | --- |
-| `CM-001` | メニューボタン（`ChromeMenuButton`） | ボタン（`☰`） | 入力 | 常時表示。クリックで `MainMenu` を開閉。 | UI 状態 |
-| `CM-002` | ファイルツリー開閉ボタン（`FileTreeToggleButton`） | トグルボタン（`◧`） | 入出力 | フォルダ開放時のみ表示。ツリー表示中はアクティブ強調。開閉前後で位置固定。 | `IsWorkspaceOpen`, `IsTreeVisible` |
-| `CM-003` | パンくずパス表示 | テキスト | 出力 | 作業フォルダからアクティブファイルまでの相対パス（未開放時は `codeView`）。ホバーでフルパスをツールチップ表示。 | `BreadcrumbText`, `WindowTitle` |
-| `CM-004` | 検索ボタン（`ChromeSearch`） | トグルボタン | 入出力 | 常時表示（フォルダ未開放時は無効）。押下で `SC-0401` 全文検索パネルを開閉。表示中は主操作強調。 | `IsSearchPanelVisible` |
-| `CM-005` | シンボルボタン（`SymbolsButton`） | トグルボタン | 入出力 | C#・C・C++ 本文表示時に表示。押下で `SC-0402` シンボル一覧を開閉。 | `CanShowSymbols`, `IsSymbolsVisible` |
-| `CM-006` | 目次ボタン（`MarkdownContentsButton`） | トグルボタン | 入出力 | Markdown 整形プレビュー表示時に表示。押下で `SC-0403` 目次を開閉。 | `CanShowMarkdownContents`, `IsMarkdownContentsVisible` |
-| `CM-007` | Trail ボタン（`TrailButton`） | トグルボタン | 入出力 | 常時表示。押下で `SC-0404` Reading Trail パネルを開閉。 | `IsTrailVisible` |
-| `CM-008` | 履歴ボタン（`GitHistoryButton`） | トグルボタン | 入出力 | Git 管理下フォルダ開放時のみ表示。押下で `SC-0405` Git 履歴パネルを開閉。 | `IsGitRepository`, `IsGitHistoryVisible` |
-| `CM-009` | テーマ切替ボタン | アイコンボタン（`☀`/`☾`） | 入出力 | 常時表示。ダーク／ライトを即時切替。 | `Theme` |
+| No. | 項目 ID | 項目名（コントロール名） | 種別 | 入出力 | 表示条件・形式・制約 | データ元 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | `CM-001` | メニューボタン（`ChromeMenuButton`） | ボタン（`☰`） | 入力 | 常時表示。クリックで `MainMenu` を開閉。 | UI 状態 |
+| 2 | `CM-002` | ファイルツリー開閉ボタン（`FileTreeToggleButton`） | トグルボタン（`◧`） | 入出力 | フォルダ開放時のみ表示。ツリー表示中はアクティブ強調。開閉前後で位置固定。 | `IsWorkspaceOpen`, `IsTreeVisible` |
+| 3 | `CM-003` | パンくずパス表示 | テキスト | 出力 | 作業フォルダからアクティブファイルまでの相対パス（未開放時は `codeView`）。ホバーでフルパスをツールチップ表示。 | `BreadcrumbText`, `WindowTitle` |
+| 4 | `CM-004` | 検索ボタン（`ChromeSearch`） | トグルボタン | 入出力 | 常時表示（フォルダ未開放時は無効）。押下で `SC-0401` 全文検索パネルを開閉。表示中は主操作強調。 | `IsSearchPanelVisible` |
+| 5 | `CM-005` | シンボルボタン（`SymbolsButton`） | トグルボタン | 入出力 | C#・C・C++ 本文表示時に表示。押下で `SC-0402` シンボル一覧を開閉。 | `CanShowSymbols`, `IsSymbolsVisible` |
+| — | `CM-006` | 目次ボタン（`MarkdownContentsButton`） | トグルボタン | 入出力 | Markdown 整形プレビュー表示時に `CM-005` 位置へ表示。押下で `SC-0403` 目次を開閉。 | `CanShowMarkdownContents`, `IsMarkdownContentsVisible` |
+| 6 | `CM-007` | Trail ボタン（`TrailButton`） | トグルボタン | 入出力 | 常時表示。押下で `SC-0404` Reading Trail パネルを開閉。 | `IsTrailVisible` |
+| 7 | `CM-008` | 履歴ボタン（`GitHistoryButton`） | トグルボタン | 入出力 | Git 管理下フォルダ開放時のみ表示。押下で `SC-0405` Git 履歴パネルを開閉。 | `IsGitRepository`, `IsGitHistoryVisible` |
+| 8 | `CM-009` | テーマ切替ボタン | アイコンボタン（`☀`/`☾`） | 入出力 | 常時表示。ダーク／ライトを即時切替。 | `Theme` |
 
 ### 3.2 メニューバー（`MainMenu`・展開時のみ表示）
 
@@ -62,18 +66,18 @@
 
 ### 3.3 ステータスバー（`StatusBar`）
 
-| 項目 ID | 項目名（コントロール名） | 種別 | 入出力 | 表示条件・形式・制約 | データ元 |
-| --- | --- | --- | --- | --- | --- |
-| `CM-020` | 読み取り専用状態（`ReadOnlyStatus`） | テキスト | 出力 | 通常時は `読み取り専用`、過去リビジョン時は `過去リビジョン @ <短縮ハッシュ>`、Diff 時は `Diff @ <対象>`。 | `ReadOnlyBadgeText` |
-| `CM-021` | Git ブランチボタン（`GitBranchButton`） | ボタン | 入出力 | Git 管理下のみ表示。ブランチ名または detached HEAD 表示。クリックで `SC-0503` ポップアップを開く。 | `GitBranchName`, `IsDetachedHead` |
-| `CM-022` | 通知メッセージ（`DocumentStatus`） | テキスト | 出力 | 読込・操作結果や警告を 1 行省略表示。ホバーで全文ツールチップ。 | `Status` |
-| `CM-023` | 構文・意味解析状態／仮想 DB 導線 | テキスト／メニュー | 入出力 | 構文ハイライト状態、Roslyn / clangd 有効状態、仮想 `compile_commands.json` 生成・再生成・無効化・設定導線。 | `SyntaxStatus`, `SemanticStatus` |
-| `CM-024` | 意味解析進行中表示（`SemanticActivityStatus`） | テキスト | 出力 | `clangd` 索引作成中・`Roslyn` プロジェクト初期化中のみ軽量テキストを表示（アニメーション・ポーリングなし）。 | `SemanticActivityText` |
-| `CM-025` | 識別子一致上限表示（`IdentifierStatus`） | テキスト | 出力 | 識別子ハイライト件数が上限到達時に表示。 | `IdentifierHighlightNotice` |
-| `CM-026` | 簡易 Blame トグル／要約 | ボタン＋テキスト | 入出力 | Git 管理下の通常本文タブで表示。既定 OFF、ON 時は現在行のコミット要約を表示。 | `IsGitBlameEnabled`, `CurrentLineBlameText` |
-| `CM-027` | 行・列表示（`CaretPositionStatus`） | ボタン | 入出力 | テキストタブ表示時のみ表示（`行 N, 列 M`、1 始まり）。クリックで `SC-0502` 指定行移動バーを開く。2 ペイン時はアクティブペイン連動。 | `CaretLine`, `CaretColumn` |
-| `CM-028` | 文字コード／画像情報（`ImageStatusText` 等） | ボタン／テキスト | 入出力 | テキスト時は文字コード名（クリックで文字コード切替メニュー）、画像タブ時は形式・解像度・サイズ（例: `PNG 1024 x 1024 636.8 KB`）。 | `EncodingLabel`, `ImageStatusText` |
-| `CM-029` | Trail 記録状態 | テキスト | 出力 | Reading Trail 記録中のみ状態を表示。 | `TrailStatusText` |
+| No. | 項目 ID | 項目名（コントロール名） | 種別 | 入出力 | 表示条件・形式・制約 | データ元 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 9 | `CM-020` | 読み取り専用状態（`ReadOnlyStatus`） | テキスト | 出力 | 通常時は `読み取り専用`、過去リビジョン時は `過去リビジョン @ <短縮ハッシュ>`、Diff 時は `Diff @ <対象>`。 | `ReadOnlyBadgeText` |
+| 10 | `CM-021` | Git ブランチボタン（`GitBranchButton`） | ボタン | 入出力 | Git 管理下のみ表示。ブランチ名または detached HEAD 表示。クリックで `SC-0503` ポップアップを開く。 | `GitBranchName`, `IsDetachedHead` |
+| — | `CM-022` | 通知メッセージ（`DocumentStatus`） | テキスト | 出力 | 読込・操作結果や警告発生時に中央左寄りに 1 行省略表示。ホバーで全文ツールチップ。 | `Status` |
+| — | `CM-023` | 構文・意味解析状態／仮想 DB 導線 | テキスト／メニュー | 入出力 | 該当時のみ表示。構文ハイライト状態、Roslyn / clangd 有効状態、仮想 `compile_commands.json` 導線。 | `SyntaxStatus`, `SemanticStatus` |
+| — | `CM-024` | 意味解析進行中表示（`SemanticActivityStatus`） | テキスト | 出力 | `clangd` 索引作成中・`Roslyn` プロジェクト初期化中のみ軽量テキストを表示（アニメーション・ポーリングなし）。 | `SemanticActivityText` |
+| — | `CM-025` | 識別子一致上限表示（`IdentifierStatus`） | テキスト | 出力 | 識別子ハイライト件数が上限到達時に表示。 | `IdentifierHighlightNotice` |
+| 11 | `CM-026` | 簡易 Blame トグル／要約 | ボタン＋テキスト | 入出力 | Git 管理下の通常本文タブで表示。既定 OFF、ON 時は現在行のコミット要約を表示。 | `IsGitBlameEnabled`, `CurrentLineBlameText` |
+| 12 | `CM-027` | 行・列表示（`CaretPositionStatus`） | ボタン | 入出力 | テキストタブ表示時のみ表示（`行 N, 列 M`、1 始まり）。クリックで `SC-0502` 指定行移動バーを開く。2 ペイン時はアクティブペイン連動。 | `CaretLine`, `CaretColumn` |
+| 13 | `CM-028` | 文字コード／画像情報（`ImageStatusText` 等） | ボタン／テキスト | 入出力 | テキスト時は文字コード名（クリックで文字コード切替メニュー）、画像タブ時は形式・解像度・サイズ（例: `PNG 1024 x 1024 636.8 KB`）。 | `EncodingLabel`, `ImageStatusText` |
+| — | `CM-029` | Trail 記録状態 | テキスト | 出力 | Reading Trail 記録中のみ右端に表示（`16-reading-trail-and-call-hierarchy.png` 参照）。 | `TrailStatusText` |
 
 ## 4. 入出力一覧
 

@@ -30,14 +30,14 @@
 
 ### 1.4 画面項目定義
 
-| 項目 ID | 項目名（コントロール名） | 種別 | 入出力 | 表示条件・形式・制約 | データ元 |
-| --- | --- | --- | --- | --- | --- |
-| `SR-001` | 閉じるボタン（`HideSearchButton`） | ボタン（`×`） | 入力 | パネルを閉じる（`Ctrl+J` / `Cmd+J` 同一。進行中の検索は継続）。 | UI 状態 |
-| `SR-002` | 検索語入力欄（`SearchQuery`）・検索ボタン | テキスト入力＋ボタン | 入出力 | `Enter` で検索実行。未適用の条件変更がある場合は `UnappliedSearchConditions` で明示。 | `SearchPanelViewModel.Query` |
-| `SR-003` | 取消／クリアボタン | ボタン | 入力 | 検索中は「取消」有効、結果あり時は「クリア」で一覧消去。 | `IsSearching`, `HasResults` |
-| `SR-004` | 検索オプションチェックボックス | チェックボックス群 | 入出力 | 「大小文字を区別」「単語単位」「正規表現」。 | `CaseSensitive`, `WholeWord`, `UseRegex` |
-| `SR-005` | 検索状態・進捗表示（`SearchDescription`, `AppliedSearchConditions`） | テキスト | 出力 | 検索種別、適用条件、走査ファイル数、読取量、確定件数／未確定件数、対象外件数。 | `SearchPanelViewModel` |
-| `SR-006` | 結果一覧（`SearchResultsList`） | リスト（仮想化） | 入出力 | 単一選択。クリック／`Enter` でアクティブペインへジャンプ。右クリック「右ペインで開く」（`SearchResultsContextOpenInRightPane`）。 | `SearchResults` |
+| No. | 項目 ID | 項目名（コントロール名） | 種別 | 入出力 | 表示条件・形式・制約 | データ元 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | `SR-001` | 閉じるボタン（`HideSearchButton`） | ボタン（`×`） | 入力 | パネルを閉じる（`Ctrl+J` / `Cmd+J` 同一。進行中の検索は継続）。 | UI 状態 |
+| 2 | `SR-002` | 検索語入力欄（`SearchQuery`）・検索ボタン | テキスト入力＋ボタン | 入出力 | `Enter` で検索実行。未適用の条件変更がある場合は `UnappliedSearchConditions` で明示。 | `SearchPanelViewModel.Query` |
+| 3 | `SR-003` | 取消／クリアボタン | ボタン | 入力 | 検索中は「取消」有効、結果あり時は「クリア」で一覧消去。 | `IsSearching`, `HasResults` |
+| 4 | `SR-004` | 検索オプションチェックボックス | チェックボックス群 | 入出力 | 「大小文字を区別」「単語単位」「正規表現」。 | `CaseSensitive`, `WholeWord`, `UseRegex` |
+| 5 | `SR-005` | 検索状態・進捗表示（`SearchDescription`, `AppliedSearchConditions`） | テキスト | 出力 | 検索種別、適用条件、走査ファイル数、読取量、確定件数／未確定件数、対象外件数。 | `SearchPanelViewModel` |
+| 6 | `SR-006` | 結果一覧（`SearchResultsList`） | リスト（仮想化） | 入出力 | 単一選択。クリック／`Enter` でアクティブペインへジャンプ。右クリック「右ペインで開く」（`SearchResultsContextOpenInRightPane`）。 | `SearchResults` |
 
 ### 1.5 入出力一覧
 
@@ -75,7 +75,7 @@
 
 ### 2.2 画面レイアウト
 
-![SC-0402 シンボル一覧パネル（右サイドバー）](images/04-main-code-and-symbols.png)
+![SC-0402 シンボル一覧パネル（右サイドバー）](images/14-symbols-panel.png)
 
 ### 2.3 一覧表示
 
@@ -86,11 +86,11 @@
 
 ### 2.4 画面項目定義
 
-| 項目 ID | 項目名（コントロール名） | 種別 | 入出力 | 表示条件・形式・制約 | データ元 |
-| --- | --- | --- | --- | --- | --- |
-| `SY-001` | 絞り込み入力欄（`SymbolsFilter`） | テキスト入力 | 入出力 | プレースホルダ `シンボルを絞り込む`。インクリメンタル絞り込み。 | `SymbolsPanelViewModel.Filter` |
-| `SY-002` | 状態表示（`SymbolsStatus`） | テキスト | 出力 | 部分解析通知やシンボル未検出時に表示。 | `SymbolsStatus` |
-| `SY-003` | シンボル一覧（`SymbolsList`） | リスト（仮想化） | 入出力 | `↑`/`↓` 選択、`Enter` またはクリックで定義行へ移動、`Esc` で閉じる。 | `FilteredSymbols` |
+| No. | 項目 ID | 項目名（コントロール名） | 種別 | 入出力 | 表示条件・形式・制約 | データ元 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | `SY-001` | 絞り込み入力欄（`SymbolsFilter`） | テキスト入力 | 入出力 | プレースホルダ `シンボルを絞り込む`。インクリメンタル絞り込み。 | `SymbolsPanelViewModel.Filter` |
+| 2 | `SY-002` | 状態表示（`SymbolsStatus`） | テキスト | 出力 | 部分解析通知やシンボル未検出時に表示。 | `SymbolsStatus` |
+| 3 | `SY-003` | シンボル一覧（`SymbolsList`） | リスト（仮想化） | 入出力 | `↑`/`↓` 選択、`Enter` またはクリックで定義行へ移動、`Esc` で閉じる。 | `FilteredSymbols` |
 
 ### 2.5 入出力一覧
 
@@ -136,9 +136,9 @@
 
 ### 3.4 画面項目定義
 
-| 項目 ID | 項目名（コントロール名） | 種別 | 入出力 | 表示条件・形式・制約 | データ元 |
-| --- | --- | --- | --- | --- | --- |
-| `MC-001` | 目次一覧（`MarkdownContentsList`） | リスト | 入出力 | `↑`/`↓` 選択、`Enter`/クリックで見出しへ移動、`Esc` で閉じる。下部にキーガイド表示。 | `MarkdownHeadings`, `MarkdownContentsScrollSpy` |
+| No. | 項目 ID | 項目名（コントロール名） | 種別 | 入出力 | 表示条件・形式・制約 | データ元 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2 | `MC-001` | 目次一覧（`MarkdownContentsList`） | リスト | 入出力 | `↑`/`↓` 選択、`Enter`/クリックで見出しへ移動、`Esc` で閉じる。下部にキーガイド表示（図の 1 は `SC-0202` Markdown プレビュー）。 | `MarkdownHeadings`, `MarkdownContentsScrollSpy` |
 
 ### 3.5 入出力一覧
 
@@ -174,9 +174,9 @@
 ### 4.2 画面レイアウト
 
 - 待機状態（検索結果パネルとの上下 2 段表示）：[09-search-and-trail.png](images/09-search-and-trail.png)
-- 記録中・ツリー表示状態（コール階層との同時表示）：
+- 記録中・ツリー表示状態（コール階層との同時表示、右サイドバーの 1〜4）：
 
-![SC-0404 Reading Trail 記録中および SC-0406 コール階層パネル](../screenshot-dark.png)
+![SC-0404 Reading Trail 記録中および SC-0406 コール階層パネル](images/16-reading-trail-and-call-hierarchy.png)
 
 ### 4.3 一覧表示
 
@@ -188,12 +188,12 @@
 
 ### 4.4 画面項目定義
 
-| 項目 ID | 項目名（コントロール名） | 種別 | 入出力 | 表示条件・形式・制約 | データ元 |
-| --- | --- | --- | --- | --- | --- |
-| `RT-001` | 記録開始／記録停止ボタン（`TrailRecordButton`） | トグルボタン | 入出力 | `Ctrl+R` / `Cmd+R` と連動。記録中は主操作強調。 | `IsTrailRecording` |
-| `RT-002` | 経路を保存ボタン（`TrailSaveButton`） | ボタン | 入力 | 作業フォルダ開放中かつノードあり時に有効。専用保存先へ永続化。 | `CanSaveTrail` |
-| `RT-003` | すべてクリアボタン（`TrailClearButton`） | ボタン | 入力 | ノードが 1 件以上のとき有効。確認ダイアログ（`SC-0507`）を表示。 | `HasTrailNodes` |
-| `RT-004` | 経路ツリー一覧（`TrailList`） | リスト | 入出力 | クリック／`Enter` で該当ファイル・行を再訪。各行 `×` または右クリックでノード削除。 | `TrailRows` |
+| No. | 項目 ID | 項目名（コントロール名） | 種別 | 入出力 | 表示条件・形式・制約 | データ元 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | `RT-001` | 記録開始／記録停止ボタン（`TrailRecordButton`） | トグルボタン | 入出力 | `Ctrl+R` / `Cmd+R` と連動。記録中は主操作強調。 | `IsTrailRecording` |
+| 2 | `RT-002` | 経路を保存ボタン（`TrailSaveButton`） | ボタン | 入力 | 作業フォルダ開放中かつノードあり時に有効。専用保存先へ永続化。 | `CanSaveTrail` |
+| 3 | `RT-003` | すべてクリアボタン（`TrailClearButton`） | ボタン | 入力 | ノードが 1 件以上のとき有効。確認ダイアログ（`SC-0507`）を表示。 | `HasTrailNodes` |
+| 4 | `RT-004` | 経路ツリー一覧（`TrailList`） | リスト | 入出力 | クリック／`Enter` で該当ファイル・行を再訪。各行 `×` または右クリックでノード削除。 | `TrailRows` |
 
 ### 4.5 入出力一覧
 
@@ -230,7 +230,7 @@
 
 ### 5.2 画面レイアウト
 
-![SC-0405 Git 履歴パネル（右サイドバー）と SC-0203 Diff ビューア](images/10-git-history-and-diff.png)
+![SC-0405 Git 履歴パネル（右サイドバー）](images/10-git-history.png)
 
 ### 5.3 一覧表示
 
@@ -241,14 +241,14 @@
 
 ### 5.4 画面項目定義
 
-| 項目 ID | 項目名（コントロール名） | 種別 | 入出力 | 表示条件・形式・制約 | データ元 |
-| --- | --- | --- | --- | --- | --- |
-| `GH-001` | 再取得／閉じるボタン（`RefreshGitHistoryButton`, `HideGitHistoryButton`） | ボタン | 入力 | 最新履歴の再取得、パネル閉鎖。 | `GitHistoryPanelViewModel` |
-| `GH-002` | スコープ切替（`GitHistoryScopeFileButton`, `GitHistoryScopeWorkspaceButton`） | トグルボタン群 | 入出力 | 「このファイル」（アクティブペイン連動）／「ワークスペース」の排他切替。 | `IsCurrentFileScope`, `IsWorkspaceScope` |
-| `GH-003` | コミット一覧・さらに読み込む（`GitHistoryCommitList`, `GitHistoryLoadMoreButton`） | リスト＋ボタン | 入出力 | コミット選択で下段詳細と中央 Diff を連動更新。 | `Commits`, `CanLoadMore` |
-| `GH-004` | 水平スプリッタ（`GitHistoryHeightSplitter`） | スプリッタ | 入力 | コミット一覧と詳細・変更ファイル領域の上下比率を調整（各最小高 120 DIP）。 | レイアウト状態 |
-| `GH-005` | コミット詳細（作成者・日時・フルハッシュ・本文） | 選択可能テキスト | 出力 | 本文は選択コピー可能、長文時は打ち切り通知を表示。 | `CommitDetailMeta`, `CommitDetailHash`, `CommitDetailMessage` |
-| `GH-006` | 変更ファイル一覧（`GitHistoryFilesList`） | リスト | 入出力 | 行クリックで中央 Diff の対象ファイルを切替。`↗` ボタンまたは右クリックで過去リビジョン単体タブを開く。 | `ChangedFiles` |
+| No. | 項目 ID | 項目名（コントロール名） | 種別 | 入出力 | 表示条件・形式・制約 | データ元 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | `GH-001` | 再取得／閉じるボタン（`RefreshGitHistoryButton`, `HideGitHistoryButton`） | ボタン | 入力 | 最新履歴の再取得、パネル閉鎖。 | `GitHistoryPanelViewModel` |
+| 2 | `GH-002` | スコープ切替（`GitHistoryScopeFileButton`, `GitHistoryScopeWorkspaceButton`） | トグルボタン群 | 入出力 | 「このファイル」（アクティブペイン連動）／「ワークスペース」の排他切替。 | `IsCurrentFileScope`, `IsWorkspaceScope` |
+| 3 | `GH-003` | コミット一覧・さらに読み込む（`GitHistoryCommitList`, `GitHistoryLoadMoreButton`） | リスト＋ボタン | 入出力 | コミット選択で下段詳細と中央 Diff を連動更新。 | `Commits`, `CanLoadMore` |
+| 4 | `GH-004` | 水平スプリッタ（`GitHistoryHeightSplitter`） | スプリッタ | 入力 | コミット一覧と詳細・変更ファイル領域の上下比率を調整（各最小高 120 DIP）。 | レイアウト状態 |
+| 5 | `GH-005` | コミット詳細（作成者・日時・フルハッシュ・本文） | 選択可能テキスト | 出力 | 本文は選択コピー可能、長文時は打ち切り通知を表示。 | `CommitDetailMeta`, `CommitDetailHash`, `CommitDetailMessage` |
+| 6 | `GH-006` | 変更ファイル一覧（`GitHistoryFilesList`） | リスト | 入出力 | 行クリックで中央 Diff の対象ファイルを切替。`↗` ボタンまたは右クリックで過去リビジョン単体タブを開く。 | `ChangedFiles` |
 
 ### 5.5 入出力一覧
 
@@ -286,7 +286,7 @@
 
 ### 6.2 画面レイアウト
 
-![SC-0406 コール階層パネル（下部ペイン）](../screenshot-dark.png)
+![SC-0406 コール階層パネル（下部ペインの 5〜8）](images/16-reading-trail-and-call-hierarchy.png)
 
 - **ヘッダー**: `コール階層` ラベル、起点シンボル名、バックエンド状態（`Roslyn` / `clangd`、一部制限あり等）、呼び出し元件数・呼び出し先件数、「最大化」ボタン、閉じるボタン（`×`）。
 - **キャンバス（`CallFlowCanvas`）**: 左列に呼び出し元ノード群、中央に起点ノード、右列に呼び出し先ノード群を配置し、ベジェ曲線フローで接続。
@@ -297,12 +297,12 @@
 
 ### 6.4 画面項目定義
 
-| 項目 ID | 項目名（コントロール名） | 種別 | 入出力 | 表示条件・形式・制約 | データ元 |
-| --- | --- | --- | --- | --- | --- |
-| `CH-001` | ヘッダー情報（起点名・バックエンド・件数） | テキスト | 出力 | 起点シンボル名、解析プロバイダ、呼び出し元（N）・呼び出し先（M）件数。 | `CallFlowPanelViewModel` |
-| `CH-002` | 警告・部分結果バナー | テキスト | 出力 | プロジェクト読込警告や LSP 応答上限打ち切り時に表示。 | `NoticeMessage` |
-| `CH-003` | 最大化／閉じるボタン | ボタン | 入力 | パネル高さの最大化トグル、およびパネル閉鎖（`Esc` 同一）。 | `IsMaximized`, `IsVisible` |
-| `CH-004` | コールフローキャンバス（`CallFlowCanvas`） | カスタム描画ビュー | 入出力 | ノード単クリックで定義／呼出箇所へジャンプ、ダブルクリックで当該ノードを新起点へ切替。ホバー強調対応。 | `CallFlowLayoutEngine` |
+| No. | 項目 ID | 項目名（コントロール名） | 種別 | 入出力 | 表示条件・形式・制約 | データ元 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 5 | `CH-001` | ヘッダー情報（起点名・バックエンド・件数） | テキスト | 出力 | 起点シンボル名、解析プロバイダ、呼び出し元（N）・呼び出し先（M）件数。 | `CallFlowPanelViewModel` |
+| 6 | `CH-002` | 警告・部分結果バナー | テキスト | 出力 | プロジェクト読込警告や LSP 応答上限打ち切り時に表示。 | `NoticeMessage` |
+| 7 | `CH-003` | 最大化／閉じるボタン | ボタン | 入力 | パネル高さの最大化トグル、およびパネル閉鎖（`Esc` 同一）。 | `IsMaximized`, `IsVisible` |
+| 8 | `CH-004` | コールフローキャンバス（`CallFlowCanvas`） | カスタム描画ビュー | 入出力 | ノード単クリックで定義／呼出箇所へジャンプ、ダブルクリックで当該ノードを新起点へ切替。ホバー強調対応。 | `CallFlowLayoutEngine` |
 
 ### 6.5 入出力一覧
 

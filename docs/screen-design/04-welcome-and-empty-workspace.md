@@ -33,15 +33,15 @@
 
 ### 1.4 画面項目定義
 
-| 項目 ID | 項目名（コントロール名） | 種別 | 入出力 | 表示条件・形式・制約 | データ元 |
-| --- | --- | --- | --- | --- | --- |
-| `WL-001` | アプリアイコン・タイトル（`WelcomeAppIcon`, `WelcomeTitle`） | 画像・テキスト | 出力 | 固定表示（`codeView`）。 | アプリ同梱アセット |
-| `WL-002` | フォルダを開くボタン（`EmptyOpenFolderButton`） | ボタン | 入力 | 常時有効。右端に `Ctrl+Shift+O` / `⌘⇧O` を表記。 | UI 定義 |
-| `WL-003` | ファイルを開くボタン（`EmptyOpenFileButton`） | ボタン | 入力 | 常時有効。右端に `Ctrl+O` / `⌘O` を表記。 | UI 定義 |
-| `WL-004` | ドラッグ＆ドロップ案内 | テキスト | 出力 | `ドラッグ＆ドロップで直接開く`。 | UI 文字列リソース |
-| `WL-005` | 履歴を消去ボタン | ボタン | 入力 | 履歴が 1 件以上ある場合に操作可能。 | `HasRecentHistory` |
-| `WL-006` | 最近開いたフォルダ一覧（`RecentHistoryPanel`） | リスト | 入出力 | 最大 5 件。0 件時は空メッセージ（`RecentHistoryEmptyText`）を表示。 | 設定 JSON（`recentFolders`） |
-| `WL-007` | 最近開いたファイル一覧（`RecentHistoryPanel`） | リスト | 入出力 | 最大 5 件。 | 設定 JSON（`recentFiles`） |
+| No. | 項目 ID | 項目名（コントロール名） | 種別 | 入出力 | 表示条件・形式・制約 | データ元 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | `WL-001` | アプリアイコン・タイトル（`WelcomeAppIcon`, `WelcomeTitle`） | 画像・テキスト | 出力 | 固定表示（`codeView`）。 | アプリ同梱アセット |
+| 2 | `WL-002` | フォルダを開くボタン（`EmptyOpenFolderButton`） | ボタン | 入力 | 常時有効。右端に `Ctrl+Shift+O` / `⌘⇧O` を表記。 | UI 定義 |
+| 3 | `WL-003` | ファイルを開くボタン（`EmptyOpenFileButton`） | ボタン | 入力 | 常時有効。右端に `Ctrl+O` / `⌘O` を表記。 | UI 定義 |
+| 4 | `WL-004` | ドラッグ＆ドロップ案内 | テキスト | 出力 | `ドラッグ＆ドロップで直接開く`。 | UI 文字列リソース |
+| 5 | `WL-005` | 履歴を消去ボタン | ボタン | 入力 | 履歴が 1 件以上ある場合に操作可能。 | `HasRecentHistory` |
+| 6 | `WL-006` | 最近開いたフォルダ一覧（`RecentHistoryPanel`） | リスト | 入出力 | 最大 5 件。0 件時は空メッセージ（`RecentHistoryEmptyText`）を表示。 | 設定 JSON（`recentFolders`） |
+| 7 | `WL-007` | 最近開いたファイル一覧（`RecentHistoryPanel`） | リスト | 入出力 | 最大 5 件。 | 設定 JSON（`recentFiles`） |
 
 ### 1.5 入出力一覧
 
@@ -91,12 +91,12 @@
 
 ### 2.4 画面項目定義
 
-| 項目 ID | 項目名（コントロール名） | 種別 | 入出力 | 表示条件・形式・制約 | データ元 |
-| --- | --- | --- | --- | --- | --- |
-| `EW-001` | フォルダ内を検索ボタン（`WorkspaceEmptySearchButton`） | ボタン | 入力 | 作業フォルダ検索可能時に表示。右端に `Ctrl+Shift+F` / `⌘⇧F`。 | `CanSearchWorkspace` |
-| `EW-002` | ファイルを開くボタン（`WorkspaceEmptyOpenFileButton`） | ボタン | 入力 | 常時表示。右端に `Ctrl+O` / `⌘O`。 | UI 定義 |
-| `EW-003` | フォルダを開くボタン（`WorkspaceEmptyOpenFolderButton`） | ボタン | 入力 | 常時表示。右端に `Ctrl+Shift+O` / `⌘⇧O`。 | UI 定義 |
-| `EW-004` | 操作案内テキスト | テキスト | 出力 | `左のファイルツリーから選択、またはドラッグ＆ドロップで開く`。 | UI 文字列リソース |
+| No. | 項目 ID | 項目名（コントロール名） | 種別 | 入出力 | 表示条件・形式・制約 | データ元 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | `EW-001` | フォルダ内を検索ボタン（`WorkspaceEmptySearchButton`） | ボタン | 入力 | 作業フォルダ検索可能時に表示。右端に `Ctrl+Shift+F` / `⌘⇧F`。 | `CanSearchWorkspace` |
+| 2 | `EW-002` | ファイルを開くボタン（`WorkspaceEmptyOpenFileButton`） | ボタン | 入力 | 常時表示。右端に `Ctrl+O` / `⌘O`。 | UI 定義 |
+| 3 | `EW-003` | フォルダを開くボタン（`WorkspaceEmptyOpenFolderButton`） | ボタン | 入力 | 常時表示。右端に `Ctrl+Shift+O` / `⌘⇧O`。 | UI 定義 |
+| 4 | `EW-004` | 操作案内テキスト | テキスト | 出力 | `左のファイルツリーから選択、またはドラッグ＆ドロップで開く`。 | UI 文字列リソース |
 
 ### 2.5 入出力一覧
 

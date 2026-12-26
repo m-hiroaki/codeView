@@ -20,7 +20,7 @@
 
 #### 1 ペイン通常表示（＋ファイル内検索・シンボル一覧）
 
-![SC-0201 メインコード閲覧画面](images/04-main-code-and-symbols.png)
+![SC-0201 メインコード閲覧画面](images/04-main-code.png)
 
 #### 左右 2 ペイン分割表示（Split View）
 
@@ -37,15 +37,15 @@
 
 ### 1.4 画面項目定義
 
-| 項目 ID | 項目名（コントロール名） | 種別 | 入出力 | 表示条件・形式・制約 | データ元 |
-| --- | --- | --- | --- | --- | --- |
-| `ED-001` | タブバー（左右ペイン独立） | タブ列 | 入出力 | 1 件以上のタブを表示。各タブにファイル名・閉じるボタン（`×`）・ツールチップ（フルパス）。ドラッグで順序入替／反対ペイン移動／ドロップ分割。 | `Pane.Tabs`, `Pane.ActiveTab` |
-| `ED-002` | 過去リビジョンバナー（`OpenWorkingTreeButton` 含む） | バナー＋ボタン | 入出力 | Git 過去リビジョン仮想タブ時のみ表示。コミット短縮ハッシュと「作業ツリーを開く」導線。 | `ActiveTab.GitRevision` |
-| `ED-003` | Sticky Scroll ヘッダー（`StickyScrollHeader`） | 固定行表示 | 入出力 | C#・C・C++ 本文かつ Sticky Scroll ON 時に最大 2 行の型・関数宣言を固定表示。クリックで該当宣言行へ移動。 | `StickyScrollLines` |
-| `ED-004` | コード本文ビュー（`AvaloniaEdit` 読取専用） | テキストビュー | 入出力 | 編集不可。構文色分け、現在行左線＋淡背景、括弧深さ別色分け・縦ガイド・折りたたみ、Git ガター差分、識別子強調・スクロールバーマーカー。 | `SharedDocumentEntry` |
-| `ED-005` | 垂直スプリッタ（`SplitViewSplitter`） | スプリッタ | 入力 | 左右 2 ペイン分割時のみ表示。ドラッグで左右幅比率を調整（狭幅時は動的最小幅縮退）。 | `IsSplitView` |
-| `ED-006` | ペインドロップオーバーレイ（`LeftPaneDropOverlay`, `RightPaneDropOverlay`, `SinglePaneSplitPreviewOverlay`） | オーバーレイ | 出力 | タブドラッグ中に反対ペイン移動先または 1 ペイン左右分割プレビュー（40%/20%/40% 判定・50%/50% プレビュー）を表示。 | `TabDragState` |
-| `ED-007` | 本文右クリックメニュー（`EditorContextMenu`） | コンテキストメニュー | 入力 | 定義へジャンプ、参照を検索、コール階層を表示、選択範囲を Web で検索、コピー、HEAD との差分を表示（Git 時）、エクスプローラー／Finder で表示、既定のテキストエディタで開く。 | 選択範囲・キャレット識別子・タブ種別 |
+| No. | 項目 ID | 項目名（コントロール名） | 種別 | 入出力 | 表示条件・形式・制約 | データ元 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | `ED-001` | タブバー（左右ペイン独立） | タブ列 | 入出力 | 1 件以上のタブを表示。各タブにファイル名・閉じるボタン（`×`）・ツールチップ（フルパス）。ドラッグで順序入替／反対ペイン移動／ドロップ分割。 | `Pane.Tabs`, `Pane.ActiveTab` |
+| — | `ED-002` | 過去リビジョンバナー（`OpenWorkingTreeButton` 含む） | バナー＋ボタン | 入出力 | Git 過去リビジョン仮想タブ時のみ本文上部に表示。コミット短縮ハッシュと「作業ツリーを開く」導線。 | `ActiveTab.GitRevision` |
+| — | `ED-003` | Sticky Scroll ヘッダー（`StickyScrollHeader`） | 固定行表示 | 入出力 | C#・C・C++ 本文かつ Sticky Scroll ON 時に本文上端へ最大 2 行の型・関数宣言を固定表示。クリックで該当宣言行へ移動。 | `StickyScrollLines` |
+| 2 | `ED-004` | コード本文ビュー（`AvaloniaEdit` 読取専用） | テキストビュー | 入出力 | 編集不可。構文色分け、現在行左線＋淡背景、括弧深さ別色分け・縦ガイド・折りたたみ、Git ガター差分、識別子強調・スクロールバーマーカー。 | `SharedDocumentEntry` |
+| 3 | `ED-005` | 垂直スプリッタ（`SplitViewSplitter`） | スプリッタ | 入力 | 左右 2 ペイン分割時のみ表示（2 ペイン図の 3）。ドラッグで左右幅比率を調整（狭幅時は動的最小幅縮退）。 | `IsSplitView` |
+| — | `ED-006` | ペインドロップオーバーレイ（`LeftPaneDropOverlay`, `RightPaneDropOverlay`, `SinglePaneSplitPreviewOverlay`） | オーバーレイ | 出力 | タブドラッグ中のみ反対ペイン移動先または 1 ペイン左右分割プレビュー（40%/20%/40% 判定・50%/50% プレビュー）を表示。 | `TabDragState` |
+| — | `ED-007` | 本文右クリックメニュー（`EditorContextMenu`） | コンテキストメニュー | 入力 | 右クリック時表示。定義へジャンプ、参照を検索、コール階層を表示、選択範囲を Web で検索、コピー、HEAD との差分を表示（Git 時）、エクスプローラー／Finder で表示、既定のテキストエディタで開く。 | 選択範囲・キャレット識別子・タブ種別 |
 
 ### 1.5 入出力一覧
 
@@ -107,12 +107,12 @@
 
 ### 2.4 画面項目定義
 
-| 項目 ID | 項目名（コントロール名） | 種別 | 入出力 | 表示条件・形式・制約 | データ元 |
-| --- | --- | --- | --- | --- | --- |
-| `MD-001` | Markdown プレビュー領域（`MarkdownSurface`） | 整形ビュー | 入出力 | 128 Ki 文字以下の `.md`/`.markdown` で有効。テキスト選択・コピー・ファイル内検索ハイライト・相対リンク解決に対応。 | `MarkdownDocument` |
-| `MD-002` | ライトボックスオーバーレイ（`MarkdownLightboxOverlay`） | オーバーレイ | 入出力 | 画像・Mermaid・PlantUML クリック時に表示。背景クリックまたは `Esc` で閉じる。 | `LightboxImage` |
-| `MD-003` | ライトボックスツールバー（`MarkdownLightboxToolbar`） | ツールバー | 入力 | 縮小（`-`）、拡大率表示、拡大（`+`）、全体表示（フィット）、原寸（`1:1`）、閉じる（`×`）。 | `LightboxZoom` |
-| `MD-004` | Markdown 右クリックメニュー | コンテキストメニュー | 入力 | コピー等の標準項目末尾に「エクスプローラー／Finder で表示」「既定のテキストエディタで開く」を配置。 | アクティブタブ |
+| No. | 項目 ID | 項目名（コントロール名） | 種別 | 入出力 | 表示条件・形式・制約 | データ元 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | `MD-001` | Markdown プレビュー領域（`MarkdownSurface`） | 整形ビュー | 入出力 | 128 Ki 文字以下の `.md`/`.markdown` で有効。テキスト選択・コピー・ファイル内検索ハイライト・相対リンク解決に対応（図の 2 は `SC-0403` 目次）。 | `MarkdownDocument` |
+| — | `MD-002` | ライトボックスオーバーレイ（`MarkdownLightboxOverlay`） | オーバーレイ | 入出力 | 画像・Mermaid・PlantUML クリック時のみ全面表示。背景クリックまたは `Esc` で閉じる。 | `LightboxImage` |
+| — | `MD-003` | ライトボックスツールバー（`MarkdownLightboxToolbar`） | ツールバー | 入力 | ライトボックス表示時のみ下部に表示。縮小（`-`）、拡大率表示、拡大（`+`）、全体表示（フィット）、原寸（`1:1`）、閉じる（`×`）。 | `LightboxZoom` |
+| — | `MD-004` | Markdown 右クリックメニュー | コンテキストメニュー | 入力 | 右クリック時表示。コピー等の標準項目末尾に「エクスプローラー／Finder で表示」「既定のテキストエディタで開く」を配置。 | アクティブタブ |
 
 ### 2.5 入出力一覧
 
@@ -151,7 +151,7 @@
 
 ### 3.2 画面レイアウト
 
-![SC-0203 Git Diff ビューアと Git 履歴パネル](images/10-git-history-and-diff.png)
+![SC-0203 Git Diff ビューア](images/10-git-diff.png)
 
 ### 3.3 一覧表示
 
@@ -159,18 +159,18 @@
 
 ### 3.4 画面項目定義
 
-| 項目 ID | 項目名（コントロール名） | 種別 | 入出力 | 表示条件・形式・制約 | データ元 |
-| --- | --- | --- | --- | --- | --- |
-| `DF-001` | 比較対象バッジ（`DiffComparisonBadge`） | テキスト | 出力 | `HEAD → 作業ツリー` または `<親ハッシュ> → <対象ハッシュ>`。 | `ComparisonBadge` |
-| `DF-002` | 対象ファイルパス（`DiffPathText`） | テキスト | 出力 | リポジトリ相対パス（省略表示・ツールチップで全文）。 | `PathText` |
-| `DF-003` | 追加・削除行数統計 | テキスト | 出力 | `+N`（緑）・`-M`（赤）。 | `AddedText`, `DeletedText` |
-| `DF-004` | ハンク移動（`DiffHunkCounterText`, `DiffPrevHunkButton`, `DiffNextHunkButton`） | テキスト＋ボタン | 入出力 | `ハンク i/N` 表示と `↑`/`↓` ボタン。先頭／末尾では該当ボタン無効。 | `HunkCounterText` |
-| `DF-005` | 表示モード切替（`DiffSideBySideButton`, `DiffUnifiedButton`） | トグルボタン群 | 入出力 | `Side-by-Side`（既定）と `Unified` の排他切替。 | `IsSideBySide`, `IsUnified` |
-| `DF-006` | コンテキスト幅切替（`DiffCompactContextButton`, `DiffFullContextButton`） | トグルボタン群 | 入出力 | `前後 3 行`（既定）と `全体` の切替。大容量時は `全体` を無効化しツールチップで理由を表示。 | `IsCompactContext`, `CanToggleFullContext` |
-| `DF-007` | タブを固定ボタン（`DiffPinTabButton`） | ボタン | 入力 | 履歴連動の再利用プレビュータブ時のみ表示。押下で固定タブへ昇格。 | `IsPreviewTab` |
-| `DF-008` | 元ファイルを開くボタン（`DiffOpenSourceButton`） | ボタン | 入力 | 常時表示。対象ファイルの通常タブまたは過去リビジョンタブを開く。 | `TargetSourcePath` |
-| `DF-009` | 打ち切り／更新通知バナー（`DiffTruncatedBanner`, `DiffStaleBanner`） | バナー＋再読込ボタン | 入出力 | 上限超過時や作業ツリー変更検知時に表示。再読込ボタンで最新差分を再取得。 | `IsTruncated`, `IsStale` |
-| `DF-010` | Diff 本文エリア（`LeftDiffEditor`, `RightDiffEditor`, `UnifiedDiffEditor`） | テキストビュー | 出力 | 読取専用。`DiffLineNumberMargin`＋`DiffLineBackgroundRenderer` で追加／削除行を着色。Side-by-Side 時は左右縦スクロール同期。 | `GitUnifiedDiffParser` 結果 |
+| No. | 項目 ID | 項目名（コントロール名） | 種別 | 入出力 | 表示条件・形式・制約 | データ元 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | `DF-001` | 比較対象バッジ（`DiffComparisonBadge`） | テキスト | 出力 | `HEAD → 作業ツリー` または `<親ハッシュ> → <対象ハッシュ>`。 | `ComparisonBadge` |
+| 2 | `DF-002` | 対象ファイルパス（`DiffPathText`） | テキスト | 出力 | リポジトリ相対パス（省略表示・ツールチップで全文）。 | `PathText` |
+| 3 | `DF-003` | 追加・削除行数統計 | テキスト | 出力 | `+N`（緑）・`-M`（赤）。 | `AddedText`, `DeletedText` |
+| 4 | `DF-004` | ハンク移動（`DiffHunkCounterText`, `DiffPrevHunkButton`, `DiffNextHunkButton`） | テキスト＋ボタン | 入出力 | `ハンク i/N` 表示と `↑`/`↓` ボタン。先頭／末尾では該当ボタン無効。 | `HunkCounterText` |
+| 5 | `DF-005` | 表示モード切替（`DiffSideBySideButton`, `DiffUnifiedButton`） | トグルボタン群 | 入出力 | `Side-by-Side`（既定）と `Unified` の排他切替。 | `IsSideBySide`, `IsUnified` |
+| 6 | `DF-006` | コンテキスト幅切替（`DiffCompactContextButton`, `DiffFullContextButton`） | トグルボタン群 | 入出力 | `前後 3 行`（既定）と `全体` の切替。大容量時は `全体` を無効化しツールチップで理由を表示。 | `IsCompactContext`, `CanToggleFullContext` |
+| 7 | `DF-007` | タブを固定ボタン（`DiffPinTabButton`） | ボタン | 入力 | 履歴連動の再利用プレビュータブ時のみ表示。押下で固定タブへ昇格。 | `IsPreviewTab` |
+| 8 | `DF-008` | 元ファイルを開くボタン（`DiffOpenSourceButton`） | ボタン | 入力 | 常時表示。対象ファイルの通常タブまたは過去リビジョンタブを開く。 | `TargetSourcePath` |
+| — | `DF-009` | 打ち切り／更新通知バナー（`DiffTruncatedBanner`, `DiffStaleBanner`） | バナー＋再読込ボタン | 入出力 | 上限超過時や作業ツリー変更検知時のみツールバー直下に表示。再読込ボタンで最新差分を再取得。 | `IsTruncated`, `IsStale` |
+| 9 | `DF-010` | Diff 本文エリア（`LeftDiffEditor`, `RightDiffEditor`, `UnifiedDiffEditor`） | テキストビュー | 出力 | 読取専用。`DiffLineNumberMargin`＋`DiffLineBackgroundRenderer` で追加／削除行を着色。Side-by-Side 時は左右縦スクロール同期。 | `GitUnifiedDiffParser` 結果 |
 
 ### 3.5 入出力一覧
 
@@ -219,13 +219,13 @@
 
 ### 4.4 画面項目定義
 
-| 項目 ID | 項目名（コントロール名） | 種別 | 入出力 | 表示条件・形式・制約 | データ元 |
-| --- | --- | --- | --- | --- | --- |
-| `IM-001` | 画像表示領域（`ImageDisplay`） | 画像ビュー | 入出力 | ドラッグでパン移動、`Ctrl/Cmd`＋ホイールでズーム。 | `AvaloniaImageDecoder` |
-| `IM-002` | ズーム操作（`ImageZoomOutButton`, `ImageZoomLabel`, `ImageZoomInButton`） | ボタン＋テキスト | 入出力 | `-` / `+` ボタンおよび現在倍率（`%`）。キーボード `+`/`-` 対応。 | `ZoomPercent` |
-| `IM-003` | 1:1 / 全体ボタン（`ImageZoomActualButton`, `ImageZoomFitButton`） | ボタン | 入力 | 原寸（`100%`・キー `1`）および画面フィット（キー `0`）。 | `ImageViewportMath` |
-| `IM-004` | 背景切り替えボタン（`ImageBackgroundButton`） | トグルボタン | 入出力 | 透過画像確認用の市松背景 ON/OFF 切替。 | `UseCheckerboardBackground` |
-| `IM-005` | 画像右クリックメニュー（`ImageContextMenu`） | コンテキストメニュー | 入力 | 拡大、縮小、全体表示、原寸（1:1）、背景切り替え、再読み込み、エクスプローラー／Finder で表示。 | アクティブ画像タブ |
+| No. | 項目 ID | 項目名（コントロール名） | 種別 | 入出力 | 表示条件・形式・制約 | データ元 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | `IM-001` | 画像表示領域（`ImageDisplay`） | 画像ビュー | 入出力 | ドラッグでパン移動、`Ctrl/Cmd`＋ホイールでズーム。 | `AvaloniaImageDecoder` |
+| 2 | `IM-002` | ズーム操作（`ImageZoomOutButton`, `ImageZoomLabel`, `ImageZoomInButton`） | ボタン＋テキスト | 入出力 | `-` / `+` ボタンおよび現在倍率（`%`）。キーボード `+`/`-` 対応。 | `ZoomPercent` |
+| 3 | `IM-003` | 1:1 / 全体ボタン（`ImageZoomActualButton`, `ImageZoomFitButton`） | ボタン | 入力 | 原寸（`100%`・キー `1`）および画面フィット（キー `0`）。 | `ImageViewportMath` |
+| 4 | `IM-004` | 背景切り替えボタン（`ImageBackgroundButton`） | トグルボタン | 入出力 | 透過画像確認用の市松背景 ON/OFF 切替。 | `UseCheckerboardBackground` |
+| — | `IM-005` | 画像右クリックメニュー（`ImageContextMenu`） | コンテキストメニュー | 入力 | 右クリック時表示。拡大、縮小、全体表示、原寸（1:1）、背景切り替え、再読み込み、エクスプローラー／Finder で表示。 | アクティブ画像タブ |
 
 ### 4.5 入出力一覧
 
