@@ -2,6 +2,44 @@
 
 通常のアプリをReleaseで発行する。性能比較用の試作コードは含めない。スクリプトは自身の場所を基準にリポジトリへ移動するため、別の作業ディレクトリからも実行できる。
 
+## 開発環境の一括セットアップ
+
+クリーンな Windows / macOS 環境で、ビルド・単体テスト・GUI テスト・カバレッジ計測・Native AOT 発行・VS Code デバッグに必要なツール・アプリを一括導入するスクリプトを用意している。いずれも冪等であり、既に要件を満たすツールはスキップする。
+
+```sh
+# macOS（Apple Silicon / Intel）
+./setup-mac.sh
+```
+
+```bat
+rem Windows（10 / 11 x64）
+setup-windows.bat
+```
+
+| 対象 | macOS（`setup-mac.sh`） | Windows（`setup-windows.bat` → `tools\setup-windows.ps1`） |
+| --- | --- | --- |
+| C/C++ ビルド基盤（Native AOT 必須） | Xcode Command Line Tools（未導入時はインストーラを起動し完了後の再実行を案内） | Visual Studio 2022 Build Tools（`Microsoft.VisualStudio.Workload.VCTools`、`vswhere.exe` で既存環境を検出） |
+| パッケージマネージャ | Homebrew（未導入時は公式インストーラで導入し `~/.zprofile` へ追記） | `winget`（未導入時は Microsoft Store の「アプリ インストーラー」導入を案内） |
+| Git | `>= 2.23.0`（未導入・旧版時は Homebrew で `git` を導入） | `>= 2.23.0`（未導入・旧版時は `Git.Git` を導入） |
+| Python 3 | `python3`（未導入時は `python@3.12` を導入） | Python 3 + `py` ランチャー（`py -3`、`Python.Python.3.12` を導入） |
+| .NET SDK | `global.json` 準拠（`latestPatch`・非プレリリース）。未充足時は `dotnet-install.sh` で `$HOME/.dotnet` へ導入し `~/.zshrc` へ追記 | `global.json` 準拠（`latestPatch`・非プレリリース）。未充足時は `dotnet-install.ps1` で `%LOCALAPPDATA%\Microsoft\dotnet` へ導入しユーザー環境変数を更新 |
+| GUI カバレッジツール | `dotnet-coverage`（グローバルツール） | `dotnet-coverage`（グローバルツール） |
+| エディタ・拡張（`--skip-ide` で省略可） | Visual Studio Code + `.vscode/extensions.json` の推奨拡張 | Visual Studio Code + `.vscode/extensions.json` の推奨拡張 |
+| GitHub CLI（任意） | `gh`（未導入時のみ導入、`--check-only` では任意扱い） | `gh`（未導入時のみ導入、`--check-only` では任意扱い） |
+| リポジトリ復元（`--skip-restore` で省略可） | `dotnet tool restore` + `dotnet restore codeView.slnx --locked-mode` | `dotnet tool restore` + `dotnet restore codeView.slnx --locked-mode` |
+
+共通オプション：
+
+- `--check-only`：インストールや設定ファイル変更を行わず、不足ツールのみ診断する（必須ツール完備で終了 `0`、必須不足で終了 `1`）。
+- `--skip-ide`：Visual Studio Code および推奨拡張の導入をスキップする。
+- `--skip-restore`：`dotnet tool restore` および `dotnet restore` をスキップする。
+- `--help` / `-h`：使い方を表示して終了 `0`（不正引数は終了 `2`）。
+
+注意点：
+
+- macOS で Xcode Command Line Tools が未導入の場合は、GUI インストーラダイアログ完了後に `./setup-mac.sh` を再実行する。
+- Windows で Visual Studio 2022 Build Tools を新規導入する場合、UAC 昇格確認と数分程度のインストール時間が発生する。
+
 ## Windows：Native AOT（x64）
 
 Windows上で、次を用意する。

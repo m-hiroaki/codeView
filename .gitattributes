@@ -1,4 +1,6 @@
 build-mac.sh text eol=lf
 build-windows.bat text eol=crlf
+setup-mac.sh text eol=lf
+setup-windows.bat text eol=crlf
 test-mac.sh text eol=lf
 test-windows.bat text eol=crlf
