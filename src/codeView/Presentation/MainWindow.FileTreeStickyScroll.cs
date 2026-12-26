@@ -16,6 +16,7 @@ namespace CodeView.Presentation;
 
 internal sealed partial class MainWindow
 {
+    private static readonly Cursor FileTreeStickyRowCursor = new(StandardCursorType.Hand);
     private ListBox? _fileTreeList;
     private ScrollViewer? _fileTreeScrollViewer;
     private Border? _fileTreeStickyHeader;
@@ -73,12 +74,20 @@ internal sealed partial class MainWindow
         _viewModel.QuickFileOpen.PropertyChanged += (_, change) =>
         {
             if (change.PropertyName == nameof(QuickFileOpenViewModel.IsFilterActive))
+            {
                 UpdateFileTreeStickyHeader();
+                if (!_viewModel.QuickFileOpen.IsFilterActive)
+                    ScheduleFileTreeStickyHeaderUpdate();
+            }
         };
         _viewModel.PropertyChanged += (_, change) =>
         {
             if (change.PropertyName == nameof(MainWindowViewModel.IsTreeVisible))
+            {
                 UpdateFileTreeStickyHeader();
+                if (_viewModel.IsTreeVisible)
+                    ScheduleFileTreeStickyHeaderUpdate();
+            }
         };
         Closed += (_, _) =>
         {
@@ -147,7 +156,7 @@ internal sealed partial class MainWindow
             Padding = new Thickness(4, 0),
             Height = FileTreeStickyScroll.DefaultRowHeight,
             IsVisible = false,
-            Cursor = new Cursor(StandardCursorType.Hand),
+            Cursor = FileTreeStickyRowCursor,
             Child = layout
         };
 
@@ -295,6 +304,7 @@ internal sealed partial class MainWindow
         for (var i = 0; i < _fileTreeStickySlots.Length; i++)
             UnbindFileTreeStickySlot(_fileTreeStickySlots[i]);
         _fileTreeStickyCount = 0;
+        _fileTreePendingRevealRow = null;
         _fileTreeStickyHeader.IsVisible = false;
     }
 

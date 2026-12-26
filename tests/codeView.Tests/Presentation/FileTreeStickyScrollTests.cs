@@ -87,6 +87,7 @@ internal sealed class FileTreeStickyScrollTests
     [TestCase(400, -22, 0)]
     [TestCase(400, double.NaN, 0)]
     [TestCase(400, double.PositiveInfinity, 0)]
+    [TestCase(double.MaxValue, 1e-300, 5)]
     public void ComputeMaxStickyLinesRespectsRatioCapAndInvalidInputs(double viewportHeight, double rowHeight, int expected)
     {
         Assert.That(FileTreeStickyScroll.ComputeMaxStickyLines(viewportHeight, rowHeight), Is.EqualTo(expected));

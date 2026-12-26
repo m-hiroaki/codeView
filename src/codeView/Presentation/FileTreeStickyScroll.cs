@@ -16,7 +16,10 @@ internal static class FileTreeStickyScroll
             return 0;
         }
 
-        return Math.Clamp((int)Math.Floor(viewportHeight * MaxViewportRatio / rowHeight), 0, MaxStickyLines);
+        var lines = Math.Floor(viewportHeight * MaxViewportRatio / rowHeight);
+        if (!double.IsFinite(lines) || lines >= MaxStickyLines)
+            return MaxStickyLines;
+        return lines <= 0 ? 0 : (int)lines;
     }
 
     internal static IReadOnlyList<FileTreeRow> ComputeStickyRows(
