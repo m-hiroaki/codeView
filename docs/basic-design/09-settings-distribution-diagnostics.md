@@ -54,7 +54,7 @@
 
 通知は原則として非モーダルにし、同じエラーをファイルごとにダイアログ表示しない。キャンセルや結果なしは障害として表示しない。
 
-例外は正常な状態へ回復できる境界で処理し、未知の例外を成功や0件へ変換しない。開始したTaskの失敗を観測し、ワーカー・UI・トップレベルごとに回復可能性を判断する。回復不能時は新規受付と設定保存を止めて異常終了へ進む。具体的な取消・キュー完了・解放・診断情報の方針は[アーキテクチャ設計書](../architecture.md)8.1に従う。
+例外は正常な状態へ回復できる境界で処理し、未知の例外を成功や0件へ変換しない。開始したTaskの失敗を観測し、ワーカー・UI・トップレベルごとに回復可能性を判断する。回復不能時は新規受付と設定保存を止めて異常終了へ進む。具体的な取消・キュー完了・解放・診断情報の方針は[アーキテクチャ設計書](../architecture/architecture.md)8.1に従う。
 
 ## 3. 問題解析用の軽量ログ出力モード
 
@@ -140,7 +140,7 @@
 
 | 観点 | 内容 |
 | --- | --- |
-| **理由** | 意味解析（`Navigation`）を中心に `Program`・`Operations`・`Files`・`Git`・`Settings` など複数モジュール横断で診断ログを記録する必要がある。既存の `Contracts` は「小さな UI 非依存データ契約のみを置き、サービス・I/O・可変状態を集めない」原則（[アーキテクチャ設計書](../architecture.md) 3.3）があるため、`Contracts` へロガー実装を混在させず独立した軽量基盤モジュールへ分離する |
+| **理由** | 意味解析（`Navigation`）を中心に `Program`・`Operations`・`Files`・`Git`・`Settings` など複数モジュール横断で診断ログを記録する必要がある。既存の `Contracts` は「小さな UI 非依存データ契約のみを置き、サービス・I/O・可変状態を集めない」原則（[アーキテクチャ設計書](../architecture/architecture.md) 3.3）があるため、`Contracts` へロガー実装を混在させず独立した軽量基盤モジュールへ分離する |
 | **メリット** | (1) `Contracts` の純粋なデータ契約責務を維持できる。(2) `Diagnostics` は他の内部モジュール・UI ライブラリ（Avalonia / AvaloniaEdit / MarkView / SkiaSharp 等）へ一切依存しない末端モジュールとなるため循環依存が発生しない。(3) 非同期チャネル・ファイル書込境界・リパースポイント検証を 1 箇所へ集約でき、`SourceAccess` の読み取り専用性を汚染しない。(4) `ArchUnitNET`（`ArchitectureRuleSet`）で許可依存・禁止ライブラリを機械的に検証できる |
 | **デメリット** | 内部モジュール数が 1 つ増え（10→11）、`ArchitectureRuleSet` の `AllModules`・許可依存マトリクス・禁止外部ライブラリ一覧の更新が必要になる |
 | **影響範囲** | `src/codeView/Diagnostics/` 新設（`AppLog`・`LogLevels`・`AppLogHandlers`・`LogFileWriter`・`LogPathGuard`・`LogSanitizer`・`StartupArguments`）、`Program.cs`（引数分離・オプトイン初期化・`finally` 有界フラッシュ）、`Navigation/`・`Operations/`（Phase 1 計装）、`tests/codeView.Tests/ArchitectureRules/ArchitectureRuleSet.cs`（`Diagnostics` 追加、`Diagnostics` の内部依存は空、他実行モジュールから `Diagnostics` への単方向依存を許可、`Contracts`・`Resources` は空のまま維持）、関連設計書（本書・`architecture.md`・`architecture-map.md`） |

@@ -1,6 +1,6 @@
 # 01 目的・適用範囲・全体構成
 
-[索引](README.md) / 関連：[09 設定・配布・安全性・エラー・診断ログ](09-settings-distribution-diagnostics.md) / 上位：[要件定義書](../requirements.md)、[アーキテクチャ設計書](../architecture.md)、[アーキテクチャマップ](../architecture-map.md) / 下位（詳細設計）：[01 共通契約・規約](../detailed-design/01-contracts.md)
+[索引](README.md) / 関連：[09 設定・配布・安全性・エラー・診断ログ](09-settings-distribution-diagnostics.md) / 上位：[要件定義書](../requirements.md)、[アーキテクチャ設計書](../architecture/architecture.md)、[アーキテクチャマップ](../architecture/architecture-map.md) / 下位（詳細設計）：[01 共通契約・規約](../detailed-design/01-contracts.md)
 
 ## 1. 目的・適用範囲
 

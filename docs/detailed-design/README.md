@@ -4,7 +4,7 @@
 | --- | --- |
 | 作成日 | 2026-10-30 |
 | 状態 | 初版をもとに実装・単体試験を進行中。性能実測・最終受け入れは未完了。詳細は[実装記録](../development-log.md) |
-| 上位文書 | [要件定義書](../requirements.md)、[基本設計書](../basic-design/README.md)、[アーキテクチャ設計書 第2版](../architecture.md) |
+| 上位文書 | [要件定義書](../requirements.md)、[基本設計書](../basic-design/README.md)、[アーキテクチャ設計書 第2版](../architecture/architecture.md) |
 | 対象 | Windows / macOS、読み取り専用・オフラインのデスクトップアプリ |
 
 ## 1. 文書構成

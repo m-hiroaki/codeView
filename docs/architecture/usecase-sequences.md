@@ -1,26 +1,76 @@
 # ユースケース別シーケンス図 — codeView
 
-本書は、[基本設計書（02 画面・操作設計・ユースケース）](basic-design/02-ui-and-operations.md) の「3. ユースケース図」に記載された全11ユースケースに加え、v1.1 の主要機能である [Reading Trail（`reading-trail-design.md`）](reading-trail-design.md) を含めた計12ユースケースについて、各コンポーネント間の相互作用と実際の呼び出しメソッド名をまとめた設計資料です。
+[索引](README.md) / 関連：[アーキテクチャ設計書](architecture.md)、[アーキテクチャマップ（4+1 ビュー）](architecture-map.md) / 上位：[基本設計書（02 画面・操作設計・ユースケース）](../basic-design/02-ui-and-operations.md)
+
+本書は、[アーキテクチャ設計書](architecture.md) から切り出した起動・横断検索シーケンスと、[基本設計書（02 画面・操作設計・ユースケース）](../basic-design/02-ui-and-operations.md) の「3. ユースケース図」に記載された全11ユースケース、さらに [Reading Trail（`reading-trail-design.md`）](../reading-trail-design.md) を含めた計13シーケンスについて、各コンポーネント間の相互作用と実際の呼び出しメソッド名をまとめた設計資料です。
 
 ## 論理コンポーネントと実装クラスの対応
 
-基本設計書（2.2節）の論理構成と、[`src/codeView/`](../src/codeView/) 配下の主な実装クラスの対応は以下の通りです。
+[基本設計書 01（2.2 論理構成と依存関係）](../basic-design/01-overview.md#22-論理構成と依存関係)の論理構成と、[`src/codeView/`](../../src/codeView/) 配下の主な実装クラスの対応は以下の通りです。
 
 | 基本設計書の責務 | 主な実装クラス（シーケンス図の表記） | ソースファイル |
 | --- | --- | --- |
-| 画面（View） | `MainWindow` | [`Presentation/MainWindow.axaml.cs`](../src/codeView/Presentation/MainWindow.axaml.cs) / [`MainWindow.ReadingTrail.cs`](../src/codeView/Presentation/MainWindow.ReadingTrail.cs) |
-| 画面状態（ViewModel） | `MainWindowViewModel` / `FileTreeViewModel` / `InFileSearchViewModel` / `SearchPanelViewModel` | [`Presentation/MainWindowViewModel.cs`](../src/codeView/Presentation/MainWindowViewModel.cs) / [`MainWindowViewModel.ReadingTrail.cs`](../src/codeView/Presentation/MainWindowViewModel.ReadingTrail.cs) ほか |
-| 操作の調整（Operations） | `AppOperations` / `TabManager` / `TreeSession` / `SearchCoordinator` / `SearchResultNavigator` / `ClipboardCopyCoordinator` | [`Operations/AppOperations.cs`](../src/codeView/Operations/AppOperations.cs) ほか |
-| ファイル読み込み・文字コード判定 | `FileReader` / `SourceAccess` | [`Files/FileReader.cs`](../src/codeView/Files/FileReader.cs) |
-| フォルダ列挙・除外判定 | `DirectoryReader` | [`Files/DirectoryReader.cs`](../src/codeView/Files/DirectoryReader.cs) |
-| 本文・構文ハイライト | `IDocumentAdapter` / `DocumentBuilder` / `DocumentHandle` / `SyntaxHighlighting` / `DocumentNavigation` | [`Documents/DocumentAdapter.cs`](../src/codeView/Documents/DocumentAdapter.cs) ほか |
-| テキスト検索 | `InFileSearch` / `TextSearch`（`LiteralMatcher` / `RegexLineMatcher`） | [`Search/InFileSearch.cs`](../src/codeView/Search/InFileSearch.cs) / [`Search/WorkspaceSearch.cs`](../src/codeView/Search/WorkspaceSearch.cs) |
-| 定義・参照探索・経路記録 | `IdentifierExtractor` / `SimpleSymbolNavigator` / `CppDefinitionSearch` / `SemanticSearchWorker` / `RoslynNavigation` / `ClangdNavigation` / `ReadingTrail` | [`Navigation/SimpleSymbolNavigator.cs`](../src/codeView/Navigation/SimpleSymbolNavigator.cs) / [`Navigation/ReadingTrail.cs`](../src/codeView/Navigation/ReadingTrail.cs) ほか |
-| 設定・履歴読み書き | `SettingsStore` / `SettingsValidator` / `ReadingTrailStore` | [`Settings/SettingsStore.cs`](../src/codeView/Settings/SettingsStore.cs) / [`Settings/ReadingTrailStore.cs`](../src/codeView/Settings/ReadingTrailStore.cs) |
+| 画面（View） | `MainWindow` | [`Presentation/MainWindow.axaml.cs`](../../src/codeView/Presentation/MainWindow.axaml.cs) / [`MainWindow.ReadingTrail.cs`](../../src/codeView/Presentation/MainWindow.ReadingTrail.cs) |
+| 画面状態（ViewModel） | `MainWindowViewModel` / `FileTreeViewModel` / `InFileSearchViewModel` / `SearchPanelViewModel` | [`Presentation/MainWindowViewModel.cs`](../../src/codeView/Presentation/MainWindowViewModel.cs) / [`MainWindowViewModel.ReadingTrail.cs`](../../src/codeView/Presentation/MainWindowViewModel.ReadingTrail.cs) ほか |
+| 操作の調整（Operations） | `AppOperations` / `TabManager` / `TreeSession` / `SearchCoordinator` / `SearchResultNavigator` / `ClipboardCopyCoordinator` | [`Operations/AppOperations.cs`](../../src/codeView/Operations/AppOperations.cs) ほか |
+| ファイル読み込み・文字コード判定 | `FileReader` / `SourceAccess` | [`Files/FileReader.cs`](../../src/codeView/Files/FileReader.cs) |
+| フォルダ列挙・除外判定 | `DirectoryReader` | [`Files/DirectoryReader.cs`](../../src/codeView/Files/DirectoryReader.cs) |
+| 本文・構文ハイライト | `IDocumentAdapter` / `DocumentBuilder` / `DocumentHandle` / `SyntaxHighlighting` / `DocumentNavigation` | [`Documents/DocumentAdapter.cs`](../../src/codeView/Documents/DocumentAdapter.cs) ほか |
+| テキスト検索 | `InFileSearch` / `TextSearch`（`LiteralMatcher` / `RegexLineMatcher`） | [`Search/InFileSearch.cs`](../../src/codeView/Search/InFileSearch.cs) / [`Search/WorkspaceSearch.cs`](../../src/codeView/Search/WorkspaceSearch.cs) |
+| 定義・参照探索・経路記録 | `IdentifierExtractor` / `SimpleSymbolNavigator` / `CppDefinitionSearch` / `SemanticSearchWorker` / `RoslynNavigation` / `ClangdNavigation` / `ReadingTrail` | [`Navigation/SimpleSymbolNavigator.cs`](../../src/codeView/Navigation/SimpleSymbolNavigator.cs) / [`Navigation/ReadingTrail.cs`](../../src/codeView/Navigation/ReadingTrail.cs) ほか |
+| 設定・履歴読み書き | `SettingsStore` / `SettingsValidator` / `ReadingTrailStore` | [`Settings/SettingsStore.cs`](../../src/codeView/Settings/SettingsStore.cs) / [`Settings/ReadingTrailStore.cs`](../../src/codeView/Settings/ReadingTrailStore.cs) |
+
+## 0. アプリ起動と設定確定前の Open 調停（Startup）
+
+アプリ起動から初回ウィンドウ描画・設定確定後の保留 Open 要求処理・遅延文法初期化までの流れです（[アーキテクチャ設計書 6.1](architecture.md#61-起動) から切り出し）。設定確定前の待機キュー調停ルールは [アーキテクチャ設計書 6.1.1](architecture.md#611-設定確定前のopen要求の調停) を参照してください。
+
+1. `Program.Main` 先頭で `StartupArguments.Parse` により診断ログ用 CLI オプション（`--log`・`--log-file`・`--log-level`・`--`）と開くパス引数を分離し、有効指定時のみ `AppLog` を初期化する（通常起動時は未初期化・ファイル非生成でコストゼロ）。Avalonia / `MainWindow` へはパス引数のみを渡し、終了時は `Program.Main` の `finally` で上限 500ms の有界フラッシュを行う。
+2. `Program` / `App` は最低限のサービスと設定読込タスクを組み立てる。サービスのコンストラクターでルート走査・本文読込・全言語文法読込を始めない。
+3. 起動時のダーク／ライトテーマちらつきを防ぐため、ウィンドウ生成前に設定読込タスクの完了を**最大 50ms（`ThemePreloadWait`）**だけ待機し、間に合った場合は保存済みテーマ（Dark / Light）を `RequestedThemeVariant` と構文ハイライトパレットへ即時適用する（50ms 超・失敗時は Dark 既定値で継続し、起動ブロックの上限を固定する）。
+4. 最初のウィンドウを描画する。ここを起動時間の計測終点とする。
+5. 設定スナップショットの確定完了後（非同期）に引数・保留中の「開く」要求を処理し、ウェルカム画面の最近開いたフォルダ・ファイル履歴（`RecentHistoryStore`）も初回表示をブロックしない非同期読込で反映する。設定失敗時は既定値と通知で継続する。
+6. 対象言語の初回表示時に必要な文法だけを `SyntaxGrammarCache`（上限2文法）で遅延初期化する。ソースファイル表示時は 120ms 予算で先頭範囲の構文ハイライトを先行適用し、超過時は継続状態（`SyntaxHighlightContinuation`）を保持してバックグラウンドで残りを完了する。
+
+全タブ復元や全言語文法の事前準備は引き続き起動処理に追加しない。
+
+```mermaid
+sequenceDiagram
+    participant Prog as Program / App
+    participant Args as StartupArguments
+    participant Settings as SettingsStore
+    participant Ops as AppOperations (StartupOpenQueue)
+    participant View as MainWindow
+    participant Syntax as SyntaxGrammarCache
+
+    Prog->>Args: Parse(args)（診断ログオプションとパス引数を分離）
+    opt ログ有効指定時のみ
+        Prog->>Prog: AppLog 初期化（通常起動時は未初期化）
+    end
+    Prog->>Settings: 設定読込タスクを非同期開始
+    Prog->>Settings: ThemePreloadWait（最大 50ms 待機）
+    alt 50ms 以内に完了
+        Settings-->>Prog: 保存済みテーマ（Dark / Light）
+        Prog->>Prog: RequestedThemeVariant へ即時適用
+    else 超過・失敗
+        Prog->>Prog: Dark 既定値で継続
+    end
+    Prog->>View: 初回ウィンドウ描画（起動時間計測終点）
+    opt 設定確定前に Open 要求が届いた場合
+        View->>Ops: StartupOpenQueue へ受付順で格納（有界）
+    end
+    Settings-->>Ops: 設定スナップショット確定（失敗時は既定値で一度だけ確定）
+    Ops->>View: 保留中の Open 要求・引数を受付順で処理
+    View->>View: RecentHistoryStore を非同期読込・反映
+    opt 初回の対応言語ファイル表示時
+        View->>Syntax: 必要文法のみ遅延初期化（上限 2 文法）
+        Syntax-->>View: 120ms 先行ハイライト適用＋超過分はバックグラウンド継続
+    end
+    Note over Prog: 終了時は finally で AppLog 有界フラッシュ（上限 500ms）
+```
 
 ## 1. ファイルを開く（OpenFile）
 
-メニュー・ドラッグ＆ドロップ・起動引数から単体または複数ファイルを開き、読み取り専用本文の構築と遅延構文ハイライトまでを行う流れです。
+メニュー・ドラッグ＆ドロップ・起動引数から単体または複数ファイルを開き、読み取り専用本文の構築と遅延構文ハイライトまでを行う流れです。すべての入力経路は共通の Open 操作へ集約し、UI へ採用する直前にタブの存在・世代・キャンセル状態を検査します。
 
 ```mermaid
 sequenceDiagram
@@ -177,7 +227,7 @@ sequenceDiagram
 
 ## 5. タブを切り替える・閉じる（ManageTabs）
 
-複数タブ間の切り替え（`Ctrl+Tab` やタブクリック）と、タブを閉じた際の本文・資源解放の流れです。
+複数タブ間の切り替え（`Ctrl+Tab` やタブクリック）と、タブを閉じた際の本文・資源解放の流れです。タブ閉鎖時は UI から直ちに取り除いて要求を無効化・取消し、ワーカーが遅れて完成させた文書は採用せず生成側が破棄します。
 
 ```mermaid
 sequenceDiagram
@@ -213,7 +263,7 @@ sequenceDiagram
 
 ## 6. ファイルを再読み込みする（Reload）
 
-アクティブタブを手動で再読み込みする操作、およびステータスバー等から文字コードを指定して読み直す流れです。
+アクティブタブを手動で再読み込みする操作、およびステータスバー等から文字コードを指定して読み直す流れです。再読込は同じタブの新世代として実行し、成功時だけ旧文書と入れ替え、失敗時は旧本文を維持します。
 
 ```mermaid
 sequenceDiagram
@@ -297,6 +347,37 @@ sequenceDiagram
 ## 8. フォルダ内を全文検索する（SearchFolder）
 
 作業フォルダ内を逐次走査して検索結果パネルへバッチ反映し、結果行の選択から対象ファイル・位置へジャンプする流れです。
+
+### 8.1 上限付き結果キューと世代検証のアーキテクチャシーケンス
+
+[アーキテクチャ設計書 6.3](architecture.md#63-横断検索) から切り出した、バックプレッシャーと世代検証を伴う検索ワーカー連携です。
+
+```mermaid
+sequenceDiagram
+    participant U as 利用者
+    participant P as Presentation
+    participant O as Operations
+    participant W as 検索ワーカー
+    participant Q as 上限付き結果キュー
+    U->>P: 検索を実行
+    P->>O: 条件を渡す
+    O->>O: 旧世代を無効化・取消、新要求を固定
+    O->>W: 実行枠取得後に開始
+    loop ファイルを逐次走査
+        W->>W: 読取・判定・照合・取消確認
+        W->>Q: 小さな結果バッチを投入
+        Note over W,Q: 満杯なら取消可能な待機
+        P->>Q: UI時間予算内で取り出す
+        P->>O: バッチの世代を検証
+        O-->>P: 現世代だけ表示許可
+    end
+    W-->>O: 終了理由・集計
+    O-->>P: 世代一致時だけ状態反映
+```
+
+UIのDispatcherへ結果1件ごとの仕事を登録しない。キューを取り出す通知自体も重複集約し、UIが遅いときにDispatcherの待機列を無制限に増やさない。エラー詳細は総数と上限付きの代表例に集約し、アクセス失敗数に比例して例外・全文パスを保持しない。
+
+### 8.2 実装クラス間の詳細シーケンス
 
 ```mermaid
 sequenceDiagram

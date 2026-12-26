@@ -5,7 +5,7 @@
 | 作成日 | 2026-10-30 |
 | 状態 | 実装進行中。実施内容・試験結果・環境制約は[実装記録](development-log.md)を参照 |
 | 対象 | アプリ本体・単体テスト・文書更新・性能評価・Windows / macOS向け配布物の完成まで |
-| 根拠 | [要件定義書](requirements.md)、[基本設計書](basic-design/README.md)、[アーキテクチャ設計書](architecture.md)、[詳細設計書の索引](detailed-design/README.md) |
+| 根拠 | [要件定義書](requirements.md)、[基本設計書](basic-design/README.md)、[アーキテクチャ設計書](architecture/architecture.md)、[詳細設計書の索引](detailed-design/README.md) |
 
 ## 1. 進め方と完了の定義
 

@@ -1,6 +1,6 @@
 # 14 クイックファイルオープン（実装済 #112）
 
-[索引](README.md) / 関連：[契約・規約](01-contracts.md)、[起動・操作・画面状態](02-runtime-ui.md)、[ファイル・文字コード・ツリー](03-files-tree.md)、[本文・タブ・表示](04-documents-tabs.md)、[検索](05-search.md)、[試験・性能評価](08-validation.md)、[Git 連携 Phase 1](09-git.md)、[Git 連携 Phase 3](11-git-diff.md)、[Git 連携 Phase 4](12-git-branch-switch.md) / 上位：[基本設計 05 クイックファイルオープン](../basic-design/05-file-tree-and-quick-open.md#2-クイックファイルオープンファイルツリー上部のインクリメンタル絞り込み検索)、[アーキテクチャ設計 3・6.4・7.1・13 章](../architecture.md)、[Issue #112](https://github.com/m-hiroaki/codeView/issues/112)
+[索引](README.md) / 関連：[契約・規約](01-contracts.md)、[起動・操作・画面状態](02-runtime-ui.md)、[ファイル・文字コード・ツリー](03-files-tree.md)、[本文・タブ・表示](04-documents-tabs.md)、[検索](05-search.md)、[試験・性能評価](08-validation.md)、[Git 連携 Phase 1](09-git.md)、[Git 連携 Phase 3](11-git-diff.md)、[Git 連携 Phase 4](12-git-branch-switch.md) / 上位：[基本設計 05 クイックファイルオープン](../basic-design/05-file-tree-and-quick-open.md#2-クイックファイルオープンファイルツリー上部のインクリメンタル絞り込み検索)、[アーキテクチャ設計 3・6.4・7.1・13 章](../architecture/architecture.md)、[Issue #112](https://github.com/m-hiroaki/codeView/issues/112)
 
 本書は、左ペイン（`FileTreePane`）ヘッダー直下のインクリメンタル絞り込み検索により、フォルダ階層を手動展開せず目的のファイルを即座に開く「クイックファイルオープン」の詳細仕様・内部契約・照合およびランキング規則・有界オンデマンドキャッシュ・同時実行および排他制御・UI / IME 統合・試験計画を定義する。型名・メソッド署名は実装用の C# 内部設計であり、外部公開 API ではない。
 

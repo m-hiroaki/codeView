@@ -1,19 +1,21 @@
 # アーキテクチャ設計書 — codeView
 
+[索引](README.md) / 関連：[アーキテクチャマップ（4+1 ビュー）](architecture-map.md)、[ユースケース別シーケンス図](usecase-sequences.md)
+
 | 項目   | 内容                                                               |
 | ------ | ------------------------------------------------------------------ |
-| 作成日 | 2026-10-30（最終更新: 2026-12-25）                                 |
+| 作成日 | 2026-10-30（最終更新: 2026-12-26）                                 |
 | 状態   | 第3版・現行実装（閲覧・検索・探索・Markdown・テーマ切替等）を反映済み。有界表示の通常採用および最終実機受け入れは継続検証中 |
-| 入力   | [要件定義書](requirements.md)、[基本設計書](basic-design/README.md) |
+| 入力   | [要件定義書](../requirements.md)、[基本設計書](../basic-design/README.md) |
 | 対象   | Windows / macOS向け、完全オフラインの読み取り専用コードビューア    |
 
 ## 1. 目的と設計の位置付け
 
 本書は、要件から重視する品質特性を導き、それを実現する構造、依存関係、実行方式、資源管理、検証方法を定める。画面・操作仕様や検索条件の詳細は基本設計書を参照する。システム境界と主要コンポーネントを図で俯瞰する場合は、[4+1ビューモデルによるソフトウェアアーキテクチャマップ](architecture-map.md)を参照する。
 
-内部契約・状態遷移・アルゴリズム・試験ケースの具体化は[詳細設計書](detailed-design/README.md)を参照する。
+内部契約・状態遷移・アルゴリズム・試験ケースの具体化は[詳細設計書](../detailed-design/README.md)を参照する。
 
-基本設計書2.2の責務区分を具体化するアーキテクチャ設計である。要件の【仮定】、暫定目標、ライブラリの採用保留事項は引き継ぐ。以下のコンポーネント名とデータ名は設計上の名称であり、外部公開APIではない。実装状況は[実装・検証記録](development-log.md)に対応付ける。
+[基本設計書 01（2.2 論理構成と依存関係）](../basic-design/01-overview.md#22-論理構成と依存関係)の責務区分を具体化するアーキテクチャ設計である。要件の【仮定】、暫定目標、ライブラリの採用保留事項は引き継ぐ。以下のコンポーネント名とデータ名は設計上の名称であり、外部公開APIではない。実装状況は[実装・検証記録](../development-log.md)に対応付ける。
 
 ## 2. 品質特性と設計上の優先順位
 
@@ -40,7 +42,7 @@ Q-05を性能のために緩めない。アプリ自身は引き続き一切の�
 - **Git 連携 Phase 4（#94・設計確定）の例外規定**：ソースコード非編集・完全オフライン・Git フックおよび外部フィルター非実行を維持したうえで、ユーザーの明示操作かつ多層安全ガード（進行中操作なし・未コミット追跡変更なし・Ignored/未追跡衝突なし・外部 filter なし）を通過したローカルブランチ切替（`git switch --no-guess --no-recurse-submodules`）に限り、作業ツリーおよび `.git/HEAD` の更新を例外的に許可する。切替処理は読み取り専用 Git 処理とは分離した排他的な書き込み経路で実行する。
 - **Markdown PDF 出力（#110・設計確定）**：閲覧対象ファイルの非編集・完全オフライン（リモート画像・UNC パスの非取得を含む）を維持したうえで、ユーザーの明示操作および OS 保存ファイルピッカーで指定された出力先（`IStorageFile.OpenWriteAsync()`）に限り PDF ファイルの書き出しを行う。`SourceAccess` 層へは書込 API を設けず、`Presentation/` 内に閉じ込める。
 
-Q-08は性能や単純さより優先しない。基本設計書8.4のL1は5万ファイル・1 GiBの必須性能評価、L2は20万・5 GiBの拡張評価、L3は100万・20 GiBの限界調査として引き継ぐ。
+Q-08は性能や単純さより優先しない。[基本設計書 08（2.4 対象リポジトリ規模）](../basic-design/08-runtime-performance.md#24-対象リポジトリ規模)のL1は5万ファイル・1 GiBの必須性能評価、L2は20万・5 GiBの拡張評価、L3は100万・20 GiBの限界調査として引き継ぐ。
 
 ### 2.2 品質シナリオと判定方法
 
@@ -160,7 +162,7 @@ Operationsは論理的な領域であり、全処理を1つの巨大クラスに
 
 兆候が確認された場合は、WorkspaceCoordinator（ルート・ツリー世代）、TabManager（タブ・本文寿命・読込世代）、SearchCoordinator（検索世代・結果・検索枠）への分割を候補とする。行数や将来の機能数だけで分割を決めず、変更履歴と試験の結合度を根拠とする。
 
-分割時もUIからの入口と所有者を明確にし、Coordinator同士の循環依存、同じ世代・取消状態の二重所有、汎用イベントバスの導入を避ける。外側の操作調整（`AppOperations`）が協調を担当し、各状態の更新・破棄は1つの所有者に限る。実装段階ではタブ寿命を `TabManager`、検索の最新待機・世代・採用を `SearchCoordinator`、起動時の Open 調停を `StartupOpenQueue`、ツリー状態を `TreeSession`、ワークスペース状態を `WorkspaceState`、Git 読み取り操作の枠・取消・要求世代・Task 追跡を `GitOperationsCoordinator`（`#143` / `#138` Phase 3-1）、LSP セッション寿命・合成 compile database・C++ 定義索引を `SemanticNavigationCoordinator`（`#144` / `#138` Phase 3-2）、Call Hierarchy の枠・デバウンス・要求世代・取消・ジャンプ検証を `CallHierarchyCoordinator`（`#145` / `#138` Phase 3-3、`AppOperations --> CallHierarchyCoordinator --> SemanticNavigationCoordinator` の一方向 DAG）へ分離している。ブランチ切替の 8 段階排他書き込み経路と F12/F1 実行時の Call Hierarchy 優先割り込みは Facade である `AppOperations` に維持し、循環依存を排除した上で既存のシグネチャと遅延生成を保持する。`SearchCoordinator` の理由・利点/不利点・影響範囲・移行計画は[詳細設計02の1.1](detailed-design/02-runtime-ui.md)に記載する。層/モジュール/依存方向は維持し、今後も構造変更は理由と計画を提示して承認を得る。
+分割時もUIからの入口と所有者を明確にし、Coordinator同士の循環依存、同じ世代・取消状態の二重所有、汎用イベントバスの導入を避ける。外側の操作調整（`AppOperations`）が協調を担当し、各状態の更新・破棄は1つの所有者に限る。実装段階ではタブ寿命を `TabManager`、検索の最新待機・世代・採用を `SearchCoordinator`、起動時の Open 調停を `StartupOpenQueue`、ツリー状態を `TreeSession`、ワークスペース状態を `WorkspaceState`、Git 読み取り操作の枠・取消・要求世代・Task 追跡を `GitOperationsCoordinator`（`#143` / `#138` Phase 3-1）、LSP セッション寿命・合成 compile database・C++ 定義索引を `SemanticNavigationCoordinator`（`#144` / `#138` Phase 3-2）、Call Hierarchy の枠・デバウンス・要求世代・取消・ジャンプ検証を `CallHierarchyCoordinator`（`#145` / `#138` Phase 3-3、`AppOperations --> CallHierarchyCoordinator --> SemanticNavigationCoordinator` の一方向 DAG）へ分離している。ブランチ切替の 8 段階排他書き込み経路と F12/F1 実行時の Call Hierarchy 優先割り込みは Facade である `AppOperations` に維持し、循環依存を排除した上で既存のシグネチャと遅延生成を保持する。`SearchCoordinator` の理由・利点/不利点・影響範囲・移行計画は[詳細設計02の1.1](../detailed-design/02-runtime-ui.md)に記載する。層/モジュール/依存方向は維持し、今後も構造変更は理由と計画を提示して承認を得る。
 
 - **Presentation 内の Git UI 分離（#140 Phase 5 完了）**：Phase 5-1（#164）で `GitHistoryPanelViewModel`・`GitBranchSwitcherViewModel` を自律化し、Phase 5-2（#165）で `GitWorkspaceUiCoordinator`（`_gitSnapshot` 唯一所有・3 CTS・Blame/Gutter・`PendingWork`）および `GitDiffUiCoordinator`（Diff ビューア 2 CTS・1 要求世代・`_fullContextDisallowedTabIds`・サイズプローブ・`PendingWork`）を抽出し、Phase 5-3（#166）で `GitHistoryPanelControl.axaml(.cs)` および `GitBranchSwitcherControl.axaml(.cs)` を抽出した。依存方向は `MainWindowViewModel --> {GitHistoryPanelViewModel, GitBranchSwitcherViewModel, GitDiffUiCoordinator} -.-> GitWorkspaceUiCoordinator` の一方向 DAG であり、遅延生成と 4 コンポーネント共通の `PendingWork` / `CancelPendingWork()` / `Dispose()` 契約を維持する（8 段階ブランチ切替排他調停は `MainWindowViewModel` に残置）。
 - **Presentation 後続パネルの責任分界・推奨移行順（#140 で整理）**：
@@ -169,15 +171,15 @@ Operationsは論理的な領域であり、全処理を1つの巨大クラスに
   3. **Search（低〜中優先）**：`SearchPanelViewModel`（375 行）は既に自律済み。XAML 抽出のみ残るが `tests/GuiProbe/GuiReferenceChecks.cs` との直接結合（18 箇所）が高く改修コストが大きいため後順位。
   4. **File Tree / QuickFileOpen（現状維持）**：VM が既に自律しており、サイドバー配置・`GuiProbe` 結合が強いため分割不要。
 
-検索結果からの移動はOperations内のSearchResultNavigatorが最新要求と読込/メタデータ寿命を所有し、Documents内のDocumentNavigationが位置/短い一致の検証を担当する。既存タブの再読込や全文コピーを避ける性能上の境界と、選択/本文版/入力世代で後着を不採用にする信頼性上の境界である。理由・利点/不利点・影響/移行順は[詳細設計04の6.1](detailed-design/04-documents-tabs.md)に記載する。新しい層や共有基盤は追加しない。
+検索結果からの移動はOperations内のSearchResultNavigatorが最新要求と読込/メタデータ寿命を所有し、Documents内のDocumentNavigationが位置/短い一致の検証を担当する。既存タブの再読込や全文コピーを避ける性能上の境界と、選択/本文版/入力世代で後着を不採用にする信頼性上の境界である。理由・利点/不利点・影響/移行順は[詳細設計04の6.1](../detailed-design/04-documents-tabs.md)に記載する。新しい層や共有基盤は追加しない。
 
-有界表示の統合候補では、Documents内のDocumentDisplaySessionが原文の位置/選択を保持し、表示窓の局所座標と分離する。独立ReadLeaseによる原文選択コピーは表示破棄後も有効で、16 Ki単位以下のバッファで逐次出力する。これは表示量を減らしても正しい選択/コピーを維持する信頼性と、全文中間文字列を避けるメモリ効率の構造である。通常UIへの採用は未完了で、詳細と移行順は[詳細設計04の6.2](detailed-design/04-documents-tabs.md)に記載する。
+有界表示の統合候補では、Documents内のDocumentDisplaySessionが原文の位置/選択を保持し、表示窓の局所座標と分離する。独立ReadLeaseによる原文選択コピーは表示破棄後も有効で、16 Ki単位以下のバッファで逐次出力する。これは表示量を減らしても正しい選択/コピーを維持する信頼性と、全文中間文字列を避けるメモリ効率の構造である。通常UIへの採用は未完了で、詳細と移行順は[詳細設計04の6.2](../detailed-design/04-documents-tabs.md)に記載する。
 
-原文コピーの統合候補はOperations内のClipboardCopyCoordinatorが実行1件/最新待機1件を所有する。独立Leaseから最終文字列をワーカーで1つ生成し、UIのOS接続を実終了まで直列化する。全文中間文字列/同時割当を避けるQ-03のメモリ効率と、旧要求不採用・資源解放によるQ-04の一貫性を実現する。開始済みOS書込みの取消や他アプリとの排他は保証しない。契約はOperations内部に留め、Avalonia型を持ち込まない。現在は専用試作で接続済みで、通常採用時に所有者をアプリ全体で共有する。理由・コスト・影響・移行と検証範囲は[詳細設計04の6.5](detailed-design/04-documents-tabs.md#65-原文コピーの受付とクリップボード専用試作)を参照する。
+原文コピーの統合候補はOperations内のClipboardCopyCoordinatorが実行1件/最新待機1件を所有する。独立Leaseから最終文字列をワーカーで1つ生成し、UIのOS接続を実終了まで直列化する。全文中間文字列/同時割当を避けるQ-03のメモリ効率と、旧要求不採用・資源解放によるQ-04の一貫性を実現する。開始済みOS書込みの取消や他アプリとの排他は保証しない。契約はOperations内部に留め、Avalonia型を持ち込まない。現在は専用試作で接続済みで、通常採用時に所有者をアプリ全体で共有する。理由・コスト・影響・移行と検証範囲は[詳細設計04の6.5](../detailed-design/04-documents-tabs.md#65-原文コピーの受付とクリップボード専用試作)を参照する。
 
-有界表示のマウス統合候補は、単一ポインターの追跡とUIタイマー1件を入力接続側に限定する。原文Anchor/CaretはDocumentsだけが所有し、表示用選択と分離する。スクロール通知から選択を更新せず、表示窓の交換中も再帰する選択所有者を増やさない構造でQ-04の一貫性を支える。現在の不変Slice内では境界判定に既存文字列を再利用し、原文の遠い位置の反復読取による割当を避けてQ-03へ対応する。通常UI採用と自動移動/再帰障害全体の受入は未完了。理由・利点/コスト・影響・移行は[詳細設計04の6.6](detailed-design/04-documents-tabs.md#66-マウス選択と範囲外ドラッグ専用試作)を参照する。
+有界表示のマウス統合候補は、単一ポインターの追跡とUIタイマー1件を入力接続側に限定する。原文Anchor/CaretはDocumentsだけが所有し、表示用選択と分離する。スクロール通知から選択を更新せず、表示窓の交換中も再帰する選択所有者を増やさない構造でQ-04の一貫性を支える。現在の不変Slice内では境界判定に既存文字列を再利用し、原文の遠い位置の反復読取による割当を避けてQ-03へ対応する。通常UI採用と自動移動/再帰障害全体の受入は未完了。理由・利点/コスト・影響・移行は[詳細設計04の6.6](../detailed-design/04-documents-tabs.md#66-マウス選択と範囲外ドラッグ専用試作)を参照する。
 
-原文行番号の統合候補は、表示窓の先頭原文行/全行数/表示行数の小さな数値対応だけを持ち、可視行のラベルを描画する。幅を原文全行数で固定し、表示文書と対応を同時に交換して文書同一性を確認する構造で、Q-06の位置表示の一貫性とQ-03の有界な保持量を支える。原文/Leaseの追加保持や全行ラベル一覧は作らない。通常UI採用は未完了。理由・コスト・影響・移行は[詳細設計04の6.7](detailed-design/04-documents-tabs.md#67-有界表示の原文行番号専用試作)。
+原文行番号の統合候補は、表示窓の先頭原文行/全行数/表示行数の小さな数値対応だけを持ち、可視行のラベルを描画する。幅を原文全行数で固定し、表示文書と対応を同時に交換して文書同一性を確認する構造で、Q-06の位置表示の一貫性とQ-03の有界な保持量を支える。原文/Leaseの追加保持や全行ラベル一覧は作らない。通常UI採用は未完了。理由・コスト・影響・移行は[詳細設計04の6.7](../detailed-design/04-documents-tabs.md#67-有界表示の原文行番号専用試作)。
 
 ### 3.5 Contractsへの追加ルール
 
@@ -216,7 +218,7 @@ tests/GuiProbe/                 # ネイティブGUI検証・計測ハーネス�
 
 外部に公開するライブラリAPIは設けず、内部型を基本とする（`codeView.Tests` に対して `InternalsVisibleTo` を付与）。`tests/GuiProbe/` は `-p:CodeViewPerformanceProbe=true` または `-p:CodeViewSemanticProbe=true` を明示した専用ビルド時のみ条件付きコンパイルで組み込まれ、通常ビルドには一切含めない。依存ルールはコードレビューと単体テストによる検査で維持し、1プロジェクトでコンパイラによる完全な境界強制がない点を認識する。
 
-現行の採用技術は .NET 10、Avalonia 12.1.6、AvaloniaEdit 12.0.0、TextMateSharp 2.0.4、MarkView.Avalonia 12.4.1 である。成果物はOS・CPU別の自己完結型（Native AOT 発行対応）とし、Windowsポータブル構成および macOS `.app` として配布する（ビルド・ライセンス同梱・署名手順は[ビルド手順](build.md)を参照）。
+現行の採用技術は .NET 10、Avalonia 12.1.6、AvaloniaEdit 12.0.0、TextMateSharp 2.0.4、MarkView.Avalonia 12.4.1 である。成果物はOS・CPU別の自己完結型（Native AOT 発行対応）とし、Windowsポータブル構成および macOS `.app` として配布する（ビルド・ライセンス同梱・署名手順は[ビルド手順](../build.md)を参照）。
 
 ## 5. 主要な構造上の契約
 
@@ -242,9 +244,9 @@ DocumentAdapterは本文ライブラリを隔離する責務のまとまりで�
 | ファイル内検索   | 本文の読取ビュー、文書版、検索条件、キャンセル     | 上限付き一致位置。元の本文を変更しない                   |
 | ISymbolNavigator | ルート、識別子、探索種別、条件、返却先、キャンセル | 定義候補または参照結果。UIや具体文法処理に依存しない契約 |
 
-通常検索と名前一致の参照検索で同じ照合・デコード・境界判定を使う。簡易定義探索は逐次トークン処理を使用する。意味解析ではNavigationが言語サーバーとの通信と原文位置への変換を担当し、Operationsが作業フォルダ単位でサーバーの寿命と結果の採用を管理する。確定した定義が1件の場合は直接移動する。[探索契約](detailed-design/06-navigation.md#8-意味解析による定義ジャンプ参照検索)
+通常検索と名前一致の参照検索で同じ照合・デコード・境界判定を使う。簡易定義探索は逐次トークン処理を使用する。意味解析ではNavigationが言語サーバーとの通信と原文位置への変換を担当し、Operationsが作業フォルダ単位でサーバーの寿命と結果の採用を管理する。確定した定義が1件の場合は直接移動する。[探索契約](../detailed-design/06-navigation.md#8-意味解析による定義ジャンプ参照検索)
 
-通常文字列・単語検索はチャンク境界の一致を保持する。正規表現は有限タイムアウトと1行1Mi文字の暫定上限を適用する。結果一覧10,000件・抜粋200文字の暫定上限、行単位仕様、0文字一致は基本設計書6.1に従う。件数上限到達、未評価行、キャンセルは完全な結果と区別する。
+通常文字列・単語検索はチャンク境界の一致を保持する。正規表現は有限タイムアウトと1行1Mi文字の暫定上限を適用する。結果一覧10,000件・抜粋200文字の暫定上限、行単位仕様、0文字一致は[基本設計書 06（1. 共通検索処理）](../basic-design/06-search-and-navigation.md#1-共通検索処理)に従う。件数上限到達、未評価行、キャンセルは完全な結果と区別する。
 
 #### 5.2.1 ファイル内検索の逐次処理と比較候補
 
@@ -274,18 +276,18 @@ Phase 2で読取ビューの複製量・スレッド安全性と方式の実現�
 
 `SourceAccess` の利用者に任意パスへの書込機能を渡さない。書込はアプリ専用領域に限定した `SettingsStore`（設定JSON）、`RecentHistoryStore`（最近開いた履歴）、`ReadingTrailStore`（Reading Trail）、C/C++ タグ・意味解析キャッシュ、および起動時 CLI 引数で明示有効化された場合の診断ログ（`Diagnostics`・#147 設計案。既定はアプリ専用ログ領域、またはユーザー明示指定パス）のみを許可し、操作要求から閲覧対象ソースパスを保存先として受け取らない。各ストアおよび診断ログ出力先は閲覧中ファイル・作業フォルダ配下との衝突回避やリパースポイント／シンボリックリンク検証を徹底する（ストアは排他ロック・一時ファイル経由の原子的置換も検証）。承認なしにソース更新や本文の永続キャッシュへ用途を広げない。
 
-## 6. 実行構造と主要シーケンス
+## 6. 実行構造と処理枠
+
+主要処理の具体的な呼び出し手順およびシーケンス図は、[ユースケース別シーケンス図](usecase-sequences.md)へ切り出している。本章では、起動・操作・検索において遵守すべき構造上の制約、調停ルール、および処理枠を定める。
 
 ### 6.1 起動
 
-1. `Program.Main` 先頭で `StartupArguments.Parse` により診断ログ用 CLI オプション（`--log`・`--log-file`・`--log-level`・`--`、#147 設計案）と開くパス引数を分離し、有効指定時のみ `AppLog` を初期化する（通常起動時は未初期化・ファイル非生成でコストゼロ）。Avalonia / `MainWindow` へはパス引数のみを渡し、終了時は `Program.Main` の `finally` で上限 500ms の有界フラッシュを行う。
-2. `Program` / `App` は最低限のサービスと設定読込タスクを組み立てる。サービスのコンストラクターでルート走査・本文読込・全言語文法読込を始めない。
-3. 起動時のダーク／ライトテーマちらつきを防ぐため、ウィンドウ生成前に設定読込タスクの完了を**最大 50ms（`ThemePreloadWait`）**だけ待機し、間に合った場合は保存済みテーマ（Dark / Light）を `RequestedThemeVariant` と構文ハイライトパレットへ即時適用する（50ms 超・失敗時は Dark 既定値で継続し、起動ブロックの上限を固定する）。
-4. 最初のウィンドウを描画する。ここを起動時間の計測終点とする。
-5. 設定スナップショットの確定完了後（非同期）に引数・保留中の「開く」要求を処理し、ウェルカム画面の最近開いたフォルダ・ファイル履歴（`RecentHistoryStore`）も初回表示をブロックしない非同期読込で反映する。設定失敗時は既定値と通知で継続する。
-5. 対象言語の初回表示時に必要な文法だけを `SyntaxGrammarCache`（上限2文法）で遅延初期化する。ソースファイル表示時は 120ms 予算で先頭範囲の構文ハイライトを先行適用し、超過時は継続状態（`SyntaxHighlightContinuation`）を保持してバックグラウンドで残りを完了する。
+起動処理の詳細なステップおよびシーケンス図は、[ユースケース別シーケンス図（0. アプリ起動と設定確定前の Open 調停）](usecase-sequences.md#0-アプリ起動と設定確定前の-open-調停startup)を参照する。アーキテクチャ上の制約は以下のとおり。
 
-全タブ復元や全言語文法の事前準備は引き続き起動処理に追加しない。
+- 診断ログ用 CLI オプション（`--log`・`--log-file`・`--log-level`・`--`）は `Program.Main` 先頭で分離し、通常起動時は未初期化・ファイル非生成でゼロコストを維持する（終了時は上限 500ms の有界フラッシュ）。
+- サービスのコンストラクターでルート走査・本文読込・全言語文法読込を始めず、全タブ復元や全言語文法の事前準備も起動処理に追加しない。
+- 初期テーマちらつき防止のための設定読込待機は**最大 50ms（`ThemePreloadWait`）**を上限とし、超過・失敗時は Dark 既定値で初回ウィンドウ描画へ進む。
+- 対象言語の文法初期化（`SyntaxGrammarCache` 上限2文法）および 120ms 予算の先行ハイライト（超過時は継続）は初回表示時に遅延実行する。
 
 #### 6.1.1 設定確定前のOpen要求の調停
 
@@ -299,36 +301,18 @@ Operationsが設定準備状態とOpen待機キューを所有し、Bootstrapは
 
 ### 6.2 ファイルを開く・閉じる・再読込する
 
-入力経路はPresentationから共通のOpen操作へ集約する。Operationsはパスと既存タブを確認し、新規タブの世代を作って読込枠へ要求を渡す。FileReaderが読取・判定・デコードし、DocumentAdapterが文書を構築する。UIへ採用する直前にタブの存在・世代・キャンセル状態を検査する。
+各操作の詳細シーケンス図は、[ユースケース別シーケンス図（1. ファイルを開く](usecase-sequences.md#1-ファイルを開くopenfile) / [5. タブを切り替える・閉じる](usecase-sequences.md#5-タブを切り替える閉じるmanagetabs) / [6. ファイルを再読み込みする）](usecase-sequences.md#6-ファイルを再読み込みするreload)を参照する。構造上の制約は以下のとおり。
 
-タブ閉鎖はUIから直ちに取り除き、そのタブの要求を無効化して取消する。ワーカーが遅れて完成させた文書は採用せず、生成側が破棄する。再読込は同じタブの新世代として実行し、成功時だけ旧文書と入れ替える。失敗時は旧本文を維持する。
+- すべての入力経路は Presentation から共通の Open 操作へ集約し、UI 採用直前にタブの存在・世代・キャンセル状態を検証する。
+- タブ閉鎖は UI から直ちに取り除き、該当要求を無効化・取消する。遅れて完成した文書は採用せず、生成側で破棄する。
+- 再読込は同一タブの新世代として実行し、成功時のみ旧文書と入れ替える（失敗時は旧本文を維持する）。
 
 ### 6.3 横断検索
 
-```mermaid
-sequenceDiagram
-    participant U as 利用者
-    participant P as Presentation
-    participant O as Operations
-    participant W as 検索ワーカー
-    participant Q as 上限付き結果キュー
-    U->>P: 検索を実行
-    P->>O: 条件を渡す
-    O->>O: 旧世代を無効化・取消、新要求を固定
-    O->>W: 実行枠取得後に開始
-    loop ファイルを逐次走査
-        W->>W: 読取・判定・照合・取消確認
-        W->>Q: 小さな結果バッチを投入
-        Note over W,Q: 満杯なら取消可能な待機
-        P->>Q: UI時間予算内で取り出す
-        P->>O: バッチの世代を検証
-        O-->>P: 現世代だけ表示許可
-    end
-    W-->>O: 終了理由・集計
-    O-->>P: 世代一致時だけ状態反映
-```
+上限付き結果キューによるバックプレッシャー・世代検証および実装クラス間の詳細シーケンス図は、[ユースケース別シーケンス図（8. フォルダ内を全文検索する）](usecase-sequences.md#8-フォルダ内を全文検索するsearchfolder)を参照する。構造上の制約は以下のとおり。
 
-UIのDispatcherへ結果1件ごとの仕事を登録しない。キューを取り出す通知自体も重複集約し、UIが遅いときにDispatcherの待機列を無制限に増やさない。エラー詳細は総数と上限付きの代表例に集約し、アクセス失敗数に比例して例外・全文パスを保持しない。
+- 結果の受け渡しは上限付きキューを通じ、満杯時は取消可能な待機とする。UI の Dispatcher へ結果1件ごとの仕事を登録せず、取り出し通知自体も重複集約する。
+- 採用は現世代一致時のみ許可し、エラー詳細は総数と上限付きの代表例に集約して、アクセス失敗数に比例した例外・全文パスの保持を避ける。
 
 ### 6.4 処理枠・取消・待機要求
 
@@ -445,7 +429,7 @@ OS固有処理は入力のコマンド変換（Cmd / Ctrl）、ファイルメ�
 
 ### 10.1 大容量表示方式の判断留保
 
-AvaloniaEdit / TextMateの採否は基本設計書8.3のPhase 2評価で判断する。未達時は独自仮想テキストモデル、ストリーミング表示、読み取り専用MemoryMappedFileを使う読込を比較する。MemoryMappedFileは表示モデルの代わりではなく、デコード・行索引・ページフォルト・外部切詰めを含めた評価対象とする。
+AvaloniaEdit / TextMateの採否は[基本設計書 08（2.3 Phase 2の大容量表示評価と採否判定）](../basic-design/08-runtime-performance.md#23-phase-2の大容量表示評価と採否判定)のPhase 2評価で判断する。未達時は独自仮想テキストモデル、ストリーミング表示、読み取り専用MemoryMappedFileを使う読込を比較する。MemoryMappedFileは表示モデルの代わりではなく、デコード・行索引・ページフォルト・外部切詰めを含めた評価対象とする。
 
 代替案は本文アダプター、タブの本文所有、ファイル内検索、位置変換、選択・コピー、色分け、資源解放へ影響する。初期段階から共通性を推測して巨大な汎用テキストモデルを設計しない。
 
@@ -464,7 +448,7 @@ AvaloniaEdit / TextMateの採否は基本設計書8.3のPhase 2評価で判断�
 | ネイティブGUI結合 | `tests/GuiProbe`（`-p:CodeViewPerformanceProbe=true`）による実画面自動検証 | 起動12段階、64回スクロール、読取専用保護、検索・定義/参照ジャンプ、Markdown・テーマ・メニュー外観 |
 | OS・配布      | 別PC・実機受け入れ試験                               | Finder、IME、署名・隔離属性、オフライン、追加ランタイム不要           |
 
-試験は基本設計書11章の受け入れ条件へ接続する。`tests/GuiProbe` は通常ビルドへ一切混入しないことを単体テストで保証し、GitHub Actions の Windows / macOS 実ウィンドウ環境でコントロール結合・性能代理指標を自動検証する。OSキャッシュやGCの予約領域とリークを区別し、繰返し試験では本文の強参照とハンドルの残留を調べる。通信不要と対象不変は、構造のレビューだけでなく実行時にも確認する。
+試験は[基本設計書 10（1. 検証設計）](../basic-design/10-validation-and-status.md#1-検証設計)の受け入れ条件へ接続する。`tests/GuiProbe` は通常ビルドへ一切混入しないことを単体テストで保証し、GitHub Actions の Windows / macOS 実ウィンドウ環境でコントロール結合・性能代理指標を自動検証する。OSキャッシュやGCの予約領域とリークを区別し、繰返し試験では本文の強参照とハンドルの残留を調べる。通信不要と対象不変は、構造のレビューだけでなく実行時にも確認する。
 
 記録にはビルド識別、OS・CPU・RAM・ディスク、採用ライブラリと設定、データ生成条件、計測値・予算・合否・未測定を含める。成果物の性能が未達なら、図上の構造を理由に達成済みとは扱わない。
 
@@ -523,13 +507,13 @@ AvaloniaEdit / TextMateの採否は基本設計書8.3のPhase 2評価で判断�
 | 例外境界・終了コード   | `Program.MarkFailed` によるプロセス失敗状態保持と操作境界での回復を実装                | 決定・実装済 |
 | 大容量・長行の有界表示 | `DocumentDisplaySession` / `ClipboardCopyCoordinator` 等は専用試作で検証中。通常UIへの統合採否は未完了 | 継続検証中   |
 | 配布受け入れ・長時間試験 | Native AOT配布物の別PC実機受け入れ、OS署名・公証、8時間長時間試験、L2/L3・Cold実測     | 継続検証中   |
-| Git連携 Phase 1（#91） | `Git/` 読み取り専用 CLI 基盤・ブランチ表示・ツリー状態バッジ・ガター差分・簡易 Blame（[詳細設計09](detailed-design/09-git.md)） | 決定・実装済 |
-| Git連携 Phase 2（#92） | コミット履歴パネル・過去リビジョン仮想タブ・`TabDocumentKey`・`RunBytesAsync`・`FileReader` 共通化（[詳細設計10](detailed-design/10-git-history.md)） | 決定・実装済 |
-| Git連携 Phase 3（#93） | Side-by-Side / Unified Diff ビューア・プレビュータブ 1 枠再利用・文字コード自動判定・縦同期スクロール・`GIT_NO_LAZY_FETCH=1`（[詳細設計11](detailed-design/11-git-diff.md)） | 決定・実装済 |
-| Git連携 Phase 4（#94） | 安全ガード付きローカルブランチ切替（Q-05 例外規定、`WorkspaceState.ContentEpoch`、8段階排他・完全待機、Ignored 衝突防止、hooks 無効化・外部 filter 安全ブロック、非 Kill 書き込み経路、[詳細設計12](detailed-design/12-git-branch-switch.md)） | 実装済（単体・結合検証済） |
-| Markdown PDF 出力・簡易印刷プレビュー（#110） | `Presentation/` 内完結・既存依存再利用（新規 NuGet なし）・完全オフライン（リモート画像／UNC 非取得）・`SourceAccess` 非拡張（OS 保存ピッカー経由のみ書込）・`SKPicture` 共通経路＋有界 LRU プレビュー・ダイアログ閉鎖時即時 `Dispose`（[詳細設計13](detailed-design/13-markdown-pdf-export.md)） | 決定・実装済 |
-| クイックファイルオープン（#112） | 既存レイヤ（`Search/`・`Operations/`・`Presentation/`）維持、`DirectoryReader.WalkFiles`＋`ExclusionPolicy` 再利用、専用 1 枠・初回入力時オンデマンド走査・有界キャッシュ上限 50,000 件（超過時は有界 Top-K ストリーミング走査へフォールバック）・`Epoch`/`ContentEpoch` 整合・Git ブランチ切替排他統合（[詳細設計14](detailed-design/14-quick-file-open.md)） | 実装済 |
-| 軽量ログ出力モード（#147） | `Diagnostics` モジュール新設（A 案・他内部モジュールおよび UI ライブラリ非依存、`ArchUnitNET` 単方向依存ルール）、通常起動時ゼロコスト完全無効（`[InterpolatedStringHandler]`・ファイル／チャネル未生成）、CLI 引数事前分離、有界 `Channel`（2,048 件・`DropWrite`）＋単一非同期バッチ書込・10 MiB / 5 世代上限・終了時 500ms フラッシュ、Phase 1 で意味解析（Roslyn / clangd / LSP `stderr`）を優先計装（[基本設計（09 軽量ログ出力モード）](basic-design/09-settings-distribution-diagnostics.md#3-問題解析用の軽量ログ出力モード)・[詳細設計18](detailed-design/18-diagnostic-logging.md)） | 設計案（#147） |
+| Git連携 Phase 1（#91） | `Git/` 読み取り専用 CLI 基盤・ブランチ表示・ツリー状態バッジ・ガター差分・簡易 Blame（[詳細設計09](../detailed-design/09-git.md)） | 決定・実装済 |
+| Git連携 Phase 2（#92） | コミット履歴パネル・過去リビジョン仮想タブ・`TabDocumentKey`・`RunBytesAsync`・`FileReader` 共通化（[詳細設計10](../detailed-design/10-git-history.md)） | 決定・実装済 |
+| Git連携 Phase 3（#93） | Side-by-Side / Unified Diff ビューア・プレビュータブ 1 枠再利用・文字コード自動判定・縦同期スクロール・`GIT_NO_LAZY_FETCH=1`（[詳細設計11](../detailed-design/11-git-diff.md)） | 決定・実装済 |
+| Git連携 Phase 4（#94） | 安全ガード付きローカルブランチ切替（Q-05 例外規定、`WorkspaceState.ContentEpoch`、8段階排他・完全待機、Ignored 衝突防止、hooks 無効化・外部 filter 安全ブロック、非 Kill 書き込み経路、[詳細設計12](../detailed-design/12-git-branch-switch.md)） | 実装済（単体・結合検証済） |
+| Markdown PDF 出力・簡易印刷プレビュー（#110） | `Presentation/` 内完結・既存依存再利用（新規 NuGet なし）・完全オフライン（リモート画像／UNC 非取得）・`SourceAccess` 非拡張（OS 保存ピッカー経由のみ書込）・`SKPicture` 共通経路＋有界 LRU プレビュー・ダイアログ閉鎖時即時 `Dispose`（[詳細設計13](../detailed-design/13-markdown-pdf-export.md)） | 決定・実装済 |
+| クイックファイルオープン（#112） | 既存レイヤ（`Search/`・`Operations/`・`Presentation/`）維持、`DirectoryReader.WalkFiles`＋`ExclusionPolicy` 再利用、専用 1 枠・初回入力時オンデマンド走査・有界キャッシュ上限 50,000 件（超過時は有界 Top-K ストリーミング走査へフォールバック）・`Epoch`/`ContentEpoch` 整合・Git ブランチ切替排他統合（[詳細設計14](../detailed-design/14-quick-file-open.md)） | 実装済 |
+| 軽量ログ出力モード（#147） | `Diagnostics` モジュール新設（A 案・他内部モジュールおよび UI ライブラリ非依存、`ArchUnitNET` 単方向依存ルール）、通常起動時ゼロコスト完全無効（`[InterpolatedStringHandler]`・ファイル／チャネル未生成）、CLI 引数事前分離、有界 `Channel`（2,048 件・`DropWrite`）＋単一非同期バッチ書込・10 MiB / 5 世代上限・終了時 500ms フラッシュ、Phase 1 で意味解析（Roslyn / clangd / LSP `stderr`）を優先計装（[基本設計（09 軽量ログ出力モード）](../basic-design/09-settings-distribution-diagnostics.md#3-問題解析用の軽量ログ出力モード)・[詳細設計18](../detailed-design/18-diagnostic-logging.md)） | 設計案（#147） |
 
 本書の範囲はアーキテクチャの設計と評価方針である。以後、レイヤ・モジュール・依存方向・公開API・データ構造を変更する場合は、AGENTS.mdに従って理由・メリット・デメリット・影響範囲・移行計画を提示し、承認後に実施する。
 
@@ -541,12 +525,12 @@ AvaloniaEdit / TextMateの採否は基本設計書8.3のPhase 2評価で判断�
 | --- | --- | --- | --- |
 | 1 | 条件付きで妥当 | Operationsの責務は多いが論理領域であり巨大クラスと確定していない。変更波及・試験結合度等を根拠にPhase 3以降の分割候補を評価する | 3.4、11.1、13章 |
 | 2 | 妥当・既存規則を補強 | UI型・サービスを共有しない規則は3.3にあったが、契約の所有と配置基準は不足していた。機能所有・共通処理契約・UI契約を区別する追加ルールを定めた | 3.5、11.1 |
-| 3 | 保証範囲は既定・シナリオ補強が妥当 | 2.1と基本設計8.4でL3は既に限界調査だった。DirectoryReaderの実現性は未検証であり、完走保証を付けずQS-09に限界の測定を明記した | 2.2、11.2 |
+| 3 | 保証範囲は既定・シナリオ補強が妥当 | 2.1と[基本設計書 08（2.4 対象リポジトリ規模）](../basic-design/08-runtime-performance.md#24-対象リポジトリ規模)でL3は既に限界調査だった。DirectoryReaderの実現性は未検証であり、完走保証を付けずQS-09に限界の測定を明記した | 2.2、11.2 |
 | 4 | 妥当 | 上限と可視一致の描画は既定だったが、探索順・未走査・次／前移動の戦略が不足。段階的処理の基準方式と比較候補、採用判断を追加した | 5.2.1、11.1、13章 |
 | 5 | 条件付きで妥当 | 本文ライブラリ隔離として関連する責務であり、即時分割は不要。採用後に位置操作と資源寿命の結合を評価し、DocumentNavigator分離の余地を明記した | 5.1、13章 |
 | 6 | 妥当 | 保持量の評価だけでは割当頻度や停止を捉えられない。Gen0/1/2、LOH割当・保持・断片化、GC停止とUI応答の相関を測る計画を追加した | 2.2、7.3、11.1、13章 |
 | 7 | 妥当 | 起動キャッシュの区別はあったが検索の準備条件は不足。検索専用のCold / Warm定義と測定・未測定の扱いを追加した | 2.2、11.2、13章 |
-| 8 | 仕様は既定・意図の明示が妥当 | 基本設計6.1で正規化なしと非一致例は規定済み。意図した完全一致の仕様と利点・利用者への制約を明記し、大小文字・正規表現とは区別した | 5.3 |
+| 8 | 仕様は既定・意図の明示が妥当 | [基本設計書 06（1. 共通検索処理）](../basic-design/06-search-and-navigation.md#1-共通検索処理)で正規化なしと非一致例は規定済み。意図した完全一致の仕様と利点・利用者への制約を明記し、大小文字・正規表現とは区別した | 5.3 |
 | 9 | 待機は既定・競合制御の具体化が妥当 | 6.1で設定確定後の開始は規定済み。キュー所有者、直列化、一度だけの確定、遅延完了・時間超過・上限を補った | 2.2、6.1.1、11.1、13章 |
 | 10 | 妥当 | 障害の範囲・解放方針はあったが捕捉・回復の境界が不足。ワーカー・UI・トップレベル、取消、Task観測、回復不能時の終了を規定した | 8.1、11.1、13章 |
 

@@ -1,12 +1,14 @@
 # ソフトウェアアーキテクチャマップ（4+1 ビューモデル）
 
+[索引](README.md) / 関連：[アーキテクチャ設計書](architecture.md)、[ユースケース別シーケンス図](usecase-sequences.md)
+
 | 項目 | 内容 |
 | --- | --- |
 | 対象 | codeView の現行実装（main ブランチ） |
 | 確認日 | 2026-12-25 |
 | 整理方式 | 4+1 ビューモデル（論理・プロセス・開発・物理 + シナリオ） |
 | 図の形式 | GitHub Markdown / Mermaid |
-| 詳細資料 | [アーキテクチャ設計書](architecture.md)、[基本設計書](basic-design/README.md)、[詳細設計書](detailed-design/README.md) |
+| 詳細資料 | [アーキテクチャ設計書](architecture.md)、[ユースケース別シーケンス図](usecase-sequences.md)、[基本設計書](../basic-design/README.md)、[詳細設計書](../detailed-design/README.md) |
 
 本書は、codeView の現行実装を **4つの構造ビューと、それらを検証するシナリオビュー**から説明する。
 
@@ -585,8 +587,9 @@ sequenceDiagram
 # 7. 関連ドキュメント
 
 - [アーキテクチャ設計書](architecture.md)：品質特性、設計判断、資源所有、検証方針
-- [基本設計書](basic-design/README.md)：機能・画面・ユースケースの設計
-- [詳細設計書](detailed-design/README.md)：内部契約、状態遷移、アルゴリズム、試験観点
-- [要件定義書](requirements.md)：要求と制約
-- [ビルド手順](build.md)：SDK、ビルド、テスト、Native AOT 発行
-- [実装・検証記録](development-log.md)：実装段階、検証状況、継続課題
+- [ユースケース別シーケンス図](usecase-sequences.md)：起動および主要ユースケース別のコンポーネント間シーケンス
+- [基本設計書](../basic-design/README.md)：機能・画面・ユースケースの設計
+- [詳細設計書](../detailed-design/README.md)：内部契約、状態遷移、アルゴリズム、試験観点
+- [要件定義書](../requirements.md)：要求と制約
+- [ビルド手順](../build.md)：SDK、ビルド、テスト、Native AOT 発行
+- [実装・検証記録](../development-log.md)：実装段階、検証状況、継続課題

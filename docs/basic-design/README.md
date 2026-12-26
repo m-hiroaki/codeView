@@ -5,7 +5,7 @@
 | 作成日 | 2026-10-30（最終更新: 2026-12-26・責務・機能区分ごとに分割整理） |
 | 対象 | Windows / macOS 向けデスクトップアプリ |
 | 上位文書 | [要件定義書](../requirements.md) |
-| 関連設計書 | [アーキテクチャ設計書](../architecture.md)、[アーキテクチャマップ（4+1 ビュー）](../architecture-map.md)、[ユースケース別シーケンス図](../usecase-sequences.md) |
+| 関連設計書 | [アーキテクチャ設計書](../architecture/architecture.md)、[アーキテクチャマップ（4+1 ビュー）](../architecture/architecture-map.md)、[ユースケース別シーケンス図](../architecture/usecase-sequences.md) |
 | 下位文書 | [詳細設計書](../detailed-design/README.md) |
 | 状態 | 第3版（分割構成）。現行実装を反映済み。有界表示の通常採用および最終実機受け入れは継続検証中。詳細は [10 検証設計・実装状況・決定事項](10-validation-and-status.md) および [実装・検証記録](../development-log.md) |
 
@@ -30,7 +30,7 @@
 
 - **要件定義書（[requirements.md](../requirements.md)）**：プロダクト要件（F-01〜F-09、Q-01〜Q-08）と【仮定】項目を定義する。
 - **基本設計書（本ディレクトリ）**：要件に基づく画面・機能・処理構成・主要データ・非同期処理・性能・配布・検証の基本方針を定義する。メソッド署名、パッケージ構成、内部データの詳細は詳細設計書で定める。
-- **アーキテクチャ設計書（[architecture.md](../architecture.md)）・アーキテクチャマップ（[architecture-map.md](../architecture-map.md)）**：品質特性、レイヤ構造、依存方向ルール、実行枠・資源管理を定義する。
+- **アーキテクチャ設計書（[architecture.md](../architecture/architecture.md)）・アーキテクチャマップ（[architecture-map.md](../architecture/architecture-map.md)）**：品質特性、レイヤ構造、依存方向ルール、実行枠・資源管理を定義する。
 - **詳細設計書（[detailed-design/README.md](../detailed-design/README.md)）**：実装単位の内部型・状態機械・予算・テスト ID を定義する。
 - **将来の画面設計書との役割分担**：将来の画面設計書の新設時、[02 画面・操作設計・ユースケース](02-ui-and-operations.md) の「1. メインウィンドウ」「2. コマンドと有効条件」等の画面・UI 仕様を画面設計書へ移管予定である。
 

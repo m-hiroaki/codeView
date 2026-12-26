@@ -1,8 +1,8 @@
-[索引](README.md) / 関連：[02 起動・操作・画面状態](02-runtime-ui.md), [06 定義ジャンプ・参照探索](06-navigation.md), [07 設定・配布](07-settings-distribution.md), [08 試験・性能評価](08-validation.md), [15 仮想 compile_commands.json 自動生成](15-synthetic-compile-commands.md), [16 コール階層表示機能](16-call-hierarchy.md) / 上位：[基本設計 09 軽量ログ出力モード](../basic-design/09-settings-distribution-diagnostics.md#3-問題解析用の軽量ログ出力モード), [アーキテクチャ設計書](../architecture.md), [アーキテクチャマップ](../architecture-map.md), Issue #147
+[索引](README.md) / 関連：[02 起動・操作・画面状態](02-runtime-ui.md), [06 定義ジャンプ・参照探索](06-navigation.md), [07 設定・配布](07-settings-distribution.md), [08 試験・性能評価](08-validation.md), [15 仮想 compile_commands.json 自動生成](15-synthetic-compile-commands.md), [16 コール階層表示機能](16-call-hierarchy.md) / 上位：[基本設計 09 軽量ログ出力モード](../basic-design/09-settings-distribution-diagnostics.md#3-問題解析用の軽量ログ出力モード), [アーキテクチャ設計書](../architecture/architecture.md), [アーキテクチャマップ](../architecture/architecture-map.md), Issue #147
 
 # 18. 問題解析用の軽量ログ出力モード（設計案 #147）
 
-本書は、通常起動時は完全無効（ゼロコスト）・起動時 CLI 引数指定時のみ有効となる軽量診断ログ出力モードの内部詳細設計を定義する。[基本設計 09 軽量ログ出力モード](../basic-design/09-settings-distribution-diagnostics.md#3-問題解析用の軽量ログ出力モード)、[アーキテクチャ設計書](../architecture.md)、および Issue #147 の方針決定（A 案：`Diagnostics` モジュール新設・意味解析まわりの優先計装）を具体化する。
+本書は、通常起動時は完全無効（ゼロコスト）・起動時 CLI 引数指定時のみ有効となる軽量診断ログ出力モードの内部詳細設計を定義する。[基本設計 09 軽量ログ出力モード](../basic-design/09-settings-distribution-diagnostics.md#3-問題解析用の軽量ログ出力モード)、[アーキテクチャ設計書](../architecture/architecture.md)、および Issue #147 の方針決定（A 案：`Diagnostics` モジュール新設・意味解析まわりの優先計装）を具体化する。
 
 ---
 
