@@ -1,8 +1,8 @@
-[索引](README.md) / 関連：[06 定義ジャンプ・参照探索](06-navigation.md), [02 起動・操作・画面状態](02-runtime-ui.md), [12 Git 連携 Phase 4](12-git-branch-switch.md), [15 仮想 compile_commands.json 自動生成](15-synthetic-compile-commands.md) / 上位：[基本設計 6.9 節](../basic-design.md#69-コール階層call-hierarchy表示機能phase-1126設計案), Issue #126, PR #129
+[索引](README.md) / 関連：[06 定義ジャンプ・参照探索](06-navigation.md), [02 起動・操作・画面状態](02-runtime-ui.md), [12 Git 連携 Phase 4](12-git-branch-switch.md), [15 仮想 compile_commands.json 自動生成](15-synthetic-compile-commands.md) / 上位：[基本設計 06 コール階層](../basic-design/06-search-and-navigation.md#8-コール階層call-hierarchy表示機能phase-1126実装済), Issue #126, PR #129
 
 # 16. コール階層（Call Hierarchy）表示機能（Phase 1 設計案 #126）
 
-本書は、同梱言語サーバー（`clangd` / `Roslyn LSP`）の LSP 3.16+ Call Hierarchy 機能を用いて、起点シンボルに対する ±1 階層の呼び出し元（Incoming Calls）・呼び出し先（Outgoing Calls）を下部ペインのサンキー風コールフローとして表示する機能（Phase 1）の内部詳細設計を定義する。[基本設計 6.9 節](../basic-design.md#69-コール階層call-hierarchy表示機能phase-1126設計案) および PR #129 の基本設計レビュー指摘事項 6 件・詳細設計レビュー指摘事項 8 件を反映している。
+本書は、同梱言語サーバー（`clangd` / `Roslyn LSP`）の LSP 3.16+ Call Hierarchy 機能を用いて、起点シンボルに対する ±1 階層の呼び出し元（Incoming Calls）・呼び出し先（Outgoing Calls）を下部ペインのサンキー風コールフローとして表示する機能（Phase 1）の内部詳細設計を定義する。[基本設計 06 コール階層](../basic-design/06-search-and-navigation.md#8-コール階層call-hierarchy表示機能phase-1126実装済) および PR #129 の基本設計レビュー指摘事項 6 件・詳細設計レビュー指摘事項 8 件を反映している。
 
 ---
 

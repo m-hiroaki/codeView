@@ -1,6 +1,6 @@
 # ユースケース別シーケンス図 — codeView
 
-本書は、[基本設計書（`basic-design.md`）](basic-design.md) の「3.3 ユースケース図」に記載された全11ユースケースに加え、v1.1 の主要機能である [Reading Trail（`reading-trail-design.md`）](reading-trail-design.md) を含めた計12ユースケースについて、各コンポーネント間の相互作用と実際の呼び出しメソッド名をまとめた設計資料です。
+本書は、[基本設計書（02 画面・操作設計・ユースケース）](basic-design/02-ui-and-operations.md) の「3. ユースケース図」に記載された全11ユースケースに加え、v1.1 の主要機能である [Reading Trail（`reading-trail-design.md`）](reading-trail-design.md) を含めた計12ユースケースについて、各コンポーネント間の相互作用と実際の呼び出しメソッド名をまとめた設計資料です。
 
 ## 論理コンポーネントと実装クラスの対応
 

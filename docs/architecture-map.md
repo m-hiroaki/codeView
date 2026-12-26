@@ -6,7 +6,7 @@
 | 確認日 | 2026-12-25 |
 | 整理方式 | 4+1 ビューモデル（論理・プロセス・開発・物理 + シナリオ） |
 | 図の形式 | GitHub Markdown / Mermaid |
-| 詳細資料 | [アーキテクチャ設計書](architecture.md)、[基本設計書](basic-design.md)、[詳細設計書](detailed-design/README.md) |
+| 詳細資料 | [アーキテクチャ設計書](architecture.md)、[基本設計書](basic-design/README.md)、[詳細設計書](detailed-design/README.md) |
 
 本書は、codeView の現行実装を **4つの構造ビューと、それらを検証するシナリオビュー**から説明する。
 
@@ -585,7 +585,7 @@ sequenceDiagram
 # 7. 関連ドキュメント
 
 - [アーキテクチャ設計書](architecture.md)：品質特性、設計判断、資源所有、検証方針
-- [基本設計書](basic-design.md)：機能・画面・ユースケースの設計
+- [基本設計書](basic-design/README.md)：機能・画面・ユースケースの設計
 - [詳細設計書](detailed-design/README.md)：内部契約、状態遷移、アルゴリズム、試験観点
 - [要件定義書](requirements.md)：要求と制約
 - [ビルド手順](build.md)：SDK、ビルド、テスト、Native AOT 発行
