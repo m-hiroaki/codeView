@@ -24,7 +24,7 @@ C/C++では、公式の `compile_commands.json` がないフォルダでも仮�
 | ファイルを開く | ダイアログやドラッグ＆ドロップで単体・複数のファイルを開きます。 | Windows `Ctrl+O` ／ macOS `Cmd+O` |
 | 最近開いたもの | 初期画面に最近開いたフォルダ・ファイルを各最大5件表示し、再オープンや履歴削除ができます。 | 開く `Enter` |
 | フォルダを開く | 作業フォルダを開き、ファイルツリーとフォルダ横断検索を利用します（ドラッグ＆ドロップ対応）。 | Windows `Ctrl+Shift+O` ／ macOS `Cmd+Shift+O` |
-| ファイルツリー | 言語アイコン付きでファイルを開けます。1つ上の階層への移動（`↑`）、Git変更状態バッジ表示、開閉・幅調整に対応します。 | 開閉 Windows `Ctrl+B` ／ macOS `Cmd+B`。移動 `←`/`→`、開く `Enter`、再読込 `F5` |
+| ファイルツリー | 言語アイコン付きでファイルを開けます。スクロール時の親フォルダ固定表示（Sticky Scroll・常時有効）、1つ上の階層への移動（`↑`）、Git変更状態バッジ表示、開閉・幅調整に対応します。 | 開閉 Windows `Ctrl+B` ／ macOS `Cmd+B`。移動 `←`/`→`、開く `Enter`、再読込 `F5` |
 | クイックファイルオープン | ファイルツリー上部の絞り込み欄から、ファイル名・相対パス（スペース区切り AND）で素早くファイルを開けます。候補の右クリックから HEAD との差分表示も可能です。[詳細設計](docs/detailed-design/14-quick-file-open.md) | Windows `Ctrl+K` ／ macOS `Cmd+K`。選択 `↑`/`↓`、開く `Enter`、クリア `Esc` |
 | Git連携 | ブランチ切替（安全ガード付き）、変更状態バッジ、ガターの差分マーカー、`Blame` 表示、コミット履歴と Side-by-Side / Unified Diff ビューア、任意リビジョン閲覧・HEAD との差分表示に対応します（読み取り専用で commit・push 等は行いません）。 | ブランチボタン ／ `Blame` トグル ／ 履歴 Windows `Ctrl+Shift+G`・macOS `Cmd+Shift+G` |
 | タブ | 複数ファイルを開き、タブごとにカーソルとスクロール位置を保持します。最後のタブを閉じるとアプリを終了します。 | 切替 `Ctrl+Tab`／`Ctrl+Shift+Tab`。閉じる Windows `Ctrl+W` ／ macOS `Cmd+W` |

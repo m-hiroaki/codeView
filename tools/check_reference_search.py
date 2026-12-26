@@ -159,6 +159,9 @@ CHECKS = [
     'symbols-supports-cpp-and-headers', 'symbols-line-count-badge-for-bodies-only',
     'symbols-hides-for-unsupported-and-restores',
     'symbols-shares-right-column-with-search', 'symbols-shortcut-hides-and-keeps-session-state',
+    'filetree-sticky-hidden-at-top', 'filetree-sticky-pins-ancestors-with-cap',
+    'filetree-sticky-click-jumps-to-folder', 'filetree-sticky-disclosure-collapses-folder',
+    'filetree-sticky-hides-during-quick-open', 'filetree-sticky-clears-on-workspace-close',
     'all-input-sha256-unchanged',
 ]
 

@@ -62,6 +62,12 @@
         <Style Selector="Border.recent-row:pointerover Button.recent-remove, Border.recent-row Button.recent-remove:focus-visible, Border.recent-row Button.recent-remove:pointerover">
             <Setter Property="Opacity" Value="1" />
         </Style>
+        <Style Selector="Border.filetree-sticky-row">
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="Border.filetree-sticky-row:pointerover">
+            <Setter Property="Background" Value="{DynamicResource InkButtonHoverBackground}" />
+        </Style>
         <Style Selector="TextBlock.git-badge.git-added">
             <Setter Property="Foreground" Value="{DynamicResource GitAddedBrush}" />
         </Style>
@@ -291,6 +297,7 @@
                         <ListBox.Styles>
                             <Style Selector="ListBoxItem">
                                 <Setter Property="Padding" Value="4,0" />
+                                <Setter Property="Height" Value="22" />
                                 <Setter Property="MinHeight" Value="22" />
                                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                             </Style>
@@ -328,6 +335,16 @@
                             </DataTemplate>
                         </ListBox.ItemTemplate>
                         </ListBox>
+                        <Border x:Name="FileTreeStickyScrollHeader"
+                                IsVisible="False"
+                                VerticalAlignment="Top"
+                                ClipToBounds="True"
+                                Background="{DynamicResource PanelBackground}"
+                                BorderBrush="{DynamicResource SystemControlHighlightListAccentMediumBrush}"
+                                BorderThickness="0,0,0,1"
+                                BoxShadow="{DynamicResource CardShadow}">
+                            <StackPanel x:Name="FileTreeStickyScrollRows" />
+                        </Border>
                         <ListBox x:Name="QuickOpenResultsList"
                                  IsVisible="{Binding QuickFileOpen.IsFilterActive}"
                                  IsEnabled="{Binding QuickFileOpen.CanInteract}"
