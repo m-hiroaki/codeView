@@ -1,6 +1,6 @@
 # 12 Git 連携 Phase 4（安全ガード付きローカルブランチ切替・詳細設計済 #94）
 
-[索引](README.md) / 関連：[Git 連携基盤・Phase 1](09-git.md)、[Git 履歴・過去リビジョン（Phase 2 実装済）](10-git-history.md)、[Git Diff ビューア（Phase 3 実装済）](11-git-diff.md)、[契約・予算](01-contracts.md)、[起動・操作・画面状態](02-runtime-ui.md)、[ファイル・文字コード・ツリー](03-files-tree.md)、[本文・タブ・表示](04-documents-tabs.md)、[試験・性能評価](08-validation.md) / 上位：[基本設計 07 Git 連携（Phase 4）](../basic-design/07-git-integration.md#6-phase-4安全ガード付きローカルブランチ切替実装済-94)、[アーキテクチャ設計 2・3・7・8・13 章](../architecture.md)、[Issue #94](https://github.com/m-hiroaki/codeView/issues/94)
+[索引](README.md) / 関連：[Git 連携基盤・Phase 1](09-git.md)、[Git 履歴・過去リビジョン（Phase 2 実装済）](10-git-history.md)、[Git Diff ビューア（Phase 3 実装済）](11-git-diff.md)、[契約・予算](01-contracts.md)、[起動・操作・画面状態](02-runtime-ui.md)、[ファイル・文字コード・ツリー](03-files-tree.md)、[本文・タブ・表示](04-documents-tabs.md)、[試験・性能評価](08-validation.md) / 上位：[基本設計 07 Git 連携（Phase 4）](../basic-design/07-git-integration.md#6-phase-4安全ガード付きローカルブランチ切替)、[アーキテクチャ設計 2・3・7・8・13 章](../architecture.md)、[Issue #94](https://github.com/m-hiroaki/codeView/issues/94)
 
 本書は Git 連携 Phase 4（安全ガード付きローカルブランチ切替）の詳細仕様・内部契約・多層安全ガード・非 Kill 書き込み実行経路・8 段階排他フロー・切替後再同期・UI 統合規則を定義する。Phase 1（[#91](https://github.com/m-hiroaki/codeView/issues/91) / PR #95）の `CodeView.Git` 実行基盤、Phase 2（[#92](https://github.com/m-hiroaki/codeView/issues/92) / PR #96）の履歴パネル・複合タブキー、および Phase 3（[#93](https://github.com/m-hiroaki/codeView/issues/93) / PR #97）の Diff ビューア・`GIT_NO_LAZY_FETCH=1` を前提とし、型名・メソッド署名は実装用の C# 内部設計であって外部公開 API ではない。
 

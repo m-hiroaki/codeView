@@ -1,8 +1,8 @@
-[索引](README.md) / 関連：[06 定義ジャンプ・参照探索](06-navigation.md), [02 起動・操作・画面状態](02-runtime-ui.md), [03 ファイル・文字コード・ツリー](03-files-tree.md), [07 設定・配布](07-settings-distribution.md), [12 Git 連携 Phase 4](12-git-branch-switch.md) / 上位：[基本設計 06 仮想 compile_commands.json](../basic-design/06-search-and-navigation.md#7-仮想-compile_commandsjson-自動生成tier-1127実装済), Issue #127
+[索引](README.md) / 関連：[06 定義ジャンプ・参照探索](06-navigation.md), [02 起動・操作・画面状態](02-runtime-ui.md), [03 ファイル・文字コード・ツリー](03-files-tree.md), [07 設定・配布](07-settings-distribution.md), [12 Git 連携 Phase 4](12-git-branch-switch.md) / 上位：[基本設計 06 仮想 compile_commands.json](../basic-design/06-search-and-navigation.md#7-仮想-compile_commandsjson-自動生成tier-1), Issue #127
 
 # 15. C/C++ 向け仮想 compile_commands.json 自動生成（Tier 1 設計案 #127）
 
-本書は、公式な `compile_commands.json` を持たない C/C++ プロジェクトにおいて、同梱 `clangd` による高精度な定義ジャンプ・参照検索（および将来の #126 Call Hierarchy）を 1 クリックで利用可能にする「仮想 `compile_commands.json` 自動生成（Tier 1）」の内部詳細設計を定義する。[基本設計 06 仮想 compile_commands.json](../basic-design/06-search-and-navigation.md#7-仮想-compile_commandsjson-自動生成tier-1127実装済) の確定方針および基本設計レビュー指摘事項 6 件を反映している。
+本書は、公式な `compile_commands.json` を持たない C/C++ プロジェクトにおいて、同梱 `clangd` による高精度な定義ジャンプ・参照検索（および将来の #126 Call Hierarchy）を 1 クリックで利用可能にする「仮想 `compile_commands.json` 自動生成（Tier 1）」の内部詳細設計を定義する。[基本設計 06 仮想 compile_commands.json](../basic-design/06-search-and-navigation.md#7-仮想-compile_commandsjson-自動生成tier-1) の確定方針および基本設計レビュー指摘事項 6 件を反映している。
 
 ---
 

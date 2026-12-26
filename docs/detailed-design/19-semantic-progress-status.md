@@ -3,7 +3,7 @@
 | 項目 | 内容 |
 | --- | --- |
 | 関連 Issue | [#151 ステータスバーに clangd 索引作成中・Roslyn プロジェクト読込中の状態を軽量表示する](https://github.com/m-hiroaki/codeView/issues/151) |
-| 上位文書 | [基本設計書 06 意味解析の進行中ステータス表示](../basic-design/06-search-and-navigation.md#9-意味解析の進行中ステータス表示151実装済)・[アーキテクチャ設計書](../architecture.md) |
+| 上位文書 | [基本設計書 06 意味解析の進行中ステータス表示](../basic-design/06-search-and-navigation.md#9-意味解析の進行中ステータス表示)・[アーキテクチャ設計書](../architecture.md) |
 | 対象レイヤ | `Navigation/`・`Operations/`・`Presentation/`（新規モジュール・新規 NuGet なし） |
 | 状態 | 設計案（実装・単体試験は未着手） |
 

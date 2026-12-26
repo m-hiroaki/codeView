@@ -1,8 +1,8 @@
-# 07 Git 連携（Phase 1〜4 実装済 #91〜#94）
+# 07 Git 連携
 
 [索引](README.md) / 関連：[02 画面・操作設計・ユースケース](02-ui-and-operations.md)、[03 ワークスペース・ファイル・タブ](03-workspace-files-tabs.md)、[04 エディタ分割](04-split-view.md)、[08 状態・非同期処理・メモリ管理・性能設計](08-runtime-performance.md) / 下位（詳細設計）：[09 Git 連携 Phase 1](../detailed-design/09-git.md)、[10 履歴・過去リビジョン Phase 2](../detailed-design/10-git-history.md)、[11 Diff ビューア Phase 3](../detailed-design/11-git-diff.md)、[12 ブランチ切替 Phase 4](../detailed-design/12-git-branch-switch.md)
 
-コードリーディング時の文脈把握を補助するため、完全読み取り専用・完全オフラインの範囲で Git 情報を表示する（Phase 1: Issue #91 / PR #95 実装済、Phase 2: Issue #92 / PR #96 実装済、Phase 3: Issue #93 実装済）。起動速度・UI 応答・メモリ効率および自動監視なし（[03 外部更新と手動再読み込み](03-workspace-files-tabs.md#4-外部更新と手動再読み込み)）を優先し、起動時には `git` を一切呼び出さない。
+コードリーディング時の文脈把握を補助するため、完全読み取り専用・完全オフラインの範囲で Git 情報を表示する。起動速度・UI 応答・メモリ効率および自動監視なし（[03 外部更新と手動再読み込み](03-workspace-files-tabs.md#4-外部更新と手動再読み込み)）を優先し、起動時には `git` を一切呼び出さない。
 
 ## 1. `git` 実行ファイル検出と OS 固有対策（`GitExecutableResolver`）
 
@@ -45,7 +45,7 @@
 - **オンデマンド簡易 Blame**：ステータスバー右寄りに既定 OFF の `Blame` トグルを配置し、ON 時のみ 250〜350ms デバウンス後に現在行の `著者 · 相対日時 · 短縮ハッシュ 要約`（未コミット行 `00000000...` は「未コミット」）を 1 行表示する（ツールチップで完全日時・コミットメッセージを表示）。同一行への重複リクエストを統合し、取得失敗時はエラーダイアログを出さず表示をクリアする。タブ内に直近最大 32 行の小規模キャッシュを保持し、文書版（世代）が変わったら必ず破棄する（Rename 追跡・`.mailmap`・`.git-blame-ignore-revs` は将来拡張候補）。
 - **テーマカラー（`App.axaml`）**：Dark（Added `#4EA865` / Modified `#D9A441` / Deleted `#D95C5C` / Untracked `#6BA37C`）、Light（Added `#238636` / Modified `#9A6700` / Deleted `#CF222E` / Untracked `#2DA44E`）。
 
-## 4. Phase 2：コミット履歴パネルと過去リビジョンの読み取り専用タブ閲覧（実装済 #92）
+## 4. Phase 2：コミット履歴パネルと過去リビジョンの読み取り専用タブ閲覧
 
 Phase 1 の実行基盤（`GitProcessRunner`・`GitClient`）を拡張し、ワークスペース／単一ファイルのコミット履歴閲覧と、任意コミット時点のファイルを仮想読み取り専用タブで閲覧する機能を追加する（Diff ビューアは Phase 3、ブランチ切替は Phase 4 とする）。
 
@@ -77,7 +77,7 @@ Phase 1 の実行基盤（`GitProcessRunner`・`GitClient`）を拡張し、ワ�
   - **右サイドバーの排他表示と上下リサイズ**：`RightSidebar` 内で `GitHistoryPane` は `SymbolsPane` / `MarkdownContentsPane` / `SearchResultsPane` と排他表示とする（`TrailPane` は独立カードのまま共存可能）。パネル内のコミット一覧（上段）とコミット詳細・変更ファイル一覧（下段）の間には、既存の `RightSidebarHeightSplitter` と同じ構成（1px 区切り線 `Border` ＋ `Classes="reading-splitter"` の `GridSplitter`、`Height="8"`、`ResizeDirection="Rows"`、`ResizeBehavior="PreviousAndNext"`、`Focusable="True"`）を配置し、上下ともに `MinHeight="120"`・初期比率 `1.2* : 1*` とし、調整済み比率をセッション中保持する。
   - **デバウンス・有界キャッシュ**：`このファイル` スコープでの高速タブ切替には **150〜200ms デバウンス**＋先行キャンセル＋直近最大 8 ファイル分の先頭ページ有界キャッシュ（手動リロードで破棄）を適用し、コミット一覧の選択変更（矢印キー連打含む）にも **150ms デバウンス**＋即時キャンセルを適用する。
 
-## 5. Phase 3：Diff ビューア（実装済 #93）
+## 5. Phase 3：Diff ビューア
 
 Phase 1・2 の読み取り専用 CLI 基盤と Git 履歴パネルを発展させ、**Diff ビューア一本化（Side-by-Side 既定＋Unified 切替）** により変更内容を中央コード領域で素早く比較できるようにする。ガター差分クリックのインラインハンクプレビューおよび Pickaxe（`git log -S`）はスコープを絞るため Phase 3 の対象外（別 Issue 送り）とし、Phase 1 の `GitDiffMargin` および `StickyScrollHeader` 連動レイアウトには手を加えない。
 
@@ -107,7 +107,7 @@ Phase 1・2 の読み取り専用 CLI 基盤と Git 履歴パネルを発展さ�
   - **部分クローン（Partial clone）での遅延取得抑止**：`--filter=blob:none` 等の部分クローンでは、ローカルに存在しない Blob を参照する `git diff` / `git show` が Promisor Remote へ遅延取得を試みる可能性がある。Git 共通基盤（2 節）で全コマンドへ設定する環境変数 `GIT_NO_LAZY_FETCH=1` により暗黙のネットワーク通信を抑止し、不足オブジェクト参照時はネットワークへアクセスせず失敗状態（専用ステータス表示）として扱う。
   - **打ち切り・鮮度整合・同時実行予算**：出力上限（`MaxDiffViewerBytes = 4 MiB` または `MaxDiffViewerLines = 50,000 行`）超過時は解析済みハンクまで表示して切り詰めバナーを通知する。作業ツリー Diff では取得前後で `SourceStamp` と `DocumentVersion` を照合し、外部更新による不整合を検知した場合は再取得を案内する。同時実行枠は `GitDiffViewerSlot = 1`（後着優先キャンセル＋`Kill(entireProcessTree: true)`）とし、タイムアウトは `DiffViewerTimeout = 5秒` とする。
 
-## 6. Phase 4：安全ガード付きローカルブランチ切替（実装済 #94）
+## 6. Phase 4：安全ガード付きローカルブランチ切替
 
 別ブランチのコードをシームレスに読み進められるよう、完全オフライン・ソースコード非編集・任意プログラム非実行を維持したうえで、ユーザーの明示操作によるローカルブランチ切替機能を追加する（Q-05 例外規定として要件定義書 4.3・5.4 およびアーキテクチャ設計書 2.1 に明記）。
 
