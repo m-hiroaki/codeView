@@ -592,4 +592,3 @@ sequenceDiagram
 - [詳細設計書](../detailed-design/README.md)：内部契約、状態遷移、アルゴリズム、試験観点
 - [要件定義書](../requirements.md)：要求と制約
 - [ビルド手順](../build.md)：SDK、ビルド、テスト、Native AOT 発行
-- [実装・検証記録](../development-log.md)：実装段階、検証状況、継続課題

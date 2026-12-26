@@ -180,7 +180,7 @@ C/C++では「検索 → C/C++のタグ」から、現在の作業フォルダ�
 
 ### 6.6 Reading Trail
 
-Reading Trailは利用者の開始・停止操作で読んだ分岐を記録する。作業フォルダごとに最大2,000ノードを明示保存し、再起動後も再訪できる。原文ファイルへの書き込みは発生しない。[設計と検証条件](reading-trail-design.md)
+Reading Trailは利用者の開始・停止操作で読んだ分岐を記録する。作業フォルダごとに最大2,000ノードを明示保存し、再起動後も再訪できる。原文ファイルへの書き込みは発生しない。[基本設計](basic-design/06-search-and-navigation.md#10-reading-trail読解経路の記録保存再訪)・[詳細設計](detailed-design/06-navigation.md#91-reading-trail)
 
 ---
 

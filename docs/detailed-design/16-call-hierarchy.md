@@ -578,4 +578,3 @@ UI フレームワーク型（`Avalonia.*`）を一切参照せず、`double` �
 - [02 起動・操作・画面状態](02-runtime-ui.md)：`AppOperations` の処理枠一覧に `_callHierarchySlot` および F12 / F1 優先調停を実装完了時に追記する。
 - [12 Git 連携 Phase 4](12-git-branch-switch.md)：Stage 3（キャンセル）および Stage 4（ドレイン）対象一覧にコール階層枠を実装完了時に追記する。
 - [08 試験・性能評価](08-validation.md)：テスト ID `CH-01`〜`CH-10` の実行結果・性能実測値・Roslyn 受け入れゲート判定結果を実装後に記録する。
-- [実装記録](../development-log.md)：Phase A〜D の実装完了時に進捗・試験結果を追記する。

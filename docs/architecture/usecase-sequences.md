@@ -2,7 +2,7 @@
 
 [索引](README.md) / 関連：[アーキテクチャ設計書](architecture.md)、[アーキテクチャマップ（4+1 ビュー）](architecture-map.md) / 上位：[基本設計書（02 画面・操作設計・ユースケース）](../basic-design/02-ui-and-operations.md)
 
-本書は、[アーキテクチャ設計書](architecture.md) から切り出した起動・横断検索シーケンスと、[基本設計書（02 画面・操作設計・ユースケース）](../basic-design/02-ui-and-operations.md) の「3. ユースケース図」に記載された全11ユースケース、さらに [Reading Trail（`reading-trail-design.md`）](../reading-trail-design.md) を含めた計13シーケンスについて、各コンポーネント間の相互作用と実際の呼び出しメソッド名をまとめた設計資料です。
+本書は、[アーキテクチャ設計書](architecture.md) から切り出した起動・横断検索シーケンスと、[基本設計書（02 画面・操作設計・ユースケース）](../basic-design/02-ui-and-operations.md) の「3. ユースケース図」に記載された全11ユースケース、さらに [Reading Trail](../basic-design/06-search-and-navigation.md#10-reading-trail読解経路の記録保存再訪) を含めた計13シーケンスについて、各コンポーネント間の相互作用と実際の呼び出しメソッド名をまとめた設計資料です。
 
 ## 論理コンポーネントと実装クラスの対応
 

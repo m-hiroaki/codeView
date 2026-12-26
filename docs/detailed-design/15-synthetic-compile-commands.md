@@ -489,4 +489,3 @@ sequenceDiagram
 - [02 起動・操作・画面状態](02-runtime-ui.md)：`AppOperations` の処理枠一覧に `_syntheticDbSlot` を実装完了時に追記する。
 - [12 Git 連携 Phase 4](12-git-branch-switch.md)：Stage 3（キャンセル）および Stage 4（ドレイン）対象一覧に仮想 DB 生成枠を実装完了時に追記する。
 - [08 試験・性能評価](08-validation.md)：テスト ID `SCC-01`〜`SCC-08` の実行結果・性能実測値を実装後に記録する。
-- [実装記録](../development-log.md)：Phase A〜D の実装完了時に進捗・試験結果を追記する。

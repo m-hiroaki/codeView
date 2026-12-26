@@ -13,7 +13,7 @@
 | 性能 | 起動・CPU・描画・検索・メモリ・GC | Release・自己完結型、固定基準機・固定データ |
 | 配布・長時間 | 別PC・Gatekeeper・オフライン・8時間反復 | 実際の発行候補と配布手順 |
 
-各結果に、試験ID、ビルド識別、データ識別、OS・CPU・RAM・ディスク、依存版、設定・予算、手順、期待値、実測値、合否、未実施理由を残す。初期の試験ランナーはNUnitで、`dotnet test codeView.slnx -c Release`を実行する。実装済みの単体・結合試験と部分的なGUI確認は[実装記録](../development-log.md)へ対応付け、未実装の試験・性能・別OSの確認を合格としない。
+各結果に、試験ID、ビルド識別、データ識別、OS・CPU・RAM・ディスク、依存版、設定・予算、手順、期待値、実測値、合否、未実施理由を残す。初期の試験ランナーはNUnitで、`dotnet test codeView.slnx -c Release`を実行する。実装済みの単体・結合試験と部分的なGUI確認は PR・性能ベースライン等へ対応付け、未実装の試験・性能・別OSの確認を合格としない。
 
 [記録テンプレート](../validation/measurement-record.template.json)と[計測手順](../validation/diagnostic-measurements.md)を使い、未取得値はnull/理由として残す。EventPipeとCounterの試験用ホストの結果を、製品のGUI性能やカーネルI/Oの結果と混同しない。[I/O計測](../validation/io-measurements.md)ではAPI読取量とプロセス全体のOSカウンターを別項目にし、Warmの0・取得失敗・ファイル別物理I/Oの未取得を区別する。
 

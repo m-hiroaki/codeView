@@ -179,7 +179,5 @@ build-windows.bat
 - [アーキテクチャ設計書](docs/architecture/architecture.md)
 - [ユースケース別シーケンス図](docs/architecture/usecase-sequences.md)
 - [詳細設計](docs/detailed-design/README.md)
-- [実装計画](docs/implementation-plan.md)
-- [実装・検証記録](docs/development-log.md)
 - [性能評価条件](docs/performance-plan.md)
 - [開発ルール](AGENTS.md)

@@ -7,7 +7,7 @@
 | 上位文書 | [要件定義書](../requirements.md) |
 | 関連設計書 | [アーキテクチャ設計書](../architecture/architecture.md)、[アーキテクチャマップ（4+1 ビュー）](../architecture/architecture-map.md)、[ユースケース別シーケンス図](../architecture/usecase-sequences.md) |
 | 下位文書 | [詳細設計書](../detailed-design/README.md) |
-| 状態 | 第3版（分割構成）。現行実装を反映済み。有界表示の通常採用および最終実機受け入れは継続検証中。詳細は [10 検証設計・実装状況・決定事項](10-validation-and-status.md) および [実装・検証記録](../development-log.md) |
+| 状態 | 第3版（分割構成）。現行実装を反映済み。有界表示の通常採用および最終実機受け入れは継続検証中。詳細は [10 検証設計・実装状況・決定事項](10-validation-and-status.md) |
 
 ## 1. 文書構成
 
@@ -20,7 +20,7 @@
 | [03 ワークスペース・ファイル・タブ・Markdown PDF 出力](03-workspace-files-tabs.md) | 開く処理・文字コード／バイナリ判定・タブ管理・手動再読込・Markdown PDF 出力 | 4.1〜4.4 節・3.4 節 | [03 ファイル・文字コード](../detailed-design/03-files-tree.md)、[04 本文・タブ・表示](../detailed-design/04-documents-tabs.md)、[13 Markdown PDF 出力](../detailed-design/13-markdown-pdf-export.md) |
 | [04 左右 2 ペイン限定のエディタ分割（Split View）](04-split-view.md) | 左右 2 ペイン分割・共有ドキュメントモデル・特殊タブ併用・タブドラッグ移動・順序入れ替え／ドロップ分割 | 4.5 節（4.5.1〜4.5.8） | [17 エディタ分割](../detailed-design/17-split-view.md) |
 | [05 ファイルツリー・クイックファイルオープン](05-file-tree-and-quick-open.md) | 遅延列挙ツリー・除外・リンク規則・クイックファイルオープン | 5 章・5.1 節 | [03 ファイル・文字コード・ツリー](../detailed-design/03-files-tree.md)、[14 クイックファイルオープン](../detailed-design/14-quick-file-open.md) |
-| [06 検索・定義ジャンプ・意味解析・コール階層](06-search-and-navigation.md) | 全文／ファイル内検索・簡易定義／参照・LSP 意味解析・仮想 `compile_commands.json`・コール階層・進行中ステータス表示 | 6.1〜6.6・6.8・6.9・6.11 節 | [05 検索](../detailed-design/05-search.md)、[06 定義・参照](../detailed-design/06-navigation.md)、[15 仮想 DB](../detailed-design/15-synthetic-compile-commands.md)、[16 コール階層](../detailed-design/16-call-hierarchy.md)、[19 進行中表示](../detailed-design/19-semantic-progress-status.md) |
+| [06 検索・定義ジャンプ・意味解析・コール階層](06-search-and-navigation.md) | 全文／ファイル内検索・簡易定義／参照・LSP 意味解析・仮想 `compile_commands.json`・コール階層・進行中ステータス表示・Reading Trail | 6.1〜6.6・6.8・6.9・6.11 節 | [05 検索](../detailed-design/05-search.md)、[06 定義・参照](../detailed-design/06-navigation.md)、[15 仮想 DB](../detailed-design/15-synthetic-compile-commands.md)、[16 コール階層](../detailed-design/16-call-hierarchy.md)、[19 進行中表示](../detailed-design/19-semantic-progress-status.md) |
 | [07 Git 連携](07-git-integration.md) | 実行ファイル検出・安全制約・UI 仕様・Phase 1〜4（状態/差分/Blame・履歴/過去リビジョン・Diff ビューア・ローカルブランチ切替） | 6.7 節（6.7.1〜6.7.6） | [09 Git](../detailed-design/09-git.md)、[10 履歴](../detailed-design/10-git-history.md)、[11 Diff](../detailed-design/11-git-diff.md)、[12 ブランチ切替](../detailed-design/12-git-branch-switch.md) |
 | [08 状態・非同期処理・メモリ管理・性能設計](08-runtime-performance.md) | 主要な論理データ・実行とキャンセル・性能対策とリスク・計測条件・大容量評価・対象リポジトリ規模 | 7・8 章 | [02 起動・操作・画面状態](../detailed-design/02-runtime-ui.md)、[08 試験・性能評価](../detailed-design/08-validation.md) |
 | [09 設定・配布・安全性・エラー・診断ログ](09-settings-distribution-diagnostics.md) | 設定 JSON・アプリ専用保存・配布・安全性／プライバシー・エラー設計・軽量診断ログ出力モード | 9・10 章・6.10 節 | [07 設定・配布](../detailed-design/07-settings-distribution.md)、[18 診断ログ](../detailed-design/18-diagnostic-logging.md) |

@@ -1,6 +1,6 @@
 # 10 検証設計・実装状況・決定事項
 
-[索引](README.md) / 関連：[08 状態・非同期処理・メモリ管理・性能設計](08-runtime-performance.md)、[09 設定・配布・安全性・エラー・診断ログ](09-settings-distribution-diagnostics.md) / 実装記録：[development-log.md](../development-log.md) / 下位（詳細設計）：[08 試験・性能評価](../detailed-design/08-validation.md)
+[索引](README.md) / 関連：[08 状態・非同期処理・メモリ管理・性能設計](08-runtime-performance.md)、[09 設定・配布・安全性・エラー・診断ログ](09-settings-distribution-diagnostics.md) / 下位（詳細設計）：[08 試験・性能評価](../detailed-design/08-validation.md)
 
 ## 1. 検証設計
 
