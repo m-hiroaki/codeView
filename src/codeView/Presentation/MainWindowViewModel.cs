@@ -788,7 +788,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         return (false, await LoadAsync(path, opened, discardFailedTab: fromMarkdown));
     }
 
-    private async Task<string?> OpenFolderAsync(SourcePath path, List<RecentItem>? opened = null, string? selectChildPath = null, bool isSameWorkspaceRefresh = false)
+    private async Task<string?> OpenFolderAsync(SourcePath path, List<RecentItem>? opened = null, string? selectChildPath = null, bool isSameWorkspaceRefresh = false, bool preserveTabs = false)
     {
         var settings = operations.Startup.Settings?.Snapshot;
         if (settings is null || _stopping) return null;
@@ -798,7 +798,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             SetStatus(UiStrings.GitBranchSwitchBlocksWorkspaceChange);
             return UiStrings.GitBranchSwitchBlocksWorkspaceChange;
         }
-        if (WorkspacePath != path.FullPath && !await CanLeaveTrailAsync()) return null;
+        if (!IsSameWorkspacePath(WorkspacePath, path.FullPath) && !await CanLeaveTrailAsync()) return null;
         if (_stopping) return null;
         if (IsBranchSwitchInProgress)
         {
@@ -806,9 +806,12 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             SetStatus(UiStrings.GitBranchSwitchBlocksWorkspaceChange);
             return UiStrings.GitBranchSwitchBlocksWorkspaceChange;
         }
+        var isSameWorkspace = IsSameWorkspacePath(WorkspacePath, path.FullPath);
+        var shouldCloseTabs = !isSameWorkspaceRefresh && !preserveTabs
+            && operations.Workspace is not null && !isSameWorkspace;
         var savedQuickOpenQuery = isSameWorkspaceRefresh && QuickFileOpen.IsFilterActive ? QuickFileOpen.Query : null;
         _treeRevealGeneration = checked(_treeRevealGeneration + 1);
-        if (WorkspacePath != path.FullPath && _jumps is not null)
+        if (!isSameWorkspace && _jumps is not null)
         {
             _jumps = null;
             _jumpIndex = 0;
@@ -823,6 +826,8 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         else
             QuickFileOpen.CancelPendingAndStop();
         ClearGitWorkspaceState();
+        if (shouldCloseTabs)
+            CloseAllTabsForWorkspaceSwitch();
         WorkspaceChanged();
         var result = await work;
         if (_stopping || !ReferenceEquals(operations.Workspace, workspace)) return null;
@@ -861,7 +866,17 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         }
         var previousPath = workspace.RequestedPath.FullPath;
         if (TryGetParentWorkspacePath(previousPath) is not { } parentPath) return;
-        await TrackManualAsync(OpenFolderAsync(SourcePath.Create(parentPath, parentPath), selectChildPath: previousPath));
+        await TrackManualAsync(OpenFolderAsync(SourcePath.Create(parentPath, parentPath), selectChildPath: previousPath, preserveTabs: true));
+    }
+
+    private static bool IsSameWorkspacePath(string? currentWorkspacePath, string targetFullPath)
+    {
+        if (string.IsNullOrEmpty(currentWorkspacePath)) return false;
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return string.Equals(
+            TrimAllEndingDirectorySeparators(currentWorkspacePath),
+            TrimAllEndingDirectorySeparators(targetFullPath),
+            comparison);
     }
 
     internal static string? TryGetParentWorkspacePath(string? workspacePath)
@@ -1517,6 +1532,26 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         if (!HasAnyTabs) operations.ClearSyntaxGrammarCache();
         SyncTabs();
         DisplayActiveTab();
+        if (previousPane != ActivePaneId)
+            ActivePaneChanged?.Invoke(ActivePaneId);
+    }
+
+    private void CloseAllTabsForWorkspaceSwitch()
+    {
+        if (_stopping || !HasAnyTabs) return;
+
+        var previousPane = ActivePaneId;
+        _selectionRow = null;
+        _selectionRequest = null;
+        _selectionMove = null;
+        LeftPane.CancelPendingWork();
+        _rightPane?.CancelPendingWork();
+        LeftPane.InFileSearch.IsVisible = false;
+        if (!_tabManager.CloseAll()) return;
+
+        operations.ClearSyntaxGrammarCache();
+        SyncTabs();
+        DisplayActiveTab(updateStatus: false, activePaneSwitched: previousPane != ActivePaneId);
         if (previousPane != ActivePaneId)
             ActivePaneChanged?.Invoke(ActivePaneId);
     }

@@ -344,13 +344,22 @@ internal sealed class MainWindowViewModelTests
             Assert.That(viewModel.WorkspacePath, Is.EqualTo(Path.Combine(root, "second")));
             Assert.That(viewModel.CanSearchWorkspace, Is.True);
             Assert.That(viewModel.FileTree.Rows, Is.Empty);
+            Assert.That(viewModel.HasTabs, Is.False);
+            Assert.That(viewModel.Document, Is.Null);
+            Assert.That(viewModel.IsEmptyWorkspaceVisible, Is.True);
             viewModel.CloseWorkspace();
             Assert.That(viewModel.HasWorkspace, Is.False);
             Assert.That(viewModel.FileTree.Rows, Is.Empty);
             await viewModel.ActivateTreeRowAsync(row);
             Assert.That(viewModel.CanSearchWorkspace, Is.False);
-            Assert.That(viewModel.Document, Is.SameAs(document));
+            Assert.That(viewModel.Document, Is.Null);
+            await viewModel.OpenFilesAsync([file], OpenOrigin.Menu);
+            var reopenedDocument = viewModel.Document;
+            Assert.That(reopenedDocument, Is.Not.Null);
+            viewModel.CloseWorkspace();
+            Assert.That(viewModel.Document, Is.SameAs(reopenedDocument));
             await viewModel.OpenFilesAsync([root], OpenOrigin.Menu);
+            Assert.That(viewModel.Document, Is.SameAs(reopenedDocument));
             viewModel.CloseFile();
             Assert.That(viewModel.HasWorkspace, Is.True);
         }

@@ -79,14 +79,15 @@ MainWindowViewModelの設定待ちは2秒を維持し、TimeProvider付きの取
 - 正規化・存在・種別確認はワーカーで行い、失敗は当該パス単位で通知する。パス同一性の仕様は[03](03-files-tree.md)に従う。
 - 1回の要求に複数の項目がある場合は、処理終了後に開けなかった項目数と最初の失敗理由をステータスに表示する。後続のフォルダを開かなかった件数も表示する。
 - `OpenFolderAsync`の開始時にWorkspaceEpochとSearchEpochを更新し、旧列挙・共用検索を取消、ツリー・共用結果をクリアする。
-- 新しいルートの直下が読めない場合は失敗状態を表示し、旧ルートへ暗黙に戻さない。既存タブは維持する。
+- 新しいルートの直下が読めない場合は失敗状態を表示し、旧ルートへ暗黙に戻さない。
+- 既にフォルダを開いている状態で別フォルダへ切り替える場合、未保存 Reading Trail 確認およびブランチ切替排他ガードの通過後に `TabManager.CloseAll()` で全ペインのタブを閉じて 1 ペインへ復帰し、本文ハンドル・構文文法キャッシュ・ファイル内検索表示状態・進行中のタブ読込を解放／キャンセルする（確認キャンセルや切替ブロック時はタブを閉じない）。同一フォルダの再読込・開き直し、「1つ上の階層を開く（↑）」（`preserveTabs: true`）、フォルダ未開放からの初回フォルダオープン、および `CloseWorkspace` では既存タブを維持する。
 - 古いフォルダ確認が遅れて完了しても、新しいWorkspaceEpochなら採用しない。新ルートを検索条件へ採用するのは確認成功後とする。
 
 ### 4.1 ルート状態の実装境界
 
 Operationsの`WorkspaceState`は要求パス、解決後パス、設定スナップショット、除外ポリシー、WorkspaceEpoch、ルート寿命の取消Token、直下列挙結果、失敗情報を保持する。状態はLoading/Ready/Failedで、`CanSearch`はReadyかつ取消されていない場合だけ真とする。UIや本文ライブラリの型は保持しない。直下列挙が途中で失敗した場合は取得済み項目を残すが、ルート全体の状態はFailedとし検索を許可しない。空フォルダはReadyである。
 
-設定確定後の共通Openキューから、Filesの`InspectPathAsync`で種別を確認してファイル/フォルダの処理へ渡す。種別確認はメタデータだけを読み、通常ファイルの保証は既存の読取ハンドル検証に委ねる。ファイルとフォルダの寿命は独立させる。ルート切替は本文読込/本文保持を取り消さず、ファイル閉鎖もルートを閉じない。
+設定確定後の共通Openキューから、Filesの`InspectPathAsync`で種別を確認してファイル/フォルダの処理へ渡す。種別確認はメタデータだけを読み、通常ファイルの保証は既存の読取ハンドル検証に委ねる。ファイル閉鎖はルートを閉じない。フォルダ未開放からの初回フォルダオープン・同一フォルダ再読込／開き直し・親フォルダ移動・`CloseWorkspace`ではタブを維持し、フォルダ開放中から別フォルダへ切り替える場合のみ全タブを閉じて本文読込も取り消す。
 
 ルート解決から直下列挙まではツリー処理枠1を保持する。取消できないI/Oが残っている間も解放せず、完了後の世代確認で旧結果を破棄する。再読込も新しいWorkspaceEpochで同じ処理を行う。UIからの再読込・文字コード変更等の手動処理は実行中Taskを集合で追跡し、終了時の`PendingWork`には共通キュー・遅延設定・手動処理を含める。取消受付だけで処理完了と見なさない。
 
@@ -282,7 +283,7 @@ WindowsとmacOSで同じAvalonia `Menu` を使用する。☰を押すか、Alt�
   - 現在の作業フォルダパス `WorkspacePath`（`operations.Workspace?.RequestedPath.FullPath`）に対し、末尾のディレクトリ区切り文字を `Path.TrimEndingDirectorySeparator` で反復除去したうえで `Path.GetDirectoryName` を適用する。
   - フォルダ未開放・空文字、または最上位ルート（macOS/Unix の `/`、Windows のドライブ直下 `C:\` や UNC 共有ルート `\\server\share` など `GetDirectoryName` が空・null または同値を返す場合）では `null` を返し、`CanOpenParentWorkspace == false` として無効化する。
 - **ワークスペース切替と直前子フォルダの選択**:
-  - `OpenParentWorkspaceAsync` は既存の `OpenFolderAsync(parent, selectChildPath: previousPath)` を呼び出す（履歴 `RecentItems` は更新しない）。未保存 Reading Trail の確認（`CanLeaveTrailAsync`）、進行中の検索・列挙・言語サーバー停止、C++ 定義タグ・ジャンプ履歴クリア、既存タブの維持、権限・読取エラー通知はすべて既存の `OpenFolderAsync` 契約に従う。
+  - `OpenParentWorkspaceAsync` は既存の `OpenFolderAsync(parent, selectChildPath: previousPath, preserveTabs: true)` を呼び出す（履歴 `RecentItems` は更新しない）。未保存 Reading Trail の確認（`CanLeaveTrailAsync`）、進行中の検索・列挙・言語サーバー停止、C++ 定義タグ・ジャンプ履歴クリア、権限・読取エラー通知は既存の `OpenFolderAsync` 契約に従い、`preserveTabs: true` により表示中の既存タブは維持する。
   - `FileTree.BindAsync` 完了後（`!_stopping` かつ現在の `Workspace` インスタンスと一致する場合のみ）、`selectChildPath` の末尾区切りを除いたパスとツリー直下ディレクトリ行（`row.Parent is null && !row.IsFile`）を比較し（Windows は大文字小文字を区別しない）、一致行があれば `FileTree.SelectedRow` に設定して `FileTreeList.ScrollIntoView` で表示位置へ合わせる。直前フォルダが除外名や削除等で一覧にない場合はエラーにせず未選択のまま維持する。
 
 ### 7.9 エクスプローラー／Finder で表示

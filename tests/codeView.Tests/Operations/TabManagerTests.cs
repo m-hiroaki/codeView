@@ -437,6 +437,166 @@ internal sealed class TabManagerTests
         Assert.That(preview3.Status, Is.EqualTo(TabStatus.Closed));
     });
 
+    [Test]
+    public void CloseAllClosesReadyLoadingAndFailedTabsAndPreventsResurrection() => SingleThreadTestContext.Run(async () =>
+    {
+        using var load = new Loader();
+        using var slot = new SemaphoreSlim(1);
+        using var tabs = new TabManager(load.Load, slot);
+
+        // Boundary: empty manager returns false without advancing SelectionEpoch.
+        var initialEpoch = tabs.SelectionEpoch;
+        Assert.That(tabs.CloseAll(), Is.False);
+        Assert.That(tabs.SelectionEpoch, Is.EqualTo(initialEpoch));
+
+        var ready = (await tabs.OpenAsync(PathOf("ready.cs"))).Value;
+        var readyHandle = ready.File!.Document;
+        var missingPath = PathOf("missing.cs");
+        var diffRef = new CodeView.Git.GitDiffRef(
+            CodeView.Git.GitDiffTargetKind.WorkingTreeVsHead, "HEAD", null, "HEAD", "ready.cs");
+        var diffTab = tabs.OpenDiffTab(PathOf("ready.cs"), diffRef, isPreview: false)!;
+        _ = missingPath;
+
+        load.HoldFirst = true;
+        var loadingTask = tabs.OpenAsync(PathOf("a.cs"));
+        await load.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var loadingTab = tabs.ActiveTab!;
+        var lateBuilt = load.LastBuilt!;
+        var beforeCloseEpoch = tabs.SelectionEpoch;
+
+        Assert.That(tabs.CloseAll(), Is.True);
+        Assert.Multiple(() =>
+        {
+            Assert.That(tabs.SelectionEpoch, Is.GreaterThan(beforeCloseEpoch));
+            Assert.That(tabs.AllTabs, Is.Empty);
+            Assert.That(tabs.LeftTabs, Is.Empty);
+            Assert.That(tabs.RightTabs, Is.Empty);
+            Assert.That(tabs.ActiveTab, Is.Null);
+            Assert.That(tabs.LeftActiveTab, Is.Null);
+            Assert.That(tabs.RightActiveTab, Is.Null);
+            Assert.That(tabs.ActivePane, Is.EqualTo(EditorPaneId.Left));
+            Assert.That(tabs.IsSplit, Is.False);
+            Assert.That(ready.IsClosed, Is.True);
+            Assert.That(ready.Status, Is.EqualTo(TabStatus.Closed));
+            Assert.That(readyHandle.IsReleased, Is.True);
+            Assert.That(diffTab.IsClosed, Is.True);
+            Assert.That(diffTab.Status, Is.EqualTo(TabStatus.Closed));
+            Assert.That(loadingTab.IsClosed, Is.True);
+            Assert.That(loadingTab.Status, Is.EqualTo(TabStatus.Closed));
+        });
+
+        load.Release.Set();
+        var lateResult = await loadingTask;
+        await tabs.PendingWork;
+        Assert.Multiple(() =>
+        {
+            Assert.That(lateResult.Status, Is.EqualTo(OperationStatus.Cancelled));
+            Assert.That(lateBuilt.Document.IsReleased, Is.True);
+            Assert.That(tabs.AllTabs, Is.Empty);
+            Assert.That(tabs.CloseAll(), Is.False);
+        });
+    });
+
+    [Test]
+    public void CloseAllCollapsesSplitViewAndReleasesSharedAndUniqueDocuments() => SingleThreadTestContext.Run(async () =>
+    {
+        using var load = new Loader();
+        using var slot = new SemaphoreSlim(1);
+        using var tabs = new TabManager(load.Load, slot);
+
+        var leftOnly = (await tabs.OpenAsync(PathOf("left.cs"))).Value;
+        var sharedLeft = (await tabs.OpenAsync(PathOf("shared.cs"))).Value;
+        var sharedRight = tabs.SplitActiveTabToRight()!;
+        var rightOnly = (await tabs.OpenAsync(PathOf("right.cs"), targetPane: EditorPaneId.Right)).Value;
+
+        var leftHandle = leftOnly.File!.Document;
+        var sharedHandle = sharedLeft.File!.Document;
+        var rightHandle = rightOnly.File!.Document;
+
+        Assert.That(tabs.IsSplit, Is.True);
+        Assert.That(tabs.ActivePane, Is.EqualTo(EditorPaneId.Right));
+
+        Assert.That(tabs.CloseAll(), Is.True);
+        Assert.Multiple(() =>
+        {
+            Assert.That(tabs.IsSplit, Is.False);
+            Assert.That(tabs.ActivePane, Is.EqualTo(EditorPaneId.Left));
+            Assert.That(tabs.LeftTabs, Is.Empty);
+            Assert.That(tabs.RightTabs, Is.Empty);
+            Assert.That(tabs.AllTabs, Is.Empty);
+            Assert.That(tabs.LeftActiveTab, Is.Null);
+            Assert.That(tabs.RightActiveTab, Is.Null);
+            Assert.That(leftOnly.IsClosed, Is.True);
+            Assert.That(sharedLeft.IsClosed, Is.True);
+            Assert.That(sharedRight.IsClosed, Is.True);
+            Assert.That(rightOnly.IsClosed, Is.True);
+            Assert.That(leftHandle.IsReleased, Is.True);
+            Assert.That(sharedHandle.IsReleased, Is.True);
+            Assert.That(rightHandle.IsReleased, Is.True);
+        });
+    });
+
+    [Test]
+    public void CloseAllCompletesCleanupEvenWhenCancellationCallbackThrows() => SingleThreadTestContext.Run(async () =>
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        using var slot = new SemaphoreSlim(1);
+        CancellationTokenRegistration cancelHook = default;
+        var callbackFailure = new InvalidOperationException("cancel callback boom");
+        var holdNext = false;
+
+        using var tabs = new TabManager((path, _, ct) =>
+        {
+            var name = Path.GetFileName(path.FullPath);
+            using var builder = new AvaloniaEditDocumentAdapter().CreateBuilder();
+            builder.Append(name.AsMemory());
+            var loaded = new LoadedFile(path, new(name.Length, DateTime.UnixEpoch), "utf-8", builder.Complete());
+            if (holdNext)
+            {
+                cancelHook = ct.Register(() => throw callbackFailure);
+                entered.TrySetResult();
+                release.Wait();
+            }
+            return OperationResult<LoadedFile>.Success(loaded);
+        }, slot);
+
+        var ready = (await tabs.OpenAsync(PathOf("ready.cs"))).Value;
+        var readyHandle = ready.File!.Document;
+        holdNext = true;
+        var loading = tabs.OpenAsync(PathOf("loading.cs"));
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var loadingTab = tabs.ActiveTab!;
+        var queued = tabs.OpenAsync(PathOf("queued.cs"));
+        var queuedTab = tabs.ActiveTab!;
+
+        try
+        {
+            var thrown = Assert.Throws<AggregateException>(() => tabs.CloseAll());
+            Assert.That(thrown!.Flatten().InnerExceptions, Does.Contain(callbackFailure));
+        }
+        finally
+        {
+            release.Set();
+            cancelHook.Dispose();
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(tabs.AllTabs, Is.Empty);
+            Assert.That(tabs.LeftTabs, Is.Empty);
+            Assert.That(tabs.RightTabs, Is.Empty);
+            Assert.That(tabs.ActiveTab, Is.Null);
+            Assert.That(ready.IsClosed, Is.True);
+            Assert.That(readyHandle.IsReleased, Is.True);
+            Assert.That(loadingTab.IsClosed, Is.True);
+            Assert.That(queuedTab.IsClosed, Is.True);
+        });
+        Assert.That((await loading).Status, Is.EqualTo(OperationStatus.Cancelled));
+        Assert.That((await queued).Status, Is.EqualTo(OperationStatus.Cancelled));
+        await tabs.PendingWork;
+    });
+
     private sealed class HoldAfterReadSource(SourcePath path) : ISourceAccess, IDisposable
     {
         private readonly SourceAccess _source = new();

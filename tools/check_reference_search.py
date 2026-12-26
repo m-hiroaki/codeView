@@ -100,6 +100,7 @@ CHECKS = [
     'tab-view-restores-second-search-conditions', 'tab-view-rapid-query-change-then-switch-keeps-current-results',
     'tab-view-reopened-search-uses-last-query', 'tab-view-close-releases-source-and-restores-search',
     'workspace-first-root-search-results', 'workspace-switch-replaces-tree',
+    'workspace-switch-closes-open-tabs',
     'workspace-switch-invalidates-previous-results', 'workspace-old-row-cannot-replace-current-view',
     'workspace-rapid-replacement-publishes-last-search-only', 'workspace-search-uses-new-root', 'search-double-tap-background-does-not-open-selection',
     'search-double-tap-opens-hit-and-selects-text', 'search-double-tap-stale-hit-keeps-document-without-selection',
