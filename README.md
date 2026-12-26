@@ -9,9 +9,9 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/m-hiroaki/codeView?style=for-the-badge&logo=opensourceinitiative&logoColor=white&color=007ec6" alt="License"></a>
   <a href="#native-aot発行"><img src="https://img.shields.io/badge/Platform-Windows%20%2F%20macOS-1f2328?style=for-the-badge" alt="Platform: Windows / macOS"></a>
 </p>
-
 <p>
   <a href="https://github.com/m-hiroaki/codeView"><img src="https://img.shields.io/github/repo-size/m-hiroaki/codeView?style=flat-square&color=007ec6" alt="Repo Size"></a>
+<a href="https://tokei.kojix2.net/github/m-hiroaki/codeView"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Ftokei.kojix2.net%2Fbadge%2Fgithub%2Fm-hiroaki%2FcodeView%2Flines&style=flat-square&label=lines&color=8a2be2" alt="Lines of Code"></a>
   <a href="https://github.com/m-hiroaki/codeView/commits/main"><img src="https://img.shields.io/github/last-commit/m-hiroaki/codeView?style=flat-square&color=44cc11" alt="Last Commit"></a>
   <a href="https://github.com/m-hiroaki/codeView/issues"><img src="https://img.shields.io/github/issues/m-hiroaki/codeView?style=flat-square&color=fe7d37" alt="Open Issues"></a>
 </p>
