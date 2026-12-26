@@ -603,6 +603,7 @@ internal sealed partial class GuiPerformanceProbe
             await CheckMarkdownContentsAsync(root, before, Hash, Require, ct);
             await CheckMarkdownLightboxAsync(root, before, Hash, Require, ct);
             await CheckSymbolsPanelAsync(root, before, Hash, Require, ct);
+            await CheckFileTreeStickyScrollAsync(root, Require, ct);
             Require(before.All(pair => Hash(pair.Key) == pair.Value), "all-input-sha256-unchanged");
             if (Environment.GetEnvironmentVariable("CODEVIEW_CHROME_CAPTURE") == "1")
             {

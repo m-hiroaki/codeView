@@ -135,6 +135,24 @@ PresentationのFileTreeViewModelは展開中の論理ノードだけを、親行
 
 Phase 1（実装済 #91）における Git 管理下の状態バッジ（`!` / `M` / `A` / `D` / `R` / `?`）、未展開フォルダの親ディレクトリ変更ドット（`DirtyFolderRelativePaths`）、サブフォルダ開覧時の相対対応および macOS NFC/NFD UI 補助照合の詳細は [09 Git 連携（7.2 節）](09-git.md#72-ファイルツリーの状態バッジfiletreeviewmodelcs--filetreerow--mainwindowaxaml) を参照する。
 
+### 6.3 ファイルツリーの Sticky Scroll
+
+`Presentation` 層のみで完結させ、`Operations` 層の論理ツリー（`TreeSession` / `TreeNodeState`）・`Files` 層・`Settings` 層の契約は変更しない。ON/OFF 設定は設けず常時有効とする。
+
+- **純粋算出ロジック（`FileTreeStickyScroll`）**:
+  - 仮想化 `ListBox` の行高は `22 DIP`（`ListBoxItem` の `Height="22"` で固定）。
+  - 最大固定行数は `Math.Clamp((int)Math.Floor(viewportHeight * 0.4 / rowHeight), 0, 5)` とし、最大 5 行かつビューポート高さの 40% を上限とする。上限超過時はルート側（外側）から N 階層を表示する。
+  - スロット `k = 0 .. maxLines - 1` について、固定ヘッダー下端基準の `slotTopY = scrollOffsetY + k * rowHeight` および `slotBottomY = slotTopY + rowHeight` が属する行の深さ `k` の展開中祖先を順に確定する（`O(maxLines + depth)`、全行走査・追加 I/O・未展開ノード列挙なし）。
+  - 同一サブツリーが `slotBottomY` 以降にも続く展開中フォルダのみを固定し、空フォルダ・折りたたみ済みフォルダ・ファイル行・境界をまたぐ親は除外する。
+  - 押し出し（1px 単位クリップ）演出は行わず、行単位の即時切替とする。
+- **UI・操作・ライフサイクル（`MainWindow.FileTreeStickyScroll.cs` / `MainWindow.axaml`）**:
+  - `FileTreeList` と同一の `Panel` 内に `FileTreeStickyScrollHeader`（最大 5 スロットを再利用）を重ねて配置し、垂直スクロールバーへの被りは `FileTreeList.Bounds.Width - ScrollViewer.Viewport.Width` の右マージンで回避する。
+  - スロット内の色は `GetResourceObservable(...).ToBinding()` で動的リソースバインドし、Dark / Light テーマ切替に追従させる。前回と同一行配列（`ReferenceEquals`）の場合は再バインドを省略する。
+  - 固定行本体クリックで該当フォルダ行を選択し、親固定行の下に隠れないオフセット（`ComputeJumpScrollOffset`）へスクロールして `FileTreeList` へフォーカスする。展開記号（`⌄`）クリックで該当フォルダを折りたたみ、同様の位置へ可視化する。
+  - 固定ヘッダー上のマウスホイール操作は `ComputeWheelScrollOffset` で `FileTreeList` の `ScrollViewer` へ透過する。
+  - `ScrollIntoView`（`TreeRowRevealed`・`OpenParentWorkspaceAsync`・`←` 親移動）および選択変更時は `ComputeRevealScrollOffset` で固定ヘッダー裏に隠れない位置へ補正する。
+  - クイックファイルオープン表示中（`QuickFileOpen.IsFilterActive`）、ツリー非表示、`Rows.Count == 0`、`Reset`、および `Window.Closed` 時は固定ヘッダーを即時非表示化し、`FileTreeRow.PropertyChanged` 購読をすべて解除して破棄済み行への参照を保持しない。
+
 ## 7. 検索対象の逐次走査
 
 深さ優先で、現在階層の列挙器と戻り先だけを保持する。各階層で子一覧を配列化したり全ファイルをソートしたりしない。列挙器は進入時に作り、退出時に必ず破棄する。深い階層は再帰メソッドのスタックに任せず、明示的なフレーム列で扱う。
@@ -156,5 +174,6 @@ ExclusionPolicyは名前集合を複製し、既定はOrdinal完全一致とす�
 | FT-03 | チャンクをまたぐデコード・CRLF | 1バイトずつ読む、サロゲート・最終CR、検証後の更新・消失 |
 | FT-04 | 遅延展開、除外、名前順 | 空、権限不足、10,000件直下、折りたたみ中の完了、キャッシュ上限±1 |
 | FT-05 | 深さ優先の検索列挙 | 深い階層、枝の失敗、リンク循環、取消時の全列挙器解放 |
+| FT-06 | ファイルツリー Sticky Scroll（1〜3 階層固定・ジャンプ・折りたたみ・ホイール透過） | 空、先頭位置、負オフセット・NaN/Infinity、空展開フォルダ、7 階層・5 行上限、ビューポート 40% 境界、兄弟境界、クイックファイルオープン排他、閉鎖時参照解放 |
 
 文字コード・ファイルI/Oの具体APIは採用.NET版で確認する。[Microsoftのファイル読取資料](https://learn.microsoft.com/en-us/dotnet/standard/io/how-to-read-text-from-a-file)を基礎とし、同資料の全文文字列読込を本設計のストリーム処理へそのまま流用しない。

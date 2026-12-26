@@ -79,6 +79,7 @@ internal sealed partial class MainWindow : Window
             RoutingStrategies.Tunnel, handledEventsToo: true);
         // The list's directional navigation may consume arrows before they bubble.
         this.FindControl<ListBox>("FileTreeList")!.AddHandler(KeyDownEvent, TreeKeyDown, RoutingStrategies.Tunnel);
+        ConfigureFileTreeStickyScroll();
         AddHandler(KeyDownEvent, async (_, key) =>
         {
             if (key.KeyModifiers == jumpModifier && key.Key is Key.Left or Key.Right)
@@ -357,7 +358,7 @@ internal sealed partial class MainWindow : Window
         viewModel.TreeRowRevealed += row =>
         {
             if (!_closing && viewModel.IsTreeVisible && viewModel.FileTree.IsCurrentRow(row))
-                this.FindControl<ListBox>("FileTreeList")!.ScrollIntoView(row);
+                ScrollFileTreeRowIntoView(row);
         };
         var recentStartupGate = args.Length == 0 ? null : new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Opened += async (_, _) =>
@@ -1323,7 +1324,7 @@ internal sealed partial class MainWindow : Window
     {
         await _viewModel.OpenParentWorkspaceAsync();
         if (!_closing && _viewModel.IsTreeVisible && _viewModel.FileTree.SelectedRow is { } selected)
-            this.FindControl<ListBox>("FileTreeList")!.ScrollIntoView(selected);
+            ScrollFileTreeRowIntoView(selected);
     }
 
     private async void OpenParentWorkspaceClicked(object? sender, RoutedEventArgs args) => await RunAsync(OpenParentWorkspaceAsync);
@@ -1397,7 +1398,11 @@ internal sealed partial class MainWindow : Window
             Run(() =>
             {
                 if (row.CanExpand && row.Node.IsExpanded) _viewModel.CollapseTreeRow(row);
-                else if (row.Parent is { } parent) _viewModel.FileTree.SelectedRow = parent;
+                else if (row.Parent is { } parent)
+                {
+                    _viewModel.FileTree.SelectedRow = parent;
+                    ScrollFileTreeRowIntoView(parent);
+                }
             });
         }
     }
