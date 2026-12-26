@@ -310,6 +310,247 @@ internal sealed class MainWindowTabTests
         Assert.That(fixture.Operations.CachedGrammarCount, Is.Zero);
     });
 
+    [Test]
+    public void SwitchingToDifferentFolderClosesAllTabsReleasesDocumentsAndCancelsInFlightLoads() => WithView(async fixture =>
+    {
+        var folderA = Directory.CreateDirectory(Path.Combine(fixture.Root, "folder-a")).FullName;
+        var folderB = Directory.CreateDirectory(Path.Combine(fixture.Root, "folder-b")).FullName;
+        var fileA = Path.Combine(folderA, "a.cs");
+        var fileB = Path.Combine(folderB, "b.cs");
+        var binary = Path.Combine(folderA, "binary.dat");
+        await File.WriteAllTextAsync(fileA, "class A {}");
+        await File.WriteAllTextAsync(fileB, "class B {}");
+        await File.WriteAllBytesAsync(binary, [0, 1, 0, 2]);
+
+        var view = fixture.View;
+        await view.InitializeAsync([folderA, fileA, binary]);
+        var readyHandle = view.Tabs[0].State.File!.Document;
+        Assert.That(view.Tabs, Has.Count.EqualTo(2));
+        Assert.That(view.Tabs[1].State.Status, Is.EqualTo(TabStatus.Failed));
+        view.SelectedTab = view.Tabs[0];
+        view.InFileSearch.IsVisible = true;
+        Assert.That(view.InFileSearch.IsVisible, Is.True);
+        Assert.That(fixture.Operations.CachedGrammarCount, Is.GreaterThan(0));
+
+        fixture.Source.DelaySecond = true;
+        var inFlightOpen = view.OpenFilesAsync([fixture.Second], OpenOrigin.Menu);
+        await fixture.Source.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.That(view.Tabs, Has.Count.EqualTo(3));
+
+        var switchTask = view.OpenFilesAsync([folderB], OpenOrigin.Menu);
+        fixture.Source.Release.Set();
+        await Task.WhenAll(inFlightOpen, switchTask);
+        await view.PendingWork;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(view.WorkspacePath, Is.EqualTo(folderB));
+            Assert.That(view.HasTabs, Is.False);
+            Assert.That(view.Tabs, Is.Empty);
+            Assert.That(view.Document, Is.Null);
+            Assert.That(view.IsEmptyWorkspaceVisible, Is.True);
+            Assert.That(view.IsWelcomeVisible, Is.False);
+            Assert.That(readyHandle.IsReleased, Is.True);
+            Assert.That(fixture.Operations.CachedGrammarCount, Is.Zero);
+        });
+
+        await view.OpenFilesAsync([fileB], OpenOrigin.Menu);
+        Assert.Multiple(() =>
+        {
+            Assert.That(view.Tabs, Has.Count.EqualTo(1));
+            Assert.That(view.FilePath, Is.EqualTo(fileB));
+            Assert.That(view.InFileSearch.IsVisible, Is.False);
+        });
+    });
+
+    [Test]
+    public void SwitchingToDifferentFolderClosesSplitViewAcrossBothPanes() => WithView(async fixture =>
+    {
+        var folderA = Directory.CreateDirectory(Path.Combine(fixture.Root, "split-a")).FullName;
+        var folderB = Directory.CreateDirectory(Path.Combine(fixture.Root, "split-b")).FullName;
+        var view = fixture.View;
+        await view.InitializeAsync([folderA, fixture.First, fixture.Second]);
+
+        Assert.That(view.SplitToRight(), Is.True);
+        Assert.That(view.IsSplit, Is.True);
+        Assert.That(view.ActivePaneId, Is.EqualTo(EditorPaneId.Right));
+
+        var leftHandle = view.LeftPane.Tabs[0].State.File!.Document;
+        var sharedHandle = view.RightPane!.Tabs[0].State.File!.Document;
+        var rightClosed = false;
+        var activePaneChangedToLeft = false;
+        view.RightPaneClosing += _ => rightClosed = true;
+        view.ActivePaneChanged += pane =>
+        {
+            if (pane == EditorPaneId.Left) activePaneChangedToLeft = true;
+        };
+
+        await view.OpenFilesAsync([folderB], OpenOrigin.Menu);
+        await view.PendingWork;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(view.WorkspacePath, Is.EqualTo(folderB));
+            Assert.That(view.IsSplit, Is.False);
+            Assert.That(view.RightPane, Is.Null);
+            Assert.That(view.ActivePaneId, Is.EqualTo(EditorPaneId.Left));
+            Assert.That(view.HasAnyTabs, Is.False);
+            Assert.That(view.Document, Is.Null);
+            Assert.That(view.IsEmptyWorkspaceVisible, Is.True);
+            Assert.That(rightClosed, Is.True);
+            Assert.That(activePaneChangedToLeft, Is.True);
+            Assert.That(leftHandle.IsReleased, Is.True);
+            Assert.That(sharedHandle.IsReleased, Is.True);
+        });
+    });
+
+    [Test]
+    public void BatchDropWithNewFolderClosesOldTabsAndOpensOnlyNewFiles() => WithView(async fixture =>
+    {
+        var folderA = Directory.CreateDirectory(Path.Combine(fixture.Root, "batch-a")).FullName;
+        var folderB = Directory.CreateDirectory(Path.Combine(fixture.Root, "batch-b")).FullName;
+        var fileA = Path.Combine(folderA, "old.cs");
+        var fileB = Path.Combine(folderB, "new.cs");
+        await File.WriteAllTextAsync(fileA, "class Old {}");
+        await File.WriteAllTextAsync(fileB, "class New {}");
+
+        var view = fixture.View;
+        await view.InitializeAsync([folderA, fileA]);
+        var oldHandle = view.SelectedTab!.State.File!.Document;
+
+        await view.OpenFilesAsync([folderB, fileB], OpenOrigin.Drop);
+        await view.PendingWork;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(view.WorkspacePath, Is.EqualTo(folderB));
+            Assert.That(view.Tabs.Select(t => t.FullPath), Is.EqualTo(new[] { fileB }));
+            Assert.That(view.FilePath, Is.EqualTo(fileB));
+            Assert.That(oldHandle.IsReleased, Is.True);
+        });
+    });
+
+    [Test]
+    public void ReopeningSameFolderWithTrailingSeparatorAndRefreshPreserveTabs() => WithView(async fixture =>
+    {
+        var folderA = Directory.CreateDirectory(Path.Combine(fixture.Root, "same-a")).FullName;
+        var view = fixture.View;
+        await view.InitializeAsync([folderA, fixture.First, fixture.Second]);
+        var originalDoc = view.Document;
+
+        await view.OpenFilesAsync([folderA + Path.DirectorySeparatorChar], OpenOrigin.Menu);
+        await view.PendingWork;
+        Assert.Multiple(() =>
+        {
+            Assert.That(view.Tabs, Has.Count.EqualTo(2));
+            Assert.That(view.Document, Is.SameAs(originalDoc));
+        });
+
+        await view.RefreshWorkspaceAsync();
+        await view.PendingWork;
+        Assert.Multiple(() =>
+        {
+            Assert.That(view.Tabs, Has.Count.EqualTo(2));
+            Assert.That(view.Document, Is.SameAs(originalDoc));
+        });
+    });
+
+    [Test]
+    public void CancellingUnsavedTrailConfirmationOnFolderSwitchKeepsWorkspaceAndTabs() => SingleThreadTestContext.Run(async () =>
+    {
+        var root = Directory.CreateTempSubdirectory("codeview-switch-trail-").FullName;
+        var folderA = Directory.CreateDirectory(Path.Combine(root, "trail-a")).FullName;
+        var folderB = Directory.CreateDirectory(Path.Combine(root, "trail-b")).FullName;
+        var fileA = Path.Combine(folderA, "a.cs");
+        await File.WriteAllTextAsync(fileA, "class A {}");
+
+        var access = new SourceAccess();
+        using var operations = new AppOperations(new FileReader(access), new AvaloniaEditDocumentAdapter(), new DirectoryReader(access));
+        var view = new MainWindowViewModel(operations,
+            new SettingsStore(new(Path.Combine(root, "portable.json"), Path.Combine(root, "user.json"))),
+            async () => await Task.Yield(),
+            readingTrailStore: new ReadingTrailStore(Path.Combine(root, "trail")));
+        try
+        {
+            await view.InitializeAsync([folderA, fileA]);
+            var originalDoc = view.Document;
+
+            await view.ToggleTrailRecordingAsync();
+            await view.PendingWork;
+            Assert.That(view.IsTrailRecording, Is.True);
+            view.ConfirmUnsavedTrail = () => Task.FromResult(UnsavedTrailChoice.Cancel);
+
+            await view.OpenFilesAsync([folderB], OpenOrigin.Menu);
+            await view.PendingWork;
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(view.WorkspacePath, Is.EqualTo(folderA));
+                Assert.That(view.Tabs, Has.Count.EqualTo(1));
+                Assert.That(view.Document, Is.SameAs(originalDoc));
+            });
+            view.ConfirmUnsavedTrail = () => Task.FromResult(UnsavedTrailChoice.Discard);
+        }
+        finally
+        {
+            view.Stop();
+            await view.PendingWork;
+            Directory.Delete(root, true);
+        }
+    });
+
+    [Test]
+    public void SwitchingToUnreadableFolderStillClosesOldTabsAndReportsFailure() => SingleThreadTestContext.Run(async () =>
+    {
+        var root = Directory.CreateTempSubdirectory("codeview-switch-fail-").FullName;
+        var folderA = Directory.CreateDirectory(Path.Combine(root, "a")).FullName;
+        var folderB = Directory.CreateDirectory(Path.Combine(root, "b")).FullName;
+        var fileA = Path.Combine(folderA, "a.cs");
+        await File.WriteAllTextAsync(fileA, "class A {}");
+
+        var source = new FailingResolveSource { FailFolder = folderB };
+        using var operations = new AppOperations(new FileReader(source), new AvaloniaEditDocumentAdapter(), new DirectoryReader(source));
+        var view = new MainWindowViewModel(operations, new SettingsStore(new(Path.Combine(root, "portable.json"), Path.Combine(root, "user.json"))),
+            async () => await Task.Yield());
+        try
+        {
+            await view.InitializeAsync([folderA, fileA]);
+            var oldHandle = view.SelectedTab!.State.File!.Document;
+
+            await view.OpenFilesAsync([folderB], OpenOrigin.Menu);
+            await view.PendingWork;
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(view.WorkspacePath, Is.EqualTo(folderB));
+                Assert.That(view.HasTabs, Is.False);
+                Assert.That(view.Document, Is.Null);
+                Assert.That(oldHandle.IsReleased, Is.True);
+                Assert.That(view.Status, Is.EqualTo(string.Format(CodeView.Resources.UiStrings.WorkspaceLoadFailed, CodeView.Resources.UiStrings.PathAccessDenied)));
+            });
+        }
+        finally
+        {
+            view.Stop();
+            await view.PendingWork;
+            Directory.Delete(root, true);
+        }
+    });
+
+    private sealed class FailingResolveSource : ISourceAccess
+    {
+        private readonly SourceAccess _inner = new();
+        public string? FailFolder { get; set; }
+        public OperationResult<FileStream> OpenRead(SourcePath path, CancellationToken ct) => _inner.OpenRead(path, ct);
+        public OperationResult<SourceEntry> InspectPath(SourcePath path, CancellationToken ct) => _inner.InspectPath(path, ct);
+        public OperationResult<SourcePath> ResolveDirectory(SourcePath path, CancellationToken ct) =>
+            FailFolder is not null && string.Equals(path.FullPath, FailFolder, StringComparison.Ordinal)
+                ? OperationResult<SourcePath>.Failure(new(ErrorCode.AccessDenied, path.DisplayPath))
+                : _inner.ResolveDirectory(path, ct);
+        public IEnumerable<SourceEntry> EnumerateChildren(SourcePath path, CancellationToken ct) => _inner.EnumerateChildren(path, ct);
+        public SourceStamp GetStamp(SourcePath path) => _inner.GetStamp(path);
+    }
+
     private static void WithView(Func<Fixture, Task> run) => SingleThreadTestContext.Run(async () =>
     {
         using var fixture = new Fixture();

@@ -15,6 +15,7 @@ internal sealed partial class GuiPerformanceProbe
 {
     private async Task CheckStickyScrollAsync(Action<bool, string> require, CancellationToken ct)
     {
+        _viewModel.CloseWorkspace();
         var folder = Directory.CreateDirectory(_output + ".sticky-input").FullName;
         var path = Path.Combine(folder, "Example.cs");
         var other = Path.Combine(folder, "other.txt");

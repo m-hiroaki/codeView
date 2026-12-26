@@ -1115,28 +1115,31 @@ internal sealed partial class GuiPerformanceProbe
         await File.WriteAllTextAsync(newPath, "WorkspaceMarker", ct);
         inputs.Add(oldPath, hash(oldPath));
         inputs.Add(newPath, hash(newPath));
-        var tabs = _viewModel.Tabs.ToArray();
-        var document = _editor.Document;
         var panel = _viewModel.SearchPanel;
 
         await _viewModel.OpenFilesAsync([oldRoot], OpenOrigin.Menu);
+        await _viewModel.OpenFilesAsync([oldPath], OpenOrigin.Menu);
+        await Frame(ct);
         var oldBranch = _viewModel.FileTree.Rows.Single(row => row.Node.Entry.Path.FullPath == branch.FullName);
         panel.Query = "WorkspaceMarker";
         panel.UseRegex = false;
         await panel.StartAsync().WaitAsync(ct);
         var oldResult = panel.Rows.Single();
-        require(_viewModel.WorkspacePath == oldRoot && oldResult.FullPath == oldPath && panel.CanActivate(oldResult),
+        require(_viewModel.WorkspacePath == oldRoot && _viewModel.Tabs.Count == 1 && _viewModel.FilePath == oldPath
+            && oldResult.FullPath == oldPath && panel.CanActivate(oldResult),
             "workspace-first-root-search-results");
 
         await _viewModel.OpenFilesAsync([newRoot], OpenOrigin.Menu);
         await Frame(ct);
         require(_viewModel.WorkspacePath == newRoot && _viewModel.FileTree.Rows.Single().Path == newPath
             && !_viewModel.FileTree.IsCurrentRow(oldBranch), "workspace-switch-replaces-tree");
+        require(_viewModel.Tabs.Count == 0 && !_viewModel.HasDocument && _editor.Document is null
+            && _viewModel.IsEmptyWorkspaceVisible, "workspace-switch-closes-open-tabs");
         require(panel.Rows.Count == 0 && !panel.CanActivate(oldResult) && _viewModel.CanSearchWorkspace,
             "workspace-switch-invalidates-previous-results");
         await _viewModel.ExpandTreeRowAsync(oldBranch);
         await _viewModel.ActivateSearchResultAsync(oldResult);
-        require(_viewModel.Tabs.SequenceEqual(tabs) && ReferenceEquals(document, _editor.Document)
+        require(_viewModel.Tabs.Count == 0 && _editor.Document is null
             && _viewModel.FileTree.Rows.Count == 1, "workspace-old-row-cannot-replace-current-view");
         await panel.StartAsync().WaitAsync(ct);
         var superseded = panel.CurrentOperation;
@@ -1161,7 +1164,7 @@ internal sealed partial class GuiPerformanceProbe
         await Frame(ct);
         resultList.SelectedItem = currentResult;
         var backgroundTap = await DoubleTapAsync(resultList, ct);
-        require(!backgroundTap.Handled && ReferenceEquals(document, _editor.Document),
+        require(!backgroundTap.Handled && _editor.Document is null,
             "search-double-tap-background-does-not-open-selection");
         var resultContainer = (ListBoxItem)resultList.ContainerFromItem(currentResult)!;
         var snippet = resultContainer.GetVisualDescendants().OfType<TextBlock>().Last();
@@ -1178,16 +1181,16 @@ internal sealed partial class GuiPerformanceProbe
         inputs[newPath] = hash(newPath);
         await DoubleTapAsync(snippet, ct);
         require(_viewModel.FilePath == newPath && _editor.SelectionLength == 0
-            && _viewModel.Status.Contains("再検索") && _editor.Document.Text == "WorkspaceMarker",
+            && _viewModel.Status.Contains("再検索") && _editor.Document?.Text == "WorkspaceMarker",
             "search-double-tap-stale-hit-keeps-document-without-selection");
-        _viewModel.CloseFile();
-        await Frame(ct);
+        var openTabs = _viewModel.Tabs.ToArray();
+        var openDocument = _editor.Document;
 
         _viewModel.CloseWorkspace();
         await Frame(ct);
         require(!_viewModel.HasWorkspace && !_viewModel.CanSearchWorkspace && !panel.CanStart
-            && panel.Rows.Count == 0 && !_viewModel.FileTree.HasRows && _viewModel.Tabs.SequenceEqual(tabs)
-            && ReferenceEquals(document, _editor.Document), "workspace-close-preserves-open-tabs");
+            && panel.Rows.Count == 0 && !_viewModel.FileTree.HasRows && _viewModel.Tabs.SequenceEqual(openTabs)
+            && ReferenceEquals(openDocument, _editor.Document), "workspace-close-preserves-open-tabs");
     }
 
     private async Task CheckTreeLinksAsync(string root, Dictionary<string, string> inputs, Func<string, string> hash,
@@ -1235,11 +1238,11 @@ internal sealed partial class GuiPerformanceProbe
         await OpenSelectedAsync(rows[1]);
         require(_viewModel.FilePath == fileLink && _editor.Document.Text == body && _editor.TextArea.IsFocused,
             "tree-file-link-explicitly-opens");
-        var opened = _editor.Document;
         await _viewModel.OpenFilesAsync([folderLink], OpenOrigin.Menu);
         await Frame(ct);
         require(_viewModel.WorkspacePath == folderLink && rows.Select(row => row.Name).SequenceEqual(["cycle", "source.txt"])
-            && !rows[0].CanExpand && ReferenceEquals(_editor.Document, opened), "tree-folder-link-explicit-root-and-cycle-blocked");
+            && !rows[0].CanExpand && _viewModel.Tabs.Count == 0 && _editor.Document is null,
+            "tree-folder-link-explicit-root-and-cycle-blocked");
         await panel.StartAsync().WaitAsync(ct);
         require(panel.Rows.Single().FullPath == target, "tree-search-resolves-explicit-root");
     }

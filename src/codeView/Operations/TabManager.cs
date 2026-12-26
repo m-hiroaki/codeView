@@ -917,6 +917,60 @@ internal sealed class TabManager : IDisposable
         return true;
     }
 
+    public bool CloseAll()
+    {
+        if (_leftTabs.Count == 0 && _rightTabs.Count == 0)
+            return false;
+
+        var entries = _entries.Values.ToArray();
+        List<Exception>? failures = null;
+
+        try
+        {
+            foreach (var entry in entries)
+            {
+                entry.LoadEpoch = checked(entry.LoadEpoch + 1);
+                try { CancelRequest(entry); }
+                catch (Exception error) { (failures ??= []).Add(error); }
+            }
+        }
+        finally
+        {
+            foreach (var tab in _leftTabs)
+            {
+                tab.IsClosed = true;
+                tab.CurrentDiffHunkIndex = -1;
+            }
+            foreach (var tab in _rightTabs)
+            {
+                tab.IsClosed = true;
+                tab.CurrentDiffHunkIndex = -1;
+            }
+            foreach (var entry in entries)
+            {
+                entry.SetTab(EditorPaneId.Left, null);
+                entry.SetTab(EditorPaneId.Right, null);
+                entry.ReleaseResources();
+            }
+
+            _leftTabs.Clear();
+            _rightTabs.Clear();
+            _entries.Clear();
+            _residentImages.Clear();
+            LeftActiveTab = null;
+            RightActiveTab = null;
+            ActivePane = EditorPaneId.Left;
+            SelectionEpoch = checked(SelectionEpoch + 1);
+        }
+
+        if (failures?.Count == 1)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failures[0]).Throw();
+        if (failures is not null)
+            throw new AggregateException(failures);
+
+        return true;
+    }
+
     private void PromoteRightPaneToLeft(TabState? preferredActive)
     {
         foreach (var rightTab in _rightTabs)
