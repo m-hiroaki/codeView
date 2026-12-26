@@ -1,6 +1,22 @@
+<div align="center">
+
 # codeView
 
 <img src="docs/codeView-icon.png" width="200" height="200" alt="codeView アプリアイコン">
+
+<p>
+  <a href="https://github.com/m-hiroaki/codeView/actions/workflows/test.yml"><img src="https://img.shields.io/github/actions/workflow/status/m-hiroaki/codeView/test.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=BUILD" alt="Build Status"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/m-hiroaki/codeView?style=for-the-badge&logo=opensourceinitiative&logoColor=white&color=007ec6" alt="License"></a>
+  <a href="#native-aot発行"><img src="https://img.shields.io/badge/Platform-Windows%20%2F%20macOS-1f2328?style=for-the-badge" alt="Platform: Windows / macOS"></a>
+</p>
+
+<p>
+  <a href="https://github.com/m-hiroaki/codeView"><img src="https://img.shields.io/github/repo-size/m-hiroaki/codeView?style=flat-square&color=007ec6" alt="Repo Size"></a>
+  <a href="https://github.com/m-hiroaki/codeView/commits/main"><img src="https://img.shields.io/github/last-commit/m-hiroaki/codeView?style=flat-square&color=44cc11" alt="Last Commit"></a>
+  <a href="https://github.com/m-hiroaki/codeView/issues"><img src="https://img.shields.io/github/issues/m-hiroaki/codeView?style=flat-square&color=fe7d37" alt="Open Issues"></a>
+</p>
+
+</div>
 
 codeViewは、WindowsとmacOSでソースコードを読むための軽量な読み取り専用ビューアです。
 ファイルツリーとタブでコードを開き、検索・定義ジャンプ・参照検索・コール階層・ジャンプ履歴・Reading Trailで読み進められます。
