@@ -1,4 +1,4 @@
-# アーキテクチャ設計書 — codeView
+# アーキテクチャ設計書
 
 [索引](README.md) / 関連：[アーキテクチャマップ（4+1 ビュー）](architecture-map.md)、[ユースケース別シーケンス図](usecase-sequences.md)
 

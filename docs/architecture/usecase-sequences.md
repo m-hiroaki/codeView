@@ -1,4 +1,4 @@
-# ユースケース別シーケンス図 — codeView
+# ユースケース別シーケンス図
 
 [索引](README.md) / 関連：[アーキテクチャ設計書](architecture.md)、[アーキテクチャマップ（4+1 ビュー）](architecture-map.md) / 上位：[基本設計書（02 画面・操作設計・ユースケース）](../basic-design/02-ui-and-operations.md)
 
