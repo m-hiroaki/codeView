@@ -5,7 +5,7 @@
 | 作成日 | 2026-10-30（最終更新: 2026-12-26・責務・機能区分ごとに分割整理） |
 | 対象 | Windows / macOS 向けデスクトップアプリ |
 | 上位文書 | [要件定義書](../requirements.md) |
-| 関連設計書 | [アーキテクチャ設計書](../architecture/architecture.md)、[アーキテクチャマップ（4+1 ビュー）](../architecture/architecture-map.md)、[ユースケース別シーケンス図](../architecture/usecase-sequences.md) |
+| 関連設計書 | [画面設計書](../screen-design/README.md)、[アーキテクチャ設計書](../architecture/architecture.md)、[アーキテクチャマップ（4+1 ビュー）](../architecture/architecture-map.md)、[ユースケース別シーケンス図](../architecture/usecase-sequences.md) |
 | 下位文書 | [詳細設計書](../detailed-design/README.md) |
 | 状態 | 第3版（分割構成）。現行実装を反映済み。有界表示の通常採用および最終実機受け入れは継続検証中。詳細は [10 検証設計・実装状況・決定事項](10-validation-and-status.md) |
 
@@ -16,7 +16,7 @@
 | 文書 | 内容・主な定義範囲 | 旧章対応 | 主な対応詳細設計 |
 | --- | --- | --- | --- |
 | [01 目的・適用範囲・全体構成](01-overview.md) | 設計原則・対象外・技術方針・論理構成と依存関係 | 1・2 章 | [01 共通契約・規約](../detailed-design/01-contracts.md) |
-| [02 画面・操作設計・ユースケース](02-ui-and-operations.md) | メインウィンドウ構成・コマンドと有効条件・ユースケース図（将来の画面設計書新設時に 1・2 節を移管予定） | 3.1〜3.3 節 | [02 起動・操作・画面状態](../detailed-design/02-runtime-ui.md) |
+| [02 画面・操作設計・ユースケース](02-ui-and-operations.md) | メインウィンドウ概要・コマンドと有効条件・ユースケース図（個別画面・項目・イベント詳細は [画面設計書](../screen-design/README.md) を参照） | 3.1〜3.3 節 | [02 起動・操作・画面状態](../detailed-design/02-runtime-ui.md) |
 | [03 ワークスペース・ファイル・タブ・Markdown PDF 出力](03-workspace-files-tabs.md) | 開く処理・文字コード／バイナリ判定・タブ管理・手動再読込・Markdown PDF 出力 | 4.1〜4.4 節・3.4 節 | [03 ファイル・文字コード](../detailed-design/03-files-tree.md)、[04 本文・タブ・表示](../detailed-design/04-documents-tabs.md)、[13 Markdown PDF 出力](../detailed-design/13-markdown-pdf-export.md) |
 | [04 左右 2 ペイン限定のエディタ分割（Split View）](04-split-view.md) | 左右 2 ペイン分割・共有ドキュメントモデル・特殊タブ併用・タブドラッグ移動・順序入れ替え／ドロップ分割 | 4.5 節（4.5.1〜4.5.8） | [17 エディタ分割](../detailed-design/17-split-view.md) |
 | [05 ファイルツリー・クイックファイルオープン](05-file-tree-and-quick-open.md) | 遅延列挙ツリー・除外・リンク規則・クイックファイルオープン | 5 章・5.1 節 | [03 ファイル・文字コード・ツリー](../detailed-design/03-files-tree.md)、[14 クイックファイルオープン](../detailed-design/14-quick-file-open.md) |
@@ -30,9 +30,9 @@
 
 - **要件定義書（[requirements.md](../requirements.md)）**：プロダクト要件（F-01〜F-09、Q-01〜Q-08）と【仮定】項目を定義する。
 - **基本設計書（本ディレクトリ）**：要件に基づく画面・機能・処理構成・主要データ・非同期処理・性能・配布・検証の基本方針を定義する。メソッド署名、パッケージ構成、内部データの詳細は詳細設計書で定める。
+- **画面設計書（[screen-design/README.md](../screen-design/README.md)）**：全画面一覧、画面遷移図、実機スクリーンショット付きの画面レイアウト、画面項目定義、入出力一覧、画面イベント仕様を定義する。
 - **アーキテクチャ設計書（[architecture.md](../architecture/architecture.md)）・アーキテクチャマップ（[architecture-map.md](../architecture/architecture-map.md)）**：品質特性、レイヤ構造、依存方向ルール、実行枠・資源管理を定義する。
 - **詳細設計書（[detailed-design/README.md](../detailed-design/README.md)）**：実装単位の内部型・状態機械・予算・テスト ID を定義する。
-- **将来の画面設計書との役割分担**：将来の画面設計書の新設時、[02 画面・操作設計・ユースケース](02-ui-and-operations.md) の「1. メインウィンドウ」「2. コマンドと有効条件」等の画面・UI 仕様を画面設計書へ移管予定である。
 
 ## 3. 要件対応表
 

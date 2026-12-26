@@ -1,8 +1,8 @@
 # 02 画面・操作設計・ユースケース
 
-[索引](README.md) / 関連：[03 ワークスペース・ファイル・タブ](03-workspace-files-tabs.md)、[04 エディタ分割](04-split-view.md)、[05 ファイルツリー](05-file-tree-and-quick-open.md)、[06 検索・定義ジャンプ・意味解析・コール階層](06-search-and-navigation.md)、[07 Git 連携](07-git-integration.md) / シーケンス図：[usecase-sequences.md](../architecture/usecase-sequences.md) / 下位（詳細設計）：[02 起動・操作・画面状態](../detailed-design/02-runtime-ui.md)
+[索引](README.md) / 関連：[画面設計書](../screen-design/README.md)、[03 ワークスペース・ファイル・タブ](03-workspace-files-tabs.md)、[04 エディタ分割](04-split-view.md)、[05 ファイルツリー](05-file-tree-and-quick-open.md)、[06 検索・定義ジャンプ・意味解析・コール階層](06-search-and-navigation.md)、[07 Git 連携](07-git-integration.md) / シーケンス図：[usecase-sequences.md](../architecture/usecase-sequences.md) / 下位（詳細設計）：[02 起動・操作・画面状態](../detailed-design/02-runtime-ui.md)
 
-> **今後の整理予定**：画面設計書の新設時に、本章の「1. メインウィンドウ」「2. コマンドと有効条件」等の画面・UI 仕様を画面設計書へ移管予定。
+> **画面設計書との役割分担**：全画面一覧・画面遷移図・実機スクリーンショット付きの画面レイアウト・画面項目定義・入出力一覧・画面イベント仕様は [画面設計書](../screen-design/README.md) を正とする。本章では全体構成の要約とユースケース図を保持する。
 
 ## 1. メインウィンドウ
 
