@@ -131,7 +131,7 @@ internal static class ArchitectureRuleSet
             .Should()
             .NotDependOnAnyTypesThat()
             .ResideInNamespaceMatching(MultiModuleNamespacePattern(rootNamespace, forbidden))
-            .Because($"{sourceModule} は許可された内部モジュール（{FormatList(allowed)}）以外へ依存してはならない（docs/architecture.md §3 / docs/architecture-map.md §1）");
+            .Because($"{sourceModule} は許可された内部モジュール（{FormatList(allowed)}）以外へ依存してはならない（docs/architecture/architecture.md §3 / docs/architecture/architecture-map.md §1）");
     }
 
     public static IArchRule CreateForbiddenExternalNamespaceRule(
@@ -145,7 +145,7 @@ internal static class ArchitectureRuleSet
             .Should()
             .NotDependOnAnyTypesThat()
             .ResideInNamespaceMatching(forbiddenNamespacePattern)
-            .Because($"{sourceModule} は {libraryLabel} へ依存してはならない（docs/architecture.md §3.2 / §3.3）");
+            .Because($"{sourceModule} は {libraryLabel} へ依存してはならない（docs/architecture/architecture.md §3.2 / §3.3）");
 
     public static IArchRule CreateForbiddenUiConcreteTypesRule(string rootNamespace, string sourceModule) =>
         Types()
@@ -154,7 +154,7 @@ internal static class ArchitectureRuleSet
             .Should()
             .NotDependOnAnyTypesThat()
             .HaveNameMatching(UiConcreteTypeNamePattern)
-            .Because($"{sourceModule} は MainWindow / MainWindowViewModel などの画面具体型へ依存してはならない（docs/architecture.md §3.3）");
+            .Because($"{sourceModule} は MainWindow / MainWindowViewModel などの画面具体型へ依存してはならない（docs/architecture/architecture.md §3.3）");
 
     private static string FormatList(string[] modules) =>
         modules.Length == 0 ? "なし" : string.Join(", ", modules);

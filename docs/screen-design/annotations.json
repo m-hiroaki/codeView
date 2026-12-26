@@ -1,0 +1,1580 @@
+{
+  "images": [
+    {
+      "output": "00-common-chrome.png",
+      "mode": "strips",
+      "source": "images/raw/04-main-code-and-symbols.png",
+      "pad_x": 32,
+      "canvas_height": 330,
+      "strips": [
+        {
+          "label": "SC-0001  Title Bar (ChromeHeader)",
+          "label_y": 16,
+          "crop_y": [
+            0,
+            42
+          ],
+          "paste_y": 52,
+          "items": [
+            {
+              "num": 1,
+              "id": "CM-001",
+              "box": [
+                84,
+                5,
+                108,
+                35
+              ],
+              "badge": [
+                96,
+                70
+              ],
+              "leader": "bottom"
+            },
+            {
+              "num": 2,
+              "id": "CM-002",
+              "box": [
+                112,
+                5,
+                144,
+                35
+              ],
+              "badge": [
+                138,
+                70
+              ],
+              "leader": "bottom"
+            },
+            {
+              "num": 3,
+              "id": "CM-003",
+              "box": [
+                150,
+                7,
+                502,
+                33
+              ],
+              "badge": [
+                326,
+                70
+              ],
+              "leader": "bottom"
+            },
+            {
+              "num": 4,
+              "id": "CM-004",
+              "box": [
+                1648,
+                5,
+                1692,
+                35
+              ],
+              "badge": [
+                1656,
+                70
+              ],
+              "leader": "bottom"
+            },
+            {
+              "num": 5,
+              "id": "CM-005",
+              "box": [
+                1698,
+                5,
+                1776,
+                35
+              ],
+              "badge": [
+                1737,
+                70
+              ],
+              "leader": "bottom"
+            },
+            {
+              "num": 6,
+              "id": "CM-007",
+              "box": [
+                1784,
+                5,
+                1824,
+                35
+              ],
+              "badge": [
+                1804,
+                70
+              ],
+              "leader": "bottom"
+            },
+            {
+              "num": 7,
+              "id": "CM-008",
+              "box": [
+                1836,
+                5,
+                1876,
+                35
+              ],
+              "badge": [
+                1856,
+                70
+              ],
+              "leader": "bottom"
+            },
+            {
+              "num": 8,
+              "id": "CM-009",
+              "box": [
+                1886,
+                5,
+                1916,
+                35
+              ],
+              "badge": [
+                1902,
+                70
+              ],
+              "leader": "bottom"
+            }
+          ]
+        },
+        {
+          "label": "SC-0001  Status Bar (StatusBar)",
+          "label_y": 172,
+          "crop_y": [
+            1016,
+            1051
+          ],
+          "paste_y": 208,
+          "items": [
+            {
+              "num": 9,
+              "id": "CM-020",
+              "box": [
+                6,
+                5,
+                84,
+                31
+              ],
+              "badge": [
+                45,
+                64
+              ],
+              "leader": "bottom"
+            },
+            {
+              "num": 10,
+              "id": "CM-021",
+              "box": [
+                92,
+                5,
+                232,
+                31
+              ],
+              "badge": [
+                162,
+                64
+              ],
+              "leader": "bottom"
+            },
+            {
+              "num": 11,
+              "id": "CM-026",
+              "box": [
+                1736,
+                5,
+                1780,
+                31
+              ],
+              "badge": [
+                1758,
+                64
+              ],
+              "leader": "bottom"
+            },
+            {
+              "num": 12,
+              "id": "CM-027",
+              "box": [
+                1788,
+                5,
+                1856,
+                31
+              ],
+              "badge": [
+                1822,
+                64
+              ],
+              "leader": "bottom"
+            },
+            {
+              "num": 13,
+              "id": "CM-028",
+              "box": [
+                1864,
+                5,
+                1910,
+                31
+              ],
+              "badge": [
+                1887,
+                64
+              ],
+              "leader": "bottom"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "output": "01-welcome.png",
+      "mode": "full",
+      "source": "images/raw/01-welcome.png",
+      "badge_radius": 16,
+      "items": [
+        {
+          "num": 1,
+          "id": "WL-001",
+          "box": [
+            500,
+            412,
+            700,
+            466
+          ],
+          "badge": [
+            468,
+            439
+          ],
+          "leader": "left"
+        },
+        {
+          "num": 2,
+          "id": "WL-002",
+          "box": [
+            448,
+            488,
+            738,
+            536
+          ],
+          "badge": [
+            416,
+            512
+          ],
+          "leader": "left"
+        },
+        {
+          "num": 3,
+          "id": "WL-003",
+          "box": [
+            448,
+            548,
+            738,
+            596
+          ],
+          "badge": [
+            416,
+            572
+          ],
+          "leader": "left"
+        },
+        {
+          "num": 4,
+          "id": "WL-004",
+          "box": [
+            448,
+            614,
+            616,
+            644
+          ],
+          "badge": [
+            416,
+            629
+          ],
+          "leader": "left"
+        },
+        {
+          "num": 5,
+          "id": "WL-005",
+          "box": [
+            1438,
+            336,
+            1510,
+            366
+          ],
+          "badge": [
+            1474,
+            304
+          ],
+          "leader": "top"
+        },
+        {
+          "num": 6,
+          "id": "WL-006",
+          "box": [
+            870,
+            370,
+            1510,
+            484
+          ],
+          "badge": [
+            1544,
+            427
+          ],
+          "leader": "right"
+        },
+        {
+          "num": 7,
+          "id": "WL-007",
+          "box": [
+            870,
+            496,
+            1510,
+            710
+          ],
+          "badge": [
+            1544,
+            603
+          ],
+          "leader": "right"
+        }
+      ]
+    },
+    {
+      "output": "02-empty-workspace.png",
+      "mode": "full",
+      "source": "images/raw/02-empty-workspace.png",
+      "badge_radius": 16,
+      "items": [
+        {
+          "num": 1,
+          "id": "EW-001",
+          "box": [
+            954,
+            458,
+            1244,
+            504
+          ],
+          "badge": [
+            920,
+            481
+          ],
+          "leader": "left"
+        },
+        {
+          "num": 2,
+          "id": "EW-002",
+          "box": [
+            954,
+            514,
+            1244,
+            560
+          ],
+          "badge": [
+            920,
+            537
+          ],
+          "leader": "left"
+        },
+        {
+          "num": 3,
+          "id": "EW-003",
+          "box": [
+            954,
+            570,
+            1244,
+            616
+          ],
+          "badge": [
+            920,
+            593
+          ],
+          "leader": "left"
+        },
+        {
+          "num": 4,
+          "id": "EW-004",
+          "box": [
+            954,
+            634,
+            1244,
+            678
+          ],
+          "badge": [
+            920,
+            656
+          ],
+          "leader": "left"
+        }
+      ]
+    },
+    {
+      "output": "03-file-tree.png",
+      "mode": "full",
+      "source": "images/raw/02-empty-workspace.png",
+      "badge_radius": 15,
+      "items": [
+        {
+          "num": 1,
+          "id": "FT-001",
+          "box": [
+            188,
+            48,
+            214,
+            74
+          ],
+          "badge": [
+            156,
+            61
+          ],
+          "leader": "left"
+        },
+        {
+          "num": 2,
+          "id": "FT-002",
+          "box": [
+            218,
+            48,
+            266,
+            74
+          ],
+          "badge": [
+            306,
+            61
+          ],
+          "leader": "right"
+        },
+        {
+          "num": 3,
+          "id": "FT-003",
+          "box": [
+            8,
+            78,
+            268,
+            114
+          ],
+          "badge": [
+            306,
+            96
+          ],
+          "leader": "right"
+        },
+        {
+          "num": 4,
+          "id": "FT-005",
+          "box": [
+            8,
+            120,
+            268,
+            1012
+          ],
+          "badge": [
+            306,
+            260
+          ],
+          "leader": "right"
+        }
+      ]
+    },
+    {
+      "output": "03-quick-open.png",
+      "mode": "full",
+      "source": "images/raw/03-quick-open.png",
+      "badge_radius": 15,
+      "items": [
+        {
+          "num": 1,
+          "id": "QO-001",
+          "box": [
+            8,
+            78,
+            240,
+            114
+          ],
+          "badge": [
+            124,
+            58
+          ],
+          "leader": "top"
+        },
+        {
+          "num": 2,
+          "id": "QO-002",
+          "box": [
+            244,
+            80,
+            268,
+            112
+          ],
+          "badge": [
+            304,
+            96
+          ],
+          "leader": "right"
+        },
+        {
+          "num": 3,
+          "id": "QO-004",
+          "box": [
+            8,
+            118,
+            268,
+            956
+          ],
+          "badge": [
+            304,
+            240
+          ],
+          "leader": "right"
+        }
+      ]
+    },
+    {
+      "output": "04-main-code.png",
+      "mode": "full",
+      "source": "images/raw/04-main-code-and-symbols.png",
+      "badge_radius": 18,
+      "items": [
+        {
+          "num": 1,
+          "id": "ED-001",
+          "box": [
+            284,
+            41,
+            1510,
+            72
+          ],
+          "badge": [
+            470,
+            56
+          ]
+        },
+        {
+          "num": 2,
+          "id": "ED-004",
+          "box": [
+            284,
+            150,
+            1592,
+            1014
+          ],
+          "badge": [
+            1562,
+            180
+          ]
+        }
+      ]
+    },
+    {
+      "output": "05-split-view.png",
+      "mode": "full",
+      "source": "images/raw/05-split-view.png",
+      "badge_radius": 18,
+      "items": [
+        {
+          "num": 1,
+          "id": "ED-001",
+          "box": [
+            284,
+            41,
+            1912,
+            72
+          ],
+          "badge": [
+            470,
+            56
+          ]
+        },
+        {
+          "num": 2,
+          "id": "ED-004",
+          "box": [
+            284,
+            74,
+            1094,
+            1014
+          ],
+          "badge": [
+            1062,
+            108
+          ]
+        },
+        {
+          "num": 3,
+          "id": "ED-005",
+          "box": [
+            1098,
+            41,
+            1110,
+            1014
+          ],
+          "badge": [
+            1104,
+            520
+          ]
+        }
+      ]
+    },
+    {
+      "output": "06-markdown-preview-and-toc.png",
+      "mode": "full",
+      "source": "images/raw/06-markdown-preview-and-toc.png",
+      "badge_radius": 18,
+      "items": [
+        {
+          "num": 1,
+          "id": "MD-001",
+          "box": [
+            284,
+            72,
+            1574,
+            1014
+          ],
+          "badge": [
+            1544,
+            104
+          ]
+        },
+        {
+          "num": 2,
+          "id": "MC-001",
+          "box": [
+            1586,
+            41,
+            1914,
+            1014
+          ],
+          "badge": [
+            1886,
+            62
+          ]
+        }
+      ]
+    },
+    {
+      "output": "07-markdown-pdf-preview.png",
+      "mode": "full",
+      "source": "images/raw/07-markdown-pdf-preview.png",
+      "badge_radius": 16,
+      "items": [
+        {
+          "num": 1,
+          "id": "MP-001",
+          "box": [
+            546,
+            182,
+            726,
+            218
+          ],
+          "badge": [
+            496,
+            200
+          ],
+          "leader": "left"
+        },
+        {
+          "num": 2,
+          "id": "MP-002",
+          "box": [
+            1178,
+            182,
+            1380,
+            218
+          ],
+          "badge": [
+            1426,
+            200
+          ],
+          "leader": "right"
+        },
+        {
+          "num": 3,
+          "id": "MP-003",
+          "box": [
+            556,
+            238,
+            1364,
+            886
+          ],
+          "badge": [
+            1426,
+            520
+          ],
+          "leader": "right"
+        },
+        {
+          "num": 4,
+          "id": "MP-004",
+          "box": [
+            540,
+            896,
+            712,
+            928
+          ],
+          "badge": [
+            496,
+            912
+          ],
+          "leader": "left"
+        },
+        {
+          "num": 5,
+          "id": "MP-005",
+          "box": [
+            1144,
+            892,
+            1380,
+            932
+          ],
+          "badge": [
+            1426,
+            912
+          ],
+          "leader": "right"
+        }
+      ]
+    },
+    {
+      "output": "08-image-viewer.png",
+      "mode": "full",
+      "source": "images/raw/08-image-viewer.png",
+      "badge_radius": 16,
+      "items": [
+        {
+          "num": 1,
+          "id": "IM-001",
+          "box": [
+            834,
+            252,
+            1366,
+            788
+          ],
+          "badge": [
+            1410,
+            520
+          ],
+          "leader": "right"
+        },
+        {
+          "num": 2,
+          "id": "IM-002",
+          "box": [
+            958,
+            964,
+            1060,
+            998
+          ],
+          "badge": [
+            1009,
+            922
+          ],
+          "leader": "top"
+        },
+        {
+          "num": 3,
+          "id": "IM-003",
+          "box": [
+            1070,
+            964,
+            1148,
+            998
+          ],
+          "badge": [
+            1109,
+            922
+          ],
+          "leader": "top"
+        },
+        {
+          "num": 4,
+          "id": "IM-004",
+          "box": [
+            1156,
+            964,
+            1244,
+            998
+          ],
+          "badge": [
+            1200,
+            922
+          ],
+          "leader": "top"
+        }
+      ]
+    },
+    {
+      "output": "09-search-and-trail.png",
+      "mode": "full",
+      "source": "images/raw/09-search-and-trail.png",
+      "badge_radius": 15,
+      "items": [
+        {
+          "num": 1,
+          "id": "SR-001",
+          "box": [
+            1884,
+            536,
+            1912,
+            562
+          ],
+          "badge": [
+            1898,
+            504
+          ],
+          "leader": "top"
+        },
+        {
+          "num": 2,
+          "id": "SR-002",
+          "box": [
+            1598,
+            566,
+            1912,
+            604
+          ],
+          "badge": [
+            1564,
+            585
+          ],
+          "leader": "left"
+        },
+        {
+          "num": 3,
+          "id": "SR-003",
+          "box": [
+            1598,
+            608,
+            1718,
+            636
+          ],
+          "badge": [
+            1564,
+            622
+          ],
+          "leader": "left"
+        },
+        {
+          "num": 4,
+          "id": "SR-004",
+          "box": [
+            1598,
+            640,
+            1900,
+            668
+          ],
+          "badge": [
+            1564,
+            654
+          ],
+          "leader": "left"
+        },
+        {
+          "num": 5,
+          "id": "SR-005",
+          "box": [
+            1598,
+            672,
+            1912,
+            764
+          ],
+          "badge": [
+            1564,
+            718
+          ],
+          "leader": "left"
+        },
+        {
+          "num": 6,
+          "id": "SR-006",
+          "box": [
+            1598,
+            768,
+            1912,
+            1012
+          ],
+          "badge": [
+            1564,
+            880
+          ],
+          "leader": "left"
+        }
+      ]
+    },
+    {
+      "output": "10-git-diff.png",
+      "mode": "full",
+      "source": "images/raw/10-git-history-and-diff.png",
+      "badge_radius": 15,
+      "items": [
+        {
+          "num": 1,
+          "id": "DF-001",
+          "box": [
+            286,
+            70,
+            405,
+            98
+          ],
+          "badge": [
+            345,
+            134
+          ],
+          "leader": "bottom"
+        },
+        {
+          "num": 2,
+          "id": "DF-002",
+          "box": [
+            409,
+            70,
+            656,
+            98
+          ],
+          "badge": [
+            532,
+            134
+          ],
+          "leader": "bottom"
+        },
+        {
+          "num": 3,
+          "id": "DF-003",
+          "box": [
+            962,
+            70,
+            1004,
+            98
+          ],
+          "badge": [
+            983,
+            52
+          ],
+          "leader": "top"
+        },
+        {
+          "num": 4,
+          "id": "DF-004",
+          "box": [
+            1008,
+            70,
+            1116,
+            98
+          ],
+          "badge": [
+            1062,
+            52
+          ],
+          "leader": "top"
+        },
+        {
+          "num": 5,
+          "id": "DF-005",
+          "box": [
+            1124,
+            70,
+            1260,
+            98
+          ],
+          "badge": [
+            1192,
+            52
+          ],
+          "leader": "top"
+        },
+        {
+          "num": 6,
+          "id": "DF-006",
+          "box": [
+            1272,
+            70,
+            1380,
+            98
+          ],
+          "badge": [
+            1326,
+            52
+          ],
+          "leader": "top"
+        },
+        {
+          "num": 7,
+          "id": "DF-007",
+          "box": [
+            1386,
+            70,
+            1468,
+            98
+          ],
+          "badge": [
+            1427,
+            52
+          ],
+          "leader": "top"
+        },
+        {
+          "num": 8,
+          "id": "DF-008",
+          "box": [
+            1472,
+            70,
+            1578,
+            98
+          ],
+          "badge": [
+            1525,
+            52
+          ],
+          "leader": "top"
+        },
+        {
+          "num": 9,
+          "id": "DF-010",
+          "box": [
+            284,
+            102,
+            1586,
+            1012
+          ],
+          "badge": [
+            1554,
+            290
+          ]
+        }
+      ]
+    },
+    {
+      "output": "10-git-history.png",
+      "mode": "full",
+      "source": "images/raw/10-git-history-and-diff.png",
+      "badge_radius": 15,
+      "items": [
+        {
+          "num": 1,
+          "id": "GH-001",
+          "box": [
+            1856,
+            48,
+            1912,
+            74
+          ],
+          "badge": [
+            1818,
+            61
+          ],
+          "leader": "left"
+        },
+        {
+          "num": 2,
+          "id": "GH-002",
+          "box": [
+            1598,
+            78,
+            1912,
+            110
+          ],
+          "badge": [
+            1564,
+            94
+          ],
+          "leader": "left"
+        },
+        {
+          "num": 3,
+          "id": "GH-003",
+          "box": [
+            1598,
+            114,
+            1912,
+            595
+          ],
+          "badge": [
+            1564,
+            340
+          ],
+          "leader": "left"
+        },
+        {
+          "num": 4,
+          "id": "GH-004",
+          "box": [
+            1598,
+            597,
+            1912,
+            606
+          ],
+          "badge": [
+            1564,
+            602
+          ],
+          "leader": "left"
+        },
+        {
+          "num": 5,
+          "id": "GH-005",
+          "box": [
+            1598,
+            609,
+            1912,
+            703
+          ],
+          "badge": [
+            1564,
+            656
+          ],
+          "leader": "left"
+        },
+        {
+          "num": 6,
+          "id": "GH-006",
+          "box": [
+            1598,
+            706,
+            1912,
+            1012
+          ],
+          "badge": [
+            1564,
+            860
+          ],
+          "leader": "left"
+        }
+      ]
+    },
+    {
+      "output": "11-goto-line.png",
+      "mode": "full",
+      "source": "images/raw/11-goto-line.png",
+      "badge_radius": 15,
+      "items": [
+        {
+          "num": 1,
+          "id": "GL-001",
+          "box": [
+            1632,
+            938,
+            1776,
+            962
+          ],
+          "badge": [
+            1704,
+            898
+          ],
+          "leader": "top"
+        },
+        {
+          "num": 2,
+          "id": "GL-002",
+          "box": [
+            1632,
+            966,
+            1844,
+            1000
+          ],
+          "badge": [
+            1596,
+            983
+          ],
+          "leader": "left"
+        },
+        {
+          "num": 3,
+          "id": "GL-003",
+          "box": [
+            1848,
+            938,
+            1904,
+            1000
+          ],
+          "badge": [
+            1876,
+            898
+          ],
+          "leader": "top"
+        }
+      ]
+    },
+    {
+      "output": "12-excluded-folders.png",
+      "mode": "full",
+      "source": "images/raw/12-excluded-folders.png",
+      "badge_radius": 16,
+      "items": [
+        {
+          "num": 1,
+          "id": "EF-001",
+          "box": [
+            742,
+            424,
+            1166,
+            474
+          ],
+          "badge": [
+            702,
+            449
+          ],
+          "leader": "left"
+        },
+        {
+          "num": 2,
+          "id": "EF-002",
+          "box": [
+            742,
+            480,
+            1166,
+            650
+          ],
+          "badge": [
+            702,
+            565
+          ],
+          "leader": "left"
+        },
+        {
+          "num": 3,
+          "id": "EF-003",
+          "box": [
+            1028,
+            654,
+            1172,
+            692
+          ],
+          "badge": [
+            1214,
+            673
+          ],
+          "leader": "right"
+        }
+      ]
+    },
+    {
+      "output": "13-semantic-settings.png",
+      "mode": "full",
+      "source": "images/raw/13-semantic-settings.png",
+      "badge_radius": 16,
+      "items": [
+        {
+          "num": 1,
+          "id": "SM-001",
+          "box": [
+            690,
+            384,
+            1218,
+            434
+          ],
+          "badge": [
+            648,
+            409
+          ],
+          "leader": "left"
+        },
+        {
+          "num": 2,
+          "id": "SM-002",
+          "box": [
+            690,
+            444,
+            1222,
+            504
+          ],
+          "badge": [
+            648,
+            474
+          ],
+          "leader": "left"
+        },
+        {
+          "num": 3,
+          "id": "SM-003",
+          "box": [
+            690,
+            514,
+            1222,
+            574
+          ],
+          "badge": [
+            648,
+            544
+          ],
+          "leader": "left"
+        },
+        {
+          "num": 4,
+          "id": "SM-004",
+          "box": [
+            690,
+            584,
+            1126,
+            668
+          ],
+          "badge": [
+            648,
+            626
+          ],
+          "leader": "left"
+        },
+        {
+          "num": 5,
+          "id": "SM-005",
+          "box": [
+            928,
+            694,
+            1228,
+            734
+          ],
+          "badge": [
+            1268,
+            714
+          ],
+          "leader": "right"
+        }
+      ]
+    },
+    {
+      "output": "14-symbols-panel.png",
+      "mode": "full",
+      "source": "images/raw/04-main-code-and-symbols.png",
+      "badge_radius": 15,
+      "items": [
+        {
+          "num": 1,
+          "id": "SY-001",
+          "box": [
+            1602,
+            78,
+            1912,
+            116
+          ],
+          "badge": [
+            1566,
+            97
+          ],
+          "leader": "left"
+        },
+        {
+          "num": 2,
+          "id": "SY-002",
+          "box": [
+            1602,
+            118,
+            1912,
+            144
+          ],
+          "badge": [
+            1566,
+            131
+          ],
+          "leader": "left"
+        },
+        {
+          "num": 3,
+          "id": "SY-003",
+          "box": [
+            1602,
+            148,
+            1912,
+            1012
+          ],
+          "badge": [
+            1566,
+            300
+          ],
+          "leader": "left"
+        }
+      ]
+    },
+    {
+      "output": "15-in-file-search.png",
+      "mode": "full",
+      "source": "images/raw/04-main-code-and-symbols.png",
+      "badge_radius": 15,
+      "items": [
+        {
+          "num": 1,
+          "id": "IF-001",
+          "box": [
+            286,
+            74,
+            1398,
+            108
+          ],
+          "badge": [
+            842,
+            168
+          ],
+          "leader": "bottom"
+        },
+        {
+          "num": 2,
+          "id": "IF-002",
+          "box": [
+            1404,
+            74,
+            1582,
+            108
+          ],
+          "badge": [
+            1493,
+            140
+          ],
+          "leader": "bottom"
+        },
+        {
+          "num": 3,
+          "id": "IF-003",
+          "box": [
+            286,
+            112,
+            616,
+            142
+          ],
+          "badge": [
+            654,
+            127
+          ],
+          "leader": "right"
+        },
+        {
+          "num": 4,
+          "id": "IF-004",
+          "box": [
+            284,
+            146,
+            344,
+            168
+          ],
+          "badge": [
+            382,
+            157
+          ],
+          "leader": "right"
+        }
+      ]
+    },
+    {
+      "output": "16-reading-trail-and-call-hierarchy.png",
+      "mode": "full",
+      "source": "../screenshot-dark.png",
+      "badge_radius": 15,
+      "items": [
+        {
+          "num": 1,
+          "id": "RT-001",
+          "box": [
+            1602,
+            100,
+            1676,
+            132
+          ],
+          "badge": [
+            1564,
+            116
+          ],
+          "leader": "left"
+        },
+        {
+          "num": 2,
+          "id": "RT-002",
+          "box": [
+            1682,
+            100,
+            1756,
+            132
+          ],
+          "badge": [
+            1719,
+            72
+          ],
+          "leader": "top"
+        },
+        {
+          "num": 3,
+          "id": "RT-003",
+          "box": [
+            1762,
+            100,
+            1862,
+            132
+          ],
+          "badge": [
+            1812,
+            72
+          ],
+          "leader": "top"
+        },
+        {
+          "num": 4,
+          "id": "RT-004",
+          "box": [
+            1602,
+            138,
+            1912,
+            348
+          ],
+          "badge": [
+            1564,
+            240
+          ],
+          "leader": "left"
+        },
+        {
+          "num": 5,
+          "id": "CH-001",
+          "box": [
+            284,
+            580,
+            960,
+            614
+          ],
+          "badge": [
+            622,
+            546
+          ],
+          "leader": "top"
+        },
+        {
+          "num": 6,
+          "id": "CH-002",
+          "box": [
+            284,
+            616,
+            600,
+            642
+          ],
+          "badge": [
+            442,
+            676
+          ],
+          "leader": "bottom"
+        },
+        {
+          "num": 7,
+          "id": "CH-003",
+          "box": [
+            1496,
+            580,
+            1582,
+            614
+          ],
+          "badge": [
+            1539,
+            546
+          ],
+          "leader": "top"
+        },
+        {
+          "num": 8,
+          "id": "CH-004",
+          "box": [
+            284,
+            644,
+            1586,
+            1012
+          ],
+          "badge": [
+            1554,
+            700
+          ]
+        }
+      ]
+    }
+  ]
+}

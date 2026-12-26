@@ -171,13 +171,5 @@ build-windows.bat
 
 ## ドキュメント
 
-- [ビルド・テスト・カバレッジ・デバッグの詳細](docs/build.md)
-- [要件定義](docs/requirements.md)
-- [基本設計](docs/basic-design.md)
-- [ソフトウェアアーキテクチャマップ（4+1 ビュー）](docs/architecture-map.md)
-- [アーキテクチャ設計](docs/architecture.md)
-- [詳細設計](docs/detailed-design/README.md)
-- [実装計画](docs/implementation-plan.md)
-- [実装・検証記録](docs/development-log.md)
-- [性能評価条件](docs/performance-plan.md)
+- [ドキュメント索引（全体一覧）](docs/README.md)
 - [開発ルール](AGENTS.md)

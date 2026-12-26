@@ -4,7 +4,7 @@
 | --- | --- |
 | 作成日 | 2026-12-17 |
 | 対応 Issue | [#110](https://github.com/m-hiroaki/codeView/issues/110)、[#113](https://github.com/m-hiroaki/codeView/issues/113)、[#115](https://github.com/m-hiroaki/codeView/issues/115) |
-| 上位文書 | [基本設計書 3.4 節](../basic-design.md#34-markdown-pdf-出力簡易印刷プレビュー設計110設計確定)、[アーキテクチャ設計書](../architecture.md) |
+| 上位文書 | [基本設計書 03 Markdown PDF 出力](../basic-design/03-workspace-files-tabs.md#5-markdown-pdf-出力簡易印刷プレビュー)、[アーキテクチャ設計書](../architecture/architecture.md) |
 | 対象レイヤ | `Presentation/`（`MarkdownPdfLayout.cs`, `MarkdownPdfExporter.cs`, `MarkdownPdfPreviewCache.cs`, `MarkdownPdfPreviewDialog.cs`, `MainWindow.Markdown.cs`, `MainWindowViewModel.cs`）、`Resources/UiStrings.resx` |
 
 ## 1. 目的と境界
