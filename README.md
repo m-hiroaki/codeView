@@ -67,6 +67,22 @@ C/C++では、公式の `compile_commands.json` がないフォルダでも仮�
 - Visual Studio 2022以降または対応するBuild Toolsの「C++によるデスクトップ開発」（WindowsのNative AOT発行用。MSVC・Windows SDKを含み、テストスクリプトも配布物がなければ発行します）
 - VS CodeとMicrosoft C#拡張機能 `ms-dotnettools.csharp`（[VS Codeでデバッグする場合](docs/build.md#vs-codeでのデバッグ)）
 
+### 開発環境の一括セットアップ
+
+クリーンな環境では、必要なツール・アプリ・推奨拡張・リポジトリ依存をまとめて導入できます（詳細は[ビルド手順](docs/build.md#開発環境の一括セットアップ)）。
+
+```sh
+# macOS（Apple Silicon / Intel）
+./setup-mac.sh
+./setup-mac.sh --check-only   # インストールせず不足のみ診断
+```
+
+```bat
+rem Windows（10 / 11 x64）
+setup-windows.bat
+setup-windows.bat --check-only   rem インストールせず不足のみ診断
+```
+
 ## ビルド・起動
 
 リポジトリのルートで実行します。
