@@ -15,4 +15,11 @@ internal static class EditorViewport
             return Math.Clamp(requested, 0, Math.Max(0, length - visible));
         }
     }
+
+    public static double ComputeCenteredVerticalOffset(double lineMiddleY, double viewportHeight)
+    {
+        if (!double.IsFinite(lineMiddleY) || !double.IsFinite(viewportHeight) || viewportHeight <= 0)
+            return 0;
+        return Math.Max(0, lineMiddleY - viewportHeight * 0.5);
+    }
 }

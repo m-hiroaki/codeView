@@ -340,6 +340,7 @@ LSP 3.16+ 仕様に従い、`fromRanges` が指す文書 URI をエッジモデ�
   2. `LspFilePath.IsWithin(canonicalRoot, canonical)` および `File.Exists(canonical)`、ならびに `ExclusionPolicy` を検証する（ルート外・削除済み・除外フォルダ配下の場合は安全に拒否しステータス通知）。
   3. `FileReader.CheckStampAsync` で対象ファイルの最新スタンプを確認し、ファイル読み込み後に `LspSourceText(text).TryRange(range.Start, range.End, snapshot.PositionEncoding, out var textRange)` で UTF-8 / UTF-16 / UTF-32 の合意済みエンコーディングに従って UTF-16 オフセットへ厳密変換する。
   4. 範囲外（外部編集による行減少等）やファイル更新競合時は安全に末尾クランプまたは再取得案内を行う。
+  5. ジャンプ確定後は、`SearchPanel` の検索選択状態（`_selectionRow` 等）に依存せず、コール階層ジャンプ専用の採用トークン（`PaneId` / `ViewEpoch` / `InteractionEpoch` / `WorkspaceEpoch`）を記録して `EmitSelectSearchRange` を発行する（`Math.Max(0, target.Length)` として防御的に発行）。UI 側（左・右ペイン双方）はレイアウト確定後（`DispatcherPriority.Loaded`）に `CanApplyResultSelectionForPane` で鮮度を再検証したうえで、範囲選択・`MainWindow.CenterLineInViewport`（`EditorViewport.ComputeCenteredVerticalOffset`＋`EditorViewport.Constrain`）・水平 `BringCaretToView(40)`・`KeepStickyTargetVisible`・フォーカス移動を実行する。これにより、別ファイルを開いた直後や最大化解除直後の初回クリックでも対象行がビューポート中央に表示される。
 
 ### 3.8 Roslyn 固定フィクスチャ受け入れ条件とゲート判定
 

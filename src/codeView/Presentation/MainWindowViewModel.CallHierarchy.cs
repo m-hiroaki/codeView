@@ -78,9 +78,11 @@ internal sealed partial class MainWindowViewModel
     {
         if (_stopping || _savingSettings || operations.Workspace is not { } owner) return;
 
+        var workspace = WorkspaceEpoch;
+        var interaction = _interactionEpoch;
         var resolution = await operations.ResolveCallHierarchyJumpAsync(
             owner, targetUri, range, positionEncoding, expectedStamp);
-        if (_stopping) return;
+        if (_stopping || WorkspaceEpoch != workspace || _interactionEpoch != interaction) return;
 
         if (!resolution.Succeeded || resolution.Target is not { } target)
         {
@@ -91,7 +93,10 @@ internal sealed partial class MainWindowViewModel
 
         var origin = CaptureJumpLocation();
         await OpenFilesAsync([target.Path.FullPath], OpenOrigin.Tree);
-        if (_stopping || _displayedTab?.File is null)
+        var pathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (_stopping || WorkspaceEpoch != workspace || _interactionEpoch != interaction
+            || _displayedTab?.File is null
+            || !string.Equals(_displayedTab.Path.FullPath, target.Path.FullPath, pathComparison))
             return;
 
         // 最大化中はジャンプ先コードを見せるため通常高さへ戻す
@@ -99,10 +104,10 @@ internal sealed partial class MainWindowViewModel
             CallFlowPanel.RestoreFromMaximize();
 
         ActivePane.AdvanceViewEpoch();
+        RecordCallHierarchySelection(ActivePaneId, ActivePane.ViewEpoch, interaction, workspace);
         SetPosition(target.Line, target.Column);
         ActivePane.EmitRestoreCaret(target.Line, target.Column);
-        if (target.Length > 0)
-            ActivePane.EmitSelectSearchRange(target.StartOffset, target.Length);
+        ActivePane.EmitSelectSearchRange(target.StartOffset, Math.Max(0, target.Length));
 
         if (!target.IsStale && origin is { } from && CaptureJumpLocation() is { } to)
             RecordJump(from, to, TrailKind.Reference);
@@ -120,6 +125,7 @@ internal sealed partial class MainWindowViewModel
 
     private void ClearCallHierarchyOnWorkspaceOrBranchChange()
     {
+        _callHierarchySelection = null;
         operations.CancelActiveCallHierarchy();
         _callFlowPanel?.ClearForWorkspaceOrBranchChange();
     }

@@ -52,6 +52,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     private SearchResultRow? _selectionRow;
     private SearchResultMoveRequest? _selectionRequest;
     private SearchResultMove? _selectionMove;
+    private (EditorPaneId PaneId, long ViewEpoch, long InteractionEpoch, long? WorkspaceEpoch)? _callHierarchySelection;
     internal const int JumpHistoryLimit = 100;
     private readonly record struct JumpLocation(SourcePath Path, EncodingChoice Encoding, TextPosition Position,
         double Horizontal, double Vertical, TrailLocation? TrailLocation);
@@ -224,10 +225,16 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     internal event Action<FileTreeRow>? TreeRowRevealed;
     internal long InteractionEpoch => _interactionEpoch;
     public void RecordUserInteraction() => _interactionEpoch = checked(_interactionEpoch + 1);
-    public bool CanApplyResultSelection(long epoch) => !_stopping && HasDocument && ViewEpoch == epoch
-        && _interactionEpoch == _selectionInteractionEpoch && _selectionRow is { } row && SearchPanel.CanActivate(row)
-        && (row.Hit.CppIndexGeneration is not { } generation || operations.IsCppIndexCurrent(generation))
-        && _selectionRequest is { } request && _selectionMove is { } move && operations.ResultNavigator.CanAdopt(request, move);
+    public bool CanApplyResultSelection(long epoch) => CanApplyResultSelectionForPane(ActivePaneId, epoch);
+
+    private void RecordCallHierarchySelection(EditorPaneId paneId, long viewEpoch, long interactionEpoch, long? workspaceEpoch)
+    {
+        _selectionRow = null;
+        _selectionRequest = null;
+        _selectionMove = null;
+        _selectionInteractionEpoch = -1;
+        _callHierarchySelection = (paneId, viewEpoch, interactionEpoch, workspaceEpoch);
+    }
 
     public Task FindReferencesAsync(int caret, int selectionStart, int selectionLength)
         => TrackManualAsync(FindSymbolAsync(caret, selectionStart, selectionLength, definitions: false));
@@ -425,6 +432,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         if (hidePanelOnSuccess && move.Warning == DocumentMoveWarning.None && SearchPanel.IsVisible)
             SearchPanel.IsVisible = false;
         (_selectionRow, _selectionRequest, _selectionMove, _selectionInteractionEpoch) = (row, request, result.Value, interaction);
+        _callHierarchySelection = null;
         ActivePane.AdvanceViewEpoch(); // Supersede a deferred viewport restoration from document attachment.
         SetPosition(checked((int)move.Position.Line), checked((int)move.Position.Column));
         // A synchronous position notification can still describe the old/projected caret.
@@ -1544,6 +1552,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         _selectionRow = null;
         _selectionRequest = null;
         _selectionMove = null;
+        _callHierarchySelection = null;
         LeftPane.CancelPendingWork();
         _rightPane?.CancelPendingWork();
         LeftPane.InFileSearch.IsVisible = false;
@@ -1603,6 +1612,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         _selectionRow = null;
         _selectionRequest = null;
         _selectionMove = null;
+        _callHierarchySelection = null;
         List<Exception>? failures = null;
         Attempt(DetachSemanticActivity);
         Attempt(() => LeftPane.CancelSyntax());

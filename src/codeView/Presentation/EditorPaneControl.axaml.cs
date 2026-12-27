@@ -1153,12 +1153,15 @@ internal sealed partial class EditorPaneControl : UserControl
         {
             if (_detached || !_mainViewModel.CanApplyResultSelectionForPane(_pane.PaneId, epoch)) return;
             ShowMarkdownPreview(false, persistPreference: false);
-            var intOffset = checked((int)offset);
+            if (_editor.Document is null) return;
+            var intOffset = Math.Clamp(checked((int)offset), 0, _editor.Document.TextLength);
+            var safeLength = Math.Clamp(length, 0, _editor.Document.TextLength - intOffset);
             ExpandBracketFoldsAt(intOffset);
-            _editor.Select(intOffset, length);
+            _editor.Select(intOffset, safeLength);
             _editor.CaretOffset = intOffset;
             var location = _editor.Document.GetLocation(intOffset);
             _editor.ScrollTo(location.Line, location.Column);
+            MainWindow.CenterLineInViewport(_editor, location);
             _editor.TextArea.TextView.EnsureVisualLines();
             _editor.TextArea.Caret.BringCaretToView(40);
             KeepStickyTargetVisible();
