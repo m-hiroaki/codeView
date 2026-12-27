@@ -410,7 +410,7 @@
     {
       "output": "03-file-tree.png",
       "mode": "full",
-      "source": "images/raw/02-empty-workspace.png",
+      "source": "images/raw/03-file-tree.png",
       "badge_radius": 15,
       "items": [
         {
@@ -463,13 +463,28 @@
           "id": "FT-005",
           "box": [
             8,
-            120,
+            168,
             268,
             1012
           ],
           "badge": [
             306,
-            260
+            300
+          ],
+          "leader": "right"
+        },
+        {
+          "num": 5,
+          "id": "FT-007",
+          "box": [
+            8,
+            118,
+            268,
+            164
+          ],
+          "badge": [
+            306,
+            141
           ],
           "leader": "right"
         }
