@@ -136,10 +136,10 @@ flowchart TD
 | DirectoryReader       | ツリーの直下列挙、検索用の逐次走査、除外・リンク規則の共通適用                                               | 全プロジェクトの常駐索引                         |
 | TextSearch            | 通常・単語・正規表現一致、位置計算、上限付き結果生成                                                         | UIコレクションの変更、候補の自動選択             |
 | Navigation            | C#/C++ 簡易宣言スキャン・C/C++定義タグキャッシュ、Roslyn/clangd LSP通信と位置変換、ファイル内シンボル抽出、Sticky Scroll範囲解析、Reading Trailモデル | Viewの直接操作、閲覧対象ファイルの改変           |
-| Git（Phase 1〜3実装済 #91〜#93・Phase 4設計確定 #94） | `GitExecutableResolver`・読み取り専用ローカル `git` CLI 実行（`RunBytesAsync` 含む）・`status`/`diff`/`blame`/`log`/`show(--raw)`/Unified Diff 解析・Phase 4 の排他書き込み経路によるローカルブランチ切替（`src/codeView/Git/`） | `Avalonia` / `Operations` への依存、commit/push/pull/fetch/stash 等の書込・同期操作 |
+| Git | `GitExecutableResolver`・読み取り専用ローカル `git` CLI 実行（`RunBytesAsync` 含む）・`status`/`diff`/`blame`/`log`/`show(--raw)`/Unified Diff 解析・Phase 4 の排他書き込み経路によるローカルブランチ切替（`src/codeView/Git/`） | `Avalonia` / `Operations` への依存、commit/push/pull/fetch/stash 等の書込・同期操作 |
 | SourceAccess          | 読取用ストリーム・列挙・メタデータ・リンク解決、OSごとの差の局所化                                           | 汎用ファイル書込、UI通知                         |
 | Settings              | `SettingsStore`（設定JSON）、`RecentHistoryStore`（最近開いたフォルダ・ファイル各最大5件）、`ReadingTrailStore`（Reading Trail永続化）の検証・読込・保存 | 閲覧対象ファイルの保存                           |
-| Diagnostics（#147・設計案） | `StartupArguments`（CLI 引数分離）、`AppLog`・`AppLogInterpolatedStringHandler`（無効時ゼロコスト判定）、有界非同期チャネルによるバッチ書込・ローテーション・終了時有界フラッシュ（`src/codeView/Diagnostics/`） | 他内部モジュール・UI ライブラリへの依存、通常起動時のファイル生成・タスク起動、ソース本文記録 |
+| Diagnostics | `StartupArguments`（CLI 引数分離）、`AppLog`・`AppLogInterpolatedStringHandler`（無効時ゼロコスト判定）、有界非同期チャネルによるバッチ書込・ローテーション・終了時有界フラッシュ（`src/codeView/Diagnostics/`） | 他内部モジュール・UI ライブラリへの依存、通常起動時のファイル生成・タスク起動、ソース本文記録 |
 
 PresentationはAvaloniaおよびMarkView.Avaloniaを、DocumentsはAvaloniaEdit/TextMateSharpを利用できる。Operations、検索・探索・列挙・デコードのロジックにはAvaloniaやAvaloniaEditの型を漏らさない。エラーは構造化された結果として返し、表示文言はPresentation（および `Resources/UiStrings.resx`）で決める。
 
