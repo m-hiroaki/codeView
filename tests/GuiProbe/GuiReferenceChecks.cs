@@ -775,6 +775,39 @@ internal sealed partial class GuiPerformanceProbe
             "tree-language-icon-visible-without-disclosure-button");
         var folderItem = (ListBoxItem)tree.ContainerFromItem(folder)!;
         var fileItem = (ListBoxItem)tree.ContainerFromItem(file)!;
+        var accentColor = _window.TryFindResource("ReadingAccent", _window.ActualThemeVariant, out var accentResource)
+            && accentResource is Avalonia.Media.ISolidColorBrush accentBrush
+            ? accentBrush.Color
+            : (Avalonia.Media.Color?)null;
+        var folderIcon = folderItem.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().SingleOrDefault(p => p.Name == "TreeFolderIcon");
+        var folderName = folderItem.GetVisualDescendants().OfType<TextBlock>().SingleOrDefault(p => p.Name == "TreeEntryName");
+        var codeFolderIcon = codeItem.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().SingleOrDefault(p => p.Name == "TreeFolderIcon");
+        var codeEntryName = codeItem.GetVisualDescendants().OfType<TextBlock>().SingleOrDefault(p => p.Name == "TreeEntryName");
+        var folderIconCenter = folderIcon?.TranslatePoint(new Point(folderIcon.Bounds.Width / 2, 0), tree);
+        var fileIconCenter = icon.TranslatePoint(new Point(icon.Bounds.Width / 2, 0), tree);
+        var expectedIndentDelta = (code.Depth - folder.Depth) * 14.0;
+        require(accentColor is { } expectedAccent
+                && folderIcon is not null
+                && folderName is not null
+                && codeEntryName is not null
+                && folderIconCenter is { } fCenter
+                && fileIconCenter is { } cCenter
+                && Math.Abs(cCenter.X - fCenter.X - expectedIndentDelta) < 1.0
+                && folderIcon.IsEffectivelyVisible
+                && folderIcon.Classes.Contains("expanded")
+                && !folderIcon.IsHitTestVisible
+                && folderIcon.Data is not null
+                && folderIcon.Stroke is Avalonia.Media.ISolidColorBrush expandedIconBrush
+                && expandedIconBrush.Color == expectedAccent
+                && folderName.Classes.Contains("expanded")
+                && folderName.Foreground is Avalonia.Media.ISolidColorBrush expandedNameBrush
+                && expandedNameBrush.Color == expectedAccent
+                && folderIcon.Bounds.Width > 0 && folderIcon.Bounds.Height > 0
+                && codeFolderIcon is not { IsEffectivelyVisible: true }
+                && !codeEntryName.Classes.Contains("expanded")
+                && codeEntryName.Foreground is Avalonia.Media.ISolidColorBrush codeNameBrush
+                && codeNameBrush.Color != expectedAccent,
+            "tree-folder-icon-visible-and-expanded-for-folders-only");
         require(Math.Abs(folderItem.Bounds.Height - 22) < 1 && Math.Abs(codeItem.Bounds.Height - 22) < 1
             && codeItem.TranslatePoint(default, tree) is { } codeTop
             && fileItem.TranslatePoint(default, tree) is { } fileTop
@@ -784,6 +817,20 @@ internal sealed partial class GuiPerformanceProbe
         require(ReferenceEquals(tree.SelectedItem, folder), "tree-left-selects-parent");
         await PressAsync(Key.Left);
         require(rows.Count == 2 && !folder.Node.IsExpanded, "tree-left-collapses-folder");
+        var collapsedFolderItem = (ListBoxItem)tree.ContainerFromItem(folder)!;
+        var collapsedFolderIcon = collapsedFolderItem.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().SingleOrDefault(p => p.Name == "TreeFolderIcon");
+        var collapsedFolderName = collapsedFolderItem.GetVisualDescendants().OfType<TextBlock>().SingleOrDefault(p => p.Name == "TreeEntryName");
+        require(accentColor is { } collapsedAccent
+                && collapsedFolderIcon is not null
+                && collapsedFolderName is not null
+                && collapsedFolderIcon.IsEffectivelyVisible
+                && !collapsedFolderIcon.Classes.Contains("expanded")
+                && collapsedFolderIcon.Stroke is Avalonia.Media.ISolidColorBrush collapsedIconBrush
+                && collapsedIconBrush.Color != collapsedAccent
+                && !collapsedFolderName.Classes.Contains("expanded")
+                && collapsedFolderName.Foreground is Avalonia.Media.ISolidColorBrush collapsedNameBrush
+                && collapsedNameBrush.Color != collapsedAccent,
+            "tree-folder-icon-switches-to-closed-on-collapse");
 
         var empty = rows[1];
         var container = (ListBoxItem)tree.ContainerFromItem(empty)!;

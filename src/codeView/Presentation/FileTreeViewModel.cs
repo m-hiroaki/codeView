@@ -32,6 +32,8 @@ internal sealed class FileTreeRow(TreeNodeState node, FileTreeRow? parent) : INo
     public string Path => Node.Entry.Path.DisplayPath;
     public bool CanExpand => Node.CanExpand;
     public bool IsFile => Node.Entry.Kind == SourceEntryKind.FileCandidate;
+    public bool IsFolder => Node.Entry.Kind == SourceEntryKind.Directory;
+    public bool IsExpanded => CanExpand && Node.IsExpanded;
     public GitStatusBadgeKind GitBadge => _gitBadge;
     public bool HasGitBadge => _gitBadge != GitStatusBadgeKind.None;
     public bool HasGitFolderIndicator => !IsFile && _hasGitFolderIndicator;
@@ -91,7 +93,7 @@ internal sealed class FileTreeRow(TreeNodeState node, FileTreeRow? parent) : INo
     public event PropertyChangedEventHandler? PropertyChanged;
     internal void Refresh()
     {
-        foreach (var name in new[] { nameof(Disclosure), nameof(Detail), nameof(AccessibleName) })
+        foreach (var name in new[] { nameof(Disclosure), nameof(IsExpanded), nameof(Detail), nameof(AccessibleName) })
             PropertyChanged?.Invoke(this, new(name));
     }
 

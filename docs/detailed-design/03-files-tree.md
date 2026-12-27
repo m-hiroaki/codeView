@@ -123,7 +123,7 @@ PresentationのFileTreeViewModelは展開中の論理ノードだけを、親行
 
 各バッチでルートの表示世代、ノード接続/展開有無、列挙世代、投影世代を確認する。別の枝の展開が割り込んでも最後に挿入した兄弟の子孫の後から続きを挿入し、名前順を崩さない。折りたたみは当該枝だけをRemoveRangeし、他枝の行オブジェクト・選択を維持する。隠れる子が選択されていた場合は折りたたんだ親を選択する。ルート変更/終了は全表示行を外す。表示反映TaskもViewModelの終了待ちに含める。
 
-仮想化は平坦なListBoxと明示したVirtualizingStackPanelで行い、高さ制約のあるGrid内に置く。各行は28pxで、階層は余白で示す。展開された論理行の配列は保持するが、全行のUIコンテナを常時生成する構造にはしない。階層型コンテナを再帰生成しない利点がある一方、親移動/枝ごとの挿入位置/選択はPresentationで扱う必要がある。影響は表示行とUIだけで、Operationsの論理ツリー・Files・本文契約は変えない。論理投影の単体試験とXAMLコンパイル→実機のコンテナ実現数/スクロール/メモリ・アクセシビリティ確認の順で検証する。
+仮想化は平坦なListBoxと明示したVirtualizingStackPanelで行い、高さ制約のあるGrid内に置く。各行は22 DIPで、階層は余白で示す。先頭列（幅35 DIP）にフォルダ行では展開記号とフォルダアイコン（`TreeFolderIcon`・アウトライン描画の `Path`、閉じ／開きの `StreamGeometry` を `Window.Resources` で共有し `IsFolder` / `IsExpanded` に応じて切替、通常色は `TreeFolderIconBrush`）、ファイル行では言語アイコンを表示し、エントリ名の左端を揃える。展開中フォルダ（`IsExpanded == true`）ではアイコンの線色とエントリ名（`TreeEntryName`）の文字色を `TextBlock.tree-entry-name.expanded` / `Path.tree-folder-icon.expanded` スタイルで `ReadingAccent` に切り替える（インライン `Foreground` を置かずスタイル優先度を維持する）。アイコンは `IsHitTestVisible="False"` とし、35 DIP 全体の開閉ボタンヒット領域を維持する。展開された論理行の配列は保持するが、全行のUIコンテナを常時生成する構造にはしない。階層型コンテナを再帰生成しない利点がある一方、親移動/枝ごとの挿入位置/選択はPresentationで扱う必要がある。影響は表示行とUIだけで、Operationsの論理ツリー・Files・本文契約は変えない。論理投影の単体試験とXAMLコンパイル→実機のコンテナ実現数/スクロール/メモリ・アクセシビリティ確認の順で検証する。
 
 矢印クリックは展開/折りたたみ、行ダブルクリックまたはEnterはフォルダの展開状態を切り替えるか、ファイルを開く。ダブルクリックはポインター直下の行に適用し、一覧の余白や展開ボタンの上では行操作を実行しない。右キーは展開、左キーは折りたたみまたは親行選択。F5/再読込ボタンは選択フォルダを再列挙し、通常フォルダ未選択ならルートを再読込する。ファイルOpen成功後は本文へフォーカスを移す。読込中・空・失敗・部分失敗・リンクは行に区別して示し、QueueFullはツリー上の通知で再試行を案内する。表示メニューでツリーを隠しても本文と論理状態は保持する。
 
@@ -147,6 +147,7 @@ Phase 1（実装済 #91）における Git 管理下の状態バッジ（`!` / `
   - 押し出し（1px 単位クリップ）演出は行わず、行単位の即時切替とする。
 - **UI・操作・ライフサイクル（`MainWindow.FileTreeStickyScroll.cs` / `MainWindow.axaml`）**:
   - `FileTreeList` と同一の `Panel` 内に `FileTreeStickyScrollHeader`（最大 5 スロットを再利用）を重ねて配置し、垂直スクロールバーへの被りは `FileTreeList.Bounds.Width - ScrollViewer.Viewport.Width` の右マージンで回避する。
+  - スロット内の先頭列（幅 35 DIP）には通常ツリー行と同一の `12,16,7` レイアウトで展開記号とフォルダアイコン（`TreeStickyFolderIcon`・アウトライン描画の `Path`、`tree-folder-icon` / `expanded` クラスで形状切替）を配置し、フォルダ名 `TextBlock` にも `tree-entry-name` / `expanded` クラスを適用して展開中フォルダのアイコン・文字を `ReadingAccent` で表示する。
   - スロット内の色は `GetResourceObservable(...).ToBinding()` で動的リソースバインドし、Dark / Light テーマ切替に追従させる。前回と同一行配列（`ReferenceEquals`）の場合は再バインドを省略する。
   - 固定行本体クリックで該当フォルダ行を選択し、親固定行の下に隠れないオフセット（`ComputeJumpScrollOffset`）へスクロールして `FileTreeList` へフォーカスする。展開記号（`⌄`）クリックで該当フォルダを折りたたみ、同様の位置へ可視化する。
   - 固定ヘッダー上のマウスホイール操作は `ComputeWheelScrollOffset` で `FileTreeList` の `ScrollViewer` へ透過する。

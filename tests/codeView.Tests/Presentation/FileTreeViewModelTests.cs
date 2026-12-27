@@ -1,4 +1,5 @@
 using System.Collections.Specialized;
+using System.Xml.Linq;
 using CodeView.Contracts;
 using CodeView.Files;
 using CodeView.Operations;
@@ -43,6 +44,142 @@ internal sealed class FileTreeViewModelTests
         Assert.That(file.Detail, Is.EqualTo("リンク"));
         Assert.That(folder.FileIcon, Is.Empty);
         Assert.That(folder.Disclosure, Is.EqualTo("›"));
+    }
+
+    [Test]
+    public void FolderIconStateTracksEntryKindAndExpansionChanges() => SingleThreadTestContext.Run(async () =>
+    {
+        using var source = new Source { ChildCount = 1 };
+        using var slot = new SemaphoreSlim(1);
+        using var tree = Create(source, slot, roots: 1);
+        var view = new FileTreeViewModel(YieldAsync);
+        await view.BindAsync(tree);
+
+        var folder = view.Rows[0];
+        var changedProperties = new List<string?>();
+        folder.PropertyChanged += (_, args) => changedProperties.Add(args.PropertyName);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(folder.IsFolder, Is.True);
+            Assert.That(folder.IsExpanded, Is.False);
+            Assert.That(folder.Disclosure, Is.EqualTo("›"));
+        });
+
+        await view.ExpandAsync(folder);
+        Assert.Multiple(() =>
+        {
+            Assert.That(folder.IsFolder, Is.True);
+            Assert.That(folder.IsExpanded, Is.True);
+            Assert.That(folder.Disclosure, Is.EqualTo("⌄"));
+            Assert.That(changedProperties, Does.Contain(nameof(FileTreeRow.IsExpanded)));
+        });
+
+        changedProperties.Clear();
+        view.Collapse(folder);
+        Assert.Multiple(() =>
+        {
+            Assert.That(folder.IsFolder, Is.True);
+            Assert.That(folder.IsExpanded, Is.False);
+            Assert.That(folder.Disclosure, Is.EqualTo("›"));
+            Assert.That(changedProperties, Does.Contain(nameof(FileTreeRow.IsExpanded)));
+        });
+
+        var linkFolder = new FileTreeRow(new TreeNodeState(tree, new(PathOf("link-dir"), "link-dir", SourceEntryKind.Directory, true)), null);
+        var file = new FileTreeRow(new TreeNodeState(tree, new(PathOf("file.cs"), "file.cs", SourceEntryKind.FileCandidate, false)), null);
+        var other = new FileTreeRow(new TreeNodeState(tree, new(PathOf("special"), "special", SourceEntryKind.Other, false)), null);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(linkFolder.IsFolder, Is.True);
+            Assert.That(linkFolder.CanExpand, Is.False);
+            Assert.That(linkFolder.IsExpanded, Is.False);
+            Assert.That(linkFolder.Disclosure, Is.EqualTo("↗"));
+            Assert.That(file.IsFolder, Is.False);
+            Assert.That(file.IsExpanded, Is.False);
+            Assert.That(other.IsFolder, Is.False);
+            Assert.That(other.IsExpanded, Is.False);
+        });
+    });
+
+    [Test]
+    public void MainWindowAndAppDefineTreeFolderIconResourcesAndTemplate()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "codeView.slnx")))
+            dir = dir.Parent;
+        Assert.That(dir, Is.Not.Null);
+
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        XNamespace avalonia = "https://github.com/avaloniaui";
+
+        var appDoc = XDocument.Load(Path.Combine(dir!.FullName, "src", "codeView", "App.axaml"));
+        var themeDictionaries = appDoc.Descendants(avalonia + "ResourceDictionary")
+            .Where(e => e.Attribute(x + "Key")?.Value is "Dark" or "Light")
+            .ToDictionary(e => e.Attribute(x + "Key")!.Value);
+
+        var mainDoc = XDocument.Load(Path.Combine(dir.FullName, "src", "codeView", "Presentation", "MainWindow.axaml"));
+        var windowResources = mainDoc.Descendants(avalonia + "Window.Resources").Single();
+        var geometryKeys = windowResources.Elements(avalonia + "StreamGeometry")
+            .Select(e => e.Attribute(x + "Key")?.Value)
+            .ToHashSet(StringComparer.Ordinal);
+        var styles = mainDoc.Descendants(avalonia + "Window.Styles").Elements(avalonia + "Style").ToList();
+        var folderStyle = styles.FirstOrDefault(s => s.Attribute("Selector")?.Value == "Path.tree-folder-icon");
+        var expandedStyle = styles.FirstOrDefault(s => s.Attribute("Selector")?.Value == "Path.tree-folder-icon.expanded");
+        var entryNameStyle = styles.FirstOrDefault(s => s.Attribute("Selector")?.Value == "TextBlock.tree-entry-name");
+        var expandedEntryNameStyle = styles.FirstOrDefault(s => s.Attribute("Selector")?.Value == "TextBlock.tree-entry-name.expanded");
+
+        var treeList = mainDoc.Descendants().First(e => e.Attribute(x + "Name")?.Value == "FileTreeList");
+        var folderIcon = treeList.Descendants(avalonia + "Path")
+            .FirstOrDefault(e => e.Attribute(x + "Name")?.Value == "TreeFolderIcon");
+        var entryName = treeList.Descendants(avalonia + "TextBlock")
+            .FirstOrDefault(e => e.Attribute(x + "Name")?.Value == "TreeEntryName");
+        var fileIcon = treeList.Descendants(avalonia + "TextBlock")
+            .FirstOrDefault(e => e.Attribute(x + "Name")?.Value == "TreeFileIcon");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(themeDictionaries.Keys, Is.EquivalentTo(new[] { "Dark", "Light" }));
+            Assert.That(themeDictionaries["Dark"].Elements(avalonia + "SolidColorBrush")
+                .Any(b => b.Attribute(x + "Key")?.Value == "TreeFolderIconBrush"), Is.True);
+            Assert.That(themeDictionaries["Light"].Elements(avalonia + "SolidColorBrush")
+                .Any(b => b.Attribute(x + "Key")?.Value == "TreeFolderIconBrush"), Is.True);
+
+            Assert.That(geometryKeys, Does.Contain("TreeFolderClosedGeometry"));
+            Assert.That(geometryKeys, Does.Contain("TreeFolderOpenGeometry"));
+            Assert.That(folderStyle, Is.Not.Null);
+            Assert.That(expandedStyle, Is.Not.Null);
+            Assert.That(folderStyle!.Elements(avalonia + "Setter")
+                .Any(s => s.Attribute("Property")?.Value == "Stroke"
+                          && s.Attribute("Value")?.Value == "{DynamicResource TreeFolderIconBrush}"), Is.True);
+            Assert.That(folderStyle.Elements(avalonia + "Setter")
+                .Any(s => s.Attribute("Property")?.Value == "StrokeThickness"
+                          && s.Attribute("Value")?.Value == "1.25"), Is.True);
+            Assert.That(expandedStyle!.Elements(avalonia + "Setter")
+                .Any(s => s.Attribute("Property")?.Value == "Stroke"
+                          && s.Attribute("Value")?.Value == "{DynamicResource ReadingAccent}"), Is.True);
+            Assert.That(entryNameStyle, Is.Not.Null);
+            Assert.That(entryNameStyle!.Elements(avalonia + "Setter")
+                .Any(s => s.Attribute("Property")?.Value == "Foreground"
+                          && s.Attribute("Value")?.Value == "{DynamicResource ReadingForeground}"), Is.True);
+            Assert.That(expandedEntryNameStyle, Is.Not.Null);
+            Assert.That(expandedEntryNameStyle!.Elements(avalonia + "Setter")
+                .Any(s => s.Attribute("Property")?.Value == "Foreground"
+                          && s.Attribute("Value")?.Value == "{DynamicResource ReadingAccent}"), Is.True);
+
+            Assert.That(folderIcon, Is.Not.Null);
+            Assert.That(folderIcon!.Attribute("IsVisible")?.Value, Is.EqualTo("{Binding IsFolder}"));
+            Assert.That(folderIcon.Attribute("Classes.expanded")?.Value, Is.EqualTo("{Binding IsExpanded}"));
+            Assert.That(folderIcon.Attribute("IsHitTestVisible")?.Value, Is.EqualTo("False"));
+
+            Assert.That(entryName, Is.Not.Null);
+            Assert.That(entryName!.Attribute("Classes")?.Value, Is.EqualTo("tree-entry-name"));
+            Assert.That(entryName.Attribute("Classes.expanded")?.Value, Is.EqualTo("{Binding IsExpanded}"));
+            Assert.That(entryName.Attribute("Foreground"), Is.Null);
+
+            Assert.That(fileIcon, Is.Not.Null);
+            Assert.That(fileIcon!.Attribute("Margin")?.Value, Is.EqualTo("8,0,3,0"));
+        });
     }
 
     [Test]
