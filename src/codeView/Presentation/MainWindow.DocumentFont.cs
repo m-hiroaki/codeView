@@ -11,7 +11,7 @@ namespace CodeView.Presentation;
 
 internal sealed partial class MainWindow
 {
-    public const double DefaultDocumentFontSize = 14;
+    public const double DefaultDocumentFontSize = 13;
     private const double MinimumDocumentFontSize = 8;
     private const double MaximumDocumentFontSize = 32;
     private double _documentFontSize = DefaultDocumentFontSize;

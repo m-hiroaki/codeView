@@ -252,15 +252,16 @@ internal sealed class MarkdownPreviewTests
 
     [TestCase(8d, 14d)]
     [TestCase(10d, 17d)]
+    [TestCase(13d, 23d)]
     [TestCase(14d, 24d)]
     [TestCase(20d, 34d)]
     [TestCase(24d, 41d)]
     [TestCase(32d, 55d)]
-    [TestCase(0d, 24d)]
-    [TestCase(-1d, 24d)]
-    [TestCase(double.NaN, 24d)]
-    [TestCase(double.PositiveInfinity, 24d)]
-    [TestCase(double.NegativeInfinity, 24d)]
+    [TestCase(0d, 23d)]
+    [TestCase(-1d, 23d)]
+    [TestCase(double.NaN, 23d)]
+    [TestCase(double.PositiveInfinity, 23d)]
+    [TestCase(double.NegativeInfinity, 23d)]
     public void ComputeListLineHeightScalesAndFallsBackToDefaultFontSize(double fontSize, double expected)
     {
         Assert.That(MarkdownPreview.ComputeListLineHeight(fontSize), Is.EqualTo(expected));
