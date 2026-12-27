@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using Avalonia.Input;
 using CodeView.Presentation;
 
@@ -21,9 +22,43 @@ internal sealed class DocumentFontTests
         });
     }
 
+    [Test]
+    public void DefaultDocumentFontSizeIs13Dip() =>
+        Assert.That(MainWindow.DefaultDocumentFontSize, Is.EqualTo(13));
+
+    [TestCase("MainWindow.axaml", "Editor")]
+    [TestCase("EditorPaneControl.axaml", "PaneEditor")]
+    [TestCase("DiffViewerControl.axaml", "LeftDiffEditor")]
+    [TestCase("DiffViewerControl.axaml", "RightDiffEditor")]
+    [TestCase("DiffViewerControl.axaml", "UnifiedDiffEditor")]
+    public void SourceEditorsBindFontSizeToDefaultDocumentFontSize(string fileName, string editorName)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "codeView.slnx")))
+            dir = dir.Parent;
+        Assert.That(dir, Is.Not.Null);
+
+        var xamlPath = Path.Combine(dir!.FullName, "src", "codeView", "Presentation", fileName);
+        var doc = XDocument.Load(xamlPath);
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+
+        var editor = doc.Descendants()
+            .FirstOrDefault(e => e.Name.LocalName == "TextEditor" && e.Attribute(x + "Name")?.Value == editorName);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(editor, Is.Not.Null, $"{fileName} should declare TextEditor '{editorName}'.");
+            Assert.That(editor!.Attribute("FontSize")?.Value, Is.EqualTo("{x:Static vm:MainWindow.DefaultDocumentFontSize}"));
+        });
+    }
+
+    [TestCase(-1, 8)]
+    [TestCase(0, 8)]
     [TestCase(7, 8)]
     [TestCase(8, 8)]
-    [TestCase(MainWindow.DefaultDocumentFontSize, 14)]
+    [TestCase(12, 12)]
+    [TestCase(MainWindow.DefaultDocumentFontSize, 13)]
+    [TestCase(14, 14)]
     [TestCase(32, 32)]
     [TestCase(33, 32)]
     public void ClampsFontSizeAtSupportedLimits(double requested, double expected) =>

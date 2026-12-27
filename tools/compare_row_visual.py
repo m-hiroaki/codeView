@@ -88,7 +88,7 @@ def validate_report(report, commit, expected_os):
     if (comparison.get('Acquired') is not True or comparison.get('ContextCrossRowDrag') is not True or len(cases) != len(CASES)
             or [c.get('Name') for c in cases] != list(CASES)
             or comparison.get('TabSize') != 4 or not comparison.get('FontFamily')
-            or comparison.get('FontSize') != 14 or comparison.get('FlowDirection') != 'LeftToRight'
+            or comparison.get('FontSize') != 13 or comparison.get('FlowDirection') != 'LeftToRight'
             or comparison.get('CaptureDpi') != 96 or not finite(comparison.get('NativeRenderScaling'))
             or comparison['NativeRenderScaling'] <= 0):
         raise ValueError('Incomplete or different reference conditions')
