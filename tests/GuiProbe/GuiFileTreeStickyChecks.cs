@@ -61,6 +61,26 @@ internal sealed partial class GuiPerformanceProbe
                 && pinnedNames.SequenceEqual(["d1", "d2", "d3", "d4", "d5"])
                 && header.Bounds.Right <= listBox.Bounds.Width + 1,
             "filetree-sticky-pins-ancestors-with-cap");
+        var stickyAccentColor = _window.TryFindResource("ReadingAccent", _window.ActualThemeVariant, out var stickyAccentResource)
+            && stickyAccentResource is Avalonia.Media.ISolidColorBrush stickyAccentBrush
+            ? stickyAccentBrush.Color
+            : (Avalonia.Media.Color?)null;
+        require(stickyAccentColor is { } expectedStickyAccent
+                && pinned.All(slot =>
+                {
+                    var stickyIcon = slot.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Single(p => p.Name == "TreeStickyFolderIcon");
+                    var stickyName = SlotNameText(slot);
+                    return stickyIcon.IsEffectivelyVisible
+                           && stickyIcon.Classes.Contains("tree-folder-icon")
+                           && stickyIcon.Classes.Contains("expanded")
+                           && stickyIcon.Data is not null
+                           && stickyIcon.Stroke is Avalonia.Media.ISolidColorBrush stickyIconBrush
+                           && stickyIconBrush.Color == expectedStickyAccent
+                           && stickyName.Classes.Contains("expanded")
+                           && stickyName.Foreground is Avalonia.Media.ISolidColorBrush stickyNameBrush
+                           && stickyNameBrush.Color == expectedStickyAccent;
+                }),
+            "filetree-sticky-shows-expanded-folder-icons");
 
         // Click the second sticky row ("d2") body to jump to d2.
         var d2Row = _viewModel.FileTree.Rows.First(r => r.Name == "d2");

@@ -9,6 +9,10 @@
         x:DataType="vm:MainWindowViewModel"
         Title="{Binding WindowTitle}" Width="1180" Height="800" MinWidth="680" MinHeight="460"
         Background="{DynamicResource ReadingBackground}" ExtendClientAreaToDecorationsHint="True" ExtendClientAreaTitleBarHeightHint="40">
+    <Window.Resources>
+        <StreamGeometry x:Key="TreeFolderClosedGeometry">M20,20 A2,2 0 0 0 22,18 V8 A2,2 0 0 0 20,6 H12.1 A2,2 0 0 1 10.41,5.1 L9.6,3.9 A2,2 0 0 0 7.93,3 H4 A2,2 0 0 0 2,5 V18 A2,2 0 0 0 4,20 Z</StreamGeometry>
+        <StreamGeometry x:Key="TreeFolderOpenGeometry">M4.5,19.5 L6.8,11.8 A2,2 0 0 1 8.7,10.3 H20.2 A1.8,1.8 0 0 1 21.95,12.55 L20.4,18.5 A2,2 0 0 1 18.45,20 H4 A2,2 0 0 1 2,18 V5 A2,2 0 0 1 4,3 H7.9 A2,2 0 0 1 9.59,3.9 L10.4,5.1 A2,2 0 0 0 12.07,6 H18 A2,2 0 0 1 20,8 V10.3</StreamGeometry>
+    </Window.Resources>
     <Window.Styles>
         <Style Selector="Menu#MainMenu MenuItem">
             <Setter Property="FontSize" Value="12" />
@@ -67,6 +71,25 @@
         </Style>
         <Style Selector="Border.filetree-sticky-row:pointerover">
             <Setter Property="Background" Value="{DynamicResource InkButtonHoverBackground}" />
+        </Style>
+        <Style Selector="Path.tree-folder-icon">
+            <Setter Property="Data" Value="{StaticResource TreeFolderClosedGeometry}" />
+            <Setter Property="Stroke" Value="{DynamicResource TreeFolderIconBrush}" />
+            <Setter Property="StrokeThickness" Value="1.25" />
+            <Setter Property="StrokeLineCap" Value="Round" />
+            <Setter Property="StrokeJoin" Value="Round" />
+            <Setter Property="Fill" Value="Transparent" />
+            <Setter Property="Stretch" Value="Uniform" />
+        </Style>
+        <Style Selector="Path.tree-folder-icon.expanded">
+            <Setter Property="Data" Value="{StaticResource TreeFolderOpenGeometry}" />
+            <Setter Property="Stroke" Value="{DynamicResource ReadingAccent}" />
+        </Style>
+        <Style Selector="TextBlock.tree-entry-name">
+            <Setter Property="Foreground" Value="{DynamicResource ReadingForeground}" />
+        </Style>
+        <Style Selector="TextBlock.tree-entry-name.expanded">
+            <Setter Property="Foreground" Value="{DynamicResource ReadingAccent}" />
         </Style>
         <Style Selector="TextBlock.git-badge.git-added">
             <Setter Property="Foreground" Value="{DynamicResource GitAddedBrush}" />
@@ -304,16 +327,33 @@
                         </ListBox.Styles>
                         <ListBox.ItemTemplate>
                             <DataTemplate x:DataType="vm:FileTreeRow">
-                                <Grid ColumnDefinitions="32,*,Auto,Auto" Margin="{Binding Indent}" ToolTip.Tip="{Binding RowTooltip}" AutomationProperties.Name="{Binding AccessibleName}">
-                                    <Button Classes="ink quiet icon" Content="{Binding Disclosure}" IsVisible="{Binding !IsFile}" IsEnabled="{Binding CanExpand}" Click="TreeDisclosureClicked"
+                                <Grid ColumnDefinitions="35,*,Auto,Auto" Margin="{Binding Indent}" ToolTip.Tip="{Binding RowTooltip}" AutomationProperties.Name="{Binding AccessibleName}">
+                                    <Button Classes="ink quiet icon" IsVisible="{Binding !IsFile}" IsEnabled="{Binding CanExpand}" Click="TreeDisclosureClicked"
                                             Focusable="False"
                                             HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
-                                            HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                                            AutomationProperties.Name="{resources:UiText ToggleTreeNode}" />
+                                            HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                                            AutomationProperties.Name="{resources:UiText ToggleTreeNode}">
+                                        <Grid ColumnDefinitions="12,16,7">
+                                            <TextBlock Text="{Binding Disclosure}"
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                       IsHitTestVisible="False" />
+                                            <Path x:Name="TreeFolderIcon" Grid.Column="1"
+                                                  Classes="tree-folder-icon"
+                                                  Classes.expanded="{Binding IsExpanded}"
+                                                  IsVisible="{Binding IsFolder}"
+                                                  Width="14" Height="14"
+                                                  HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                  IsHitTestVisible="False" />
+                                        </Grid>
+                                    </Button>
                                     <TextBlock x:Name="TreeFileIcon" Text="{Binding FileIcon}" IsVisible="{Binding IsFile}"
+                                               Margin="8,0,3,0"
                                                HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"
                                                FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource MutedForeground}" />
-                                    <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource ReadingForeground}" />
+                                    <TextBlock x:Name="TreeEntryName" Grid.Column="1"
+                                               Classes="tree-entry-name"
+                                               Classes.expanded="{Binding IsExpanded}"
+                                               Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="12" />
                                     <TextBlock Grid.Column="2" Text="{Binding Detail}" FontSize="10" Margin="6,0,4,0" VerticalAlignment="Center" Foreground="{DynamicResource MutedForeground}" />
                                     <Panel Grid.Column="3" Margin="2,0,4,0" VerticalAlignment="Center">
                                         <TextBlock Classes="git-badge"

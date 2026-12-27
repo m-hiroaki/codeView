@@ -31,6 +31,8 @@ internal sealed partial class MainWindow
         public required Border Root { get; init; }
         public required Grid Layout { get; init; }
         public required Button DisclosureButton { get; init; }
+        public required TextBlock DisclosureText { get; init; }
+        public required Avalonia.Controls.Shapes.Path FolderIcon { get; init; }
         public required TextBlock NameText { get; init; }
         public required TextBlock DetailText { get; init; }
         public required Border GitFolderDot { get; init; }
@@ -100,24 +102,49 @@ internal sealed partial class MainWindow
 
     private FileTreeStickyRowSlot CreateFileTreeStickyRowSlot()
     {
+        var disclosureText = new TextBlock
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false
+        };
+        var folderIcon = new Avalonia.Controls.Shapes.Path
+        {
+            Name = "TreeStickyFolderIcon",
+            Classes = { "tree-folder-icon" },
+            Width = 14,
+            Height = 14,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false
+        };
+        Grid.SetColumn(folderIcon, 1);
+        var disclosureContent = new Grid
+        {
+            ColumnDefinitions = ColumnDefinitions.Parse("12,16,7")
+        };
+        disclosureContent.Children.Add(disclosureText);
+        disclosureContent.Children.Add(folderIcon);
+
         var disclosureButton = new Button
         {
             Classes = { "ink", "quiet", "icon" },
             Focusable = false,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Center,
-            VerticalContentAlignment = VerticalAlignment.Center
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            VerticalContentAlignment = VerticalAlignment.Stretch,
+            Content = disclosureContent
         };
         AutomationProperties.SetName(disclosureButton, UiStrings.ToggleTreeNode);
 
         var nameText = new TextBlock
         {
+            Classes = { "tree-entry-name" },
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center,
             FontSize = 12
         };
-        nameText[!TextBlock.ForegroundProperty] = this.GetResourceObservable("ReadingForeground").ToBinding();
         Grid.SetColumn(nameText, 1);
 
         var detailText = new TextBlock
@@ -143,7 +170,7 @@ internal sealed partial class MainWindow
 
         var layout = new Grid
         {
-            ColumnDefinitions = ColumnDefinitions.Parse("32,*,Auto,Auto")
+            ColumnDefinitions = ColumnDefinitions.Parse("35,*,Auto,Auto")
         };
         layout.Children.Add(disclosureButton);
         layout.Children.Add(nameText);
@@ -165,6 +192,8 @@ internal sealed partial class MainWindow
             Root = root,
             Layout = layout,
             DisclosureButton = disclosureButton,
+            DisclosureText = disclosureText,
+            FolderIcon = folderIcon,
             NameText = nameText,
             DetailText = detailText,
             GitFolderDot = gitFolderDot
@@ -335,9 +364,12 @@ internal sealed partial class MainWindow
         if (slot.Row is not { } row)
             return;
         slot.Layout.Margin = row.Indent;
-        slot.DisclosureButton.Content = row.Disclosure;
+        slot.DisclosureText.Text = row.Disclosure;
+        slot.FolderIcon.IsVisible = row.IsFolder;
+        slot.FolderIcon.Classes.Set("expanded", row.IsExpanded);
         slot.DisclosureButton.IsEnabled = row.CanExpand;
         slot.NameText.Text = row.Name;
+        slot.NameText.Classes.Set("expanded", row.IsExpanded);
         slot.DetailText.Text = row.Detail;
         slot.DetailText.IsVisible = !string.IsNullOrEmpty(row.Detail);
         slot.GitFolderDot.IsVisible = row.HasGitFolderIndicator;
