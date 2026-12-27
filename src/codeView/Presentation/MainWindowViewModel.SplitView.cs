@@ -555,8 +555,18 @@ internal sealed partial class MainWindowViewModel
     internal bool CanApplyResultSelectionForPane(EditorPaneId paneId, long epoch)
     {
         var pane = GetPane(paneId);
-        return !_stopping && pane.HasDocument && pane.ViewEpoch == epoch
-            && _interactionEpoch == _selectionInteractionEpoch && _selectionRow is { } row && SearchPanel.CanActivate(row)
+        if (_stopping || !pane.HasDocument || pane.ViewEpoch != epoch)
+            return false;
+        if (_callHierarchySelection is { } callJump
+            && callJump.PaneId == paneId
+            && callJump.ViewEpoch == epoch
+            && callJump.InteractionEpoch == _interactionEpoch
+            && callJump.WorkspaceEpoch == WorkspaceEpoch)
+        {
+            return true;
+        }
+        return _interactionEpoch == _selectionInteractionEpoch
+            && _selectionRow is { } row && SearchPanel.CanActivate(row)
             && (row.Hit.CppIndexGeneration is not { } generation || operations.IsCppIndexCurrent(generation))
             && _selectionRequest is { } request && _selectionMove is { } move && operations.ResultNavigator.CanAdopt(request, move);
     }

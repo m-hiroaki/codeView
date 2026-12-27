@@ -16,6 +16,7 @@ using Avalonia.Styling;
 using AvaloniaEdit;
 using AvaloniaEdit.Document;
 using AvaloniaEdit.Editing;
+using AvaloniaEdit.Rendering;
 using CodeView.Contracts;
 using CodeView.Diagnostics;
 using CodeView.Files;
@@ -336,11 +337,15 @@ internal sealed partial class MainWindow : Window
                 if (GuiPerformanceProbe.TrySelectOriginal(offset, length)) { editor.TextArea.Focus(); return; }
 #endif
                 ShowLeftMarkdownPreview(false);
-                ExpandBracketFoldsAt(checked((int)offset));
-                editor.Select(checked((int)offset), length);
-                editor.CaretOffset = checked((int)offset);
-                var location = editor.Document.GetLocation(checked((int)offset));
+                if (editor.Document is null) return;
+                var intOffset = Math.Clamp(checked((int)offset), 0, editor.Document.TextLength);
+                var safeLength = Math.Clamp(length, 0, editor.Document.TextLength - intOffset);
+                ExpandBracketFoldsAt(intOffset);
+                editor.Select(intOffset, safeLength);
+                editor.CaretOffset = intOffset;
+                var location = editor.Document.GetLocation(intOffset);
                 editor.ScrollTo(location.Line, location.Column);
+                CenterLineInViewport(editor, location);
                 // 12.0.0 ScrollTo resets targetX to zero; reveal the actual shaped caret rectangle.
                 editor.TextArea.TextView.EnsureVisualLines();
                 editor.TextArea.Caret.BringCaretToView(40);
@@ -1446,5 +1451,18 @@ internal sealed partial class MainWindow : Window
         if (sender is MenuItem { Tag: string tag } && Enum.TryParse<AppTheme>(tag, out var theme))
             await RunAsync(() => _viewModel.SetThemeAsync(theme));
     }
+    internal static void CenterLineInViewport(TextEditor editor, TextLocation location)
+    {
+        var view = editor.TextArea.TextView;
+        view.EnsureVisualLines();
+        var scrollable = (IScrollable)view;
+        if (scrollable.Viewport.Height <= 0)
+            return;
+        var lineMiddleY = view.GetVisualPosition(new TextViewPosition(location), VisualYPosition.LineMiddle).Y;
+        var targetY = EditorViewport.ComputeCenteredVerticalOffset(lineMiddleY, scrollable.Viewport.Height);
+        var horizontal = double.IsFinite(view.HorizontalOffset) ? Math.Max(0, view.HorizontalOffset) : 0;
+        scrollable.Offset = EditorViewport.Constrain(horizontal, targetY, scrollable.Extent, scrollable.Viewport);
+    }
+
     private void ExitClicked(object? sender, RoutedEventArgs args) => Close();
 }

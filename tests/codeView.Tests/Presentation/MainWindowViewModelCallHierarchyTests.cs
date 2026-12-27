@@ -102,6 +102,8 @@ internal sealed class MainWindowViewModelCallHierarchyTests
             Assert.That(caretRestored, Is.EqualTo((2, 10)));
             Assert.That(rangeSelected, Is.Not.Null);
             Assert.That(rangeSelected!.Value.Length, Is.EqualTo(3));
+            Assert.That(vm.CanApplyResultSelectionForPane(vm.ActivePaneId, vm.ActivePane.ViewEpoch), Is.True);
+            Assert.That(vm.CanApplyResultSelection(vm.ViewEpoch), Is.True);
             Assert.That(vm.Status, Is.EqualTo(UiStrings.ResultMoved));
 
             // 4. Invalid jump target sets error status without crashing
@@ -120,6 +122,100 @@ internal sealed class MainWindowViewModelCallHierarchyTests
             vm.Stop();
             await vm.PendingWork;
             await operations.PendingCallHierarchyWork;
+            root.Delete(recursive: true);
+        }
+    });
+
+    [Test]
+    public void CallHierarchyJumpSelectionTokenExpiresOnInteractionEpochOrClose() => SingleThreadTestContext.Run(async () =>
+    {
+        var root = Directory.CreateTempSubdirectory("codeview-vm-ch-sel-");
+        var workspace = root.CreateSubdirectory("workspace").FullName;
+        var callerPath = Path.Combine(workspace, "Caller.cs");
+        await File.WriteAllTextAsync(callerPath, "class Caller {\n    void Run() => Target();\n}\n");
+        var canonicalCaller = LspFilePath.Resolve(callerPath);
+        var callerUri = new Uri(canonicalCaller).AbsoluteUri;
+
+        var access = new SourceAccess();
+        using var operations = new AppOperations(new FileReader(access), new AvaloniaEditDocumentAdapter(), new DirectoryReader(access));
+        var settings = new SettingsStore(new(Path.Combine(root.FullName, "portable.json"), Path.Combine(root.FullName, "user.json")));
+        var vm = new MainWindowViewModel(operations, settings, YieldTreeAsync);
+        try
+        {
+            await vm.InitializeAsync([]);
+            await vm.OpenFilesAsync([workspace, callerPath], OpenOrigin.Menu);
+            await vm.PendingWork;
+
+            (long Start, int Length)? lastSelection = null;
+            vm.SelectSearchRange += (start, length) => lastSelection = (start, length);
+
+            // 1. Zero-length LSP range is rejected safely by ResolveJumpAsync (TryRange requires non-empty range)
+            await vm.JumpToCallHierarchyLocationAsync(
+                callerUri,
+                new LspRange(new LspPosition(1, 9), new LspPosition(1, 9)),
+                "utf-16");
+            Assert.That(lastSelection, Is.Null);
+            Assert.That(vm.Status, Does.Contain("範囲外"));
+
+            // 2. Valid range emits SelectSearchRange and authorizes deferred selection/centering
+            await vm.JumpToCallHierarchyLocationAsync(
+                callerUri,
+                new LspRange(new LspPosition(1, 9), new LspPosition(1, 12)),
+                "utf-16");
+            var jumpEpoch = vm.ActivePane.ViewEpoch;
+            Assert.That(lastSelection, Is.Not.Null);
+            Assert.That(lastSelection!.Value.Length, Is.EqualTo(3));
+            Assert.That(vm.CanApplyResultSelectionForPane(EditorPaneId.Left, jumpEpoch), Is.True);
+            Assert.That(vm.CanApplyResultSelection(jumpEpoch), Is.True);
+
+            // 3. Stale view epoch is rejected
+            Assert.That(vm.CanApplyResultSelectionForPane(EditorPaneId.Left, jumpEpoch - 1), Is.False);
+
+            // 4. User interaction invalidates pending selection token
+            vm.RecordUserInteraction();
+            Assert.That(vm.CanApplyResultSelectionForPane(EditorPaneId.Left, jumpEpoch), Is.False);
+            Assert.That(vm.CanApplyResultSelection(jumpEpoch), Is.False);
+
+            // 5. AdvanceViewEpoch invalidates token
+            await vm.JumpToCallHierarchyLocationAsync(
+                callerUri,
+                new LspRange(new LspPosition(1, 9), new LspPosition(1, 12)),
+                "utf-16");
+            jumpEpoch = vm.ActivePane.ViewEpoch;
+            Assert.That(vm.CanApplyResultSelectionForPane(EditorPaneId.Left, jumpEpoch), Is.True);
+            vm.ActivePane.AdvanceViewEpoch();
+            Assert.That(vm.CanApplyResultSelectionForPane(EditorPaneId.Left, jumpEpoch), Is.False);
+
+            // 6. Closing the tab invalidates token
+            await vm.JumpToCallHierarchyLocationAsync(
+                callerUri,
+                new LspRange(new LspPosition(1, 9), new LspPosition(1, 12)),
+                "utf-16");
+            jumpEpoch = vm.ActivePane.ViewEpoch;
+            Assert.That(vm.CanApplyResultSelectionForPane(EditorPaneId.Left, jumpEpoch), Is.True);
+            vm.CloseFile();
+            Assert.That(vm.CanApplyResultSelectionForPane(EditorPaneId.Left, jumpEpoch), Is.False);
+
+            // 7. Split-view pane isolation: right-pane jump only authorizes right pane
+            await vm.OpenFilesAsync([callerPath], OpenOrigin.Menu);
+            await vm.PendingWork;
+            Assert.That(vm.ToggleSplit(), Is.True);
+            if (vm.ActivePaneId != EditorPaneId.Right)
+                Assert.That(vm.SetActivePane(EditorPaneId.Right), Is.True);
+            Assert.That(vm.ActivePaneId, Is.EqualTo(EditorPaneId.Right));
+            await vm.JumpToCallHierarchyLocationAsync(
+                callerUri,
+                new LspRange(new LspPosition(1, 9), new LspPosition(1, 12)),
+                "utf-16");
+            var rightEpoch = vm.RightPane!.ViewEpoch;
+            Assert.That(vm.CanApplyResultSelectionForPane(EditorPaneId.Right, rightEpoch), Is.True);
+            Assert.That(vm.CanApplyResultSelection(rightEpoch), Is.True);
+            Assert.That(vm.CanApplyResultSelectionForPane(EditorPaneId.Left, vm.LeftPane.ViewEpoch), Is.False);
+        }
+        finally
+        {
+            vm.Stop();
+            await vm.PendingWork;
             root.Delete(recursive: true);
         }
     });
