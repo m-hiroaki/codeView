@@ -109,6 +109,51 @@ internal sealed partial class GuiPerformanceProbe
         require(!sections[0].IsFolded && _editor.SelectionStart == original.IndexOf("HiddenTarget", StringComparison.Ordinal)
             && _editor.SelectedText == "HiddenTarget", "bracket-fold-definition-jump-expands-target");
 
+        var guides = Path.Combine(root, "bracket-guides.cs");
+        const string guideSource = """
+            class GuideFixture
+            {
+                public void Run()
+                {
+            #if CODEVIEW_PROBE
+                    var first = 1;
+            #endif
+
+                    var second = 2;
+                }
+            }
+            """;
+        await File.WriteAllTextAsync(guides, guideSource, ct);
+        inputs.Add(guides, hash(guides));
+        await _viewModel.OpenFilesAsync([guides], OpenOrigin.Menu);
+        await _viewModel.PendingWork.WaitAsync(ct);
+        await Frame(ct);
+        view.EnsureVisualLines();
+        var colorizer = view.BackgroundRenderers.OfType<BracketColorizer>().Single();
+        var segments = new List<(Point Start, Point End, int Depth)>();
+        colorizer.VisitVisibleGuides(view, segments, static (list, start, end, depth) => list.Add((start, end, depth)));
+        double LineMidY(int lineNumber)
+        {
+            var line = view.VisualLines.Single(candidate => candidate.FirstDocumentLine.LineNumber == lineNumber);
+            return line.VisualTop - view.VerticalOffset + line.Height / 2;
+        }
+        bool Covers(int depth, int lineNumber)
+        {
+            var y = LineMidY(lineNumber);
+            return segments.Any(s => s.Depth == depth && s.Start.Y <= y && s.End.Y >= y);
+        }
+        require(segments.Any(s => s.Depth == 0) && segments.Any(s => s.Depth == 1)
+            && !Covers(0, 5) && !Covers(1, 5)
+            && !Covers(0, 7) && !Covers(1, 7)
+            && Covers(0, 6) && Covers(1, 6)
+            && Covers(0, 8) && Covers(1, 8)
+            && Covers(0, 9) && Covers(1, 9)
+            && Covers(0, 3) && Covers(0, 4) && Covers(0, 10),
+            "bracket-guide-skips-preprocessor-text-lines");
+        await _viewModel.OpenFilesAsync([source], OpenOrigin.Menu);
+        await _viewModel.PendingWork.WaitAsync(ct);
+        await Frame(ct);
+
         FoldingManager? Manager() => ((MainWindow)_window).ActiveBracketFolding;
 
         static void Press(Control control, Key key, KeyModifiers modifiers = KeyModifiers.None) =>
