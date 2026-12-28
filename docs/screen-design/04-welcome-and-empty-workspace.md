@@ -42,6 +42,7 @@
 | 5 | `WL-005` | 履歴を消去ボタン | ボタン | 入力 | 履歴が 1 件以上ある場合に操作可能。 | `HasRecentHistory` |
 | 6 | `WL-006` | 最近開いたフォルダ一覧（`RecentHistoryPanel`） | リスト | 入出力 | 最大 5 件。0 件時は空メッセージ（`RecentHistoryEmptyText`）を表示。 | 設定 JSON（`recentFolders`） |
 | 7 | `WL-007` | 最近開いたファイル一覧（`RecentHistoryPanel`） | リスト | 入出力 | 最大 5 件。 | 設定 JSON（`recentFiles`） |
+| — | `WL-008` | 前回セッション復元カード（`WelcomeLastSessionCard`） | カード・ボタン | 入出力 | `sessionRestoreMode` が `prompt`（既定）かつ有効な `last-session.json` が存在する場合に左カラム下部に表示。1 クリックで前回ワークスペースを開き復元確認バナーを表示、`×` で非表示。 | `HasLastSessionPrompt` |
 
 ### 1.5 入出力一覧
 

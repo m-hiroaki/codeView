@@ -4,7 +4,7 @@
 
 本書は、ワークスペース単位のタブ構成・左右 2 ペイン（Split View）構成・閲覧位置・軽量 UI 状態・Git スナップショットを安全かつ遅延的に保存・復元する機能の内部詳細設計を定義する。[基本設計 11 ワークスペースセッションの保存・復元](../basic-design/11-workspace-session.md) および Issue #191 の確定方針を実装単位の契約・状態遷移・上限・テスト ID まで具体化する。
 
-> **状態**：設計案（実装・単体試験は未着手）。本書の型名・メソッドは内部実装の設計であり、外部公開 API ではない。
+> **状態**：実装済（#191・単体テスト `WS-01`〜`WS-11` 追加済）。本書の型名・メソッドは内部実装の設計であり、外部公開 API ではない。
 
 ---
 
@@ -18,7 +18,7 @@
 
 | 配置先 | ファイル | 主要型 | 責務 |
 | --- | --- | --- | --- |
-| `src/codeView/Settings/` | `WorkspaceSessionContracts.cs` | `SessionRestoreMode`, `WorkspaceSessionLimits`, `WorkspaceSessionSnapshot`, `SessionLayoutSnapshot`, `SessionPaneSnapshot`, `SessionTabSnapshot`, `SessionUiSnapshot`, `SessionRightSidebarPanel`, `SessionSearchSnapshot`, `SessionGitSnapshot`, `LastSessionSummary`, `SessionLoadStatus`, `SessionLoadResult`, `SessionSkipReason`, `SessionSkippedTab`, `SessionTabValidationResult` | セッション永続化・復元用の UI 非依存 DTO・定数・列挙定義 |
+| `src/codeView/Settings/` | `WorkspaceSessionContracts.cs` | `WorkspaceSessionLimits`, `SessionPaneSide`, `SessionRightSidebarPanel`, `SessionTabSnapshot`, `SessionPaneSnapshot`, `SessionLayoutSnapshot`, `SessionUiSnapshot`, `SessionSearchSnapshot`, `SessionGitSnapshot`, `WorkspaceSessionSnapshot`, `LastSessionSummary`, `SessionLoadStatus`, `SessionLoadResult`, `SessionSkipReason`, `SessionSkippedTab`, `SessionTabValidationResult` | セッション永続化・復元用の UI 非依存 DTO・定数・列挙定義（`Settings` → `Operations` 依存を避けるため `SessionPaneSide` を定義し、上位層で `EditorPaneId` と相互変換） |
 | `src/codeView/Settings/` | `WorkspaceSessionValidator.cs` | `WorkspaceSessionValidator` | UTF-8 BOM 除去、`JsonDocument` 厳格パース（未知任意フィールドは前方互換無視）、型・上限・相対パス検証、64 タブ優先トリミング、256 KiB 縮小シリアライズ（`Utf8JsonWriter`） |
 | `src/codeView/Settings/` | `WorkspaceSessionStore.cs` | `WorkspaceSessionStore` | OS 固定アプリデータ領域 `sessions/` 解決（`GetDefaultDirectory()`）、`WorkspaceId`（SHA-256）算出、排他制御、原子的保存、衝突拒否、4 種削除・整理、`last-session.json` 整合更新、復元対象境界・存在検証 |
 | `src/codeView/Presentation/` | `MainWindowViewModel.Session.cs` | `MainWindowViewModel`（partial） | デバウンス予約・差分スキップ・確定フラッシュ、復元モード・バナー・メニュー状態、Git 不一致退避位置管理、遅延タブ復元調停 |
@@ -127,7 +127,7 @@ internal sealed record SessionPaneSnapshot(
 
 internal sealed record SessionLayoutSnapshot(
     bool IsSplit,
-    EditorPaneId ActivePane,
+    SessionPaneSide ActivePane,
     double SplitRatio);
 
 internal sealed record SessionUiSnapshot(
