@@ -108,6 +108,7 @@
 | [detailed-design/17-split-view.md](detailed-design/17-split-view.md) | 左右 2 ペイン限定のエディタ分割、タブドラッグ移動、タブ順序入れ替え・ドロップ分割 |
 | [detailed-design/18-diagnostic-logging.md](detailed-design/18-diagnostic-logging.md) | 問題解析用の軽量診断ログ出力モード（`Diagnostics` モジュール、ゼロコスト判定、有界チャネル） |
 | [detailed-design/19-semantic-progress-status.md](detailed-design/19-semantic-progress-status.md) | ステータスバーへの意味解析進行中表示（状態遷移重複排除・即時クリア） |
+| [detailed-design/20-workspace-session.md](detailed-design/20-workspace-session.md) | ワークスペースセッションの保存・復元（永続化・遅延復元・Git 整合・テスト ID `WS-01`〜`WS-12`、#191 設計案） |
 
 ### 3.6 検証手順・性能ベースライン（`validation/`）
 

@@ -1,6 +1,6 @@
 # 11 ワークスペースセッションの保存・復元
 
-[索引](README.md) / 関連：[02 画面・操作設計・ユースケース](02-ui-and-operations.md)、[03 ワークスペース・ファイル・タブ](03-workspace-files-tabs.md)、[04 エディタ分割](04-split-view.md)、[07 Git 連携](07-git-integration.md)、[08 状態・非同期処理・メモリ管理・性能設計](08-runtime-performance.md)、[09 設定・配布・安全性・エラー・診断ログ](09-settings-distribution-diagnostics.md)、[10 検証設計・実装状況・決定事項](10-validation-and-status.md) / 関連 Issue：[#191](https://github.com/m-hiroaki/codeView/issues/191)
+[索引](README.md) / 関連：[02 画面・操作設計・ユースケース](02-ui-and-operations.md)、[03 ワークスペース・ファイル・タブ](03-workspace-files-tabs.md)、[04 エディタ分割](04-split-view.md)、[07 Git 連携](07-git-integration.md)、[08 状態・非同期処理・メモリ管理・性能設計](08-runtime-performance.md)、[09 設定・配布・安全性・エラー・診断ログ](09-settings-distribution-diagnostics.md)、[10 検証設計・実装状況・決定事項](10-validation-and-status.md) / 下位（詳細設計）：[20 ワークスペースセッション](../detailed-design/20-workspace-session.md) / 関連 Issue：[#191](https://github.com/m-hiroaki/codeView/issues/191)
 
 > **状態**：基本設計（詳細設計・実装は今後実施）。本機能はコードリーディング作業の中断・再開を容易にするため、ワークスペース単位でタブ構成・ペイン構成・閲覧位置・軽量 UI 状態を安全かつ遅延的に保存・復元する基本方針を定める。
 

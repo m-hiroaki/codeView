@@ -32,6 +32,7 @@
 | [左右 2 ペイン限定のエディタ分割（Split View 設計案 #121 / タブドラッグ移動 #157 / 順序入れ替え・ドロップ分割 #159）](17-split-view.md) | 最大 2 ペイン（左右横並び）、`SharedDocumentEntry`＋ペイン別タブ管理（参照カウント解放・重複読込なし）、Diff 全体一意／ペイン間移動・履歴プレビュー枠所属ペイン更新、画像 LRU 表示中最大 2 枚優先保護、狭幅動的最小幅縮退（`SplitLayoutMath`）、右ペイン遅延生成・`DetachAndDispose()`、1 ペイン許容回帰幅（#121）、ペイン間タブドラッグ移動（`TabDragMath`・ウィンドウ内ポインタ制御、#157）、タブ順序入れ替え（仮想化タブ 5 段階変換）・1 ペイン左右ドロップ分割（40%/20%/40% 判定・50%/50% プレビュー・`SplitLeft` 複数タブ整合）（#159） |
 | [問題解析用の軽量ログ出力モード（Phase 1 設計案 #147）](18-diagnostic-logging.md) | `Diagnostics` モジュール新設・`ArchUnitNET` 単方向依存、CLI 引数分離（`StartupArguments`）、`[InterpolatedStringHandler]` ゼロコスト判定、有界 `Channel`（2,048 件・`DropWrite`・`AllowSynchronousContinuations=false`）＋適応タイマーフラッシュ、10 MiB / 5 世代・リパースポイント検証・500ms 終了フラッシュ、Phase 1 意味解析優先計装（#147） |
 | [ステータスバーへの意味解析進行中表示（設計案 #151）](19-semantic-progress-status.md) | ステータスバー既存 `Grid.Column="5"` 軽量テキスト表示（ポーリング・アニメーションなし）、`clangd` `backgroundIndexProgress`・`Roslyn` `workspace/projectInitializationComplete` 状態遷移重複排除、`onReset` フック＋`Epoch`/セッション参照ガードによる即時クリア（#151） |
+| [ワークスペースセッションの保存・復元（設計案 #191）](20-workspace-session.md) | OS 専用領域 `sessions/` 永続化・4 種削除整理・`sessionRestoreMode`・`TabStatus.Deferred` 遅延復元・デバウンス／確定フラッシュ（500ms 上限）・Git `HeadHash` 整合・テスト ID `WS-01`〜`WS-12`（#191） |
 
 ## 2. 上位設計との関係
 
@@ -98,5 +99,6 @@ Operationsの将来のCoordinator分割やDocumentNavigatorの分離は実施し
 | 左右 2 ペイン限定のエディタ分割（Split View 設計案 #121 / タブドラッグ移動 #157 / 順序入れ替え・ドロップ分割 #159） | 17・02・04・11・12 | 左右 2 ペイン限定・`EditorPaneControl` / `EditorPaneViewModel`・右ペイン遅延生成／`DetachAndDispose()`、`SharedDocumentEntry` 参照カウント共有、Diff 全体一意・履歴プレビュー所属ペイン更新、画像 LRU 表示中最大 2 枚優先保護、狭幅動的最小幅縮退、`Ctrl+\`/`Cmd+\` 配列差吸収・`F6` 切替、ペイン間タブドラッグ移動（`TabDragMath`・ウィンドウ内ポインタ制御、#157）、タブ順序入れ替え・1 ペイン左右ドロップ分割（#159） |
 | 問題解析用の軽量ログ出力モード（設計案 #147） | 18・02・06・07・08 | `Diagnostics` モジュール新設・`ArchUnitNET` 単方向依存、`StartupArguments` 事前分離、`[InterpolatedStringHandler]` ゼロコスト判定、有界 `Channel`（2,048 件・`DropWrite`）・10 MiB / 5 世代・500ms 終了フラッシュ、Phase 1 意味解析（Roslyn / clangd / LSP `stderr`）優先計装 |
 | 意味解析の進行中ステータス表示（設計案 #151） | 19・02・06 | ステータスバー既存 `Grid.Column="5"` 軽量テキスト表示、`clangd`/`Roslyn` 状態遷移重複排除、`onReset` フック＋`Epoch`/セッション参照ガードによる即時クリア、既存レイヤ維持 |
+| ワークスペースセッションの保存・復元（設計案 #191） | 20・02・04・07・08 | `WorkspaceSessionStore`/`Validator`、`sessionRestoreMode`、`TabStatus.Deferred` 遅延読込、デバウンス（2s/5s）・確定フラッシュ（500ms）、Git `HeadHash` 整合・差異バナー、既存レイヤ維持 |
 
 詳細設計だけで性能・精度の達成を宣言しない。各文書のテストIDは[試験設計](08-validation.md)で実装・実行状態を追跡する。
