@@ -400,4 +400,185 @@ internal sealed class MainWindowSessionTests
         }
         finally { root.Delete(recursive: true); }
     });
+
+    [Test]
+    public void ClearSessionWaitsForInFlightSaveAndSuppressesResaveLoop() => SingleThreadTestContext.Run(async () =>
+    {
+        var root = Directory.CreateTempSubdirectory("codeview-vm-session-clear-race-");
+        try
+        {
+            var ws = root.CreateSubdirectory("ws").FullName;
+            var fileA = Path.Combine(ws, "a.cs");
+            var fileB = Path.Combine(ws, "b.cs");
+            await File.WriteAllTextAsync(fileA, "class A {}");
+            await File.WriteAllTextAsync(fileB, "class B {}");
+
+            var (vm, _, store, clock) = CreateHarness(root.FullName);
+            var saveEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseSave = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var saveCallCount = 0;
+
+            vm.SessionSaveOverride = async (snapshot, openSources, ct) =>
+            {
+                var call = Interlocked.Increment(ref saveCallCount);
+                if (call == 1)
+                {
+                    saveEntered.TrySetResult();
+                    await releaseSave.Task.WaitAsync(ct);
+                }
+                return await store.SaveAsync(snapshot, openSources, ct);
+            };
+
+            try
+            {
+                await vm.InitializeAsync([ws]);
+                await vm.PendingWork;
+                await vm.OpenFilesAsync([fileA], OpenOrigin.Tree);
+                await vm.PendingWork;
+
+                // Trigger debounce save and wait until it is in-flight
+                clock.Advance(TimeSpan.FromMilliseconds(WorkspaceSessionLimits.StructureSaveDebounceMs));
+                await saveEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.That(saveCallCount, Is.EqualTo(1));
+
+                // Queue another dirty / flush request while first save is blocked -> sets _resavePending
+                vm.MarkSessionDirty(SessionDirtyKind.Structure);
+                var pendingFlush = vm.FlushSessionNowAsync();
+
+                // Start clearing while save is in-flight; clear must wait for active save
+                var clearTask = vm.ClearCurrentWorkspaceSessionAsync();
+                await Task.Yield();
+                Assert.That(clearTask.IsCompleted, Is.False);
+                Assert.That(vm.CanClearCurrentSession, Is.False);
+
+                // New dirty notifications during clear must not schedule another save
+                vm.MarkSessionDirty(SessionDirtyKind.Structure);
+
+                // Release the blocked save -> delete must run last and no resave loop may run
+                releaseSave.TrySetResult();
+                await Task.WhenAll(pendingFlush, clearTask);
+                await vm.PendingSessionWork;
+
+                Assert.That(saveCallCount, Is.EqualTo(1));
+                Assert.That((await store.LoadAsync(ws, default)).Status, Is.EqualTo(SessionLoadStatus.NotFound));
+                Assert.That(vm.CanClearCurrentSession, Is.False);
+                Assert.That(vm.SessionState, Is.EqualTo(SessionLifecycleState.Active));
+
+                // Advancing clock must not resurrect the deleted session
+                clock.Advance(TimeSpan.FromSeconds(10));
+                await vm.DebounceTaskForTests;
+                await vm.PendingSessionWork;
+                Assert.That(saveCallCount, Is.EqualTo(1));
+                Assert.That((await store.LoadAsync(ws, default)).Status, Is.EqualTo(SessionLoadStatus.NotFound));
+
+                // After clear completes, subsequent user edits save normally again
+                await vm.OpenFilesAsync([fileB], OpenOrigin.Tree);
+                await vm.PendingWork;
+                clock.Advance(TimeSpan.FromMilliseconds(WorkspaceSessionLimits.StructureSaveDebounceMs));
+                await vm.DebounceTaskForTests;
+                await vm.PendingSessionWork;
+
+                Assert.That(saveCallCount, Is.EqualTo(2));
+                var savedAfter = await store.LoadAsync(ws, default);
+                Assert.That(savedAfter.Status, Is.EqualTo(SessionLoadStatus.Loaded));
+                Assert.That(savedAfter.Snapshot!.LeftPane.Tabs.Select(t => t.RelativePath), Is.EqualTo(new[] { "a.cs", "b.cs" }));
+            }
+            finally
+            {
+                releaseSave.TrySetResult();
+                vm.Stop();
+            }
+        }
+        finally { root.Delete(recursive: true); }
+    });
+
+    [Test]
+    public void DiscardPendingSessionDeletesCleanlyAndWaitsForInFlightSave() => SingleThreadTestContext.Run(async () =>
+    {
+        var root = Directory.CreateTempSubdirectory("codeview-vm-session-discard-");
+        try
+        {
+            var ws = root.CreateSubdirectory("ws").FullName;
+            var fileA = Path.Combine(ws, "a.cs");
+            var fileB = Path.Combine(ws, "b.cs");
+            await File.WriteAllTextAsync(fileA, "class A {}");
+            await File.WriteAllTextAsync(fileB, "class B {}");
+
+            var (_, _, store, _) = CreateHarness(root.FullName);
+            await store.SaveAsync(new WorkspaceSessionSnapshot(
+                WorkspaceSessionLimits.SchemaVersion,
+                WorkspaceSessionStore.ComputeWorkspaceId(ws),
+                ws,
+                new DateTimeOffset(2026, 12, 28, 7, 0, 0, TimeSpan.Zero),
+                SessionLayoutSnapshot.Default,
+                new SessionPaneSnapshot(0, [new("a.cs", EncodingChoice.Auto, 1, 1, 0, 0, null)]),
+                SessionPaneSnapshot.Empty,
+                SessionUiSnapshot.Default,
+                null,
+                SessionGitSnapshot.NonGit), [], default);
+
+            // Normal case: Discard from PendingPrompt removes file and clears notice
+            var (vmPrompt, _, _, _) = CreateHarness(root.FullName);
+            try
+            {
+                await vmPrompt.InitializeAsync([ws]);
+                await vmPrompt.PendingWork;
+                Assert.That(vmPrompt.SessionState, Is.EqualTo(SessionLifecycleState.PendingPrompt));
+                Assert.That(vmPrompt.IsSessionRestorePromptNotice, Is.True);
+
+                await vmPrompt.DiscardPendingWorkspaceSessionAsync();
+                await vmPrompt.PendingSessionWork;
+
+                Assert.That(vmPrompt.SessionState, Is.EqualTo(SessionLifecycleState.Active));
+                Assert.That(vmPrompt.IsSessionNoticeVisible, Is.False);
+                Assert.That((await store.LoadAsync(ws, default)).Status, Is.EqualTo(SessionLoadStatus.NotFound));
+            }
+            finally { vmPrompt.Stop(); }
+
+            // Race case: Discard while a save is already in-flight must wait and leave file deleted
+            var (vmRace, _, _, clock) = CreateHarness(root.FullName);
+            var saveEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseSave = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var saveCallCount = 0;
+
+            vmRace.SessionSaveOverride = async (snapshot, openSources, ct) =>
+            {
+                var call = Interlocked.Increment(ref saveCallCount);
+                if (call == 1)
+                {
+                    saveEntered.TrySetResult();
+                    await releaseSave.Task.WaitAsync(ct);
+                }
+                return await store.SaveAsync(snapshot, openSources, ct);
+            };
+
+            try
+            {
+                await vmRace.InitializeAsync([ws]);
+                await vmRace.PendingWork;
+                await vmRace.OpenFilesAsync([fileB], OpenOrigin.Tree);
+                await vmRace.PendingWork;
+
+                clock.Advance(TimeSpan.FromMilliseconds(WorkspaceSessionLimits.StructureSaveDebounceMs));
+                await saveEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+                var discardTask = vmRace.DiscardPendingWorkspaceSessionAsync();
+                await Task.Yield();
+                Assert.That(discardTask.IsCompleted, Is.False);
+
+                releaseSave.TrySetResult();
+                await discardTask;
+                await vmRace.PendingSessionWork;
+
+                Assert.That(saveCallCount, Is.EqualTo(1));
+                Assert.That((await store.LoadAsync(ws, default)).Status, Is.EqualTo(SessionLoadStatus.NotFound));
+            }
+            finally
+            {
+                releaseSave.TrySetResult();
+                vmRace.Stop();
+            }
+        }
+        finally { root.Delete(recursive: true); }
+    });
 }

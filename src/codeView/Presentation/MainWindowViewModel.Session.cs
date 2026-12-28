@@ -37,6 +37,7 @@ internal sealed partial class MainWindowViewModel
     private Task _sessionModeSettingsWrite = Task.CompletedTask;
     private SessionLifecycleState _sessionState = SessionLifecycleState.Idle;
     private bool _fatalFailed;
+    private bool _clearingSession;
     private long _sessionRestoreGeneration;
     private long _sessionSaveGeneration;
     private Task _activeSaveTask = Task.CompletedTask;
@@ -60,13 +61,14 @@ internal sealed partial class MainWindowViewModel
     internal Action<SessionUiSnapshot, double>? ApplyLayoutRestore { get; set; }
     internal Func<SessionRightSidebarPanel>? CaptureRightSidebarPanel { get; set; }
     internal Func<WorkspaceState, CancellationToken, Task<GitRepositoryInfo?>>? SessionGitProbeOverride { get; set; }
+    internal Func<WorkspaceSessionSnapshot, IReadOnlyList<string>, CancellationToken, Task<string?>>? SessionSaveOverride { get; set; }
 
     public SessionRestoreMode SessionRestoreMode => _sessionRestoreMode;
     public bool IsSessionRestorePrompt => _sessionRestoreMode == SessionRestoreMode.Prompt;
     public bool IsSessionRestoreAuto => _sessionRestoreMode == SessionRestoreMode.Auto;
     public bool IsSessionRestoreOff => _sessionRestoreMode == SessionRestoreMode.Off;
-    public bool CanRestoreCurrentSession => !_stopping && _sessionStore is not null && HasWorkspace && _hasSavedSessionForCurrentWorkspace && !IsBranchSwitchInProgress;
-    public bool CanClearCurrentSession => !_stopping && _sessionStore is not null && HasWorkspace && _hasSavedSessionForCurrentWorkspace && !IsBranchSwitchInProgress;
+    public bool CanRestoreCurrentSession => !_stopping && !_clearingSession && _sessionStore is not null && HasWorkspace && _hasSavedSessionForCurrentWorkspace && !IsBranchSwitchInProgress;
+    public bool CanClearCurrentSession => !_stopping && !_clearingSession && _sessionStore is not null && HasWorkspace && _hasSavedSessionForCurrentWorkspace && !IsBranchSwitchInProgress;
 
     public bool HasLastSessionPrompt => IsWelcomeVisible && _lastSessionSummary is not null && _sessionRestoreMode == SessionRestoreMode.Prompt;
     public string LastSessionRestoreTitle => _lastSessionSummary is { } summary
@@ -88,6 +90,8 @@ internal sealed partial class MainWindowViewModel
     internal void MarkSessionFatalFailed()
     {
         _fatalFailed = true;
+        _resavePending = false;
+        _sessionSaveGeneration++;
         CancelSessionDebounce();
         _sessionState = SessionLifecycleState.Suppressed;
     }
@@ -138,13 +142,15 @@ internal sealed partial class MainWindowViewModel
         ApplySessionRestoreMode(mode);
         if (mode == SessionRestoreMode.Off)
         {
+            _resavePending = false;
+            _sessionSaveGeneration++;
             CancelSessionDebounce();
             _lastSessionSummary = null;
             ClearSessionNotice();
             _sessionState = SessionLifecycleState.Suppressed;
             NotifySessionProperties();
         }
-        else if (_sessionState == SessionLifecycleState.Suppressed && HasWorkspace && !_fatalFailed)
+        else if (_sessionState == SessionLifecycleState.Suppressed && HasWorkspace && !_fatalFailed && !_clearingSession)
         {
             _sessionState = SessionLifecycleState.Active;
         }
@@ -179,7 +185,7 @@ internal sealed partial class MainWindowViewModel
 
     internal void MarkSessionDirty(SessionDirtyKind kind)
     {
-        if (_stopping || _restoringSession || _fatalFailed || _sessionStore is null)
+        if (_stopping || _clearingSession || _restoringSession || _fatalFailed || _sessionStore is null)
             return;
         if (_sessionRestoreMode == SessionRestoreMode.Off || IsBranchSwitchInProgress || !HasWorkspace)
             return;
@@ -268,7 +274,7 @@ internal sealed partial class MainWindowViewModel
     internal async Task FlushSessionNowAsync(CancellationToken ct = default)
     {
         CancelSessionDebounce();
-        if (_sessionStore is null || _fatalFailed || _sessionRestoreMode == SessionRestoreMode.Off
+        if (_clearingSession || _sessionStore is null || _fatalFailed || _sessionRestoreMode == SessionRestoreMode.Off
             || IsBranchSwitchInProgress || !HasWorkspace || _sessionState != SessionLifecycleState.Active)
         {
             return;
@@ -280,7 +286,7 @@ internal sealed partial class MainWindowViewModel
     internal async Task FlushSessionOnShutdownAsync(TimeSpan timeout)
     {
         CancelSessionDebounce();
-        if (_sessionStore is null || _fatalFailed || _sessionRestoreMode == SessionRestoreMode.Off
+        if (_clearingSession || _sessionStore is null || _fatalFailed || _sessionRestoreMode == SessionRestoreMode.Off
             || IsBranchSwitchInProgress || !HasWorkspace || _sessionState != SessionLifecycleState.Active)
         {
             return;
@@ -301,6 +307,13 @@ internal sealed partial class MainWindowViewModel
 
     private Task RequestSaveSingleFlightAsync(CancellationToken ct)
     {
+        if (_clearingSession || _fatalFailed || _sessionStore is null || !HasWorkspace
+            || _sessionRestoreMode == SessionRestoreMode.Off || IsBranchSwitchInProgress
+            || _sessionState != SessionLifecycleState.Active)
+        {
+            return Task.CompletedTask;
+        }
+
         if (!_activeSaveTask.IsCompleted)
         {
             _resavePending = true;
@@ -313,7 +326,7 @@ internal sealed partial class MainWindowViewModel
 
     private async Task RunSingleFlightSaveLoopAsync(CancellationToken ct)
     {
-        while (!_fatalFailed && _sessionStore is not null && HasWorkspace
+        while (!_clearingSession && !_fatalFailed && _sessionStore is not null && HasWorkspace
             && _sessionRestoreMode != SessionRestoreMode.Off && !IsBranchSwitchInProgress
             && _sessionState == SessionLifecycleState.Active)
         {
@@ -326,14 +339,16 @@ internal sealed partial class MainWindowViewModel
             var contentHash = WorkspaceSessionValidator.ComputeContentHash(snapshot);
             if (string.Equals(contentHash, _lastSavedContentHash, StringComparison.Ordinal))
             {
-                if (!_resavePending)
+                if (!_resavePending || _clearingSession)
                     return;
                 continue;
             }
 
             var openSources = GetAllOpenSourcePaths();
-            var savedHash = await _sessionStore.SaveAsync(snapshot, openSources, ct);
-            if (generation == _sessionSaveGeneration)
+            var savedHash = SessionSaveOverride is { } saveOverride
+                ? await saveOverride(snapshot, openSources, ct)
+                : await _sessionStore.SaveAsync(snapshot, openSources, ct);
+            if (!_clearingSession && generation == _sessionSaveGeneration)
             {
                 if (savedHash is not null)
                 {
@@ -349,7 +364,7 @@ internal sealed partial class MainWindowViewModel
                 }
             }
 
-            if (!_resavePending || ct.IsCancellationRequested)
+            if (!_resavePending || _clearingSession || ct.IsCancellationRequested)
                 return;
         }
     }
@@ -415,6 +430,8 @@ internal sealed partial class MainWindowViewModel
 
     private void ResetSessionForWorkspaceSwitch()
     {
+        _resavePending = false;
+        _sessionSaveGeneration++;
         CancelSessionDebounce();
         _sessionRestoreGeneration++;
         _pendingSessionResult = null;
@@ -549,7 +566,7 @@ internal sealed partial class MainWindowViewModel
 
     private async Task RestoreCurrentWorkspaceSessionCoreAsync()
     {
-        if (_stopping || _sessionStore is null || operations.Workspace is not { Status: WorkspaceStatus.Ready } workspace
+        if (_stopping || _clearingSession || _sessionStore is null || operations.Workspace is not { Status: WorkspaceStatus.Ready } workspace
             || IsBranchSwitchInProgress)
         {
             return;
@@ -575,18 +592,66 @@ internal sealed partial class MainWindowViewModel
 
     private async Task ClearCurrentWorkspaceSessionCoreAsync()
     {
-        if (_stopping || _sessionStore is null || operations.Workspace is not { } workspace || IsBranchSwitchInProgress)
+        if (_stopping || _clearingSession || _sessionStore is null || operations.Workspace is not { } workspace || IsBranchSwitchInProgress)
             return;
 
+        var workspaceEpoch = workspace.Epoch;
+        var workspaceRoot = workspace.ResolvedPath?.FullPath ?? workspace.RequestedPath.FullPath;
+
+        _clearingSession = true;
+        _resavePending = false;
+        _sessionSaveGeneration++;
         CancelSessionDebounce();
         _pendingSessionResult = null;
         _gitMismatchDeferredPositions = null;
         ClearSessionNotice();
-        var workspaceRoot = workspace.ResolvedPath?.FullPath ?? workspace.RequestedPath.FullPath;
-        await _sessionStore.DeleteAsync(workspaceRoot, _lifetime.Token);
+        _sessionState = SessionLifecycleState.Suppressed;
+        NotifySessionProperties();
+
+        try
+        {
+            while (!_activeSaveTask.IsCompleted)
+            {
+                try
+                {
+                    await _activeSaveTask;
+                }
+                catch (OperationCanceledException)
+                {
+                }
+                catch (Exception)
+                {
+                }
+            }
+
+            if (_stopping)
+                return;
+
+            try
+            {
+                await _sessionStore.DeleteAsync(workspaceRoot, _lifetime.Token);
+            }
+            catch (OperationCanceledException) when (_stopping || _lifetime.IsCancellationRequested)
+            {
+                return;
+            }
+        }
+        finally
+        {
+            _clearingSession = false;
+            if (ReferenceEquals(operations.Workspace, workspace) && workspace.Epoch == workspaceEpoch)
+            {
+                CancelSessionDebounce();
+                _resavePending = false;
+            }
+        }
+
+        if (_stopping || !ReferenceEquals(operations.Workspace, workspace) || workspace.Epoch != workspaceEpoch)
+            return;
+
         _lastSavedContentHash = null;
         _hasSavedSessionForCurrentWorkspace = false;
-        _sessionState = _sessionRestoreMode == SessionRestoreMode.Off
+        _sessionState = _sessionRestoreMode == SessionRestoreMode.Off || _fatalFailed
             ? SessionLifecycleState.Suppressed
             : SessionLifecycleState.Active;
         SetStatus(UiStrings.SessionClearedNotice);

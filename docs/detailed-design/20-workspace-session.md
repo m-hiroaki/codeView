@@ -400,6 +400,11 @@ internal readonly record struct SavedTabPosition(TextPosition Position, double H
   3. `MainWindow.Closing`：`StopAndWaitAsync` の `beforeStop` に `Task.WhenAll(viewModel.PendingPreferenceSettings, viewModel.FlushSessionOnShutdownAsync(TimeSpan.FromMilliseconds(500)))` を渡す。
   - `FlushSessionNowAsync()` はデバウンスタイマーを停止し、`_activeSaveTask` が進行中なら完了を待機したうえで、タブ閉鎖・ワークスペース解放前に最新スナップショットを 1 回だけ保存する。
   - `FlushSessionOnShutdownAsync(TimeSpan timeout)` は単一の `500ms` タイムアウト CTS を共有して、進行中 `_activeSaveTask` の完了待機＋必要時 1 回の最終保存を実行する（タイムアウトや I/O 例外時はログ記録のみして終了を続行）。
+- **削除（クリア・破棄）と保存の調停**：
+  - `ClearCurrentWorkspaceSessionAsync()` / `DiscardPendingWorkspaceSessionAsync()` は共通の `ClearCurrentWorkspaceSessionCoreAsync()` で直列化する。
+  - 削除開始時に `_clearingSession = true`・`_resavePending = false`・`_sessionSaveGeneration++`・`CancelSessionDebounce()`・`_sessionState = SessionLifecycleState.Suppressed` を設定して新規保存要求および `_resavePending` による再保存ループを抑止する。
+  - すでに開始済みの `_activeSaveTask` が存在する場合はその完了を待機し、進行中保存が先に終了してから `DeleteAsync()` を実行することで、削除後に保存処理がセッションファイルを再作成する競合を排除する。
+  - 完了後は同一ワークスペース・同一 `Epoch` であることを確認したうえで `_lastSavedContentHash = null`・`_hasSavedSessionForCurrentWorkspace = false` を反映し、`SessionRestoreMode == Off` または `_fatalFailed` でない限り `_sessionState = Active` へ復帰する。また、ワークスペース切替（`ResetSessionForWorkspaceSwitch`）・`Off` 切替・致命的失敗（`MarkSessionFatalFailed`）時にも `_resavePending = false` と `_sessionSaveGeneration++` を必ず適用する。
 
 ### 4.3 起動時・ワークスペース開放時の復元フロー
 
