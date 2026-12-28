@@ -648,6 +648,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         catch (Exception error) when (!_stopping)
         {
             AppLog.Error("Startup", error, "late settings load failed");
+            MarkSessionFatalFailed();
             try { SetStatus(UiStrings.UnexpectedSettingsFailure); }
             finally { FatalFailure?.Invoke(); }
         }
@@ -876,6 +877,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         if (result.Status == OperationStatus.Cancelled) return null;
         var failure = result.Status == OperationStatus.Failure
             ? string.Format(UiStrings.WorkspaceLoadFailed, ErrorText(result.Error!.Code)) : null;
+        SetStatus(failure ?? UiStrings.WorkspaceOpened);
         if (result.Status == OperationStatus.Success)
         {
             AppendRecent(opened, path, isFolder: true);
@@ -883,7 +885,6 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             if (workspace is not null)
                 await CheckAndApplyWorkspaceSessionAsync(workspace, suppressSessionRestore);
         }
-        SetStatus(failure ?? UiStrings.WorkspaceOpened);
         return failure;
     }
 
@@ -1629,6 +1630,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             return;
         }
 
+        MarkSessionFatalFailed();
         try { SetStatus(UiStrings.UnexpectedSyntaxFailure); }
         catch (Exception notificationError) { error = new AggregateException(error, notificationError); }
         RecordSyntaxFailure(error);

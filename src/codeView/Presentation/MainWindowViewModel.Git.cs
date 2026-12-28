@@ -811,6 +811,7 @@ internal sealed partial class MainWindowViewModel
                 ClearGitBranchNotice();
                 if (ShowGitHistoryButton && _gitHistoryPanel is { IsVisible: true } history)
                     _ = history.StartListLoadAsync(append: false, immediate: true, bypassCache: true);
+                MarkSessionDirty(SessionDirtyKind.Structure);
             }
             else
             {

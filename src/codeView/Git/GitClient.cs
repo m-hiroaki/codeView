@@ -700,6 +700,26 @@ internal sealed class GitClient
             || stderr.Contains("missing object", StringComparison.OrdinalIgnoreCase);
     }
 
+    internal async Task<(GitFetchState State, GitRepositoryInfo? Repo)> ProbeRepositoryQuickAsync(
+        SourcePath workspacePath,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(workspacePath);
+        ct.ThrowIfCancellationRequested();
+
+        if (!_hasGitMarker(workspacePath.FullPath))
+            return (GitFetchState.NotAvailable, null);
+
+        var executable = _resolver.Resolve();
+        if (executable is null)
+            return (GitFetchState.NotAvailable, null);
+
+        if (_unsupportedGitVersion)
+            return (GitFetchState.Failed, null);
+
+        return await ProbeRepositoryAsync(executable, workspacePath.FullPath, ct).ConfigureAwait(false);
+    }
+
     private async Task<(GitFetchState State, GitRepositoryInfo? Repo)> ProbeRepositoryAsync(
         string executable,
         string workspaceDirectory,
@@ -764,7 +784,7 @@ internal sealed class GitClient
                 new GitProcessRequest(
                     executable,
                     repoRoot,
-                    ["rev-parse", "--verify", "--quiet", "--short", "HEAD"],
+                    ["rev-parse", "--verify", "--quiet", "HEAD"],
                     GitLimits.ProbeTimeout,
                     GitLimits.StdoutMaxBytes,
                     GitLimits.StderrMaxBytes),
@@ -776,9 +796,10 @@ internal sealed class GitClient
                 return (GitFetchState.Failed, null);
 
             var hasHead = headCommit.ExitKind == GitProcessExitKind.Exited && headCommit.ExitCode == 0;
-            var shortHash = hasHead ? headCommit.Stdout.Trim() : null;
-            if (string.IsNullOrEmpty(shortHash))
-                shortHash = null;
+            var fullHash = hasHead ? headCommit.Stdout.Trim() : null;
+            if (string.IsNullOrEmpty(fullHash))
+                fullHash = null;
+            var shortHash = fullHash is null ? null : fullHash.Length > 7 ? fullHash[..7] : fullHash;
 
             return (GitFetchState.Complete, new GitRepositoryInfo(
                 repoRoot,
@@ -786,7 +807,8 @@ internal sealed class GitClient
                 shortHash,
                 IsDetachedHead: false,
                 HasHeadCommit: hasHead,
-                IsWorktree: isWorktree));
+                IsWorktree: isWorktree,
+                HeadHash: fullHash));
         }
 
         if (symRef.Stderr.Contains("not a symbolic ref", StringComparison.OrdinalIgnoreCase))
@@ -795,7 +817,7 @@ internal sealed class GitClient
                 new GitProcessRequest(
                     executable,
                     repoRoot,
-                    ["rev-parse", "--short", "HEAD"],
+                    ["rev-parse", "HEAD"],
                     GitLimits.ProbeTimeout,
                     GitLimits.StdoutMaxBytes,
                     GitLimits.StderrMaxBytes),
@@ -806,14 +828,18 @@ internal sealed class GitClient
             if (headCommit.ExitKind != GitProcessExitKind.Exited || headCommit.ExitCode != 0)
                 return (GitFetchState.Failed, null);
 
-            var shortHash = headCommit.Stdout.Trim();
+            var fullHash = headCommit.Stdout.Trim();
+            if (string.IsNullOrEmpty(fullHash))
+                fullHash = null;
+            var shortHash = fullHash is null ? null : fullHash.Length > 7 ? fullHash[..7] : fullHash;
             return (GitFetchState.Complete, new GitRepositoryInfo(
                 repoRoot,
                 BranchName: null,
-                string.IsNullOrEmpty(shortHash) ? null : shortHash,
+                shortHash,
                 IsDetachedHead: true,
-                HasHeadCommit: !string.IsNullOrEmpty(shortHash),
-                IsWorktree: isWorktree));
+                HasHeadCommit: fullHash is not null,
+                IsWorktree: isWorktree,
+                HeadHash: fullHash));
         }
 
         return (GitFetchState.Failed, null);

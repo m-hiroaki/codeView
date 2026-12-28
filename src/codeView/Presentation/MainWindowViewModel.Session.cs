@@ -619,14 +619,20 @@ internal sealed partial class MainWindowViewModel
             }
             if (tab.Status == TabStatus.Ready && tab.File is not null)
             {
-                var line = (int)Math.Clamp(saved.Position.Line, 1, Math.Max(1, tab.File.Document.Length));
-                var col = Math.Max(1, (int)Math.Min(int.MaxValue, saved.Position.Column));
-                _tabManager.SaveView(tab, new TextPosition(line, col), saved.HorizontalOffset, saved.VerticalOffset);
-                if (ReferenceEquals(tab, _tabManager.GetActiveTab(tab.Pane)))
+                var pane = GetPane(tab.Pane);
+                var isDisplayed = ReferenceEquals(tab, _tabManager.GetActiveTab(tab.Pane)) && pane.Document is not null;
+                if (isDisplayed && pane.Document is { } doc)
                 {
-                    var pane = GetPane(tab.Pane);
+                    var line = (int)Math.Clamp(saved.Position.Line, 1, Math.Max(1, doc.LineCount));
+                    var maxCol = doc.GetLineByNumber(line).Length + 1;
+                    var col = (int)Math.Clamp(saved.Position.Column, 1, Math.Max(1, maxCol));
+                    _tabManager.SaveView(tab, new TextPosition(line, col), saved.HorizontalOffset, saved.VerticalOffset);
                     pane.EmitRestoreCaret(line, col);
                     pane.EmitRestoreViewport(saved.HorizontalOffset, saved.VerticalOffset, pane.ViewEpoch);
+                }
+                else
+                {
+                    _tabManager.SaveView(tab, saved.Position, saved.HorizontalOffset, saved.VerticalOffset);
                 }
             }
         }
@@ -755,7 +761,7 @@ internal sealed partial class MainWindowViewModel
     {
         if (SessionGitProbeOverride is { } overrideProbe)
             return await overrideProbe(workspace, _lifetime.Token);
-        return null;
+        return await operations.ProbeRepositoryForSessionAsync(workspace, _lifetime.Token);
     }
 
     internal static bool IsGitSnapshotMatching(SessionGitSnapshot saved, GitRepositoryInfo current)

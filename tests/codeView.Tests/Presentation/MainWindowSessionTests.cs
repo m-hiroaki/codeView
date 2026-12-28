@@ -248,4 +248,156 @@ internal sealed class MainWindowSessionTests
         }
         finally { root.Delete(recursive: true); }
     });
+
+    [Test]
+    public void FatalFailureSuppressesSavesAndFlushPersistsLatestSnapshot() => SingleThreadTestContext.Run(async () =>
+    {
+        var root = Directory.CreateTempSubdirectory("codeview-vm-session-fatal-");
+        try
+        {
+            var ws = root.CreateSubdirectory("ws").FullName;
+            var fileA = Path.Combine(ws, "a.cs");
+            var fileB = Path.Combine(ws, "b.cs");
+            await File.WriteAllTextAsync(fileA, "class A {}");
+            await File.WriteAllTextAsync(fileB, "class B {}");
+
+            var (vm, _, store, _) = CreateHarness(root.FullName);
+            try
+            {
+                await vm.InitializeAsync([ws]);
+                await vm.PendingWork;
+                await vm.OpenFilesAsync([fileA], OpenOrigin.Tree);
+                await vm.PendingWork;
+
+                // Overlapping saves: start flush, add b.cs, flush again -> latest wins
+                var firstFlush = vm.FlushSessionNowAsync();
+                await vm.OpenFilesAsync([fileB], OpenOrigin.Tree);
+                await vm.PendingWork;
+                var secondFlush = vm.FlushSessionNowAsync();
+                await Task.WhenAll(firstFlush, secondFlush);
+                await vm.PendingSessionWork;
+                await vm.FlushSessionNowAsync();
+
+                var saved = await store.LoadAsync(ws, default);
+                Assert.That(saved.Status, Is.EqualTo(SessionLoadStatus.Loaded));
+                Assert.That(saved.Snapshot!.LeftPane.Tabs.Select(t => t.RelativePath), Is.EqualTo(new[] { "a.cs", "b.cs" }));
+
+                // Fatal failure stops further saves
+                vm.MarkSessionFatalFailed();
+                vm.CloseFile();
+                await vm.FlushSessionNowAsync();
+                var afterFatal = await store.LoadAsync(ws, default);
+                Assert.That(afterFatal.Snapshot!.LeftPane.Tabs.Select(t => t.RelativePath), Is.EqualTo(new[] { "a.cs", "b.cs" }));
+            }
+            finally { vm.Stop(); }
+        }
+        finally { root.Delete(recursive: true); }
+    });
+
+    [Test]
+    public void WelcomePromptRestoresAndAutoModeHandlesMissingFolderGracefully() => SingleThreadTestContext.Run(async () =>
+    {
+        var root = Directory.CreateTempSubdirectory("codeview-vm-session-welcome-");
+        try
+        {
+            var ws = root.CreateSubdirectory("ws").FullName;
+            var fileA = Path.Combine(ws, "a.cs");
+            await File.WriteAllTextAsync(fileA, "class A {}");
+
+            var (setupVm, _, store, _) = CreateHarness(root.FullName);
+            var id = WorkspaceSessionStore.ComputeWorkspaceId(ws);
+            await store.SaveAsync(new WorkspaceSessionSnapshot(
+                WorkspaceSessionLimits.SchemaVersion,
+                id,
+                ws,
+                new DateTimeOffset(2026, 12, 28, 7, 0, 0, TimeSpan.Zero),
+                SessionLayoutSnapshot.Default,
+                new SessionPaneSnapshot(0, [new("a.cs", EncodingChoice.Auto, 1, 1, 0, 0, null)]),
+                SessionPaneSnapshot.Empty,
+                SessionUiSnapshot.Default,
+                null,
+                SessionGitSnapshot.NonGit), [], default);
+            setupVm.Stop();
+
+            // Prompt mode with no CLI args shows welcome card
+            var (promptVm, _, _, _) = CreateHarness(root.FullName);
+            try
+            {
+                await promptVm.InitializeAsync([]);
+                await promptVm.PendingWork;
+                Assert.That(promptVm.HasLastSessionPrompt, Is.True);
+                await promptVm.RestoreLastSessionFromWelcomeAsync();
+                await promptVm.PendingWork;
+                Assert.That(promptVm.HasWorkspace, Is.True);
+                Assert.That(promptVm.IsSessionRestorePromptNotice, Is.True);
+            }
+            finally { promptVm.Stop(); }
+
+            // Auto mode with deleted folder falls back cleanly to welcome screen
+            Directory.Delete(ws, recursive: true);
+            var (autoVm, _, _, _) = CreateHarness(root.FullName, "{\"sessionRestoreMode\":\"auto\"}");
+            try
+            {
+                await autoVm.InitializeAsync([]);
+                await autoVm.PendingWork;
+                Assert.That(autoVm.IsWelcomeVisible, Is.True);
+                Assert.That(autoVm.HasLastSessionPrompt, Is.False);
+            }
+            finally { autoVm.Stop(); }
+        }
+        finally { root.Delete(recursive: true); }
+    });
+
+    [Test]
+    public void GitMatchAutoAppliesPositionsAndCliMultiPathSuppressesPrompt() => SingleThreadTestContext.Run(async () =>
+    {
+        var root = Directory.CreateTempSubdirectory("codeview-vm-session-match-");
+        try
+        {
+            var ws = root.CreateSubdirectory("ws").FullName;
+            var fileA = Path.Combine(ws, "a.cs");
+            var fileB = Path.Combine(ws, "b.cs");
+            await File.WriteAllTextAsync(fileA, string.Join('\n', Enumerable.Range(1, 30).Select(i => $"line {i}")));
+            await File.WriteAllTextAsync(fileB, "class B {}");
+
+            var (_, _, store, _) = CreateHarness(root.FullName);
+            var hash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+            await store.SaveAsync(new WorkspaceSessionSnapshot(
+                WorkspaceSessionLimits.SchemaVersion,
+                WorkspaceSessionStore.ComputeWorkspaceId(ws),
+                ws,
+                new DateTimeOffset(2026, 12, 28, 7, 0, 0, TimeSpan.Zero),
+                SessionLayoutSnapshot.Default,
+                new SessionPaneSnapshot(0, [new("a.cs", EncodingChoice.Auto, 15, 2, 0, 100, null)]),
+                SessionPaneSnapshot.Empty,
+                SessionUiSnapshot.Default,
+                null,
+                new SessionGitSnapshot(true, "main", hash, "aaaaaaa", false)), [], default);
+
+            // Auto + matching Git HEAD applies saved position
+            var (vmMatch, opsMatch, _, _) = CreateHarness(root.FullName, "{\"sessionRestoreMode\":\"auto\"}");
+            vmMatch.SessionGitProbeOverride = (_, _) => Task.FromResult<GitRepositoryInfo?>(
+                new GitRepositoryInfo(ws, "main", "aaaaaaa", false, true, false, hash));
+            try
+            {
+                await vmMatch.InitializeAsync([ws]);
+                await vmMatch.PendingWork;
+                Assert.That(vmMatch.IsSessionNoticeVisible, Is.False);
+                Assert.That(opsMatch.Tabs.LeftTabs[0].Position.Line, Is.EqualTo(15));
+            }
+            finally { vmMatch.Stop(); }
+
+            // CLI folder + explicit file suppresses auto restore prompt
+            var (vmCli, _, _, _) = CreateHarness(root.FullName);
+            try
+            {
+                await vmCli.InitializeAsync([ws, fileB]);
+                await vmCli.PendingWork;
+                Assert.That(vmCli.IsSessionRestorePromptNotice, Is.False);
+                Assert.That(vmCli.SessionState, Is.EqualTo(SessionLifecycleState.Active));
+            }
+            finally { vmCli.Stop(); }
+        }
+        finally { root.Delete(recursive: true); }
+    });
 }

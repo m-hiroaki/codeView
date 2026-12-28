@@ -627,8 +627,13 @@ internal sealed partial class MainWindow
         if (_closing || !_viewModel.IsSplit) return;
         var centerWidth = _splitWorkspaceGrid.Bounds.Width;
         var cols = _splitWorkspaceGrid.ColumnDefinitions;
-        _savedLeftRatio = SplitLayoutMath.UpdateSavedRatio(
+        var updated = SplitLayoutMath.UpdateSavedRatio(
             centerWidth, cols[0].ActualWidth, _savedLeftRatio);
+        if (Math.Abs(updated - _savedLeftRatio) > 0.0001)
+        {
+            _savedLeftRatio = updated;
+            _viewModel.MarkSessionDirty(SessionDirtyKind.Viewport);
+        }
     }
 
     private void ToggleSplitFromUi()

@@ -419,7 +419,9 @@ internal sealed partial class MainWindow : Window
                 pending = Task.WhenAll(pending, GuiPerformanceProbe.PendingCopyWork);
 #endif
                 return pending;
-            }, Program.MarkFailed, beforeStop: viewModel.PendingPreferenceSettings);
+            }, Program.MarkFailed, beforeStop: Task.WhenAll(
+                viewModel.PendingPreferenceSettings,
+                viewModel.FlushSessionOnShutdownAsync(TimeSpan.FromMilliseconds(WorkspaceSessionLimits.ShutdownFlushTimeoutMs))));
 #if CODEVIEW_PERFORMANCE_PROBE
             GuiPerformanceProbe.ConfirmRowShutdown(viewModel);
 #endif
@@ -725,6 +727,39 @@ internal sealed partial class MainWindow : Window
         viewModel.GitHistoryPanel.PropertyChanged += (_, change) =>
         {
             if (change.PropertyName == nameof(GitHistoryPanelViewModel.IsVisible)) UpdateSidebar();
+        };
+        viewModel.CaptureLayoutWidths = () =>
+        {
+            var treeWidth = tree.Width.Value > 0 ? tree.Width.Value : savedTreeWidth;
+            var sidebarWidth = sidebar.Width.Value > 0 ? sidebar.Width.Value : savedSidebarWidth;
+            return (treeWidth, sidebarWidth, _savedLeftRatio);
+        };
+        viewModel.CaptureRightSidebarPanel = () =>
+        {
+            if (viewModel.GitHistoryPanel.IsVisible) return SessionRightSidebarPanel.GitHistory;
+            if (viewModel.SearchPanel.IsVisible) return SessionRightSidebarPanel.Search;
+            if (viewModel.SymbolsPanel.IsVisible) return SessionRightSidebarPanel.Symbols;
+            if (contents.IsVisible) return SessionRightSidebarPanel.MarkdownContents;
+            return SessionRightSidebarPanel.None;
+        };
+        viewModel.ApplyLayoutRestore = (ui, splitRatio) =>
+        {
+            savedTreeWidth = Math.Clamp(ui.FileTreeWidth, MinimumTreeWidth, WorkspaceSessionLimits.MaxPanelWidth);
+            savedSidebarWidth = Math.Clamp(ui.RightSidebarWidth, MinimumSidebarWidth, WorkspaceSessionLimits.MaxPanelWidth);
+            _savedLeftRatio = Math.Clamp(splitRatio, WorkspaceSessionLimits.SplitRatioMin, WorkspaceSessionLimits.SplitRatioMax);
+            if (viewModel.IsTreeVisible) tree.Width = new GridLength(savedTreeWidth);
+            if (SidebarVisible()) sidebar.Width = new GridLength(savedSidebarWidth);
+            UpdateSplitPaneLimits();
+        };
+        this.FindControl<GridSplitter>("FileTreeSplitter")!.DragCompleted += (_, _) =>
+        {
+            if (tree.Width.Value > 0) savedTreeWidth = tree.Width.Value;
+            viewModel.MarkSessionDirty(SessionDirtyKind.Viewport);
+        };
+        sidebarSplitter.DragCompleted += (_, _) =>
+        {
+            if (sidebar.Width.Value > 0) savedSidebarWidth = sidebar.Width.Value;
+            viewModel.MarkSessionDirty(SessionDirtyKind.Viewport);
         };
         UpdateTree();
         UpdateSidebar();
@@ -1047,8 +1082,12 @@ internal sealed partial class MainWindow : Window
         }
     }
 
-    private void FailAndClose() => ReportUiFailure(Program.MarkFailed,
-        () => _viewModel.SetStatus(UiStrings.UnexpectedFailure), Close);
+    private void FailAndClose()
+    {
+        _viewModel.MarkSessionFatalFailed();
+        ReportUiFailure(Program.MarkFailed,
+            () => _viewModel.SetStatus(UiStrings.UnexpectedFailure), Close);
+    }
 
     internal static void ReportUiFailure(Action markFailed, Action notify, Action close)
     {
