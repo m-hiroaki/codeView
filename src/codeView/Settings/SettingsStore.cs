@@ -111,6 +111,8 @@ internal sealed class SettingsStore(SettingsLocations locations, ISourceAccess? 
             writer.WriteEndArray();
             if (!snapshot.StickyScrollEnabled) writer.WriteBoolean("stickyScrollEnabled", false);
             if (snapshot.Theme == AppTheme.Light) writer.WriteString("theme", "light");
+            if (snapshot.SessionRestoreMode == SessionRestoreMode.Auto) writer.WriteString("sessionRestoreMode", "auto");
+            else if (snapshot.SessionRestoreMode == SessionRestoreMode.Off) writer.WriteString("sessionRestoreMode", "off");
             writer.WriteEndObject();
         }
         var json = bytes.ToArray();
