@@ -19,7 +19,7 @@ namespace CodeView.Presentation;
 internal sealed partial class MainWindowViewModel(AppOperations operations, SettingsStore settingsStore, Func<Task>? treeYield = null,
     TimeProvider? timeProvider = null, RecentHistoryStore? recentHistory = null, ReadingTrailStore? readingTrailStore = null,
     Task<SettingsLoadResult>? preloadedSettings = null, CancellationTokenSource? preloadedSettingsLifetime = null,
-    AppTheme initialTheme = AppTheme.Dark) : INotifyPropertyChanged
+    AppTheme initialTheme = AppTheme.Dark, WorkspaceSessionStore? sessionStore = null) : INotifyPropertyChanged
 {
     private readonly ReadingTrailStore? _readingTrailStore = readingTrailStore;
     private readonly string _baseDirectory = Environment.CurrentDirectory;
@@ -82,6 +82,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             if (!HasWorkspace || _isTreeVisible == value) return;
             _isTreeVisible = value;
             Changed(nameof(IsTreeVisible));
+            MarkSessionDirty(SessionDirtyKind.Structure);
         }
     }
 
@@ -210,7 +211,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     public string SyntaxStatus => ActivePane.SyntaxStatus;
     public event Action<SyntaxHighlighting?>? SyntaxChanged;
     public Task PendingWork => Task.WhenAll(new[] { _pump, _lateSettings, _syntaxFailure, _recentWork, _settingsWrite,
-        _stickySettingsWrite, _themeSettingsWrite, operations.PendingTreeWork, operations.PendingTabWork, operations.PendingSearchWork,
+        _stickySettingsWrite, _themeSettingsWrite, PendingSessionWork, operations.PendingTreeWork, operations.PendingTabWork, operations.PendingSearchWork,
         operations.PendingQuickFileOpenWork, operations.PendingResultMoveWork, operations.PendingGitWork, operations.PendingSyntheticDbWork,
         PendingPresentationGitWork, SearchPanel.PendingWork, QuickFileOpen.PendingWork, LeftPane.PendingWork,
         _rightPane?.PendingWork ?? Task.CompletedTask }.Concat(_manualWork));
@@ -582,10 +583,12 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         if (_initialized || _stopping) return;
         _initialized = true;
         AttachSemanticActivity();
+        AttachSessionEvents();
         var initWatch = AppLog.IsEnabled(LogLevels.Info) ? Stopwatch.StartNew() : null;
         if (recentHistory is not null)
             _recentWork = UpdateRecentAsync(recentStartupGate ?? Task.CompletedTask,
                 () => recentHistory.LoadAsync(_lifetime.Token), reportFailure: false);
+        _suppressCliAutoRestore = paths.Length > 1;
         if (paths.Length > 0) Submit(paths, OpenOrigin.CommandLine);
         var settingsTask = preloadedSettings ?? Task.Run(() => settingsStore.LoadAsync(_lifetime.Token), _lifetime.Token);
         _lateSettings = ObserveLateSettingsAsync(settingsTask);
@@ -610,8 +613,20 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         _settingsForSave = settings;
         if (!_stickyPreferenceChanged) SetStickyScroll(settings.Snapshot.StickyScrollEnabled);
         if (!_themePreferenceChanged) SetTheme(settings.Snapshot.Theme);
+        if (!_sessionModePreferenceChanged) ApplySessionRestoreMode(settings.Snapshot.SessionRestoreMode);
         Changed(nameof(CanSaveSettings));
         await EnsurePumpAsync();
+        if (!_stopping && paths.Length == 0 && !HasWorkspace && !HasAnyTabs
+            && _sessionStore is not null && _sessionRestoreMode != SessionRestoreMode.Off)
+        {
+            if (recentStartupGate is not null)
+            {
+                try { await recentStartupGate; }
+                catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { return; }
+            }
+            if (!_stopping)
+                await TrackManualAsync(LoadLastSessionPromptAsync(autoOpen: _sessionRestoreMode == SessionRestoreMode.Auto));
+        }
         // Keep the fallback notice visible after queued files finish loading instead
         // of immediately replacing it with their loading/completion status.
         if (!_stopping && settings.Warning is not null)
@@ -621,6 +636,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         }
         if (_stickyPreferenceChanged) await PersistStickyScrollAsync();
         if (_themePreferenceChanged) await PersistThemeAsync();
+        if (_sessionModePreferenceChanged) await PersistSessionRestoreModeAsync();
         AppLog.Info("Startup", $"main window initialized paths={paths.Length} elapsedMs={initWatch?.ElapsedMilliseconds ?? 0}");
     }
 
@@ -817,6 +833,10 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         var isSameWorkspace = IsSameWorkspacePath(WorkspacePath, path.FullPath);
         var shouldCloseTabs = !isSameWorkspaceRefresh && !preserveTabs
             && operations.Workspace is not null && !isSameWorkspace;
+        if (shouldCloseTabs)
+            await FlushSessionNowAsync();
+        var suppressSessionRestore = isSameWorkspaceRefresh || preserveTabs || _suppressCliAutoRestore;
+        _suppressCliAutoRestore = false;
         var savedQuickOpenQuery = isSameWorkspaceRefresh && QuickFileOpen.IsFilterActive ? QuickFileOpen.Query : null;
         _treeRevealGeneration = checked(_treeRevealGeneration + 1);
         if (!isSameWorkspace && _jumps is not null)
@@ -825,6 +845,8 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             _jumpIndex = 0;
             Changed(nameof(CanJumpBack), nameof(CanJumpForward));
         }
+        if (!isSameWorkspace && !isSameWorkspaceRefresh && !preserveTabs)
+            ResetSessionForWorkspaceSwitch();
         SetStatus(string.Format(UiStrings.WorkspaceLoading, path.DisplayPath));
         var work = operations.OpenFolderAsync(path, settings);
         var workspace = operations.Workspace;
@@ -858,6 +880,8 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         {
             AppendRecent(opened, path, isFolder: true);
             _ = StartGitWorkspaceRefreshAsync();
+            if (workspace is not null)
+                await CheckAndApplyWorkspaceSessionAsync(workspace, suppressSessionRestore);
         }
         SetStatus(failure ?? UiStrings.WorkspaceOpened);
         return failure;
@@ -1003,7 +1027,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     }
 
     internal Task PendingStickySettings => _stickySettingsWrite;
-    internal Task PendingPreferenceSettings => Task.WhenAll(_stickySettingsWrite, _themeSettingsWrite);
+    internal Task PendingPreferenceSettings => Task.WhenAll(_stickySettingsWrite, _themeSettingsWrite, _sessionModeSettingsWrite);
 
     internal Task ToggleThemeAsync() => SetThemeAsync(Theme == AppTheme.Dark ? AppTheme.Light : AppTheme.Dark);
 
@@ -1067,10 +1091,11 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         }
     }
 
-    private async Task SaveSettingsAsync(Task previous, string[]? names, bool? stickyScroll, AppTheme? theme = null)
+    private async Task SaveSettingsAsync(Task previous, string[]? names, bool? stickyScroll, AppTheme? theme = null,
+        SessionRestoreMode? sessionRestoreMode = null)
     {
         await previous;
-        if (stickyScroll is not null || theme is not null)
+        if (stickyScroll is not null || theme is not null || sessionRestoreMode is not null)
         {
             while (!_stopping && (_pumping || !operations.PendingResultMoveWork.IsCompleted))
                 await Task.WhenAll(_pump, operations.PendingResultMoveWork);
@@ -1090,9 +1115,11 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         var snapshot = new SettingsSnapshot(
             (IEnumerable<string>?)names ?? loaded.Snapshot.ExcludedDirectoryNames,
             stickyScroll ?? loaded.Snapshot.StickyScrollEnabled,
-            theme ?? loaded.Snapshot.Theme);
+            theme ?? loaded.Snapshot.Theme,
+            sessionRestoreMode ?? loaded.Snapshot.SessionRestoreMode);
         if (snapshot.StickyScrollEnabled == loaded.Snapshot.StickyScrollEnabled
             && snapshot.Theme == loaded.Snapshot.Theme
+            && snapshot.SessionRestoreMode == loaded.Snapshot.SessionRestoreMode
             && snapshot.ExcludedDirectoryNames.SequenceEqual(loaded.Snapshot.ExcludedDirectoryNames, StringComparer.Ordinal)) return;
         _savingSettings = true;
         try
@@ -1151,6 +1178,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             return;
         }
         _treeRevealGeneration = checked(_treeRevealGeneration + 1);
+        ResetSessionForWorkspaceSwitch();
         ClearCallHierarchyOnWorkspaceOrBranchChange();
         operations.CloseWorkspace();
         FileTree.Clear();
@@ -1256,7 +1284,10 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     {
         if (!Enum.IsDefined(choice)) throw new ArgumentOutOfRangeException(nameof(choice));
         if (!_stopping && _tabManager.ActiveTab is { IsVirtualDiff: false, IsMissingOnBranch: false, IsImage: false } tab)
+        {
             await TrackManualAsync(ReloadTabAsync(tab, choice));
+            MarkSessionDirty(SessionDirtyKind.Structure);
+        }
     }
 
     private async Task ReloadTabAsync(TabState tab, EncodingChoice? choice)
@@ -1327,6 +1358,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
                     else _trail.SetCurrent(-1);
                     UpdateTrail();
                 }
+                MarkSessionDirty(SessionDirtyKind.Structure);
             }
             return null;
         }
@@ -1382,7 +1414,8 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
             (line, col) => SavePanePosition(EditorPaneId.Left, line, col),
             onAttachingPropertyChanged: ReferenceEquals(activePane, LeftPane)
                 ? (changedDoc, changedImg) => NotifyActiveAttachmentProperties(changedDoc, changedImg, activePaneSwitched)
-                : null);
+                : null,
+            requestMaterializeDeferred: MaterializeDeferredTab);
 
         EditorPaneViewModel.DisplayChange rightChange = default;
         if (_rightPane is { } rightPane)
@@ -1396,7 +1429,8 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
                 (line, col) => SavePanePosition(EditorPaneId.Right, line, col),
                 onAttachingPropertyChanged: ReferenceEquals(activePane, rightPane)
                     ? (changedDoc, changedImg) => NotifyActiveAttachmentProperties(changedDoc, changedImg, activePaneSwitched)
-                    : null);
+                    : null,
+                requestMaterializeDeferred: MaterializeDeferredTab);
         }
 
         var activeChange = ReferenceEquals(activePane, LeftPane) ? leftChange : rightChange;
@@ -1534,6 +1568,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         var previousPane = ActivePaneId;
         if (!_tabManager.Close(tab)) return;
         _gitDiffUi?.RemoveDisallowedTab(tab.Id);
+        _gitMismatchDeferredPositions?.Remove(tab.Id);
         if (promotedTransfers is not null)
             ApplyInFileSearchTransfersToLeft(promotedTransfers);
 
@@ -1542,6 +1577,7 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
         DisplayActiveTab();
         if (previousPane != ActivePaneId)
             ActivePaneChanged?.Invoke(ActivePaneId);
+        MarkSessionDirty(SessionDirtyKind.Structure);
     }
 
     private void CloseAllTabsForWorkspaceSwitch()
@@ -1609,11 +1645,13 @@ internal sealed partial class MainWindowViewModel(AppOperations operations, Sett
     {
         if (_stopping) return;
         _stopping = true;
+        CancelSessionDebounce();
         _selectionRow = null;
         _selectionRequest = null;
         _selectionMove = null;
         _callHierarchySelection = null;
         List<Exception>? failures = null;
+        Attempt(DetachSessionEvents);
         Attempt(DetachSemanticActivity);
         Attempt(() => LeftPane.CancelSyntax());
         Attempt(() => _rightPane?.CancelSyntax());

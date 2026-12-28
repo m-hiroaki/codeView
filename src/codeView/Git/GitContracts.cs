@@ -269,7 +269,8 @@ internal sealed record GitRepositoryInfo(
     string? HeadShortHash,
     bool IsDetachedHead,
     bool HasHeadCommit,
-    bool IsWorktree);
+    bool IsWorktree,
+    string? HeadHash = null);
 
 internal sealed record GitFileStatus(
     string RepoRelativePath,

@@ -939,6 +939,66 @@
   <data name="SemanticTargetsUnverified" xml:space="preserve">
     <value>移動先を確認できない結果があります。</value>
   </data>
+  <data name="SessionApplyPositionsAction" xml:space="preserve">
+    <value>位置を適用</value>
+  </data>
+  <data name="SessionClearCurrent" xml:space="preserve">
+    <value>このワークスペースのセッションをクリア</value>
+  </data>
+  <data name="SessionClearedNotice" xml:space="preserve">
+    <value>このワークスペースのセッションをクリアしました。</value>
+  </data>
+  <data name="SessionCorruptFallbackNotice" xml:space="preserve">
+    <value>保存済みセッションを読み込めないため、初期状態で開始します。</value>
+  </data>
+  <data name="SessionDiscardAction" xml:space="preserve">
+    <value>破棄</value>
+  </data>
+  <data name="SessionFolderMissingNotice" xml:space="preserve">
+    <value>前回のワークスペースフォルダが見つからないため、初期画面を表示します。</value>
+  </data>
+  <data name="SessionGitCheckFailedNotice" xml:space="preserve">
+    <value>Git 状態を確認できないため、過去の閲覧位置の自動適用を見送りました。</value>
+  </data>
+  <data name="SessionGitMismatchBannerText" xml:space="preserve">
+    <value>Git 状態が保存時と異なります（保存時: {0} / 現在: {1}）。過去位置は適用していません。</value>
+  </data>
+  <data name="SessionMenu" xml:space="preserve">
+    <value>ワークスペースセッション</value>
+  </data>
+  <data name="SessionPromptBannerText" xml:space="preserve">
+    <value>前回のセッションがあります（{0} タブ・{1}）</value>
+  </data>
+  <data name="SessionRestoreAction" xml:space="preserve">
+    <value>復元</value>
+  </data>
+  <data name="SessionRestoreModeAuto" xml:space="preserve">
+    <value>自動復元</value>
+  </data>
+  <data name="SessionRestoreModeOff" xml:space="preserve">
+    <value>復元しない</value>
+  </data>
+  <data name="SessionRestoreModePrompt" xml:space="preserve">
+    <value>確認して復元（既定）</value>
+  </data>
+  <data name="SessionRestoreNow" xml:space="preserve">
+    <value>前回セッションを復元</value>
+  </data>
+  <data name="SessionSaveFailedNotice" xml:space="preserve">
+    <value>セッションを保存できませんでした。</value>
+  </data>
+  <data name="SessionSkippedTabsNotice" xml:space="preserve">
+    <value>存在しないファイルなど {0} 件のタブを復元からスキップしました。</value>
+  </data>
+  <data name="SessionUnsupportedVersionNotice" xml:space="preserve">
+    <value>未対応バージョンのセッション形式のため、復元を見送りました。</value>
+  </data>
+  <data name="SessionWelcomeRestoreDetail" xml:space="preserve">
+    <value>{0} タブ・{1}</value>
+  </data>
+  <data name="SessionWelcomeRestoreTitle" xml:space="preserve">
+    <value>前回のセッションを復元: {0}</value>
+  </data>
   <data name="SettingsBlockedByResultMove" xml:space="preserve">
     <value>検索結果への移動が完了してから設定を保存してください。</value>
   </data>

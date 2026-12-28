@@ -261,7 +261,8 @@ internal sealed class EditorPaneViewModel : INotifyPropertyChanged, IDisposable
         bool usePerformanceProbe,
         Action<TabState> requestAutoReload,
         Action<int, int> onPositionInitialized,
-        Action<bool, bool>? onAttachingPropertyChanged = null)
+        Action<bool, bool>? onAttachingPropertyChanged = null,
+        Action<TabState>? requestMaterializeDeferred = null)
     {
         if (_disposed) return default;
 
@@ -333,7 +334,11 @@ internal sealed class EditorPaneViewModel : INotifyPropertyChanged, IDisposable
         if (changedImage || changedDocument)
             ActiveImageChanged?.Invoke(tab, _activeImage);
 
-        if (!isStopping && tab is { Status: TabStatus.Ready, Error: null, Image: { HasHandle: false } }
+        if (!isStopping && tab is { Status: TabStatus.Deferred } && !_operations.Tabs.IsReloading(tab))
+        {
+            requestMaterializeDeferred?.Invoke(tab);
+        }
+        else if (!isStopping && tab is { Status: TabStatus.Ready, Error: null, Image: { HasHandle: false } }
             && !_operations.Tabs.IsReloading(tab))
         {
             requestAutoReload(tab);
