@@ -133,6 +133,7 @@ CHECKS = [
     'bracket-fold-copy-includes-hidden-original', 'bracket-fold-clears-on-plain-tab',
     'bracket-fold-restores-on-tab-return', 'bracket-fold-file-search-expands-ancestors',
     'bracket-fold-definition-jump-expands-target',
+    'bracket-guide-skips-preprocessor-text-lines',
     'reading-font-defaults-to-13-dip',
     'reading-font-control-wheel-enlarges-and-keeps-source-position', 'reading-font-control-wheel-reduces-source',
     'reading-font-normal-wheel-still-scrolls', 'reading-font-view-menu-adjusts-source',
