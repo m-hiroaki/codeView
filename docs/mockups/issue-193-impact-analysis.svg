@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="920" viewBox="0 0 1440 920">
+<defs><style>
+text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans JP",sans-serif;fill:#24292f}
+.small{font-size:12px;fill:#656d76}.muted{fill:#656d76}.title{font-size:21px;font-weight:650}.section{font-size:14px;font-weight:650}.mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px}
+</style></defs>
+<rect width="1440" height="920" fill="#f6f8fa"/>
+<rect x="0" y="0" width="1440" height="48" fill="#24292f"/>
+<circle cx="24" cy="24" r="9" fill="#fff"/><text x="44" y="30" font-size="16" fill="#fff" font-weight="600">codeView</text>
+<text x="1320" y="29" font-size="12" fill="#c9d1d9">Workspace: codeView</text>
+<rect x="0" y="48" width="1440" height="42" fill="#fff" stroke="#d1d9e0"/>
+<text x="24" y="75" font-size="13" fill="#656d76">Explorer</text><text x="115" y="75" font-size="13" fill="#656d76">Search</text><text x="190" y="75" font-size="13" fill="#656d76">Git</text>
+<rect x="238" y="48" width="185" height="42" fill="#fff" stroke="#d1d9e0"/><text x="255" y="75" font-size="13" font-weight="650">Impact Analysis</text><rect x="238" y="87" width="185" height="3" fill="#0969da"/>
+<text x="28" y="135" class="title">Git Change Impact Analysis</text><text x="28" y="158" class="small">変更差分を起点に、参照元・呼び出し元などの影響候補を探索します。</text>
+<rect x="1070" y="111" width="150" height="34" rx="6" fill="#1f883d"/><text x="1095" y="133" font-size="13" fill="#fff" font-weight="600">▶ 影響範囲を分析</text>
+<rect x="1230" y="111" width="180" height="34" rx="6" fill="#fff" stroke="#d1d9e0"/><text x="1252" y="133" font-size="12">キャンセル / 再分析</text>
+<rect x="28" y="180" width="1384" height="74" rx="8" fill="#fff" stroke="#d1d9e0"/>
+<text x="48" y="207" class="section">分析対象</text><text x="48" y="231" class="small">比較元</text><text x="112" y="231" class="mono">HEAD~1</text><text x="280" y="231" class="small">比較先</text><text x="345" y="231" class="mono">Working Tree</text>
+<text x="545" y="231" class="small">変更ファイル</text><text x="640" y="231" font-size="13" font-weight="600">3 files</text><text x="760" y="231" class="small">探索深度</text><rect x="830" y="207" width="75" height="28" rx="5" fill="#f6f8fa" stroke="#d1d9e0"/><text x="855" y="226" font-size="13">2 ▼</text>
+<text x="945" y="231" class="small">候補上限</text><rect x="1015" y="207" width="82" height="28" rx="5" fill="#f6f8fa" stroke="#d1d9e0"/><text x="1040" y="226" font-size="13">200 ▼</text>
+<rect x="28" y="270" width="1384" height="48" rx="7" fill="#ddf4ff" stroke="#80ccff"/>
+<text x="48" y="299" font-size="13" fill="#0969da" font-weight="600">ℹ 解析結果は静的解析に基づく「影響の可能性」です。実行時の影響や動作の正しさを保証するものではありません。</text>
+<rect x="28" y="334" width="1384" height="555" rx="8" fill="#fff" stroke="#d1d9e0"/>
+<rect x="28" y="334" width="1384" height="44" rx="8" fill="#f6f8fa"/><text x="48" y="362" class="section">分析結果</text>
+<rect x="1270" y="343" width="120" height="26" rx="5" fill="#fff" stroke="#d1d9e0"/><text x="1290" y="361" font-size="12">一覧 + グラフ ▼</text>
+<rect x="44" y="393" width="430" height="476" rx="6" fill="#fff" stroke="#d1d9e0"/>
+<text x="62" y="420" class="section">影響候補 (8)</text><text x="62" y="443" class="small">変更シンボルと関連する参照元・呼び出し元</text>
+<rect x="58" y="458" width="402" height="66" rx="6" fill="#ddf4ff" stroke="#54aeff"/>
+<circle cx="78" cy="480" r="6" fill="#0969da"/><text x="94" y="484" font-size="13" font-weight="650">OrderService.CalculateTotal()</text><rect x="365" y="468" width="77" height="20" rx="10" fill="#0969da"/><text x="379" y="482" font-size="10" fill="#fff">変更起点</text><text x="94" y="506" class="small">src/Services/OrderService.cs : 42</text>
+<rect x="58" y="532" width="402" height="65" rx="6" fill="#fff" stroke="#d1d9e0"/><circle cx="78" cy="553" r="6" fill="#1f883d"/><text x="94" y="557" font-size="13" font-weight="600">CheckoutViewModel.Submit()</text><rect x="370" y="541" width="70" height="19" rx="9" fill="#dafbe1"/><text x="382" y="555" font-size="10" fill="#1f883d">直接影響</text><text x="94" y="580" class="small">src/ViewModels/CheckoutViewModel.cs : 118</text>
+<rect x="58" y="605" width="402" height="65" rx="6" fill="#fff" stroke="#d1d9e0"/><circle cx="78" cy="626" r="6" fill="#1f883d"/><text x="94" y="630" font-size="13" font-weight="600">CartService.GetSummary()</text><rect x="370" y="614" width="70" height="19" rx="9" fill="#dafbe1"/><text x="382" y="628" font-size="10" fill="#1f883d">直接影響</text><text x="94" y="653" class="small">src/Services/CartService.cs : 76</text>
+<rect x="58" y="678" width="402" height="65" rx="6" fill="#fff" stroke="#d1d9e0"/><circle cx="78" cy="699" r="6" fill="#bf8700"/><text x="94" y="703" font-size="13" font-weight="600">OrderController.Confirm()</text><rect x="370" y="687" width="70" height="19" rx="9" fill="#fff1c2"/><text x="382" y="701" font-size="10" fill="#9a6700">間接影響</text><text x="94" y="726" class="small">src/Controllers/OrderController.cs : 54</text>
+<rect x="58" y="751" width="402" height="65" rx="6" fill="#fff" stroke="#d1d9e0"/><circle cx="78" cy="772" r="6" fill="#bf8700"/><text x="94" y="776" font-size="13" font-weight="600">OrderHistoryViewModel.Load()</text><rect x="370" y="760" width="70" height="19" rx="9" fill="#fff1c2"/><text x="382" y="774" font-size="10" fill="#9a6700">間接影響</text><text x="94" y="799" class="small">src/ViewModels/OrderHistoryViewModel.cs : 91</text>
+<text x="62" y="847" class="small">候補を選択すると右側に詳細を表示</text>
+<rect x="490" y="393" width="520" height="476" rx="6" fill="#fff" stroke="#d1d9e0"/>
+<text x="510" y="420" class="section">影響関係グラフ</text><text x="510" y="443" class="small">ノード選択で候補を確認 / ダブルクリックでコードへ移動</text>
+<path d="M750 555 L650 640 M750 555 L850 640 M650 640 L590 735 M650 640 L720 735 M850 640 L920 735" stroke="#8c959f" stroke-width="2" fill="none"/>
+<rect x="650" y="488" width="200" height="66" rx="8" fill="#ddf4ff" stroke="#0969da" stroke-width="2"/><text x="750" y="514" text-anchor="middle" font-size="12" font-weight="650">CalculateTotal()</text><text x="750" y="535" text-anchor="middle" class="small">変更起点</text>
+<rect x="560" y="608" width="180" height="64" rx="8" fill="#dafbe1" stroke="#1f883d"/><text x="650" y="634" text-anchor="middle" font-size="12" font-weight="600">Submit()</text><text x="650" y="653" text-anchor="middle" class="small">直接 / 1 hop</text>
+<rect x="760" y="608" width="180" height="64" rx="8" fill="#dafbe1" stroke="#1f883d"/><text x="850" y="634" text-anchor="middle" font-size="12" font-weight="600">GetSummary()</text><text x="850" y="653" text-anchor="middle" class="small">直接 / 1 hop</text>
+<rect x="510" y="710" width="160" height="60" rx="8" fill="#fff1c2" stroke="#bf8700"/><text x="590" y="735" text-anchor="middle" font-size="12" font-weight="600">Confirm()</text><text x="590" y="754" text-anchor="middle" class="small">間接 / 2 hops</text>
+<rect x="680" y="710" width="160" height="60" rx="8" fill="#fff1c2" stroke="#bf8700"/><text x="760" y="735" text-anchor="middle" font-size="12" font-weight="600">Load()</text><text x="760" y="754" text-anchor="middle" class="small">間接 / 2 hops</text>
+<rect x="850" y="710" width="145" height="60" rx="8" fill="#fff1c2" stroke="#bf8700"/><text x="922" y="735" text-anchor="middle" font-size="12" font-weight="600">Refresh()</text><text x="922" y="754" text-anchor="middle" class="small">間接 / 2 hops</text>
+<text x="510" y="823" class="small">● 変更起点　● 直接影響　● 間接影響</text>
+<rect x="1026" y="393" width="370" height="476" rx="6" fill="#fff" stroke="#d1d9e0"/>
+<text x="1046" y="420" class="section">選択候補の詳細</text>
+<text x="1046" y="454" font-size="14" font-weight="650">CheckoutViewModel.Submit()</text>
+<rect x="1046" y="468" width="78" height="21" rx="10" fill="#dafbe1"/><text x="1060" y="483" font-size="10" fill="#1f883d">直接影響</text><text x="1138" y="483" class="small">探索距離: 1</text>
+<text x="1046" y="521" class="small">ファイル</text><text x="1046" y="542" class="mono">src/ViewModels/CheckoutViewModel.cs</text>
+<text x="1046" y="573" class="small">位置</text><text x="1046" y="594" class="mono">118 行目</text>
+<text x="1046" y="625" class="small">関係</text><text x="1046" y="646" font-size="13">メソッド呼び出し元</text>
+<rect x="1046" y="675" width="320" height="34" rx="6" fill="#fff" stroke="#d1d9e0"/><text x="1138" y="697" font-size="12" font-weight="600">コードへ移動 ↗</text>
+<rect x="1046" y="730" width="320" height="116" rx="6" fill="#fff8c5" stroke="#d4a72c"/>
+<text x="1062" y="755" font-size="12" font-weight="650">解析上の注意</text><text x="1062" y="779" class="small">静的解析で取得できた参照関係です。</text><text x="1062" y="798" class="small">動的呼び出し・リフレクション等は</text><text x="1062" y="817" class="small">検出できない場合があります。</text>
+<text x="28" y="907" class="small">Mockup / UI concept — サンプルのファイル名・シンボル・件数は画面イメージ用の架空データです。</text>
+</svg>
