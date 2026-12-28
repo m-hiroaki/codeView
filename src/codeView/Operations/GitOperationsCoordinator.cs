@@ -1,6 +1,7 @@
 using CodeView.Contracts;
 using CodeView.Files;
 using CodeView.Git;
+using CodeView.Settings;
 
 namespace CodeView.Operations;
 
@@ -692,6 +693,29 @@ internal sealed class GitOperationsCoordinator(
         if (previous is null) return;
         try { previous.Cancel(); }
         catch (ObjectDisposedException) { }
+    }
+
+    internal async Task<GitRepositoryInfo?> ProbeRepositoryForSessionAsync(WorkspaceState owner, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        if (IsStopping || !ReferenceEquals(workspace(), owner) || owner.Status != WorkspaceStatus.Ready)
+            return null;
+
+        if (owner.GitSnapshot is { FetchState: GitFetchState.Complete or GitFetchState.Partial, Repository: { } existing })
+            return existing;
+
+        var targetPath = owner.ResolvedPath ?? owner.RequestedPath;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMilliseconds(WorkspaceSessionLimits.GitProbeTimeoutMs));
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(owner.Token, ct, deadline.Token);
+        try
+        {
+            var (state, repo) = await Client.ProbeRepositoryQuickAsync(targetPath, linked.Token).ConfigureAwait(false);
+            return state == GitFetchState.Complete ? repo : null;
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
     }
 
     public void Dispose()

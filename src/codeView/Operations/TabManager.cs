@@ -2,10 +2,29 @@ using System.Collections.ObjectModel;
 using CodeView.Contracts;
 using CodeView.Files;
 using CodeView.Git;
+using CodeView.Settings;
 
 namespace CodeView.Operations;
 
-internal enum TabStatus { Loading, Ready, Failed, Reloading, Closed }
+internal enum TabStatus { Loading, Ready, Failed, Reloading, Closed, Deferred }
+
+internal sealed record SessionTabSeed(
+    SourcePath Path,
+    EncodingChoice Encoding,
+    TextPosition Position,
+    double HorizontalOffset,
+    double VerticalOffset,
+    bool? MarkdownPreview);
+
+internal readonly record struct SavedTabPosition(
+    TextPosition Position,
+    double HorizontalOffset,
+    double VerticalOffset);
+
+internal sealed record SessionRestoreApplyResult(
+    TabState? LeftActiveTab,
+    TabState? RightActiveTab,
+    IReadOnlyDictionary<long, SavedTabPosition> OriginalPositionsByTabId);
 
 internal enum EditorPaneId
 {
@@ -304,7 +323,7 @@ internal sealed class TabManager : IDisposable
 
         void TryAdd(TabState? tab)
         {
-            if (tab is null || tab.IsClosed || tab.IsVirtual) return;
+            if (tab is null || tab.IsClosed || tab.IsVirtual || tab.Status == TabStatus.Deferred) return;
             if (seen.Add(tab.Entry))
                 result.Add(tab);
         }
@@ -358,7 +377,25 @@ internal sealed class TabManager : IDisposable
             ClearMissingOnBranch(entry);
             entry.Error = null;
             entry.WasCancelled = false;
-            entry.Status = TabStatus.Loading;
+            if (entry.Status == TabStatus.Deferred)
+            {
+                if (entry.LeftTab is { } dl)
+                {
+                    dl.Position = new(1, 1);
+                    dl.HorizontalOffset = 0;
+                    dl.VerticalOffset = 0;
+                }
+                if (entry.RightTab is { } dr)
+                {
+                    dr.Position = new(1, 1);
+                    dr.HorizontalOffset = 0;
+                    dr.VerticalOffset = 0;
+                }
+            }
+            else
+            {
+                entry.Status = TabStatus.Loading;
+            }
         }
     }
 
@@ -575,9 +612,14 @@ internal sealed class TabManager : IDisposable
         // 移動先に同一キーのタブが既にある場合（通常／過去リビジョン／画像）は元タブを閉じて既存タブを選択
         if (entry.GetTab(targetPane) is { } existingInTarget)
         {
+            var sourceIsLoadedOrLoading = entry.Status is TabStatus.Ready or TabStatus.Loading or TabStatus.Reloading;
             Close(tab);
             if (Contains(existingInTarget))
+            {
                 ActivateInPane(existingInTarget);
+                if (sourceIsLoadedOrLoading && existingInTarget.Status == TabStatus.Deferred)
+                    _ = MaterializeDeferredAsync(existingInTarget);
+            }
             return true;
         }
 
@@ -768,6 +810,11 @@ internal sealed class TabManager : IDisposable
                 ActivateInPane(existingTab);
                 if (_requests.TryGetValue(existingEntry, out var activeRequest))
                     return activeRequest.GetOrCreateWaiter(existingTab);
+                if (existingEntry.Status == TabStatus.Deferred)
+                {
+                    var selectedChoice = choice == EncodingChoice.Auto ? existingEntry.EncodingChoice : choice;
+                    return Enqueue(existingEntry, selectedChoice, existingTab);
+                }
                 return Task.FromResult(CompletedResult(existingTab));
             }
 
@@ -782,6 +829,11 @@ internal sealed class TabManager : IDisposable
 
             if (_requests.TryGetValue(existingEntry, out var sharedRequest))
                 return sharedRequest.GetOrCreateWaiter(sharedTab);
+            if (existingEntry.Status == TabStatus.Deferred)
+            {
+                var selectedChoice = choice == EncodingChoice.Auto ? existingEntry.EncodingChoice : choice;
+                return Enqueue(existingEntry, selectedChoice, sharedTab);
+            }
             return Task.FromResult(CompletedResult(sharedTab));
         }
 
@@ -805,6 +857,153 @@ internal sealed class TabManager : IDisposable
         if (_queue.Count - (replacesWaiting ? 1 : 0) >= _maxWaiting) return QueueFull(tab.Path);
         CancelRequest(entry);
         return Enqueue(entry, selected, tab);
+    }
+
+    internal SessionRestoreApplyResult RestoreSessionTabs(
+        IReadOnlyList<SessionTabSeed> leftTabs,
+        int leftActiveIndex,
+        IReadOnlyList<SessionTabSeed> rightTabs,
+        int rightActiveIndex,
+        EditorPaneId activePane,
+        bool applyPositions)
+    {
+        ArgumentNullException.ThrowIfNull(leftTabs);
+        ArgumentNullException.ThrowIfNull(rightTabs);
+
+        var originalPositions = new Dictionary<long, SavedTabPosition>();
+        if (_disposed || _faulted || _isIntakePaused)
+            return new(null, null, originalPositions);
+
+        if (_leftTabs.Count > 0 || _rightTabs.Count > 0)
+            CloseAll();
+
+        TabState Register(EditorPaneId pane, SessionTabSeed seed)
+        {
+            var key = new TabDocumentKey(seed.Path);
+            if (!_entries.TryGetValue(key, out var entry))
+            {
+                entry = new SharedDocumentEntry(key, seed.Encoding) { Status = TabStatus.Deferred };
+                _entries.Add(key, entry);
+            }
+
+            var tab = new TabState(checked(++_nextId), pane, entry)
+            {
+                MarkdownPreviewPreference = seed.MarkdownPreview
+            };
+            var safeLine = Math.Max(1, seed.Position.Line);
+            var safeCol = Math.Max(1, seed.Position.Column);
+            var safeH = double.IsFinite(seed.HorizontalOffset) ? Math.Max(0, seed.HorizontalOffset) : 0;
+            var safeV = double.IsFinite(seed.VerticalOffset) ? Math.Max(0, seed.VerticalOffset) : 0;
+            var original = new SavedTabPosition(new TextPosition(safeLine, safeCol), safeH, safeV);
+            originalPositions[tab.Id] = original;
+            if (applyPositions)
+            {
+                tab.Position = original.Position;
+                tab.HorizontalOffset = original.HorizontalOffset;
+                tab.VerticalOffset = original.VerticalOffset;
+            }
+            entry.SetTab(pane, tab);
+            GetMutableTabs(pane).Add(tab);
+            return tab;
+        }
+
+        foreach (var seed in leftTabs)
+        {
+            var key = new TabDocumentKey(seed.Path);
+            if (_entries.TryGetValue(key, out var existing) && existing.LeftTab is not null)
+                continue;
+            Register(EditorPaneId.Left, seed);
+        }
+
+        // Only keep split mode when right pane actually has at least one tab.
+        var useRight = rightTabs.Count > 0;
+        if (useRight)
+        {
+            foreach (var seed in rightTabs)
+            {
+                var key = new TabDocumentKey(seed.Path);
+                if (_entries.TryGetValue(key, out var existing) && existing.RightTab is not null)
+                    continue;
+                Register(EditorPaneId.Right, seed);
+            }
+        }
+
+        // If left ended up empty while right has tabs, promote right to left for single-pane invariant.
+        if (_leftTabs.Count == 0 && _rightTabs.Count > 0)
+        {
+            var rightPreferred = _rightTabs[Math.Clamp(rightActiveIndex, 0, _rightTabs.Count - 1)];
+            PromoteRightPaneToLeft(rightPreferred);
+            return new(LeftActiveTab, RightActiveTab, originalPositions);
+        }
+
+        LeftActiveTab = _leftTabs.Count == 0 ? null : _leftTabs[Math.Clamp(leftActiveIndex, 0, _leftTabs.Count - 1)];
+        RightActiveTab = _rightTabs.Count == 0 ? null : _rightTabs[Math.Clamp(rightActiveIndex, 0, _rightTabs.Count - 1)];
+        ActivePane = _rightTabs.Count > 0 && activePane == EditorPaneId.Right ? EditorPaneId.Right : EditorPaneId.Left;
+        SelectionEpoch = checked(SelectionEpoch + 1);
+        return new(LeftActiveTab, RightActiveTab, originalPositions);
+    }
+
+    internal Task<OperationResult<TabState>> MaterializeDeferredAsync(TabState tab)
+    {
+        ArgumentNullException.ThrowIfNull(tab);
+        if (_disposed || _faulted || _isIntakePaused || !Contains(tab))
+            return Cancelled();
+        var entry = tab.Entry;
+        if (_requests.TryGetValue(entry, out var activeRequest))
+            return activeRequest.GetOrCreateWaiter(tab);
+        if (entry.Status != TabStatus.Deferred)
+            return Task.FromResult(CompletedResult(tab));
+        if (_queue.Count >= _maxWaiting)
+            return QueueFull(tab.Path);
+        return Enqueue(entry, entry.EncodingChoice, tab);
+    }
+
+    internal void CaptureSessionTabs(
+        string workspaceRoot,
+        out SessionPaneSnapshot left,
+        out SessionPaneSnapshot right,
+        out bool isSplit,
+        out EditorPaneId activePane)
+    {
+        SessionPaneSnapshot CapturePane(IReadOnlyList<TabState> tabs, TabState? activeTab)
+        {
+            var captured = new List<SessionTabSnapshot>();
+            var activeIndex = -1;
+            for (var i = 0; i < tabs.Count; i++)
+            {
+                var tab = tabs[i];
+                if (tab.IsClosed || tab.IsVirtual || tab.IsMissingOnBranch || tab.Status == TabStatus.Failed)
+                    continue;
+                if (!WorkspaceSessionValidator.TryNormalizeRelativePath(workspaceRoot, tab.Path.FullPath, out var rel))
+                    continue;
+                if (ReferenceEquals(tab, activeTab))
+                    activeIndex = captured.Count;
+                captured.Add(new SessionTabSnapshot(
+                    rel,
+                    tab.EncodingChoice,
+                    (int)Math.Clamp(tab.Position.Line, 1, int.MaxValue),
+                    (int)Math.Clamp(tab.Position.Column, 1, int.MaxValue),
+                    double.IsFinite(tab.HorizontalOffset) ? Math.Max(0, tab.HorizontalOffset) : 0,
+                    double.IsFinite(tab.VerticalOffset) ? Math.Max(0, tab.VerticalOffset) : 0,
+                    tab.MarkdownPreviewPreference));
+            }
+            if (captured.Count == 0)
+                return SessionPaneSnapshot.Empty;
+            return new(activeIndex >= 0 ? activeIndex : 0, captured);
+        }
+
+        left = CapturePane(_leftTabs, LeftActiveTab);
+        right = CapturePane(_rightTabs, RightActiveTab);
+        if (left.Tabs.Count == 0 && right.Tabs.Count > 0)
+        {
+            left = right;
+            right = SessionPaneSnapshot.Empty;
+            isSplit = false;
+            activePane = EditorPaneId.Left;
+            return;
+        }
+        isSplit = right.Tabs.Count > 0;
+        activePane = isSplit && ActivePane == EditorPaneId.Right ? EditorPaneId.Right : EditorPaneId.Left;
     }
 
     public bool Select(TabState tab)

@@ -89,11 +89,20 @@ internal sealed partial class App : Application
             if (Environment.GetEnvironmentVariable("CODEVIEW_GUI_PERF_REPORT") is { } trailReport)
                 trailDirectory = Environment.GetEnvironmentVariable("CODEVIEW_GUI_TRAIL_STORE") ?? trailReport + ".trails";
 #endif
+#if CODEVIEW_PERFORMANCE_PROBE || CODEVIEW_SEMANTIC_PROBE
+            WorkspaceSessionStore? sessionStore =
+                Environment.GetEnvironmentVariable("CODEVIEW_GUI_SESSION_STORE") is { Length: > 0 } sessionDir
+                    ? new WorkspaceSessionStore(sessionDir)
+                    : null;
+#else
+            var sessionStore = new WorkspaceSessionStore(WorkspaceSessionStore.GetDefaultDirectory());
+#endif
             desktop.MainWindow = new MainWindow(new MainWindowViewModel(operations, settings, recentHistory: recentHistory,
                 readingTrailStore: new ReadingTrailStore(trailDirectory),
                 preloadedSettings: preloadedSettings,
                 preloadedSettingsLifetime: preloadLifetime,
-                initialTheme: initialTheme), desktop.Args ?? []);
+                initialTheme: initialTheme,
+                sessionStore: sessionStore), desktop.Args ?? []);
         }
 
         base.OnFrameworkInitializationCompleted();

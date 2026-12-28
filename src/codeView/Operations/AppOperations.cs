@@ -482,6 +482,9 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
     internal Task<GitWorkspaceSnapshot?> RefreshWorkspaceGitAsync(WorkspaceState owner, CancellationToken ct = default) =>
         GitOperations.RefreshWorkspaceGitAsync(owner, ct);
 
+    internal Task<GitRepositoryInfo?> ProbeRepositoryForSessionAsync(WorkspaceState owner, CancellationToken ct = default) =>
+        GitOperations.ProbeRepositoryForSessionAsync(owner, ct);
+
     internal Task<GitFileDiff?> FetchTabGitDiffAsync(
         WorkspaceState owner,
         TabState tab,

@@ -36,6 +36,7 @@
 | GIT-07〜GIT-12 | [10](10-git-history.md) | git log/show(--raw) パーサー・バイナリ安全実行・FileReader バイトデコード・複合タブキー・履歴パネル UI/排他/操作境界・実リポジトリ結合（Phase 2 実装済 #92） |
 | GIT-13〜GIT-16 | [11](11-git-diff.md) | Unified Diff パーサー・UTF-8/CP932 判定（UTF-16/UTF-32 バイナリ扱い）・Side-by-Side 整列・行内 LCS・プレビュータブ 1 枠再利用・縦同期スクロール・`GIT_NO_LAZY_FETCH=1` 部分クローン保護（Phase 3 実装済 #93） |
 | GIT-17〜GIT-20 | [12](12-git-branch-switch.md) | Git 2.23+ 判定・`for-each-ref` NUL 解析・多層安全ガード・非 Kill 書込ランナー・8 段階排他と `ContentEpoch`・消失タブ専用表示・実リポジトリ結合（Phase 4 実装済 #94） |
+| WS-01〜WS-12 | [20](20-workspace-session.md) | `sessionRestoreMode` 互換、セッション JSON 厳格検証・相対パス境界・256 KiB 縮小・4 種削除整理・`TabStatus.Deferred` 遅延復元・Git `HeadHash` 整合・デバウンス／500ms 終了フラッシュ・`GuiProbe` 隔離（設計案 #191） |
 
 各IDは少なくとも正常・異常・境界のケースに分けて実装する。状態遷移のテストは単なる実装コードの再現ではなく、旧結果を採用しない・資源を解放する等の外部から観測できる不変条件を確認する。
 

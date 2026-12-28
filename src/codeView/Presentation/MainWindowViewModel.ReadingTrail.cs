@@ -230,7 +230,9 @@ internal sealed partial class MainWindowViewModel
             SetStatus(UiStrings.GitBranchSwitchBlocksWorkspaceChange);
             return;
         }
-        if (await CanLeaveTrailAsync()) CloseWorkspace();
+        if (!await CanLeaveTrailAsync()) return;
+        await FlushSessionNowAsync();
+        CloseWorkspace();
     }
 
     private void TrailWorkspaceChanged()

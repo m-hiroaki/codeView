@@ -81,4 +81,73 @@ public sealed class SettingsTests
         names[0] = "changed";
         Assert.That(settings.ExcludedDirectoryNames[0], Is.EqualTo("bin"));
     }
+
+    [TestCase("{}", "Prompt")]
+    [TestCase("{\"schemaVersion\":1}", "Prompt")]
+    [TestCase("{\"sessionRestoreMode\":\"prompt\"}", "Prompt")]
+    [TestCase("{\"sessionRestoreMode\":\"auto\"}", "Auto")]
+    [TestCase("{\"sessionRestoreMode\":\"off\"}", "Off")]
+    public void SessionRestoreModeParsesValidValuesAndDefaultsToPrompt(string json, string expectedName)
+    {
+        var expected = Enum.Parse<SessionRestoreMode>(expectedName);
+        var result = Validate(json);
+        Assert.That(result.IsValid, Is.True);
+        Assert.That(result.CanSave, Is.True);
+        Assert.That(result.Snapshot.SessionRestoreMode, Is.EqualTo(expected));
+    }
+
+    [TestCase("{\"sessionRestoreMode\":123}")]
+    [TestCase("{\"sessionRestoreMode\":null}")]
+    [TestCase("{\"sessionRestoreMode\":\"Auto\"}")]
+    [TestCase("{\"sessionRestoreMode\":\"invalid\"}")]
+    public void InvalidSessionRestoreModeFallsBackToDefaultWithoutSavePermission(string json)
+    {
+        var result = Validate(json);
+        Assert.That(result.IsValid, Is.False);
+        Assert.That(result.CanSave, Is.False);
+        Assert.That(result.Snapshot.SessionRestoreMode, Is.EqualTo(SessionRestoreMode.Prompt));
+    }
+
+    [Test]
+    public async Task SettingsStoreOmitsPromptAndPersistsAutoAndOff()
+    {
+        var temp = Path.Combine(Path.GetTempPath(), "codeview-settings-mode-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temp);
+        try
+        {
+            var locations = new SettingsLocations(
+                Path.Combine(temp, "portable.json"),
+                Path.Combine(temp, "user.json"));
+            var store = new SettingsStore(locations);
+            var loaded = await store.LoadAsync(CancellationToken.None);
+
+            var savedAuto = await store.SaveAsync(
+                loaded,
+                new SettingsSnapshot(loaded.Snapshot.ExcludedDirectoryNames, sessionRestoreMode: SessionRestoreMode.Auto),
+                [],
+                CancellationToken.None);
+            Assert.That(savedAuto.Status, Is.EqualTo(CodeView.Contracts.OperationStatus.Success));
+            Assert.That(await File.ReadAllTextAsync(locations.UserFile), Does.Contain("\"sessionRestoreMode\": \"auto\""));
+
+            var savedPrompt = await store.SaveAsync(
+                savedAuto.Value,
+                new SettingsSnapshot(loaded.Snapshot.ExcludedDirectoryNames, sessionRestoreMode: SessionRestoreMode.Prompt),
+                [],
+                CancellationToken.None);
+            Assert.That(savedPrompt.Status, Is.EqualTo(CodeView.Contracts.OperationStatus.Success));
+            Assert.That(await File.ReadAllTextAsync(locations.UserFile), Does.Not.Contain("sessionRestoreMode"));
+
+            var savedOff = await store.SaveAsync(
+                savedPrompt.Value,
+                new SettingsSnapshot(loaded.Snapshot.ExcludedDirectoryNames, sessionRestoreMode: SessionRestoreMode.Off),
+                [],
+                CancellationToken.None);
+            Assert.That(savedOff.Status, Is.EqualTo(CodeView.Contracts.OperationStatus.Success));
+            Assert.That(await File.ReadAllTextAsync(locations.UserFile), Does.Contain("\"sessionRestoreMode\": \"off\""));
+        }
+        finally
+        {
+            if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
+        }
+    }
 }

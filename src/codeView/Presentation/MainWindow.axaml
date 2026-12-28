@@ -193,6 +193,25 @@
                 <MenuItem x:Name="OpenParentWorkspaceMenu" Header="{resources:UiText OpenParentWorkspace}" IsEnabled="{Binding CanOpenParentWorkspace}" Click="OpenParentWorkspaceClicked" />
                 <MenuItem Header="{resources:UiText ReloadWorkspace}" IsEnabled="{Binding HasWorkspace}" Click="RefreshWorkspaceClicked" />
                 <MenuItem Header="{resources:UiText CloseWorkspace}" IsEnabled="{Binding HasWorkspace}" Click="CloseWorkspaceClicked" />
+                <MenuItem x:Name="WorkspaceSessionMenu" Header="{resources:UiText SessionMenu}">
+                    <MenuItem x:Name="SessionRestorePromptMenu" Header="{resources:UiText SessionRestoreModePrompt}"
+                              ToggleType="Radio" GroupName="SessionRestoreMode"
+                              IsChecked="{Binding IsSessionRestorePrompt, Mode=OneWay}" Tag="Prompt"
+                              Click="SelectSessionRestoreModeClicked" />
+                    <MenuItem x:Name="SessionRestoreAutoMenu" Header="{resources:UiText SessionRestoreModeAuto}"
+                              ToggleType="Radio" GroupName="SessionRestoreMode"
+                              IsChecked="{Binding IsSessionRestoreAuto, Mode=OneWay}" Tag="Auto"
+                              Click="SelectSessionRestoreModeClicked" />
+                    <MenuItem x:Name="SessionRestoreOffMenu" Header="{resources:UiText SessionRestoreModeOff}"
+                              ToggleType="Radio" GroupName="SessionRestoreMode"
+                              IsChecked="{Binding IsSessionRestoreOff, Mode=OneWay}" Tag="Off"
+                              Click="SelectSessionRestoreModeClicked" />
+                    <Separator />
+                    <MenuItem x:Name="SessionRestoreNowMenu" Header="{resources:UiText SessionRestoreNow}"
+                              IsEnabled="{Binding CanRestoreCurrentSession}" Click="RestoreCurrentSessionClicked" />
+                    <MenuItem x:Name="SessionClearCurrentMenu" Header="{resources:UiText SessionClearCurrent}"
+                              IsEnabled="{Binding CanClearCurrentSession}" Click="ClearCurrentSessionClicked" />
+                </MenuItem>
                 <MenuItem x:Name="SettingsMenu" Header="{resources:UiText ExcludedFoldersMenu}" IsEnabled="{Binding CanSaveSettings}" Click="EditExcludedFoldersClicked" />
                 <Separator />
                 <MenuItem x:Name="ReloadMenu" Header="{resources:UiText ReloadFile}" IsEnabled="{Binding CanReload}" Click="ReloadClicked" />
@@ -454,30 +473,60 @@
                           ResizeDirection="Columns" ResizeBehavior="CurrentAndNext" Focusable="True"
                           IsVisible="{Binding IsTreeVisible}" AutomationProperties.Name="{resources:UiText ResizeFileTree}" />
             <Grid x:Name="CenterWorkspaceGrid" Grid.Column="1" RowDefinitions="Auto,*,0,0">
-                <Border x:Name="GitBranchNoticeBar" Grid.Row="0"
-                        IsVisible="{Binding IsGitBranchNoticeVisible}"
-                        Classes.error="{Binding IsGitBranchNoticeError}"
-                        Background="{DynamicResource GitNoticeBarWarningBackground}"
-                        BorderBrush="{DynamicResource GitNoticeBarWarningBorder}"
-                        BorderThickness="0,0,0,1" Padding="10,4">
-                    <Border.Styles>
-                        <Style Selector="Border#GitBranchNoticeBar.error">
-                            <Setter Property="Background" Value="{DynamicResource GitNoticeBarErrorBackground}" />
-                            <Setter Property="BorderBrush" Value="{DynamicResource GitNoticeBarErrorBorder}" />
-                        </Style>
-                    </Border.Styles>
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                        <TextBlock x:Name="GitBranchNoticeTextBlock" Text="{Binding GitBranchNoticeText}"
-                                   FontSize="11" Foreground="{DynamicResource ReadingForeground}"
-                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
-                                   ToolTip.Tip="{Binding GitBranchNoticeText}" />
-                        <Button x:Name="GitBranchNoticeDismissButton" Grid.Column="1" Classes="ink quiet icon"
-                                Content="×" Width="22" Height="22"
-                                IsVisible="{Binding CanDismissGitBranchNotice}"
-                                Click="DismissGitBranchNoticeClicked"
-                                AutomationProperties.Name="{resources:UiText Close}" />
-                    </Grid>
-                </Border>
+                <StackPanel Grid.Row="0">
+                    <Border x:Name="GitBranchNoticeBar"
+                            IsVisible="{Binding IsGitBranchNoticeVisible}"
+                            Classes.error="{Binding IsGitBranchNoticeError}"
+                            Background="{DynamicResource GitNoticeBarWarningBackground}"
+                            BorderBrush="{DynamicResource GitNoticeBarWarningBorder}"
+                            BorderThickness="0,0,0,1" Padding="10,4">
+                        <Border.Styles>
+                            <Style Selector="Border#GitBranchNoticeBar.error">
+                                <Setter Property="Background" Value="{DynamicResource GitNoticeBarErrorBackground}" />
+                                <Setter Property="BorderBrush" Value="{DynamicResource GitNoticeBarErrorBorder}" />
+                            </Style>
+                        </Border.Styles>
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                            <TextBlock x:Name="GitBranchNoticeTextBlock" Text="{Binding GitBranchNoticeText}"
+                                       FontSize="11" Foreground="{DynamicResource ReadingForeground}"
+                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                       ToolTip.Tip="{Binding GitBranchNoticeText}" />
+                            <Button x:Name="GitBranchNoticeDismissButton" Grid.Column="1" Classes="ink quiet icon"
+                                    Content="×" Width="22" Height="22"
+                                    IsVisible="{Binding CanDismissGitBranchNotice}"
+                                    Click="DismissGitBranchNoticeClicked"
+                                    AutomationProperties.Name="{resources:UiText Close}" />
+                        </Grid>
+                    </Border>
+                    <Border x:Name="SessionNoticeBar"
+                            IsVisible="{Binding IsSessionNoticeVisible}"
+                            Background="{DynamicResource GitNoticeBarWarningBackground}"
+                            BorderBrush="{DynamicResource GitNoticeBarWarningBorder}"
+                            BorderThickness="0,0,0,1" Padding="10,4">
+                        <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6">
+                            <TextBlock x:Name="SessionNoticeTextBlock" Text="{Binding SessionNoticeText}"
+                                       FontSize="11" Foreground="{DynamicResource ReadingForeground}"
+                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                       ToolTip.Tip="{Binding SessionNoticeText}" />
+                            <Button x:Name="SessionRestoreBannerButton" Grid.Column="1" Classes="ink"
+                                    Content="{resources:UiText SessionRestoreAction}" FontSize="11" Padding="8,2" MinHeight="22"
+                                    IsVisible="{Binding IsSessionRestorePromptNotice}"
+                                    Click="RestoreSessionBannerClicked" />
+                            <Button x:Name="SessionApplyPositionsButton" Grid.Column="1" Classes="ink"
+                                    Content="{resources:UiText SessionApplyPositionsAction}" FontSize="11" Padding="8,2" MinHeight="22"
+                                    IsVisible="{Binding IsSessionGitMismatchNotice}"
+                                    Click="ApplyGitMismatchPositionsClicked" />
+                            <Button x:Name="SessionDiscardBannerButton" Grid.Column="2" Classes="ink"
+                                    Content="{resources:UiText SessionDiscardAction}" FontSize="11" Padding="8,2" MinHeight="22"
+                                    IsVisible="{Binding IsSessionRestorePromptNotice}"
+                                    Click="DiscardSessionBannerClicked" />
+                            <Button x:Name="SessionNoticeDismissButton" Grid.Column="3" Classes="ink quiet icon"
+                                    Content="×" Width="22" Height="22"
+                                    Click="DismissSessionNoticeClicked"
+                                    AutomationProperties.Name="{resources:UiText Close}" />
+                        </Grid>
+                    </Border>
+                </StackPanel>
                 <Grid x:Name="SplitWorkspaceGrid" Grid.Row="1" ColumnDefinitions="*,0,0">
                     <Grid x:Name="LeftPaneRoot" Grid.Column="0" RowDefinitions="Auto,Auto,Auto,*">
                         <StackPanel Grid.Row="0">
@@ -829,6 +878,28 @@
                                        Foreground="{DynamicResource WelcomeShortcutForeground}" />
                         </Grid>
                     </Button>
+                    <Border x:Name="WelcomeLastSessionCard"
+                            IsVisible="{Binding HasLastSessionPrompt}"
+                            Background="{DynamicResource WelcomeButtonBackground}"
+                            BorderBrush="{DynamicResource WelcomeButtonBorderBrush}"
+                            BorderThickness="1" CornerRadius="8" Padding="12,8" Margin="0,4,0,0">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                            <Button x:Name="WelcomeRestoreLastSessionButton" Classes="ink quiet"
+                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                    Padding="2,2" Click="RestoreLastSessionWelcomeClicked">
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="{Binding LastSessionRestoreTitle}" FontSize="12" FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis" Foreground="{DynamicResource ReadingForeground}" />
+                                    <TextBlock Text="{Binding LastSessionRestoreDetail}" FontSize="11"
+                                               Foreground="{DynamicResource WelcomeMutedForeground}" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="WelcomeDismissLastSessionButton" Grid.Column="1" Classes="ink quiet icon"
+                                    Content="×" Width="22" Height="22" VerticalAlignment="Top"
+                                    Click="DismissLastSessionWelcomeClicked"
+                                    AutomationProperties.Name="{resources:UiText Close}" />
+                        </Grid>
+                    </Border>
                 </StackPanel>
                 <TextBlock Text="{resources:UiText WelcomeDropHint}" Margin="2,28,0,0" FontSize="11"
                            Foreground="{DynamicResource WelcomeSubtleForeground}" TextWrapping="Wrap" />

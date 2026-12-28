@@ -106,6 +106,7 @@ internal sealed partial class MainWindowViewModel
             ShowTrailCurrent(null, back: false);
             if (previousPane != _tabManager.ActivePane)
                 ActivePaneChanged?.Invoke(_tabManager.ActivePane);
+            MarkSessionDirty(SessionDirtyKind.Structure);
         }
     }
 
@@ -139,6 +140,7 @@ internal sealed partial class MainWindowViewModel
         SyncTabs();
         DisplayActiveTab();
         ActivePaneChanged?.Invoke(ActivePaneId);
+        MarkSessionDirty(SessionDirtyKind.Structure);
         return true;
     }
 
@@ -156,6 +158,7 @@ internal sealed partial class MainWindowViewModel
         SyncTabs();
         DisplayActiveTab();
         ActivePaneChanged?.Invoke(ActivePaneId);
+        MarkSessionDirty(SessionDirtyKind.Structure);
         return true;
     }
 
@@ -166,6 +169,7 @@ internal sealed partial class MainWindowViewModel
         SyncTabs();
         DisplayActiveTab(updateStatus: false, activePaneSwitched: true);
         ActivePaneChanged?.Invoke(ActivePaneId);
+        MarkSessionDirty(SessionDirtyKind.Structure);
         return true;
     }
 
@@ -307,6 +311,7 @@ internal sealed partial class MainWindowViewModel
 
         DisplayActiveTab();
         ActivePaneChanged?.Invoke(ActivePaneId);
+        MarkSessionDirty(SessionDirtyKind.Structure);
         return true;
     }
 
@@ -317,6 +322,7 @@ internal sealed partial class MainWindowViewModel
             return false;
 
         SyncTabs();
+        MarkSessionDirty(SessionDirtyKind.Structure);
         return true;
     }
 
@@ -370,6 +376,7 @@ internal sealed partial class MainWindowViewModel
         // 6. 最終表示同期・通知
         DisplayActiveTab();
         ActivePaneChanged?.Invoke(ActivePaneId);
+        MarkSessionDirty(SessionDirtyKind.Structure);
         return true;
     }
 
@@ -461,10 +468,14 @@ internal sealed partial class MainWindowViewModel
             if (pane.HasDocument && pane.CaretLine != previousLine)
                 OnGitCaretLineChanged(pane.CaretLine);
         }
+        MarkSessionDirty(SessionDirtyKind.Viewport);
     }
 
-    public void SavePaneViewport(EditorPaneId paneId, double horizontal, double vertical) =>
+    public void SavePaneViewport(EditorPaneId paneId, double horizontal, double vertical)
+    {
         GetPane(paneId).SaveViewport(horizontal, vertical, _tabManager, _stopping);
+        MarkSessionDirty(SessionDirtyKind.Viewport);
+    }
 
     public void SavePaneImageView(EditorPaneId paneId, ImageViewState viewState) =>
         GetPane(paneId).SaveImageView(viewState, _tabManager, _stopping);
@@ -473,7 +484,10 @@ internal sealed partial class MainWindowViewModel
     {
         var pane = GetPane(paneId);
         if (!_stopping && pane.DisplayedTab is { } tab)
+        {
             _tabManager.SaveMarkdownPreviewPreference(tab, showPreview);
+            MarkSessionDirty(SessionDirtyKind.Structure);
+        }
     }
 
     public void SetPaneWidth(EditorPaneId paneId, double width)

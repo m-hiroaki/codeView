@@ -24,10 +24,11 @@ internal sealed class SearchPanelViewModel(Func<SearchCoordinator> coordinator, 
     private bool _matchCase, _wholeWord, _regex;
     public AvaloniaList<SearchResultRow> Rows => _results.Rows;
     public SearchResultRow? SelectedRow { get; set; }
-    public string Query { get => _query; set { _query = value; Changed(nameof(Query), nameof(CanStart), nameof(HasUnappliedConditions)); } }
-    public bool MatchCase { get => _matchCase; set { _matchCase = value; Changed(nameof(MatchCase), nameof(HasUnappliedConditions)); } }
-    public bool WholeWord { get => _wholeWord; set { _wholeWord = value; Changed(nameof(WholeWord), nameof(HasUnappliedConditions)); } }
-    public bool UseRegex { get => _regex; set { _regex = value; Changed(nameof(UseRegex), nameof(HasUnappliedConditions)); } }
+    public string Query { get => _query; set { if (_query == value) return; _query = value; Changed(nameof(Query), nameof(CanStart), nameof(HasUnappliedConditions)); ConditionsChanged?.Invoke(); } }
+    public bool MatchCase { get => _matchCase; set { if (_matchCase == value) return; _matchCase = value; Changed(nameof(MatchCase), nameof(HasUnappliedConditions)); ConditionsChanged?.Invoke(); } }
+    public bool WholeWord { get => _wholeWord; set { if (_wholeWord == value) return; _wholeWord = value; Changed(nameof(WholeWord), nameof(HasUnappliedConditions)); ConditionsChanged?.Invoke(); } }
+    public bool UseRegex { get => _regex; set { if (_regex == value) return; _regex = value; Changed(nameof(UseRegex), nameof(HasUnappliedConditions)); ConditionsChanged?.Invoke(); } }
+    internal event Action? ConditionsChanged;
     public bool HasUnappliedConditions => _operation is { Request: var request }
         && !request.Semantic && (request.Query != Query || request.Options != new SearchOptions(MatchCase, WholeWord, UseRegex));
     public string AppliedConditions { get; private set; } = "";

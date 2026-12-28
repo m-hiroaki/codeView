@@ -33,7 +33,7 @@ internal static class SettingsValidator
             {
                 if (!properties.Add(property.Name))
                     return Invalid();
-                hasUnknown |= property.Name is not ("schemaVersion" or "excludedDirectoryNames" or "stickyScrollEnabled" or "theme");
+                hasUnknown |= property.Name is not ("schemaVersion" or "excludedDirectoryNames" or "stickyScrollEnabled" or "theme" or "sessionRestoreMode");
             }
 
             if (root.TryGetProperty("schemaVersion", out var version) &&
@@ -59,10 +59,23 @@ internal static class SettingsValidator
                 }
             }
 
+            var sessionRestoreMode = SessionRestoreMode.Prompt;
+            if (root.TryGetProperty("sessionRestoreMode", out var sessionModeProperty))
+            {
+                if (sessionModeProperty.ValueKind != JsonValueKind.String) return Invalid();
+                switch (sessionModeProperty.GetString())
+                {
+                    case "prompt": sessionRestoreMode = SessionRestoreMode.Prompt; break;
+                    case "auto": sessionRestoreMode = SessionRestoreMode.Auto; break;
+                    case "off": sessionRestoreMode = SessionRestoreMode.Off; break;
+                    default: return Invalid();
+                }
+            }
+
             if (!root.TryGetProperty("excludedDirectoryNames", out var names))
-                return new(stickyScrollEnabled && theme == AppTheme.Dark
+                return new(stickyScrollEnabled && theme == AppTheme.Dark && sessionRestoreMode == SessionRestoreMode.Prompt
                     ? SettingsSnapshot.Default
-                    : new(SettingsSnapshot.Default.ExcludedDirectoryNames, stickyScrollEnabled, theme),
+                    : new(SettingsSnapshot.Default.ExcludedDirectoryNames, stickyScrollEnabled, theme, sessionRestoreMode),
                     true, !hasUnknown);
             if (names.ValueKind != JsonValueKind.Array || names.GetArrayLength() > MaxNames)
                 return Invalid();
@@ -80,7 +93,7 @@ internal static class SettingsValidator
                     values.Add(name);
             }
 
-            return new(new SettingsSnapshot(values, stickyScrollEnabled, theme), true, !hasUnknown);
+            return new(new SettingsSnapshot(values, stickyScrollEnabled, theme, sessionRestoreMode), true, !hasUnknown);
         }
         catch (JsonException)
         {
