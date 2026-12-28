@@ -25,6 +25,7 @@
 | [08 状態・非同期処理・メモリ管理・性能設計](08-runtime-performance.md) | 主要な論理データ・実行とキャンセル・性能対策とリスク・計測条件・大容量評価・対象リポジトリ規模 | 7・8 章 | [02 起動・操作・画面状態](../detailed-design/02-runtime-ui.md)、[08 試験・性能評価](../detailed-design/08-validation.md) |
 | [09 設定・配布・安全性・エラー・診断ログ](09-settings-distribution-diagnostics.md) | 設定 JSON・アプリ専用保存・配布・安全性／プライバシー・エラー設計・軽量診断ログ出力モード | 9・10 章・6.10 節 | [07 設定・配布](../detailed-design/07-settings-distribution.md)、[18 診断ログ](../detailed-design/18-diagnostic-logging.md) |
 | [10 検証設計・実装状況・決定事項](10-validation-and-status.md) | 単体／結合／受け入れ／長時間試験・実装段階と現在地・決定済み／継続検証事項・レビュー対応記録 | 11.1・11.2・12・13・14 章 | [08 試験・性能評価](../detailed-design/08-validation.md) |
+| [11 ワークスペースセッションの保存・復元](11-workspace-session.md) | ワークスペース単位のタブ・Split View・閲覧位置・軽量 UI 状態のデバウンス保存、遅延復元（`Deferred`）、Git 状態整合、安全性・復元モード（#191・基本設計） | - | 今後作成予定 |
 
 ## 2. 上位文書・詳細設計書との関係
 
@@ -52,3 +53,4 @@
 | 起動・描画・検索・メモリ | [08 状態・非同期処理・性能設計](08-runtime-performance.md)、[10 検証設計](10-validation-and-status.md) | 単体試験・`tests/GuiProbe`・実測と負荷試験 |
 | 配布・オフライン・安全性・診断ログ | [09 設定・配布・安全性・エラー・診断ログ](09-settings-distribution-diagnostics.md) | Native AOT 配布・別 PC 起動、通信不要、対象ファイル不変、CLI オプトイン診断ログ |
 | 文字コード | [03 ワークスペース・ファイル・タブ](03-workspace-files-tabs.md) | 自動判定、手動変更、不正入力 |
+| ワークスペースセッション保存・復元（#191・基本設計） | [11 ワークスペースセッションの保存・復元](11-workspace-session.md) | アプリ専用保存、デバウンス・確定保存、遅延復元（`Deferred`）、Git 整合、破損フォールバック、復元モード |

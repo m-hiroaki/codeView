@@ -57,6 +57,7 @@
 | [basic-design/08-runtime-performance.md](basic-design/08-runtime-performance.md) | 主要な論理データ・実行とキャンセル・性能対策とリスク・計測条件・大容量評価・対象リポジトリ規模 |
 | [basic-design/09-settings-distribution-diagnostics.md](basic-design/09-settings-distribution-diagnostics.md) | 設定 JSON・アプリ専用保存・配布・安全性／プライバシー・エラー設計・軽量診断ログ出力モード |
 | [basic-design/10-validation-and-status.md](basic-design/10-validation-and-status.md) | 単体／結合／受け入れ／長時間試験、実装段階と現在地、決定済み・継続検証事項、レビュー対応記録 |
+| [basic-design/11-workspace-session.md](basic-design/11-workspace-session.md) | ワークスペースセッションの保存・復元（保存対象、デバウンス・確定保存、遅延復元、Git 整合、安全性・復元モード、#191 基本設計） |
 
 ### 3.3 画面設計書（`screen-design/`）
 
