@@ -18,9 +18,9 @@
 
 | 配置先 | ファイル | 主要型 | 責務 |
 | --- | --- | --- | --- |
-| `src/codeView/Settings/` | `WorkspaceSessionContracts.cs` | `SessionRestoreMode`, `WorkspaceSessionLimits`, `WorkspaceSessionSnapshot`, `SessionLayoutSnapshot`, `SessionPaneSnapshot`, `SessionTabSnapshot`, `SessionFileStamp`, `SessionUiSnapshot`, `SessionRightSidebarPanel`, `SessionSearchSnapshot`, `SessionGitSnapshot`, `LastSessionSummary`, `SessionLoadStatus`, `SessionLoadResult`, `SessionSkipReason`, `SessionSkippedTab`, `SessionTabValidationResult` | セッション永続化・復元用の UI 非依存 DTO・定数・列挙定義 |
+| `src/codeView/Settings/` | `WorkspaceSessionContracts.cs` | `SessionRestoreMode`, `WorkspaceSessionLimits`, `WorkspaceSessionSnapshot`, `SessionLayoutSnapshot`, `SessionPaneSnapshot`, `SessionTabSnapshot`, `SessionUiSnapshot`, `SessionRightSidebarPanel`, `SessionSearchSnapshot`, `SessionGitSnapshot`, `LastSessionSummary`, `SessionLoadStatus`, `SessionLoadResult`, `SessionSkipReason`, `SessionSkippedTab`, `SessionTabValidationResult` | セッション永続化・復元用の UI 非依存 DTO・定数・列挙定義 |
 | `src/codeView/Settings/` | `WorkspaceSessionValidator.cs` | `WorkspaceSessionValidator` | UTF-8 BOM 除去、`JsonDocument` 厳格パース（未知任意フィールドは前方互換無視）、型・上限・相対パス検証、64 タブ優先トリミング、256 KiB 縮小シリアライズ（`Utf8JsonWriter`） |
-| `src/codeView/Settings/` | `WorkspaceSessionStore.cs` | `WorkspaceSessionStore` | OS 専用領域 `sessions/` 解決、`WorkspaceId`（SHA-256）算出、排他制御、原子的保存、衝突拒否、4 種削除・整理、`last-session.json` 整合更新、復元対象境界・存在検証 |
+| `src/codeView/Settings/` | `WorkspaceSessionStore.cs` | `WorkspaceSessionStore` | OS 固定アプリデータ領域 `sessions/` 解決（`GetDefaultDirectory()`）、`WorkspaceId`（SHA-256）算出、排他制御、原子的保存、衝突拒否、4 種削除・整理、`last-session.json` 整合更新、復元対象境界・存在検証 |
 | `src/codeView/Presentation/` | `MainWindowViewModel.Session.cs` | `MainWindowViewModel`（partial） | デバウンス予約・差分スキップ・確定フラッシュ、復元モード・バナー・メニュー状態、Git 不一致退避位置管理、遅延タブ復元調停 |
 | `src/codeView/Presentation/` | `MainWindow.Session.cs` | `MainWindow`（partial） | 「ファイル → ワークスペースセッション」サブメニュー、ウェルカム画面復元カード、非モーダル通知バナー、レイアウト幅同期、終了時 `500ms` 待機接続 |
 
@@ -112,8 +112,6 @@ internal enum SessionRightSidebarPanel
     GitHistory = 4        // "gitHistory"
 }
 
-internal sealed record SessionFileStamp(long LengthBytes, DateTimeOffset LastWriteUtc);
-
 internal sealed record SessionTabSnapshot(
     string RelativePath,
     EncodingChoice Encoding,
@@ -121,8 +119,7 @@ internal sealed record SessionTabSnapshot(
     int CaretColumn,
     double HorizontalOffset,
     double VerticalOffset,
-    bool? MarkdownPreview,
-    SessionFileStamp? FileStamp);
+    bool? MarkdownPreview);
 
 internal sealed record SessionPaneSnapshot(
     int ActiveTabIndex,
@@ -227,13 +224,14 @@ internal sealed record SessionTabValidationResult(
 | `tabs[].caretLine` / `caretColumn` | `int` | `< 1` は `1` へクランプ | 常に出力 |
 | `tabs[].horizontalOffset` / `verticalOffset` | `double` | 非有限・負値は `0` へクランプ | 常に出力 |
 | `tabs[].markdownPreview` | `bool?` | 任意 | `null` 時は省略 |
-| `tabs[].fileStamp` | `object?` | `lengthBytes >= 0`・UTC 日時。不正なら `null` 扱い | `null` 時は省略 |
 | `ui.isFileTreeVisible` / `isTrailVisible` | `bool` | 欠落時は `true` / `false` | 常に出力 |
 | `ui.fileTreeWidth` / `rightSidebarWidth` | `double` | 有限値は `[100, 2000]` クランプ、非有限は既定値（`280` / `336`） | 常に出力 |
 | `ui.rightSidebarPanel` | `string` | 未知値は `"none"` へフォールバック | 常に出力 |
 | `search` | `object?` | `query` 上限 256 文字（超過は切詰め）。不正時は `null` | クエリ空かつ全オプション `false` なら省略 |
 | `git` | `object` | 欠落時は `IsGitRepository = false` | 常に出力 |
 | 未知の任意プロパティ | 任意 | 前方互換のため無視して読込継続 | 再保存時は出力しない |
+
+> **補足**：v1 スキーマでは個別ファイルの `fileStamp` は保存しない。閲覧位置の整合判定は Git ブランチ／`HeadHash` 比較および復元時の既存カーソル・ビューポート範囲クランプに一本化し、単純性と不要フィールド削減を優先する（将来必要になった場合は任意フィールドとして後方互換追加可能）。
 
 ### 2.5 `WorkspaceSessionValidator` 検証・縮小ルール
 
@@ -248,12 +246,15 @@ internal sealed record SessionTabValidationResult(
      2. 非アクティブペインのアクティブタブ
      3. 各ペインの先頭から非アクティブタブを交互に採用（合計 64 まで）
 4. **256 KiB 超過時の縮小シリアライズ（`SerializeWithLimit`）**：
-   - 通常シリアライズ結果が `256 KiB` を超えた場合、まず `fileStamp` 省略 → `search` 省略 → 非アクティブタブを末尾から段階削除し、`256 KiB` 以下に収める。それでも収まらない異常ケース（単一タブパスが極端に長い等）では保存をスキップし失敗結果を返す。
+   - 通常シリアライズ結果が `256 KiB` を超えた場合、まず `search` 省略 → 非アクティブタブを末尾から段階削除し、`256 KiB` 以下に収める。それでも収まらない異常ケース（単一タブパスが極端に長い等）では保存をスキップし失敗結果を返す。
 
 ### 2.6 `WorkspaceSessionStore` 永続化・排他・削除整理アルゴリズム
 
 - **保存先解決**：
-  - `SettingsLocations.UserFile` の親ディレクトリ直下の `sessions/` を使用（Windows: `%LOCALAPPDATA%\codeView\sessions\`、macOS: `~/Library/Application Support/codeView/sessions/`）。ポータブル `codeview.settings.json` の位置には依存しない（ソースリポジトリ・配布フォルダ非汚染）。
+  - `SettingsLocations.UserFile` には依存せず、OS 固定のユーザーアプリデータ領域を返す専用ヘルパ `WorkspaceSessionStore.GetDefaultDirectory()` を定義する：
+    - Windows：`Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "codeView", "sessions")`
+    - macOS：`Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Application Support", "codeView", "sessions")`
+  - 通常設定・ポータブル設定（`codeview.settings.json` の隣接配置）のいずれが有効であっても、セッション保存先は常に上記 OS 固定ディレクトリとなり、配布フォルダやソースリポジトリへ書き込まない。
 - **WorkspaceId 算出**：
   - `ReadingTrailStore.Identity` と同一規則：末尾区切り文字を全除去し `Path.GetFullPath` 正規化（macOS `/var`・`/tmp` は `SettingsStore.NormalizeSystemPath` 適用）した文字列（Windows は `ToUpperInvariant()`）の UTF-8 バイト列に対する SHA-256 64 桁 16 進大文字。
 - **排他制御**：
@@ -310,9 +311,9 @@ stateDiagram-v2
 
 | メソッド | 責務・振る舞い |
 | --- | --- |
-| `SessionRestoreApplyResult RestoreSessionTabs(IReadOnlyList<(SourcePath Path, EncodingChoice Encoding, TextPosition Position, double H, double V, bool? MarkdownPreview)> leftTabs, int leftActiveIndex, IReadOnlyList<...> rightTabs, int rightActiveIndex, EditorPaneId activePane, bool applyPositions)` | 既存タブがない（または切替確認済み空状態）ことを前提に、左右タブを一括登録する。左右両方に同一 `SourcePath` がある場合は `SharedDocumentEntry` を 1 件だけ作成・共有する。各エントリの初期状態は `TabStatus.Deferred`。`rightTabs.Count == 0` の場合は強制的に 1 ペイン（`ActivePane = Left`）へ正規化する。`applyPositions == false`（Git 不一致時）の場合は各タブの初期位置を `(1,1)` / `(0,0)` にする。`SelectionEpoch` を 1 回だけ進め、表示中タブ（最大 2 件）を返す |
+| `SessionRestoreApplyResult RestoreSessionTabs(IReadOnlyList<(SourcePath Path, EncodingChoice Encoding, TextPosition Position, double H, double V, bool? MarkdownPreview)> leftTabs, int leftActiveIndex, IReadOnlyList<...> rightTabs, int rightActiveIndex, EditorPaneId activePane, bool applyPositions)` | 既存タブがない（または切替確認済み空状態）ことを前提に、左右タブを一括登録する。左右両方に同一 `SourcePath` がある場合は `SharedDocumentEntry` を 1 件だけ作成・共有する。各エントリの初期状態は `TabStatus.Deferred`。`rightTabs.Count == 0` の場合は強制的に 1 ペイン（`ActivePane = Left`）へ正規化する。`applyPositions == false`（Git 不一致時）の場合は各タブの初期位置を `(1,1)` / `(0,0)` にする。`SelectionEpoch` を 1 回だけ進め、表示中タブ（最大 2 件）および**各タブの `TabState.Id` と元保存位置 `(Position, H, V)` の対応表**を含む `SessionRestoreApplyResult` を返す（Git 不一致時の退避位置をペイン別に衝突なく保持するため） |
 | `Task<OperationResult<TabState>> MaterializeDeferredAsync(TabState tab)` | `tab.Status == TabStatus.Deferred` かつ `!_isIntakePaused` の場合、`Enqueue(tab.Entry, tab.Entry.EncodingChoice, tab)` で既存 1 枠読込を起動する。既に `Loading` / `Reloading` 中なら既存リクエストの `Waiter` を返す。`Ready` 済みなら即時成功を返す |
-| `void CaptureSessionTabs(out SessionPaneSnapshot left, out SessionPaneSnapshot right, out bool isSplit, out EditorPaneId activePane, string workspaceRoot)` | `IsVirtual`・`Status == TabStatus.Failed`・`IsMissingOnBranch`・ワークスペース境界外を除外したうえで、**`Deferred` タブも含め**現在ペイン順序・位置・文字コード・`MarkdownPreviewPreference`・`File.Stamp` を収集する。`ActiveTabIndex` は除外後インデックスへ再マップし、対象外タブがアクティブだった場合は `0`（または残存先頭）とする。右ペインの有効タブが 0 件なら `isSplit = false`, `activePane = Left` へ正規化する |
+| `void CaptureSessionTabs(out SessionPaneSnapshot left, out SessionPaneSnapshot right, out bool isSplit, out EditorPaneId activePane, string workspaceRoot)` | `IsVirtual`・`Status == TabStatus.Failed`・`IsMissingOnBranch`・ワークスペース境界外を除外したうえで、**`Deferred` タブも含め**現在ペイン順序・位置・文字コード・`MarkdownPreviewPreference` を収集する。`ActiveTabIndex` は除外後インデックスへ再マップし、対象外タブがアクティブだった場合は `0`（または残存先頭）とする。右ペインの有効タブが 0 件なら `isSplit = false`, `activePane = Left` へ正規化する |
 
 ### 3.3 既存 `TabManager` メソッドにおける `TabStatus.Deferred` の扱い
 
@@ -373,24 +374,32 @@ stateDiagram-v2
 
 - **`PendingPrompt` 中の保護**：復元確認バナーが未応答のままでは、`MarkSessionDirty` や確定フラッシュを呼ばれても既存 `<workspaceId>.json` を空状態で上書きしない。ユーザーが `[復元]`・`[破棄]`・または自発的なタブ開閉を行った時点で `Active` へ遷移する。
 
-### 4.2 デバウンス・差分スキップ・確定フラッシュ
+### 4.2 デバウンス（2 系統トレーリング）・差分スキップ・single-flight 保存調停
 
 ```csharp
 internal enum SessionDirtyKind { Viewport = 0, Structure = 1 }
+internal readonly record struct SavedTabPosition(TextPosition Position, double HorizontalOffset, double VerticalOffset);
 ```
 
-- `MarkSessionDirty(SessionDirtyKind kind)`：
+- **2 系統トレーリングデバウンス（`MarkSessionDirty`）**：
   - 抑止条件（`_stopping`, `_sessionState != Active`, `SessionRestoreMode == Off`, `IsBranchSwitchInProgress`, `!HasWorkspace`, `_fatalFailed`, `_sessionStore is null`）に該当すれば即時 return。
-  - `delay = kind == Structure ? 2000ms : 5000ms`、`candidateDue = now + delay`。
-  - 既存の予約時刻 `_pendingSaveDue` がある場合、`targetDue = min(_pendingSaveDue, candidateDue)` を採用する（`Structure` 予約の `2s` を直後の `Viewport` イベント `5s` で後ろ倒ししない）。
-  - `TimeProvider`（注入可能）を用いて単一デバウンスタイマー／`Task.Delay` をスケジュールし、発火時に `SaveSessionNowAsync()` を実行する。
+  - `_structureDue`（`2,000ms`）と `_viewportDue`（`5,000ms`）を独立に管理する。
+    - `kind == Structure`：`_structureDue = now + 2000ms` のみ更新（連続する構造操作中は、最後の操作から `2,000ms` 後まで保存を遅延する）。
+    - `kind == Viewport`：`_viewportDue = now + 5000ms` のみ更新（既存の `_structureDue` を後ろ倒ししない）。
+  - 単一タイマーの発火時刻は `min(_structureDue ?? DateTimeOffset.MaxValue, _viewportDue ?? DateTimeOffset.MaxValue)` に設定する（`TimeProvider` 注入で単体テスト決定論化）。
+  - タイマー発火時に両期限をクリアしたうえで、後述の single-flight 保存調停経由で保存を起動する。
+- **single-flight 保存調停と新旧順序保証**：
+  - `MainWindowViewModel.Session.cs` 側で `_activeSaveTask`（進行中の保存処理・同時最大 1 件）、単調増加の `_sessionSaveGeneration`、および `_resavePending` フラグを管理する。
+  - スナップショット採取（`CaptureSessionSnapshot()`）は常に UI スレッド上で書込直前に実行し、古いスナップショットを採取済みの保存タスクと新しい保存タスクが並列で競合しないようにする。
+  - 保存実行中に新たな `MarkSessionDirty` または確定フラッシュ要求が来た場合、並列書込を起動せず `_resavePending = true` を設定する。進行中保存の完了後、UI スレッド上で最新スナップショットを再採取して 1 回だけ追保存する。
 - **差分スキップ**：
   - `CaptureSessionSnapshot()` から計算した正規化済みペイロードハッシュ（`savedAtUtc` を除外した内容ハッシュ）が `_lastSavedContentHash` と一致する場合、ディスク書込・`last-session.json` 更新を完全にスキップする。
 - **確定フラッシュ挿入ポイント**：
   1. `OpenFolderAsync`：`CanLeaveTrailAsync()` 通過後、`isSameWorkspace == false` かつ `!isSameWorkspaceRefresh && !preserveTabs` のとき、`CloseAllTabsForWorkspaceSwitch()` の**直前**に `await FlushSessionNowAsync()`。
   2. `CloseWorkspace`：`CloseWorkspaceWithTrailAsync()` 確認通過後、`operations.CloseWorkspace()` の**直前**に `await FlushSessionNowAsync()`。
   3. `MainWindow.Closing`：`StopAndWaitAsync` の `beforeStop` に `Task.WhenAll(viewModel.PendingPreferenceSettings, viewModel.FlushSessionOnShutdownAsync(TimeSpan.FromMilliseconds(500)))` を渡す。
-  - `FlushSessionOnShutdownAsync` は進行中のデバウンスタイマーをキャンセルし、`_sessionState == Active` なら最大 `500ms` のタイムアウト CTS で 1 回だけ保存を試行する（タイムアウトや I/O 例外時はログ記録のみして終了を続行）。
+  - `FlushSessionNowAsync()` はデバウンスタイマーを停止し、`_activeSaveTask` が進行中なら完了を待機したうえで、タブ閉鎖・ワークスペース解放前に最新スナップショットを 1 回だけ保存する。
+  - `FlushSessionOnShutdownAsync(TimeSpan timeout)` は単一の `500ms` タイムアウト CTS を共有して、進行中 `_activeSaveTask` の完了待機＋必要時 1 回の最終保存を実行する（タイムアウトや I/O 例外時はログ記録のみして終了を続行）。
 
 ### 4.3 起動時・ワークスペース開放時の復元フロー
 
@@ -420,8 +429,8 @@ internal enum SessionDirtyKind { Viewport = 0, Structure = 1 }
   1. `ValidateTabsForRestoreAsync` で有効タブとスキップ一覧を取得。有効タブが 0 件ならスキップ通知のみ出して `_sessionState = Active` へ遷移。
   2. `snapshot.Git.IsGitRepository == true` なら `operations.ProbeRepositoryForSessionAsync`（最大 2 秒）で現在の `GitRepositoryInfo` を取得し、一致判定（`BranchName` と `HeadHash` の双方一致、Detached HEAD 時は `IsDetachedHead` と `HeadHash` 一致）。
      - もし `snapshot.Git.HeadHash` が空（旧フォーマット／欠落等）の場合は安全側で不一致扱い。
-  3. Git 不一致または取得失敗の場合、`applyPositions = false` とし、各タブの元保存位置（相対パス＋文字コードキー → `(Position, H, V)`）を `_gitMismatchDeferredPositions` へ退避保持して差異バナーを表示する。
-  4. `TabManager.RestoreSessionTabs(..., applyPositions)` を呼び、レイアウト（`SplitRatio` / `FileTreeWidth` / `RightSidebarWidth` / `IsFileTreeVisible` / `IsTrailVisible` / `rightSidebarPanel`）と全文検索条件（`SearchPanel.Query`・オプション、自動検索実行なし）を復元。
+  3. `TabManager.RestoreSessionTabs(..., applyPositions)` を呼び、レイアウト（`SplitRatio` / `FileTreeWidth` / `RightSidebarWidth` / `IsFileTreeVisible` / `IsTrailVisible` / `rightSidebarPanel`）と全文検索条件（`SearchPanel.Query`・オプション、自動検索実行なし）を復元する。
+  4. Git 不一致または取得失敗の場合（`applyPositions == false`）、返却された `SessionRestoreApplyResult` の `TabState.Id` をキーとして、各ペイン・各タブの元保存位置を `_gitMismatchDeferredPositions`（`Dictionary<long, SavedTabPosition>`）へ退避保持し、差異バナーを表示する。同一ファイルを左右両ペインで開いていても `TabState.Id` が一意であるため衝突せず、以降のペイン移動・並替をまたいでも正しく対応付けられる。
   5. `SyncTabs()`・`DisplayActiveTab()` を実行すると、`EditorPaneViewModel.ApplyDisplayTab` が表示中タブ（最大 2 件）の `TabStatus.Deferred` を検知して自動実体化する。
   6. スキップタブが 1 件以上あれば件数と代表理由を 1 件の非モーダル通知で表示。
 
@@ -436,7 +445,7 @@ internal enum SessionDirtyKind { Viewport = 0, Structure = 1 }
 ### 4.5 Git 不一致バナーの `[位置を適用]` 動作
 
 - `[位置を適用]` 押下時：
-  1. `_gitMismatchDeferredPositions` に保持された各保存位置を、現在開いているタブのうち `Status == Ready` のタブへ即時適用（クランプ付き）し、`Status == Deferred` のタブへは `TabManager.SaveView` で書き込んで将来の選択実体化時に自動反映されるようにする。
+  1. `_gitMismatchDeferredPositions`（`Dictionary<long, SavedTabPosition>`）に保持された各保存位置を、`TabState.Id` で対応する現在開いているタブ（ペイン別）へ照合し、`Status == Ready` のタブへ即時適用（クランプ付き）、`Status == Deferred` のタブへは `TabManager.SaveView` で書き込んで将来の選択実体化時に自動反映されるようにする。
   2. `_gitMismatchDeferredPositions` をクリアし、差異バナーを閉じ、`MarkSessionDirty(SessionDirtyKind.Viewport)` を呼ぶ。
 - `[×]` 押下時：差異バナーを閉じ、退避位置を破棄する（以降、現在の `(1,1)` 位置のまま継続）。
 
@@ -472,7 +481,7 @@ internal enum SessionDirtyKind { Viewport = 0, Structure = 1 }
 
 ### 4.8 `App.axaml.cs` 配線と `GuiProbe` 隔離
 
-- 通常ビルド：`new WorkspaceSessionStore(Path.Combine(Path.GetDirectoryName(locations.UserFile)!, "sessions"))` を `MainWindowViewModel` へ渡す。
+- 通常ビルド：`new WorkspaceSessionStore(WorkspaceSessionStore.GetDefaultDirectory())` を `MainWindowViewModel` へ渡す（`locations.UserFile` には依存せず、ポータブル設定利用時も OS 固定アプリデータ領域へ保存する）。
 - `CODEVIEW_PERFORMANCE_PROBE` / `CODEVIEW_SEMANTIC_PROBE` ビルド：環境変数 `CODEVIEW_GUI_SESSION_STORE` が明示指定された場合のみそのパスへ隔離生成し、未指定時は `null`（セッション機能無効）として既存ベースライン・実データへの干渉を防止する。
 
 ---
@@ -486,8 +495,8 @@ internal enum SessionDirtyKind { Viewport = 0, Structure = 1 }
 | `Deferred` タブを選択した瞬間にファイルが外部削除済み | `MaterializeDeferredAsync` が `Failed (NotFound)` へ遷移し、当該タブに既存エラー表示を出す。他タブ・アプリ動作は継続 |
 | `Deferred` タブに対して Split / Move / Reorder / 反対ペイン複製 | 読込を起動せず `Deferred` のまま再配置。同一ペイン内への重複登録は防止 |
 | 復元対象に左右同一ファイルが含まれる | `SharedDocumentEntry` を 1 件だけ共有し、表示中であれば読込は 1 回のみ。両ペインに異なるカーソル／スクロール位置を独立保持 |
-| 復元対象が 64 タブ超かつ 256 KiB 超 | アクティブタブを最優先で残し 64 件へ切捨て、さらに 256 KiB 以内になるよう `fileStamp` → `search` → 末尾非表示タブの順で縮小 |
-| アプリ終了時にデバウンス保存待機中または保存処理中 | タイマーをキャンセルして `FlushSessionOnShutdownAsync(500ms)` で 1 回だけフラッシュ。500ms 超過時は待機を打ち切り終了を継続 |
+| 復元対象が 64 タブ超かつ 256 KiB 超 | アクティブタブを最優先で残し 64 件へ切捨て、さらに 256 KiB 以内になるよう `search` → 末尾非表示タブの順で縮小 |
+| デバウンス保存実行中に確定フラッシュ／終了が到着 | single-flight 調停により進行中 `_activeSaveTask` の完了を待機（終了時は `500ms` タイムアウト CTS 共有）し、最新スナップショットを再採取して 1 回だけ保存（古いスナップショットによる上書きを防止） |
 | `last-session.json` が残っているが対象 `<workspaceId>.json` が破損／消失 | 起動時は `last-session.json` の不整合エントリを整理しウェルカム画面を維持。モーダルや例外クラッシュを出さない |
 | 保存対象タブをすべて閉じて確定保存 | 空セッションファイルを作らず該当 `<workspaceId>.json` を削除し、`last-session.json` も削除または残存最新へ更新 |
 | `FatalFailure` / `Program.MarkFailed` 発生後 | `_fatalFailed = true` として以降のセッション保存を抑止し、異常状態で正常セッションを上書きしない |
@@ -502,12 +511,12 @@ internal enum SessionDirtyKind { Viewport = 0, Structure = 1 }
 | `WS-01` | `SettingsValidator` / `SettingsStore`（`sessionRestoreMode`） | `prompt` / `auto` / `off` の読込・保存、`prompt` 時の JSON 省略 | 項目欠落時の `prompt` 既定値、不正型／不正文字列／大文字表記での警告フォールバック、既存 `schemaVersion = 1` 後方互換 |
 | `WS-02` | `WorkspaceSessionValidator` 基本検証 | v1 JSON 往復、BOM 除去、既定値省略、未知任意フィールド無視 | 破損 JSON、未知 `schemaVersion`、重複プロパティ、JSON 深度 `8` / `9`、`256 KiB` 直前／`+1`、非有限値（`NaN`/`Infinity`） |
 | `WS-03` | 相対パス・上限トリミング | `/` 区切り通常パス、アクティブタブ保護付き 64 タブ切捨て | `..`、絶対パス、ドライブレター、UNC、`\`、NUL、単独サロゲート、64/65 タブ、検索クエリ 256/257 文字、256 KiB 超過時の段階縮小 |
-| `WS-04` | `WorkspaceSessionStore` 原子的保存・ロック・衝突 | `<workspaceId>.json`・`last-session.json` 原子的作成／更新、OS 別 `WorkspaceId` 規則 | リパースポイント／シンボリックリンク／複数ハードリンク拒否、ワークスペース内／開中ソース衝突拒否、ロック競合タイムアウト非例外 |
+| `WS-04` | `WorkspaceSessionStore` 原子的保存・ロック・衝突 | OS 固定保存先解決（`GetDefaultDirectory()`・ポータブル設定非依存）、`<workspaceId>.json`・`last-session.json` 原子的作成／更新、OS 別 `WorkspaceId` 規則 | リパースポイント／シンボリックリンク／複数ハードリンク拒否、ワークスペース内／開中ソース衝突拒否、ロック競合タイムアウト非例外 |
 | `WS-05` | 削除・整理ルール（4 種） | 明示クリア、`[破棄]`、32→33 件 LRU 自動削除（`last-session.json` 保護） | ワークスペース不在検出時の自動削除、保存対象タブ 0 件時の空セッション削除、残存最新への `last-session.json` 再選択、古い `.tmp` 整理 |
 | `WS-06` | `ValidateTabsForRestoreAsync` | 通常ファイル・画像ファイルの存在確認（本文未読込）、左右別有効インデックス再計算 | 削除・移動・ディレクトリ・リンク切れ・ルート外リンクのスキップ集計、ペイン内重複除去、64 件超過 `TabLimitExceeded` |
 | `WS-07` | `TabManager` `Deferred` 状態機械 | 遅延登録→表示中のみ読込→選択時実体化、`SharedDocumentEntry` 共有、再保存時メタデータ維持 | `OpenKeyAsync` での `Deferred` 即実体化、`Deferred` に対する Move/Reorder/Split/Unsplit、ブランチ切替時の `Deferred` 維持＋位置リセット、片側全スキップ時 1 ペイン正規化 |
 | `WS-08` | `GitClient.ProbeRepositoryAsync` `HeadHash` | 通常ブランチ・Detached HEAD でのフルハッシュ取得と 7 桁短縮導出、追加プロセス 0 回 | 既存 7 桁モック互換、コミットなしリポジトリ（`HasHeadCommit == false`）、タイムアウト 2 秒上限 |
-| `WS-09` | `MainWindowViewModel.Session` 保存調停 | `TimeProvider` による `2,000ms` / `5,000ms` デバウンス、`Structure` 予約の非後ろ倒し、ハッシュ一致差分スキップ、切替／閉鎖確定フラッシュ | `PendingPrompt` 中の上書き抑止、`Off` / `IsBranchSwitchInProgress` / `FatalFailure` 中の保存抑止、終了時 `500ms` タイムアウト非ハング |
+| `WS-09` | `MainWindowViewModel.Session` 保存調停 | `TimeProvider` による `2,000ms` / `5,000ms` 2 系統トレーリングデバウンス（連続 `Structure` 操作での延長、`Viewport` による `Structure` 非遅延）、ハッシュ一致差分スキップ、切替／閉鎖確定フラッシュ | デバウンス保存中の確定フラッシュにおける single-flight 待機・古いスナップショットによる上書き防止、`PendingPrompt` 中の上書き抑止、`Off` / `IsBranchSwitchInProgress` / `FatalFailure` 中の保存抑止、終了時 `500ms` 共有タイムアウト非ハング |
 | `WS-10` | 復元モード・CLI・#177 優先順位 | `prompt` カード／バナー、`auto` 自動起動・復元、手動復元 | `auto` 起動時フォルダ消失フォールバック、CLI ファイル単体／フォルダ＋ファイル時の自動復元抑止、`isSameWorkspaceRefresh` / `preserveTabs` 優先 |
-| `WS-11` | Git 整合・差異バナー | 一致時の位置自動適用、非 Git 時の通常復元 | ブランチ名／`HeadHash` 不一致時の位置適用抑止、`[位置を適用]` の `Ready`・`Deferred` 双方反映、`[×]` 破棄、Git 確認失敗時の安全側継続 |
+| `WS-11` | Git 整合・差異バナー | 一致時の位置自動適用、非 Git 時の通常復元 | ブランチ名／`HeadHash` 不一致時の位置適用抑止、左右同一ファイル・異位置での `TabState.Id` 衝突回避と `[位置を適用]` の `Ready`・`Deferred` 双方反映、`[×]` 破棄、Git 確認失敗時の安全側継続 |
 | `WS-12` | UI 統合・GUI 回帰・`GuiProbe` 隔離 | メニューラジオ／クリア／復元、ウェルカムカード、`SessionNoticeBar`、`./test-gui-mac.sh` 全ラウンド合格 | `CODEVIEW_PERFORMANCE_PROBE` 時 `CODEVIEW_GUI_SESSION_STORE` 未指定での完全隔離、既存テスト無回帰 |

@@ -99,7 +99,7 @@
 | ワークスペース識別 | `schemaVersion`、`workspaceId`、`workspaceRoot`、`savedAtUtc` | 現行版は `schemaVersion = 1` |
 | Split View 構成 | `layout.isSplit`、`layout.activePane`、`layout.splitRatio` | `activePane` は `"left"` / `"right"`。`splitRatio` は `0.2`〜`0.8` へクランプ（既定 `0.5`） |
 | ペイン別タブ | `panes.left` / `panes.right`（`activeTabIndex`、`tabs[]`） | ワークスペース配下の通常テキストタブおよび通常画像タブ。`Deferred` 未読込タブもメタデータを保持して保存 |
-| タブ個別状態 | `relativePath`、`encoding`、`caretLine`、`caretColumn`、`horizontalOffset`、`verticalOffset`、`markdownPreview`、`fileStamp` | `relativePath` は `/` 区切り相対パス。`encoding` は `Auto` 時に省略。`markdownPreview` は未明示時に省略。`fileStamp` は補助情報（任意） |
+| タブ個別状態 | `relativePath`、`encoding`、`caretLine`、`caretColumn`、`horizontalOffset`、`verticalOffset`、`markdownPreview` | `relativePath` は `/` 区切り相対パス。`encoding` は `Auto` 時に省略。`markdownPreview` は未明示時に省略 |
 | 軽量 UI 状態 | `ui.isFileTreeVisible`、`ui.fileTreeWidth`、`ui.rightSidebarPanel`、`ui.isTrailVisible`、`ui.rightSidebarWidth` | `rightSidebarPanel` は `"none"` / `"search"` / `"symbols"` / `"markdownContents"` / `"gitHistory"` |
 | 軽量検索状態 | `search.query`、`search.matchCase`、`search.wholeWord`、`search.useRegex` | 全文検索の直近条件のみ。クエリは上限 256 文字。復元時に自動検索実行は行わない |
 | Git スナップショット | `git.isGitRepository`、`git.branchName`、`git.headHash`、`git.headShortHash`、`git.isDetachedHead` | 保存時点のリポジトリ状態。非 Git 時は `isGitRepository: false` |
@@ -130,11 +130,7 @@ Native AOT 互換性を維持するため、シリアライズ／デシリアラ
           "caretLine": 42,
           "caretColumn": 9,
           "horizontalOffset": 0,
-          "verticalOffset": 512.0,
-          "fileStamp": {
-            "lengthBytes": 3421,
-            "lastWriteUtc": "2026-12-20T01:23:45Z"
-          }
+          "verticalOffset": 512.0
         },
         {
           "relativePath": "docs/requirements.md",
