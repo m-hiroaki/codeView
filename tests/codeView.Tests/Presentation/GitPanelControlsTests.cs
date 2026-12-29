@@ -66,6 +66,7 @@ public sealed class GitPanelControlsTests
             }));
             Assert.That(xml, Does.Contain("AutomationProperties.Name=\"{resources:UiText GitBranchFilterPlaceholder}\""));
             Assert.That(xml, Does.Contain("AutomationProperties.Name=\"{resources:UiText GitBranchRefreshTooltip}\""));
+            Assert.That(xml, Does.Contain("VerticalContentAlignment=\"Center\""));
             Assert.That(xml, Does.Contain("{DynamicResource PanelBackground}"));
             Assert.That(xml, Does.Contain("{DynamicResource GitBranchPopupCurrentBackground}"));
             Assert.That(xml, Does.Not.Contain("BranchSwitcher."));

@@ -16,6 +16,8 @@
                 <!-- Search + offline refresh -->
                 <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="6">
                     <TextBox x:Name="GitBranchFilterInput"
+                             FontSize="12" MinHeight="28" Padding="8,4"
+                             VerticalContentAlignment="Center"
                              Text="{Binding FilterText, Mode=TwoWay}"
                              PlaceholderText="{resources:UiText GitBranchFilterPlaceholder}"
                              AutomationProperties.Name="{resources:UiText GitBranchFilterPlaceholder}"
@@ -46,7 +48,7 @@
                                 </Style>
                             </Button.Styles>
                             <StackPanel Orientation="Horizontal" Spacing="6">
-                                <TextBlock Text="{resources:UiText GitBranchTabLocal}" />
+                                <TextBlock Text="{resources:UiText GitBranchTabLocal}" VerticalAlignment="Center" />
                                 <TextBlock Text="{Binding LocalBranchCount}" FontSize="10" Foreground="{DynamicResource MutedForeground}" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
@@ -64,7 +66,7 @@
                                 </Style>
                             </Button.Styles>
                             <StackPanel Orientation="Horizontal" Spacing="6">
-                                <TextBlock Text="{resources:UiText GitBranchTabRemote}" />
+                                <TextBlock Text="{resources:UiText GitBranchTabRemote}" VerticalAlignment="Center" />
                                 <TextBlock Text="{Binding RemoteBranchCount}" FontSize="10" Foreground="{DynamicResource MutedForeground}" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>

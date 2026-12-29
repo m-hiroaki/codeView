@@ -371,7 +371,10 @@ internal sealed partial class GitBranchSwitcherControl : UserControl
         {
             Text = suggestedAlias,
             FontFamily = new FontFamily("Menlo,Consolas,monospace"),
-            FontSize = 12
+            FontSize = 12,
+            MinHeight = 28,
+            Padding = new Thickness(8, 4),
+            VerticalContentAlignment = VerticalAlignment.Center
         };
         var aliasError = new TextBlock
         {
