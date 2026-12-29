@@ -11,7 +11,9 @@ internal sealed class GitOperationsCoordinator(
     Func<WorkspaceState?> workspace,
     Func<bool>? isPaused = null,
     Func<bool>? isStopping = null,
-    GitClient? gitClient = null) : IDisposable
+    GitClient? gitClient = null,
+    Func<bool>? tryEnterRemoteFetch = null,
+    Action? exitRemoteFetch = null) : IDisposable
 {
     private readonly SemaphoreSlim _workspaceSlot = new(1, 1);
     private readonly SemaphoreSlim _documentSlot = new(1, 1);
@@ -30,6 +32,9 @@ internal sealed class GitOperationsCoordinator(
     private CancellationTokenSource? _historyDetailCancellation;
     private CancellationTokenSource? _diffViewerCancellation;
     private CancellationTokenSource? _branchListCancellation;
+    private CancellationTokenSource? _remoteBranchListCancellation;
+    private CancellationTokenSource? _remoteFetchCancellation;
+    private int _fallbackRemoteFetching;
     private readonly List<Task> _retiredWork = [];
     private readonly List<Task> _activeWork = [];
     private GitClient? _gitClient = gitClient;
@@ -37,6 +42,10 @@ internal sealed class GitOperationsCoordinator(
 
     private bool IsStopping => _disposed || isStopping?.Invoke() == true;
     private bool IsPaused => isPaused?.Invoke() == true;
+
+    public bool IsRemoteFetchInProgress => tryEnterRemoteFetch is null
+        ? Volatile.Read(ref _fallbackRemoteFetching) != 0
+        : Volatile.Read(ref _remoteFetchCancellation) is not null;
 
     internal GitClient Client => _gitClient ??= new GitClient();
 
@@ -639,6 +648,147 @@ internal sealed class GitOperationsCoordinator(
             && !owner.Token.IsCancellationRequested;
     }
 
+    internal Task<GitRemoteBranchListResult> FetchRemoteBranchesAsync(
+        WorkspaceState owner,
+        string? remoteFilter = null,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        if (IsStopping || IsPaused || !ReferenceEquals(workspace(), owner) || owner.Status != WorkspaceStatus.Ready
+            || owner.GitSnapshot is not { Repository: not null } snapshot)
+        {
+            return Task.FromResult(GitRemoteBranchListResult.Failed());
+        }
+
+        ReplaceCancellation(ref _remoteBranchListCancellation);
+        var linked = CancellationTokenSource.CreateLinkedTokenSource(owner.Token, ct);
+        _remoteBranchListCancellation = linked;
+        var epoch = owner.Epoch;
+        var contentEpoch = owner.ContentEpoch;
+
+        var task = RunFetchRemoteBranchesAsync(owner, snapshot, remoteFilter, epoch, contentEpoch, linked);
+        TrackWork(task);
+        return task;
+    }
+
+    private async Task<GitRemoteBranchListResult> RunFetchRemoteBranchesAsync(
+        WorkspaceState owner,
+        GitWorkspaceSnapshot snapshot,
+        string? remoteFilter,
+        long epoch,
+        long contentEpoch,
+        CancellationTokenSource linked)
+    {
+        var entered = false;
+        try
+        {
+            await _workspaceSlot.WaitAsync(linked.Token).ConfigureAwait(false);
+            entered = true;
+            if (!CanAdopt())
+                return GitRemoteBranchListResult.Failed();
+
+            return await Client.FetchRemoteBranchesAsync(snapshot, remoteFilter, linked.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (linked.IsCancellationRequested || IsStopping || owner.Token.IsCancellationRequested)
+        {
+            return GitRemoteBranchListResult.Failed();
+        }
+        finally
+        {
+            if (entered) _workspaceSlot.Release();
+            Interlocked.CompareExchange(ref _remoteBranchListCancellation, null, linked);
+            linked.Dispose();
+        }
+
+        bool CanAdopt() => !IsStopping
+            && !IsPaused
+            && ReferenceEquals(workspace(), owner)
+            && owner.Epoch == epoch
+            && owner.ContentEpoch == contentEpoch
+            && ReferenceEquals(owner.GitSnapshot, snapshot)
+            && !linked.IsCancellationRequested
+            && !owner.Token.IsCancellationRequested;
+    }
+
+    internal Task<GitRemoteFetchSummary?> FetchRemotesAsync(
+        WorkspaceState owner,
+        string? selectedRemoteFilter = null,
+        Action<string, int, int>? onProgress = null,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        if (IsStopping || IsPaused || !ReferenceEquals(workspace(), owner) || owner.Status != WorkspaceStatus.Ready
+            || owner.GitSnapshot is not { Repository: not null } snapshot)
+        {
+            return Task.FromResult<GitRemoteFetchSummary?>(null);
+        }
+
+        var acquired = tryEnterRemoteFetch is not null
+            ? tryEnterRemoteFetch()
+            : Interlocked.CompareExchange(ref _fallbackRemoteFetching, 1, 0) == 0;
+        if (!acquired)
+            return Task.FromResult<GitRemoteFetchSummary?>(null);
+
+        // Re-check lifecycle after acquiring the atomic gate so teardown cannot race with fetch startup.
+        if (IsStopping || IsPaused || !ReferenceEquals(workspace(), owner) || owner.Status != WorkspaceStatus.Ready)
+        {
+            ReleaseRemoteFetchGate();
+            return Task.FromResult<GitRemoteFetchSummary?>(null);
+        }
+
+        var linked = CancellationTokenSource.CreateLinkedTokenSource(owner.Token, ct);
+        Interlocked.Exchange(ref _remoteFetchCancellation, linked);
+
+        var task = RunFetchRemotesAsync(owner, snapshot, selectedRemoteFilter, onProgress, linked);
+        TrackWork(task);
+        return task;
+    }
+
+    private async Task<GitRemoteFetchSummary?> RunFetchRemotesAsync(
+        WorkspaceState owner,
+        GitWorkspaceSnapshot snapshot,
+        string? selectedRemoteFilter,
+        Action<string, int, int>? onProgress,
+        CancellationTokenSource linked)
+    {
+        try
+        {
+            // Wait for any in-flight read operation while keeping the exclusive fetch gate held.
+            var resyncToken = IsStopping || !ReferenceEquals(workspace(), owner)
+                ? new CancellationToken(canceled: true)
+                : owner.Token;
+
+            return await Client.ExecuteRemoteFetchAsync(
+                snapshot,
+                selectedRemoteFilter,
+                onProgress,
+                linked.Token,
+                resyncToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            Interlocked.CompareExchange(ref _remoteFetchCancellation, null, linked);
+            linked.Dispose();
+            ReleaseRemoteFetchGate();
+        }
+    }
+
+    private void ReleaseRemoteFetchGate()
+    {
+        if (exitRemoteFetch is not null)
+            exitRemoteFetch();
+        else
+            Interlocked.CompareExchange(ref _fallbackRemoteFetching, 0, 1);
+    }
+
+    internal void CancelRemoteFetch()
+    {
+        var cts = Interlocked.Exchange(ref _remoteFetchCancellation, null);
+        if (cts is null) return;
+        try { cts.Cancel(); }
+        catch (ObjectDisposedException) { }
+    }
+
     internal void CancelAll(List<Exception>? failures = null)
     {
         List<Exception>? localFailures = null;
@@ -651,6 +801,8 @@ internal sealed class GitOperationsCoordinator(
         CancelOne(ref _historyDetailCancellation);
         CancelOne(ref _diffViewerCancellation);
         CancelOne(ref _branchListCancellation);
+        CancelOne(ref _remoteBranchListCancellation);
+        CancelOne(ref _remoteFetchCancellation);
 
         if (localFailures is not null)
             throw new AggregateException(localFailures);
