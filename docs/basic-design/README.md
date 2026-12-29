@@ -26,7 +26,7 @@
 | [09 設定・配布・安全性・エラー・診断ログ](09-settings-distribution-diagnostics.md) | 設定 JSON・アプリ専用保存・配布・安全性／プライバシー・エラー設計・軽量診断ログ出力モード | 9・10 章・6.10 節 | [07 設定・配布](../detailed-design/07-settings-distribution.md)、[18 診断ログ](../detailed-design/18-diagnostic-logging.md) |
 | [10 検証設計・実装状況・決定事項](10-validation-and-status.md) | 単体／結合／受け入れ／長時間試験・実装段階と現在地・決定済み／継続検証事項・レビュー対応記録 | 11.1・11.2・12・13・14 章 | [08 試験・性能評価](../detailed-design/08-validation.md) |
 | [11 ワークスペースセッションの保存・復元](11-workspace-session.md) | ワークスペース単位のタブ・Split View・閲覧位置・軽量 UI 状態のデバウンス保存、遅延復元（`Deferred`）、Git 状態整合、安全性・復元モード（#191・基本設計） | - | [20 ワークスペースセッション](../detailed-design/20-workspace-session.md) |
-| [12 リモートブランチ選択・Fetch・ローカル追跡ブランチ Checkout](12-git-remote-branch-checkout.md) | リモート一覧・リモートブランチ表示、明示 Fetch、既存ローカル衝突保護（Case A〜D）、8 段階排他・多層安全ガード拡張、Q-05 拡張承認事項（#197・基本設計案） | - | 作成予定 |
+| [12 リモートブランチ選択・Fetch・ローカル追跡ブランチ Checkout](12-git-remote-branch-checkout.md) | リモート一覧・リモートブランチ表示、明示 Fetch、既存ローカル衝突保護（Case A〜D）、8 段階排他・多層安全ガード拡張、Q-05 拡張承認事項（#197・基本設計承認済） | - | [21 リモートブランチ Checkout](../detailed-design/21-git-remote-branch-checkout.md) |
 
 ## 2. 上位文書・詳細設計書との関係
 
