@@ -48,7 +48,8 @@ internal static class GitBranchListParser
         GitProcessExitKind exitKind,
         int exitCode,
         GitVersionInfo? version,
-        int maxBranches = GitLimits.MaxLocalBranches)
+        int maxBranches = GitLimits.MaxLocalBranches,
+        bool includeUpstream = false)
     {
         ArgumentNullException.ThrowIfNull(stdoutBytes);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxBranches, 1);
@@ -94,6 +95,27 @@ internal static class GitBranchListParser
                 return GitBranchListResult.Failed(version);
             }
 
+            string? upstreamRef = null;
+            if (includeUpstream)
+            {
+                if (!TryReadNulField(span, ref pos, out var upstreamBytes))
+                {
+                    if (wasStreamTruncated && branches.Count > 0)
+                    {
+                        isTruncated = true;
+                        break;
+                    }
+                    return GitBranchListResult.Failed(version);
+                }
+
+                if (upstreamBytes.Length > 0)
+                {
+                    var rawUpstream = Utf8.GetString(upstreamBytes).Trim();
+                    if (rawUpstream.Length > 0 && !ContainsControlCharacter(rawUpstream))
+                        upstreamRef = rawUpstream;
+                }
+            }
+
             if (headBytes.Length != 1 || (headBytes[0] != (byte)'*' && headBytes[0] != (byte)' '))
                 return GitBranchListResult.Failed(version);
 
@@ -120,7 +142,8 @@ internal static class GitBranchListParser
                 shortHash,
                 committerDate,
                 subject,
-                IsCurrent: headBytes[0] == (byte)'*'));
+                IsCurrent: headBytes[0] == (byte)'*',
+                UpstreamRef: upstreamRef));
         }
 
         if (wasStreamTruncated)
@@ -131,6 +154,235 @@ internal static class GitBranchListParser
         }
 
         return new GitBranchListResult(GitFetchState.Complete, branches, isTruncated, IsVersionUnsupported: false, version);
+    }
+
+    public static GitRemoteListResult ParseRemotes(
+        string stdout,
+        GitProcessExitKind exitKind,
+        int exitCode,
+        GitVersionInfo? version,
+        bool? ignoreCase = null,
+        int maxRemotes = GitLimits.MaxConfiguredRemotes)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxRemotes, 1);
+
+        if (exitKind is GitProcessExitKind.Cancelled or GitProcessExitKind.TimedOut or GitProcessExitKind.LaunchFailed or GitProcessExitKind.Truncated)
+            return GitRemoteListResult.Failed(version);
+
+        if (exitKind == GitProcessExitKind.Exited && exitCode != 0)
+            return GitRemoteListResult.Failed(version);
+
+        if (string.IsNullOrEmpty(stdout))
+            return new GitRemoteListResult(GitFetchState.Complete, [], [], IsTruncated: false, version);
+
+        var useIgnoreCase = ignoreCase ?? (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS());
+        var comparison = useIgnoreCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var seen = new HashSet<string>(comparison);
+        var allRemotes = new List<string>();
+
+        var lines = stdout.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        foreach (var rawLine in lines)
+        {
+            var name = rawLine.Trim();
+            if (name.Length == 0)
+                continue;
+            if (name[0] == '-' || ContainsControlCharacter(name))
+                return GitRemoteListResult.Failed(version);
+
+            if (seen.Add(name))
+                allRemotes.Add(name);
+        }
+
+        var overlaps = FindNamespaceOverlaps(allRemotes, useIgnoreCase);
+        var isTruncated = allRemotes.Count > maxRemotes;
+        var remotes = isTruncated ? allRemotes.Take(maxRemotes).ToArray() : allRemotes.ToArray();
+
+        return new GitRemoteListResult(GitFetchState.Complete, remotes, overlaps, isTruncated, version);
+    }
+
+    public static IReadOnlyList<GitRemoteNamespaceOverlap> FindNamespaceOverlaps(
+        IReadOnlyList<string> remotes,
+        bool ignoreCase)
+    {
+        ArgumentNullException.ThrowIfNull(remotes);
+        if (remotes.Count < 2)
+            return [];
+
+        var stringComparison = ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var sorted = remotes.OrderBy(static r => r, ignoreCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).ToArray();
+        var overlaps = new List<GitRemoteNamespaceOverlap>();
+
+        for (var i = 0; i < sorted.Length; i++)
+        {
+            var shorter = sorted[i];
+            var prefix = shorter + "/";
+            for (var j = i + 1; j < sorted.Length; j++)
+            {
+                var candidate = sorted[j];
+                if (candidate.StartsWith(prefix, stringComparison))
+                    overlaps.Add(new GitRemoteNamespaceOverlap(shorter, candidate));
+                else if (candidate.Length > shorter.Length && !candidate.StartsWith(shorter, stringComparison))
+                    break;
+            }
+        }
+
+        return overlaps;
+    }
+
+    public static GitRemoteBranchListResult ParseRemoteBranches(
+        byte[] stdoutBytes,
+        GitProcessExitKind exitKind,
+        int exitCode,
+        GitRemoteListResult remoteList,
+        DateTimeOffset? lastFetchAtUtc,
+        GitVersionInfo? version,
+        int maxBranches = GitLimits.MaxLocalBranches)
+    {
+        ArgumentNullException.ThrowIfNull(stdoutBytes);
+        ArgumentNullException.ThrowIfNull(remoteList);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxBranches, 1);
+
+        if (remoteList.FetchState != GitFetchState.Complete)
+            return GitRemoteBranchListResult.Failed(version);
+
+        if (remoteList.HasNamespaceOverlap)
+        {
+            return new GitRemoteBranchListResult(
+                GitFetchState.Complete,
+                remoteList.Remotes,
+                remoteList.Overlaps,
+                [],
+                lastFetchAtUtc,
+                IsTruncated: false,
+                IsVersionUnsupported: false,
+                version);
+        }
+
+        if (remoteList.Remotes.Count == 0)
+        {
+            return new GitRemoteBranchListResult(
+                GitFetchState.Complete,
+                [],
+                [],
+                [],
+                lastFetchAtUtc,
+                IsTruncated: false,
+                IsVersionUnsupported: false,
+                version);
+        }
+
+        if (exitKind is GitProcessExitKind.Cancelled or GitProcessExitKind.TimedOut or GitProcessExitKind.LaunchFailed)
+            return GitRemoteBranchListResult.Failed(version);
+
+        if (exitKind == GitProcessExitKind.Exited && exitCode != 0)
+            return GitRemoteBranchListResult.Failed(version);
+
+        var wasStreamTruncated = exitKind == GitProcessExitKind.Truncated;
+        if (stdoutBytes.Length == 0)
+        {
+            return wasStreamTruncated
+                ? GitRemoteBranchListResult.Failed(version)
+                : new GitRemoteBranchListResult(GitFetchState.Complete, remoteList.Remotes, [], [], lastFetchAtUtc, IsTruncated: false, IsVersionUnsupported: false, version);
+        }
+
+        var remotePrefixes = remoteList.Remotes
+            .Select(static r => (Remote: r, Prefix: $"refs/remotes/{r}/"))
+            .ToArray();
+
+        var span = stdoutBytes.AsSpan();
+        var branches = new List<GitRemoteBranchEntry>();
+        var isTruncated = false;
+        var pos = 0;
+
+        while (pos < span.Length)
+        {
+            while (pos < span.Length && (span[pos] == (byte)'\n' || span[pos] == (byte)'\r'))
+                pos++;
+
+            if (pos >= span.Length)
+                break;
+
+            if (!TryReadNulField(span, ref pos, out var refNameBytes)
+                || !TryReadNulField(span, ref pos, out var symRefBytes)
+                || !TryReadNulField(span, ref pos, out var hashBytes)
+                || !TryReadNulField(span, ref pos, out var unixBytes)
+                || !TryReadNulField(span, ref pos, out var subjectBytes))
+            {
+                if (wasStreamTruncated && branches.Count > 0)
+                {
+                    isTruncated = true;
+                    break;
+                }
+                return GitRemoteBranchListResult.Failed(version);
+            }
+
+            // Skip symbolic refs such as refs/remotes/origin/HEAD
+            if (symRefBytes.Length > 0)
+                continue;
+
+            var fullRefName = Utf8.GetString(refNameBytes);
+            if (string.IsNullOrEmpty(fullRefName) || ContainsControlCharacter(fullRefName))
+                return GitRemoteBranchListResult.Failed(version);
+
+            string? matchedRemote = null;
+            string? branchName = null;
+            foreach (var (remote, prefix) in remotePrefixes)
+            {
+                if (fullRefName.StartsWith(prefix, StringComparison.Ordinal))
+                {
+                    var candidateBranch = fullRefName[prefix.Length..];
+                    if (candidateBranch.Length > 0)
+                    {
+                        matchedRemote = remote;
+                        branchName = candidateBranch;
+                    }
+                    break;
+                }
+            }
+
+            // Ignore orphaned refs whose remote is no longer configured
+            if (matchedRemote is null || branchName is null)
+                continue;
+
+            if (branches.Count >= maxBranches)
+            {
+                isTruncated = true;
+                break;
+            }
+
+            var shortHash = SanitizeSingleLine(Utf8.GetString(hashBytes), 32);
+            var unixText = Utf8.GetString(unixBytes).Trim();
+            DateTimeOffset? committerDate = long.TryParse(unixText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var unixSeconds)
+                && unixSeconds is >= -62135596800L and <= 253402300799L
+                ? DateTimeOffset.FromUnixTimeSeconds(unixSeconds)
+                : null;
+            var subject = SanitizeSubject(Utf8.GetString(subjectBytes));
+
+            branches.Add(new GitRemoteBranchEntry(
+                matchedRemote,
+                branchName,
+                fullRefName,
+                shortHash,
+                committerDate,
+                subject));
+        }
+
+        if (wasStreamTruncated)
+        {
+            if (branches.Count == 0)
+                return GitRemoteBranchListResult.Failed(version);
+            isTruncated = true;
+        }
+
+        return new GitRemoteBranchListResult(
+            GitFetchState.Complete,
+            remoteList.Remotes,
+            [],
+            branches,
+            lastFetchAtUtc,
+            isTruncated,
+            IsVersionUnsupported: false,
+            version);
     }
 
     public static string SanitizeSubject(string? raw, int maxChars = GitLimits.MaxBranchSubjectChars) =>

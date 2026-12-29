@@ -7,7 +7,9 @@ internal sealed class GitClient
     private readonly GitExecutableResolver _resolver;
     private readonly IGitProcessRunner _runner;
     private readonly IGitWriteProcessRunner _writeRunner;
+    private readonly IGitFetchProcessRunner _fetchRunner;
     private readonly GitBranchSwitchGuard _switchGuard;
+    private readonly GitRemoteFetchGuard _fetchGuard;
     private readonly TimeProvider _timeProvider;
     private readonly Func<string, string, bool> _isPathInsideRepo;
     private readonly Func<string, bool> _hasGitMarker;
@@ -21,13 +23,17 @@ internal sealed class GitClient
         Func<string, string, bool>? isPathInsideRepo = null,
         Func<string, bool>? hasGitMarker = null,
         IGitWriteProcessRunner? writeRunner = null,
-        GitBranchSwitchGuard? switchGuard = null)
+        GitBranchSwitchGuard? switchGuard = null,
+        IGitFetchProcessRunner? fetchRunner = null,
+        GitRemoteFetchGuard? fetchGuard = null)
     {
         _resolver = resolver ?? new GitExecutableResolver();
         _runner = runner ?? new GitProcessRunner();
         _timeProvider = timeProvider ?? TimeProvider.System;
         _writeRunner = writeRunner ?? new GitWriteProcessRunner(_timeProvider);
+        _fetchRunner = fetchRunner ?? new GitFetchProcessRunner();
         _switchGuard = switchGuard ?? new GitBranchSwitchGuard(_runner);
+        _fetchGuard = fetchGuard ?? new GitRemoteFetchGuard(_runner);
         _isPathInsideRepo = isPathInsideRepo ?? DefaultIsPathInsideRepo;
         _hasGitMarker = hasGitMarker ?? (runner is null ? HasGitMarkerInAncestors : static _ => true);
     }
@@ -1032,7 +1038,7 @@ internal sealed class GitClient
                 [
                     "for-each-ref",
                     $"--count={GitLimits.BranchListFetchCount}",
-                    "--format=%(HEAD)%00%(refname:short)%00%(objectname:short)%00%(committerdate:unix)%00%(contents:subject)%00",
+                    "--format=%(HEAD)%00%(refname:short)%00%(objectname:short)%00%(committerdate:unix)%00%(contents:subject)%00%(upstream)%00",
                     "--sort=-committerdate",
                     "refs/heads/"
                 ],
@@ -1047,7 +1053,465 @@ internal sealed class GitClient
         if (IsDubiousOwnership(result.Stderr))
             return GitBranchListResult.Failed(version);
 
-        return GitBranchListParser.Parse(result.StdoutBytes, result.ExitKind, result.ExitCode, version);
+        return GitBranchListParser.Parse(result.StdoutBytes, result.ExitKind, result.ExitCode, version, includeUpstream: true);
+    }
+
+    public async Task<GitRemoteListResult> FetchRemotesAsync(
+        GitWorkspaceSnapshot snapshot,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ct.ThrowIfCancellationRequested();
+
+        if (snapshot.Repository is not { } repo)
+            return GitRemoteListResult.Failed();
+
+        var executable = _resolver.Resolve();
+        if (executable is null || _unsupportedGitVersion)
+            return GitRemoteListResult.Failed();
+
+        var version = await ProbeGitVersionAsync(executable, repo.RepoRootPath, ct).ConfigureAwait(false);
+        if (version is null)
+            return GitRemoteListResult.Failed();
+
+        return await FetchRemotesCoreAsync(executable, repo, version, ct).ConfigureAwait(false);
+    }
+
+    private async Task<GitRemoteListResult> FetchRemotesCoreAsync(
+        string executable,
+        GitRepositoryInfo repo,
+        GitVersionInfo? version,
+        CancellationToken ct)
+    {
+        var result = await _runner.RunAsync(
+            new GitProcessRequest(
+                executable,
+                repo.RepoRootPath,
+                ["remote"],
+                GitLimits.RemoteListTimeout,
+                GitLimits.MaxRemoteListStdoutBytes,
+                GitLimits.StderrMaxBytes),
+            ct).ConfigureAwait(false);
+
+        if (result.ExitKind == GitProcessExitKind.Cancelled)
+            throw new OperationCanceledException(ct);
+
+        if (IsDubiousOwnership(result.Stderr))
+            return GitRemoteListResult.Failed(version);
+
+        return GitBranchListParser.ParseRemotes(result.Stdout, result.ExitKind, result.ExitCode, version);
+    }
+
+    public async Task<GitRemoteBranchListResult> FetchRemoteBranchesAsync(
+        GitWorkspaceSnapshot snapshot,
+        string? remoteFilter,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ct.ThrowIfCancellationRequested();
+
+        if (snapshot.Repository is not { } repo)
+            return GitRemoteBranchListResult.Failed();
+
+        var executable = _resolver.Resolve();
+        if (executable is null || _unsupportedGitVersion)
+            return GitRemoteBranchListResult.Failed();
+
+        var version = await ProbeGitVersionAsync(executable, repo.RepoRootPath, ct).ConfigureAwait(false);
+        if (version is null)
+            return GitRemoteBranchListResult.Failed();
+        if (!version.Value.SupportsSwitch)
+            return GitRemoteBranchListResult.UnsupportedVersion(version);
+
+        var remoteList = await FetchRemotesCoreAsync(executable, repo, version, ct).ConfigureAwait(false);
+        if (remoteList.FetchState != GitFetchState.Complete)
+            return GitRemoteBranchListResult.Failed(version);
+
+        var lastFetchAtUtc = await ProbeFetchHeadTimestampAsync(executable, repo, ct).ConfigureAwait(false);
+        if (remoteList.HasNamespaceOverlap || remoteList.Remotes.Count == 0)
+            return GitBranchListParser.ParseRemoteBranches([], GitProcessExitKind.Exited, 0, remoteList, lastFetchAtUtc, version);
+
+        var refPrefix = "refs/remotes/";
+        if (!string.IsNullOrEmpty(remoteFilter))
+        {
+            if (!remoteList.Remotes.Contains(remoteFilter, StringComparer.Ordinal))
+                return GitRemoteBranchListResult.Failed(version);
+            refPrefix = $"refs/remotes/{remoteFilter}/";
+        }
+
+        var result = await _runner.RunBytesAsync(
+            new GitProcessRequest(
+                executable,
+                repo.RepoRootPath,
+                [
+                    "for-each-ref",
+                    $"--count={GitLimits.RemoteBranchFetchCount}",
+                    "--format=%(refname)%00%(symref)%00%(objectname:short)%00%(committerdate:unix)%00%(contents:subject)%00",
+                    "--sort=-committerdate",
+                    refPrefix
+                ],
+                GitLimits.BranchListTimeout,
+                GitLimits.MaxBranchListStdoutBytes,
+                GitLimits.StderrMaxBytes),
+            ct).ConfigureAwait(false);
+
+        if (result.ExitKind == GitProcessExitKind.Cancelled)
+            throw new OperationCanceledException(ct);
+
+        if (IsDubiousOwnership(result.Stderr))
+            return GitRemoteBranchListResult.Failed(version);
+
+        return GitBranchListParser.ParseRemoteBranches(
+            result.StdoutBytes,
+            result.ExitKind,
+            result.ExitCode,
+            remoteList,
+            lastFetchAtUtc,
+            version);
+    }
+
+    public async Task<DateTimeOffset?> ProbeFetchHeadTimestampAsync(
+        string executable,
+        GitRepositoryInfo repo,
+        CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(executable);
+        ArgumentNullException.ThrowIfNull(repo);
+
+        try
+        {
+            var result = await _runner.RunAsync(
+                new GitProcessRequest(
+                    executable,
+                    repo.RepoRootPath,
+                    ["rev-parse", "--git-path", "FETCH_HEAD"],
+                    GitLimits.ProbeTimeout,
+                    16 * 1024,
+                    GitLimits.StderrMaxBytes),
+                ct).ConfigureAwait(false);
+
+            if (result.ExitKind != GitProcessExitKind.Exited || result.ExitCode != 0)
+                return null;
+
+            var rawPath = result.Stdout.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim();
+            if (string.IsNullOrEmpty(rawPath))
+                return null;
+
+            var fullPath = Path.GetFullPath(rawPath, repo.RepoRootPath);
+            if (!File.Exists(fullPath))
+                return null;
+
+            return new DateTimeOffset(File.GetLastWriteTimeUtc(fullPath), TimeSpan.Zero);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    public async Task<GitRemoteFetchSummary> ExecuteRemoteFetchAsync(
+        GitWorkspaceSnapshot snapshot,
+        string? selectedRemoteFilter,
+        Action<string, int, int>? onProgress,
+        CancellationToken ct,
+        CancellationToken resyncCt = default)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+
+        var items = new List<GitRemoteFetchItemResult>();
+        var wasCancelled = false;
+
+        try
+        {
+            if (snapshot.Repository is not { } repo)
+            {
+                items.Add(new GitRemoteFetchItemResult(selectedRemoteFilter ?? "", GitRemoteFetchItemStatus.Failed, GitFetchErrorKind.Failed));
+                return new GitRemoteFetchSummary(items, GitRemoteBranchListResult.Failed(), WasCancelled: false);
+            }
+
+            var executable = _resolver.Resolve();
+            if (executable is null || _unsupportedGitVersion)
+            {
+                items.Add(new GitRemoteFetchItemResult(selectedRemoteFilter ?? "", GitRemoteFetchItemStatus.Failed, GitFetchErrorKind.LaunchFailed));
+                return new GitRemoteFetchSummary(items, GitRemoteBranchListResult.Failed(), WasCancelled: false);
+            }
+
+            var version = await ProbeGitVersionAsync(executable, repo.RepoRootPath, ct).ConfigureAwait(false);
+            if (version is null || !version.Value.SupportsSwitch)
+            {
+                items.Add(new GitRemoteFetchItemResult(selectedRemoteFilter ?? "", GitRemoteFetchItemStatus.Blocked, GitFetchErrorKind.Failed));
+                var unsupported = version is { } v && !v.SupportsSwitch
+                    ? GitRemoteBranchListResult.UnsupportedVersion(v)
+                    : GitRemoteBranchListResult.Failed(version);
+                return new GitRemoteFetchSummary(items, unsupported, WasCancelled: false);
+            }
+
+            var remoteList = await FetchRemotesCoreAsync(executable, repo, version, ct).ConfigureAwait(false);
+            if (remoteList.FetchState != GitFetchState.Complete)
+            {
+                items.Add(new GitRemoteFetchItemResult(selectedRemoteFilter ?? "", GitRemoteFetchItemStatus.Failed, GitFetchErrorKind.Failed));
+                return new GitRemoteFetchSummary(items, GitRemoteBranchListResult.Failed(version), WasCancelled: false);
+            }
+
+            if (remoteList.HasNamespaceOverlap)
+            {
+                var overlap = remoteList.Overlaps[0];
+                items.Add(new GitRemoteFetchItemResult(
+                    selectedRemoteFilter ?? "",
+                    GitRemoteFetchItemStatus.Blocked,
+                    GitFetchErrorKind.NamespaceOverlap,
+                    $"{overlap.ShorterRemote} / {overlap.LongerRemote}"));
+                return new GitRemoteFetchSummary(
+                    items,
+                    GitBranchListParser.ParseRemoteBranches([], GitProcessExitKind.Exited, 0, remoteList, null, version),
+                    WasCancelled: false);
+            }
+
+            IReadOnlyList<string> targets;
+            var respectSkipFetchAll = string.IsNullOrEmpty(selectedRemoteFilter);
+            if (!respectSkipFetchAll)
+            {
+                if (!remoteList.Remotes.Contains(selectedRemoteFilter!, StringComparer.Ordinal))
+                {
+                    items.Add(new GitRemoteFetchItemResult(selectedRemoteFilter!, GitRemoteFetchItemStatus.Blocked, GitFetchErrorKind.InvalidRemoteName, selectedRemoteFilter));
+                    return new GitRemoteFetchSummary(items, await SafeResyncRemoteBranchesAsync(snapshot, selectedRemoteFilter, resyncCt).ConfigureAwait(false), WasCancelled: false);
+                }
+                targets = [selectedRemoteFilter!];
+            }
+            else
+            {
+                targets = remoteList.Remotes;
+            }
+
+            if (targets.Count == 0)
+            {
+                return new GitRemoteFetchSummary(items, await SafeResyncRemoteBranchesAsync(snapshot, selectedRemoteFilter, resyncCt).ConfigureAwait(false), WasCancelled: false);
+            }
+
+            // Global/local external command & credential.helper validation once per fetch session.
+            var globalGuard = await _fetchGuard.EvaluateGlobalCredentialAndLocalConfigAsync(executable, repo, ct).ConfigureAwait(false);
+            if (!globalGuard.IsAllowed)
+            {
+                foreach (var remote in targets)
+                    items.Add(new GitRemoteFetchItemResult(remote, GitRemoteFetchItemStatus.Blocked, globalGuard.ErrorKind, globalGuard.Detail));
+                return new GitRemoteFetchSummary(items, await SafeResyncRemoteBranchesAsync(snapshot, selectedRemoteFilter, resyncCt).ConfigureAwait(false), WasCancelled: false);
+            }
+
+            var supportsAtomic = version.Value.SupportsAtomicFetch;
+            for (var i = 0; i < targets.Count; i++)
+            {
+                var remote = targets[i];
+                if (ct.IsCancellationRequested)
+                {
+                    wasCancelled = true;
+                    items.Add(new GitRemoteFetchItemResult(remote, GitRemoteFetchItemStatus.Cancelled, GitFetchErrorKind.Cancelled));
+                    continue;
+                }
+
+                onProgress?.Invoke(remote, i + 1, targets.Count);
+
+                GitFetchGuardOutcome remoteGuard;
+                try
+                {
+                    remoteGuard = await _fetchGuard.EvaluateRemoteTargetAsync(executable, repo, remote, respectSkipFetchAll, ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    wasCancelled = true;
+                    items.Add(new GitRemoteFetchItemResult(remote, GitRemoteFetchItemStatus.Cancelled, GitFetchErrorKind.Cancelled));
+                    continue;
+                }
+
+                if (remoteGuard.ShouldSkipSkipFetchAll)
+                {
+                    items.Add(new GitRemoteFetchItemResult(remote, GitRemoteFetchItemStatus.SkippedSkipFetchAll, GitFetchErrorKind.None));
+                    continue;
+                }
+
+                if (!remoteGuard.IsAllowed)
+                {
+                    items.Add(new GitRemoteFetchItemResult(remote, GitRemoteFetchItemStatus.Blocked, remoteGuard.ErrorKind, remoteGuard.Detail));
+                    continue;
+                }
+
+                List<string> args = ["fetch"];
+                if (supportsAtomic)
+                    args.Add("--atomic");
+                args.Add("--prune");
+                args.Add("--no-tags");
+                args.Add("--no-recurse-submodules");
+                args.Add("--upload-pack=git-upload-pack");
+                args.Add("--");
+                args.Add(remote);
+
+                var fetchResult = await _fetchRunner.RunAsync(
+                    new GitFetchProcessRequest(
+                        executable,
+                        repo.RepoRootPath,
+                        args,
+                        GitLimits.RemoteFetchTimeout,
+                        GitLimits.MaxFetchStdoutBytes,
+                        GitLimits.StderrMaxBytes),
+                    ct).ConfigureAwait(false);
+
+                switch (fetchResult.ExitKind)
+                {
+                    case GitFetchProcessExitKind.Cancelled:
+                        wasCancelled = true;
+                        items.Add(new GitRemoteFetchItemResult(remote, GitRemoteFetchItemStatus.Cancelled, GitFetchErrorKind.Cancelled));
+                        break;
+                    case GitFetchProcessExitKind.TimedOut:
+                        items.Add(new GitRemoteFetchItemResult(remote, GitRemoteFetchItemStatus.Failed, GitFetchErrorKind.TimedOut, remote));
+                        break;
+                    case GitFetchProcessExitKind.HooksPathPreparationFailed:
+                        items.Add(new GitRemoteFetchItemResult(remote, GitRemoteFetchItemStatus.Blocked, GitFetchErrorKind.HooksPathPreparationFailed, remote));
+                        break;
+                    case GitFetchProcessExitKind.LaunchFailed:
+                        items.Add(new GitRemoteFetchItemResult(remote, GitRemoteFetchItemStatus.Failed, GitFetchErrorKind.LaunchFailed, remote));
+                        break;
+                    case GitFetchProcessExitKind.Exited when fetchResult.ExitCode == 0:
+                        // Output truncation is strictly decoupled from fetch exit status.
+                        items.Add(new GitRemoteFetchItemResult(
+                            remote,
+                            GitRemoteFetchItemStatus.Succeeded,
+                            GitFetchErrorKind.None,
+                            fetchResult.StdoutTruncated || fetchResult.StderrTruncated ? "output-truncated" : null));
+                        break;
+                    default:
+                        var errorKind = ClassifyFetchErrorKind(fetchResult.Stderr);
+                        var detail = GitBranchListParser.SanitizeSubject(
+                            string.IsNullOrWhiteSpace(fetchResult.Stderr) ? remote : fetchResult.Stderr,
+                            160);
+                        items.Add(new GitRemoteFetchItemResult(remote, GitRemoteFetchItemStatus.Failed, errorKind, detail));
+                        break;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            wasCancelled = true;
+        }
+
+        // Always resync local refs/remotes and FETCH_HEAD after fetch exits (success, failure, cancel, or timeout).
+        var refreshed = await SafeResyncRemoteBranchesAsync(snapshot, selectedRemoteFilter, resyncCt).ConfigureAwait(false);
+        return new GitRemoteFetchSummary(items, refreshed, wasCancelled);
+    }
+
+    private async Task<GitRemoteBranchListResult> SafeResyncRemoteBranchesAsync(
+        GitWorkspaceSnapshot snapshot,
+        string? selectedRemoteFilter,
+        CancellationToken resyncCt)
+    {
+        if (resyncCt.IsCancellationRequested)
+            return GitRemoteBranchListResult.Failed();
+
+        try
+        {
+            return await FetchRemoteBranchesAsync(snapshot, selectedRemoteFilter, resyncCt).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            return GitRemoteBranchListResult.Failed();
+        }
+    }
+
+    public async Task<(GitBranchSwitchSafetyResult Safety, GitRepositoryInfo? LiveRepo)> CheckRemoteCheckoutSafetyAsync(
+        GitWorkspaceSnapshot snapshot,
+        GitRemoteCheckoutTarget target,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(target);
+        ct.ThrowIfCancellationRequested();
+
+        if (snapshot.Repository is not { } repo)
+            return (GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.NotGitRepository), null);
+
+        var executable = _resolver.Resolve();
+        if (executable is null || _unsupportedGitVersion)
+            return (GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.SafetyCheckFailed), repo);
+
+        var version = await ProbeGitVersionAsync(executable, repo.RepoRootPath, ct).ConfigureAwait(false);
+        if (version is null)
+            return (GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.SafetyCheckFailed), repo);
+        if (!version.Value.SupportsSwitch)
+            return (GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.UnsupportedGitVersion, version.Value.RawText), repo);
+
+        var (probeState, liveRepo) = await ProbeRepositoryAsync(executable, repo.RepoRootPath, ct).ConfigureAwait(false);
+        if (probeState != GitFetchState.Complete || liveRepo is null)
+            return (GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.SafetyCheckFailed), repo);
+
+        var safety = await _switchGuard.EvaluateRemoteCheckoutAsync(executable, liveRepo, target, ct).ConfigureAwait(false);
+        return (safety, liveRepo);
+    }
+
+    public Task<GitWriteProcessResult> ExecuteCreateTrackingSwitchAsync(
+        GitRepositoryInfo repo,
+        GitRemoteCheckoutTarget target,
+        Action? onSlowRunning)
+    {
+        ArgumentNullException.ThrowIfNull(repo);
+        ArgumentNullException.ThrowIfNull(target);
+
+        var executable = _resolver.Resolve();
+        if (executable is null)
+        {
+            return Task.FromResult(new GitWriteProcessResult(
+                GitWriteProcessExitKind.LaunchFailed,
+                -1,
+                "",
+                "",
+                SlowNotificationTriggered: false));
+        }
+
+        return _writeRunner.RunAsync(
+            new GitWriteProcessRequest(
+                executable,
+                repo.RepoRootPath,
+                ["switch", "--track", "--no-guess", "--no-recurse-submodules", "-c", target.TargetLocalBranchName, "--", target.FullRemoteRef],
+                GitLimits.SwitchSlowNotificationThreshold,
+                GitLimits.MaxSwitchStdoutBytes,
+                GitLimits.StderrMaxBytes),
+            onSlowRunning);
+    }
+
+    internal static GitFetchErrorKind ClassifyFetchErrorKind(string? stderr)
+    {
+        if (string.IsNullOrWhiteSpace(stderr))
+            return GitFetchErrorKind.Failed;
+
+        if (stderr.Contains("Authentication failed", StringComparison.OrdinalIgnoreCase)
+            || stderr.Contains("could not read Username", StringComparison.OrdinalIgnoreCase)
+            || stderr.Contains("could not read Password", StringComparison.OrdinalIgnoreCase)
+            || stderr.Contains("Permission denied", StringComparison.OrdinalIgnoreCase)
+            || stderr.Contains("Host key verification failed", StringComparison.OrdinalIgnoreCase)
+            || stderr.Contains("terminal prompts disabled", StringComparison.OrdinalIgnoreCase))
+        {
+            return GitFetchErrorKind.AuthenticationOrSshFailed;
+        }
+
+        if (stderr.Contains("Could not resolve host", StringComparison.OrdinalIgnoreCase)
+            || stderr.Contains("Connection refused", StringComparison.OrdinalIgnoreCase)
+            || stderr.Contains("Failed to connect", StringComparison.OrdinalIgnoreCase)
+            || stderr.Contains("Network is unreachable", StringComparison.OrdinalIgnoreCase)
+            || stderr.Contains("timed out", StringComparison.OrdinalIgnoreCase)
+            || stderr.Contains("Unable to access", StringComparison.OrdinalIgnoreCase))
+        {
+            return GitFetchErrorKind.NetworkUnreachable;
+        }
+
+        if (stderr.Contains("does not appear to be a git repository", StringComparison.OrdinalIgnoreCase)
+            || stderr.Contains("No such remote", StringComparison.OrdinalIgnoreCase)
+            || stderr.Contains("Repository not found", StringComparison.OrdinalIgnoreCase))
+        {
+            return GitFetchErrorKind.RemoteNotFound;
+        }
+
+        return GitFetchErrorKind.Failed;
     }
 
     public async Task<(GitBranchSwitchSafetyResult Safety, GitRepositoryInfo? LiveRepo)> CheckBranchSwitchSafetyAsync(
@@ -1135,6 +1599,9 @@ internal sealed class GitClient
         if (stderr.Contains("would be overwritten", StringComparison.OrdinalIgnoreCase)
             || stderr.Contains("local changes to the following files", StringComparison.OrdinalIgnoreCase))
             return "external-change-conflict";
+
+        if (stderr.Contains("already exists", StringComparison.OrdinalIgnoreCase))
+            return "local-branch-already-exists";
 
         return targetBranch;
     }
