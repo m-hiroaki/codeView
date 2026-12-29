@@ -5,7 +5,7 @@
 > **状態**：詳細設計案（#197・基本設計承認済）。本書の型名・メソッド署名は実装用の C# 内部設計であり、外部公開 API ではない。
 
 - **Q-05 例外規定の拡張範囲**：
-  1. **明示 Fetch 通信例外**：利用者の明示 `[Fetch]` 操作に限り、事前安全検証（名前空間重複・`mirror` / `fetch` refspec・repo-local 外部設定禁止・`credential.helper` allowlist・`GIT_ALLOW_PROTOCOL` 制限・`-c core.askPass=`・`ssh -o BatchMode=yes`）を通過した対象リモートへの個別順次 `git fetch` を許可する。
+  1. **明示 Fetch 通信例外**：利用者の明示 `[Fetch]` 操作に限り、事前安全検証（名前空間重複・`mirror` / `fetch` refspec［`refs/heads/`→`refs/remotes/<remote>/`］・全スコープ `uploadpack` 検証・repo-local 外部設定禁止・`credential.helper` OS 資格情報ストア allowlist・`GIT_ALLOW_PROTOCOL` 制限・`-c core.askPass=`・`ssh -o BatchMode=yes`・`-c maintenance.auto=false`）を通過した対象リモートへの個別順次 `git fetch` を許可する。
   2. **追跡ブランチ新規作成例外**：Phase 4 の既存ローカル切替に加え、多層安全ガード通過後の `git switch --track --no-guess --no-recurse-submodules -c <localBranch> -- refs/remotes/<remote>/<branch>` に限り新規ローカルブランチ作成・Upstream 設定・Checkout を許可する。
 - **対象外**：`git push` / `git pull` / `merge` / `rebase` / Fast-forward 自動更新、ブランチ削除、リモート設定管理、タグ取得・上書き（`--no-tags`）、サブモジュール再帰更新（`--no-recurse-submodules`）、自動 Fetch、`-C` / `--force` による強制リセット、`git fetch --all`。
 - **最低対応 Git バージョン**：**Git 2.23 以降**を維持する。Fetch のトランザクション更新（`--atomic`）は **Git 2.31 以降で自動付与**し、2.23〜2.30 では `--atomic` なしで実行する（いずれのバージョンでも終了後のローカル一覧再同期で UI と実状態を整合させる）。
@@ -22,8 +22,8 @@
 
 | 配置先 | ファイル | 主要型 | 責務 |
 | --- | --- | --- | --- |
-| `src/codeView/Git/` | `GitFetchProcessRunner.cs` | `IGitFetchProcessRunner`, `GitFetchProcessRunner` | hooks / askPass 無効・`ssh -o BatchMode=yes`・`GIT_ALLOW_PROTOCOL` 制限・allowlist helper のみ許可・キャンセル可・60 秒上限・並列非同期ドレイン対応の Fetch 専用ランナー |
-| `src/codeView/Git/` | `GitRemoteFetchGuard.cs` | `GitRemoteFetchGuard` | 名前空間包含重複・repo-local 外部設定禁止・`credential.helper` 累積リセット＋OS 別 allowlist・`mirror`・`fetch` refspec・`skipFetchAll` のフェイルクローズ事前検査 |
+| `src/codeView/Git/` | `GitFetchProcessRunner.cs` | `IGitFetchProcessRunner`, `GitFetchProcessRunner` | hooks / askPass 無効・`-c maintenance.auto=false`・`-c fetch.writeCommitGraph=false`・`ssh -o BatchMode=yes`・`--upload-pack=git-upload-pack`・`GIT_ALLOW_PROTOCOL` 制限・allowlist helper のみ許可・キャンセル可・60 秒上限・並列非同期ドレイン対応の Fetch 専用ランナー |
+| `src/codeView/Git/` | `GitRemoteFetchGuard.cs` | `GitRemoteFetchGuard` | 名前空間包含重複・repo-local 外部設定禁止・全スコープ `uploadpack` 検証・`credential.helper` 累積リセット＋OS 資格情報ストア allowlist・`mirror`・`fetch` refspec（source/destination・ワイルドカード）・`skipFetchAll` のフェイルクローズ事前検査 |
 
 #### 既存ファイル変更一覧
 
@@ -34,7 +34,7 @@
 | `src/codeView/Git/` | `GitBranchSwitchGuard.cs` | `EvaluateRemoteCheckoutAsync` 追加（Guard 0 拡張＋Guard 2 / Guard 4 の比較先 `targetRef` パラメータ化） |
 | `src/codeView/Git/` | `GitClient.cs` | `FetchRemotesAndBranchesAsync` / `FetchSingleRemoteAsync` / `FetchRemotesAsync` / `CheckRemoteCheckoutSafetyAsync` / `ExecuteCreateTrackingSwitchAsync` / `ProbeFetchHeadTimestampAsync` / `ClassifyFetchErrorKind` |
 | `src/codeView/Operations/` | `GitOperationsCoordinator.cs` | リモート一覧取得・順次 Fetch 調停・キャンセル・全終了経路での一覧再同期・`IsRemoteFetchInProgress` |
-| `src/codeView/Operations/` | `AppOperations.cs` | `SwitchLocalBranchAsync` と `CheckoutRemoteBranchAsync` の 8 段階排他コア共通化（`ExecuteBranchSwitchCoreAsync`）、Fetch↔ブランチ切替相互排他、ワークスペース閉鎖／終了時 Fetch キャンセル |
+| `src/codeView/Operations/` | `AppOperations.cs` | `SwitchLocalBranchAsync` と `CheckoutRemoteBranchAsync` の 8 段階排他コア共通化（`ExecuteBranchSwitchCoreAsync`）、単一原子的状態 `_gitExclusiveState`（`Idle` / `Fetching` / `Switching`）による Fetch↔ブランチ切替相互排他、ワークスペース閉鎖／終了時 Fetch キャンセル |
 | `src/codeView/Presentation/` | `GitBranchSwitcherViewModel.cs` | `GitBranchSwitcherTab`、リモートタブ遅延読込・共通フィルタ・リモートフィルタ・状態バッジ・`ClassifyRemoteBranchSelection`（Case A〜D）・`SuggestUniqueLocalBranchName`・別名入力検証・Fetch 進行／一部成功通知 |
 | `src/codeView/Presentation/` | `GitBranchSwitcherControl.axaml` / `.axaml.cs` | 幅 416 DIP・最大高 440 DIP、2 タブ・リモートフィルタ・`[Fetch]` / `[キャンセル]`・鮮度ヒント・リモート行テンプレート・統合衝突確認ダイアログ `ShowRemoteConflictDialogAsync` |
 | `src/codeView/Presentation/` | `MainWindow.GitBranchSwitch.cs` / `MainWindowViewModel.Git.cs` | リモート選択フロー（Case A〜D＋Detached HEAD 併発確認）・Fetch 調停・通知バー連動 |
@@ -54,8 +54,8 @@ flowchart LR
 
 1. **起動パス・ローカルタブ追加コストゼロ（Q-01）**：起動時およびフォルダ Open 時は `git remote` / `for-each-ref refs/remotes/` / `git fetch` を一切実行しない。`[ローカル]` タブ利用時も既存 `for-each-ref` へ `%(upstream)%00` を追加するのみで追加 `git` プロセスは 0 回とする。
 2. **既定オフライン・明示通信のみ（Q-05）**：ポップアップ表示・タブ切替・`↻` 再読込ボタンでは Fetch 通信を行わない。通信は利用者の `[Fetch]` ボタン明示押下時のみ実行する。
-3. **既存ブランチ・ローカルタグの非破壊（Q-04 / Q-05）**：`mirror=true` および `refs/remotes/<remote>/` 外 destination の refspec を事前拒否する。Checkout は `-c` のみ使用し `-C` / `--force` を禁止する。既存ローカルブランチの履歴・Upstream は一切変更しない。
-4. **任意コマンド実行の遮断（Q-05）**：repo-local 外部設定（`credential.helper` / `core.sshCommand` / `core.askPass` / `uploadpack`）を無条件ブロックし、グローバル／システム `credential.helper` は `!`・任意パスを拒否して allowlist のみ許可する。`GIT_ALLOW_PROTOCOL=https:http:ssh:file`・`-c core.hooksPath`・`-c core.askPass=`・`ssh -o BatchMode=yes` を強制する。
+3. **既存ブランチ・ローカルタグの非破壊（Q-04 / Q-05）**：`mirror=true` および `refs/heads/`→`refs/remotes/<remote>/` 以外の refspec（タグ・notes 含む）を事前拒否する。Checkout は `-c` のみ使用し `-C` / `--force` を禁止する。既存ローカルブランチの履歴・Upstream は一切変更しない。
+4. **任意コマンド実行・資格情報平文保存・残留 daemon の遮断（Q-05）**：repo-local 外部設定（`credential.helper` / `core.sshCommand` / `core.askPass` / `uploadpack`）および全スコープの非既定 `remote.<remote>.uploadpack` を無条件ブロック（＋`--upload-pack=git-upload-pack` 明示固定）する。グローバル／システム `credential.helper` は `!`・任意パス・`store`（平文保存）・`cache`（常駐 daemon 残留）を拒否し OS 資格情報ストア連携ヘルパー allowlist のみ許可する。`GIT_ALLOW_PROTOCOL=https:http:ssh:file`・`-c core.hooksPath`・`-c core.askPass=`・`-c maintenance.auto=false`・`-c fetch.writeCommitGraph=false`・`ssh -o BatchMode=yes` を強制する。
 5. **全終了経路での一覧再同期（Q-04）**：Fetch の成功・失敗・キャンセル・タイムアウトのいずれでも（ワークスペース破棄・終了時を除く）、終了後に必ず `refs/remotes/`・`FETCH_HEAD` を再取得して UI と実状態を同期させる。
 6. **有界メモリ・入力無害化（Q-03）**：リモート一覧は最大 64 件 / 64 KiB、リモートブランチ一覧は最大 500 件 / 1 MiB、`%(contents:subject)` は Phase 4 同一のサニタイズ＋200 文字上限を適用する。
 7. **Native AOT / Trimming 互換**：リフレクション・外部 Git ライブラリを使用せず、`ProcessStartInfo.ArgumentList` とバイト列パースのみで構成する。
@@ -141,7 +141,6 @@ internal enum GitFetchProcessExitKind
     Exited,
     TimedOut,
     Cancelled,
-    Truncated,
     LaunchFailed,
     HooksPathPreparationFailed
 }
@@ -150,7 +149,9 @@ internal sealed record GitFetchProcessResult(
     GitFetchProcessExitKind ExitKind,
     int ExitCode,
     string Stdout,
-    string Stderr);
+    string Stderr,
+    bool StdoutTruncated = false,
+    bool StderrTruncated = false);
 
 internal enum GitFetchErrorKind
 {
@@ -160,6 +161,7 @@ internal enum GitFetchErrorKind
     NonStandardRefspec,
     MirrorRemoteNotSupported,
     LocalExternalConfigBlocked,
+    UnsafeUploadPackBlocked,
     CredentialHelperNotAllowed,
     AuthenticationOrSshFailed,
     NetworkUnreachable,
@@ -245,17 +247,26 @@ internal sealed record GitRemoteFetchSummary(
 
 ## 4. Fetch 事前安全ガードと Fetch 専用プロセスランナー
 
-### 4.1 リポジトリローカル外部設定チェック（`GitRemoteFetchGuard`）
+### 4.1 リポジトリローカル外部設定・全スコープ `uploadpack` チェック（`GitRemoteFetchGuard`）
 
 対象リモートの Fetch を開始する前に、以下を読み取り専用 `IGitProcessRunner.RunBytesAsync` で実行する：
 
-```text
-git config --local --null --get-regexp "^(credential(\..+)?\.helper|core\.sshCommand|core\.askPass|remote\..+\.uploadpack)$"
-```
+1. **リポジトリローカル外部設定チェック**：
+   ```text
+   git config --local --null --get-regexp "^(credential(\..+)?\.helper|core\.sshCommand|core\.askPass|remote\..+\.uploadpack)$"
+   ```
+   - 終了コード `1` かつ stdout 空：ローカル外部設定なし → 次段階へ。
+   - 終了コード `0`：NUL 区切りレコード（`<key>\n<value>\0`）を解析し、**非空白値を持つキーが 1 件でもあれば `LocalExternalConfigBlocked`** として安全ブロックする（`Detail` にキー名を記録）。
+   - 上記以外の終了コード・タイムアウト・`Truncated`・パース不正：フェイルクローズで `LocalExternalConfigBlocked`（または `Failed`）。
 
-- 終了コード `1` かつ stdout 空：ローカル外部設定なし → 次段階へ。
-- 終了コード `0`：NUL 区切りレコード（`<key>\n<value>\0`）を解析し、**非空白値を持つキーが 1 件でもあれば `LocalExternalConfigBlocked`** として安全ブロックする（`Detail` にキー名を記録）。
-- 上記以外の終了コード・タイムアウト・`Truncated`・パース不正：フェイルクローズで `LocalExternalConfigBlocked`（または `Failed`）。
+2. **全スコープ `remote.<remote>.uploadpack` チェック**（`file` transport 等での任意実行ファイル起動防止）：
+   ```text
+   git config --get -- remote.<remote>.uploadpack
+   ```
+   - 終了コード `1` かつ stdout 空：未設定（既定 `git-upload-pack` 使用）→ 許可。
+   - 終了コード `0`：`stdout.Trim()` が **`"git-upload-pack"`** と完全一致（`StringComparison.Ordinal`）する場合のみ許可し、それ以外（global / system スコープを含むカスタム実行ファイル）は **`UnsafeUploadPackBlocked`** で安全ブロックする。
+   - 上記以外の終了コード・タイムアウト・`Truncated`：フェイルクローズで `UnsafeUploadPackBlocked`。
+   - さらに多層防御として、4.4 節の Fetch コマンド引数へ **`--upload-pack=git-upload-pack`** を明示固定する。
 
 ### 4.2 `credential.helper` 累積リセット解析と OS 別 allowlist
 
@@ -268,13 +279,12 @@ git config --null --get-regexp "^credential(\..+)?\.helper$"
   - 空文字（`""`）値が出現した場合、そのキーの累積 helper リストをクリアする（例：`!evil` の後に `""` → `osxkeychain` と上書きされている場合は `osxkeychain` のみ有効）。
   - 残ったすべての有効 helper 値について、以下を検証する：
     1. `!` 始まり（shell snippet）は即拒否。
-    2. 制御文字またはパス区切り文字（`/`、`\`）を含む任意実行パスは即拒否。
-    3. 最初の空白トークンを helper 名として取り出し、OS 別 allowlist と完全一致（`StringComparison.OrdinalIgnoreCase`）するか確認する：
-       - **macOS**：`osxkeychain`、`manager`、`manager-core`、`cache`、`store`
-       - **Windows**：`manager`、`manager-core`、`wincred`、`cache`、`store`
-    4. 後続オプション（ある場合）は `cache` / `store` の `--timeout=<digits>` / `--socket=<path>` 等に限定するか、引数付きを保守的に拒否して安全側へ倒す（初期版では `!`・任意パスを含まない allowlist 名単体、または `cache` / `store` での `--timeout=<数字>` のみ許可し、それ以外は `CredentialHelperNotAllowed`）。
+    2. 制御文字・空白・パス区切り文字（`/`、`\`、`:`）を含む値、および引数付き指定は即拒否。
+    3. 平文保存を行う `store`（`.git-credentials` への暗号化なし書込）および常駐 daemon を残し得る `cache` は **初期版の許可対象から除外**し、OS 資格情報ストア連携ヘルパー単体の完全一致（`StringComparison.OrdinalIgnoreCase`）のみ許可する：
+       - **macOS**：`osxkeychain`、`manager`、`manager-core`
+       - **Windows**：`manager`、`manager-core`、`wincred`
 - 1 件でも違反があれば **`CredentialHelperNotAllowed`** としてブロックし、`Detail` に helper 名（サニタイズ済み）を入れてターミナルでの `git fetch` 実行を案内する。
-- 取得失敗・タイムアウト・`Truncated`・パース不正はフェイルクローズでブロックする。
+- 取得失敗・タイムアウト・`Truncated`・パース不正はフェイルクローズでブロックする（将来の明示同意によるカスタム／`store`／`cache` 許可は将来拡張候補）。
 
 ### 4.3 リモート単位の `skipFetchAll`・`mirror`・`fetch` refspec 厳格検証
 
@@ -294,11 +304,13 @@ git config --null --get-regexp "^credential(\..+)?\.helper$"
    - `git config --null --get-all remote.<remote>.fetch`
    - 終了コード `1` かつ stdout 空 → refspec 未設定（異常またはFetch不可）として安全ブロック（`NonStandardRefspec`）。
    - 終了コード `0`：NUL 区切りの各 refspec 文字列 `spec` を検査する：
-     - 先頭 `^` の否定 refspec（例：`^refs/heads/tmp/*`）：destination を持たない除外指定であり `:`・制御文字・`..` を含まなければ許可する。
-     - 通常 refspec：先頭 `+` を任意で除去した後、`:` で `<src>` と `<dst>` へ分割する（`:` が 1 つだけ存在し、`<dst>` が非空であること）。
-     - `<dst>` が **`refs/remotes/<remote>/`** で始まること（Windows/macOS での大文字小文字揺れも含め正規一致、厳格には `Ordinal` 一致を推奨）。
-     - `<dst>` に制御文字・空白・`..`・末尾 `/` が含まれないこと、`refs/heads/` や `refs/tags/` を一切指さないこと。
-   - 1 件でも上記条件を満たさない場合は **`NonStandardRefspec`** でフェイルクローズブロックする。これにより `--single-branch` 等の正当な制限付き refspec はそのまま維持しつつ、ローカルブランチ／タグへの書込・`--prune` 削除を完全遮断する。
+     - 先頭 `^` の否定 refspec（例：`^refs/heads/tmp/*`）：destination を持たない除外指定であり `:`・制御文字・`..` を含まなければ許可する（ただし `*` は 0 または 1 個、本体は `refs/heads/` 始まり）。
+     - 正の通常 refspec：先頭 `+` を任意で除去した後、`:` で `<src>` と `<dst>` へ分割する（`:` が 1 つだけ存在し、`<src>`・`<dst>` とも非空であること）。
+     - `<src>` が **`refs/heads/`** で始まること（`refs/tags/`・`refs/notes/`・`refs/pull/`・`HEAD` 等を拒否し、ブランチ以外の参照混入を防止）。
+     - `<dst>` が **`refs/remotes/<remote>/`** で始まること（`Ordinal` 一致）。
+     - `<src>`・`<dst>` それぞれのワイルドカード `*` の個数が **`0` または `1`** であり、かつ両側の個数が一致すること（`*` が 1 個の場合、`*` を除くプレフィックスがそれぞれ `refs/heads/`・`refs/remotes/<remote>/` 配下に収まること）。
+     - `<src>`・`<dst>` のいずれにも制御文字・空白・`..`・`@{`・末尾 `/` を含まないこと、`refs/heads/`（`<dst>` 側）や `refs/tags/` を一切指さないこと。
+   - 1 件でも上記条件を満たさない場合は **`NonStandardRefspec`** でフェイルクローズブロックする。これにより `--single-branch` 等の正当な制限付き refspec はそのまま維持しつつ、ローカルブランチ／タグへの書込・`--prune` 削除およびタグ・notes の誤混入を完全遮断する。
 
 ### 4.4 `GitFetchProcessRunner` の引数・環境変数・タイムアウト／キャンセル設計
 
@@ -309,11 +321,14 @@ internal static readonly string[] FetchGlobalSafetyArguments =
     "-c", "core.quotepath=false",
     "-c", "core.fsmonitor=false",
     "-c", "gc.auto=0",
+    "-c", "maintenance.auto=false",
+    "-c", "fetch.writeCommitGraph=false",
     "-c", "core.askPass=",
     "-c", "core.sshCommand=ssh -o BatchMode=yes"
 ];
 // -c core.hooksPath=<disabledHooksPath> を起動直前に追加付与する
 // --no-optional-locks / GIT_OPTIONAL_LOCKS=0 および -c credential.helper= は意図的に付与しない
+// 補足: Git 2.23〜2.29 では未知の -c maintenance.auto=false 等は無害に無視されるため分岐不要
 ```
 
 - **環境変数**：
@@ -325,12 +340,13 @@ internal static readonly string[] FetchGlobalSafetyArguments =
     - `GIT_ALLOW_PROTOCOL=https:http:ssh:file`
     - `LC_ALL=C`
 - **Fetch コマンド引数**：
-  - Git 2.31+（`version.SupportsAtomicFetch == true`）：`["fetch", "--atomic", "--prune", "--no-tags", "--no-recurse-submodules", "--", remoteName]`
-  - Git 2.23〜2.30：`["fetch", "--prune", "--no-tags", "--no-recurse-submodules", "--", remoteName]`
+  - Git 2.31+（`version.SupportsAtomicFetch == true`）：`["fetch", "--atomic", "--prune", "--no-tags", "--no-recurse-submodules", "--upload-pack=git-upload-pack", "--", remoteName]`
+  - Git 2.23〜2.30：`["fetch", "--prune", "--no-tags", "--no-recurse-submodules", "--upload-pack=git-upload-pack", "--", remoteName]`
 - **hooks 無効化ハンドル**：
   - `GitWriteProcessRunner.TryAcquireDisabledHooksHandle` を呼び出し、Unix/macOS は `/dev/null`、Windows は排他ハンドルロック付き 0 バイト空センチネルファイルをプロセス終了後の `finally` まで保持する。失敗時は `HooksPathPreparationFailed` で起動せず終了する。
-- **実行・キャンセル・タイムアウト・ドレイン**：
-  - `stdout`（上限 1 MiB）および `stderr`（上限 64 KiB）は並列非同期ドレインする（`stopOnLimit: false` でデッドロック回避しつつ上限超過後は読み捨て）。
+- **実行・キャンセル・タイムアウト・ドレイン（終了状態と切り詰めの分離）**：
+  - `stdout`（保存上限 1 MiB）および `stderr`（保存上限 64 KiB）は並列非同期ドレインする（`stopOnLimit: false` でデッドロック回避しつつ上限超過後は読み捨て）。
+  - **保存上限到達は失敗扱いとしない**：上限超過は `GitFetchProcessResult.StdoutTruncated` / `StderrTruncated` フラグで独立表現し、`ExitKind` はあくまでプロセスの実終了状態（`Exited` / `TimedOut` / `Cancelled` / `LaunchFailed` / `HooksPathPreparationFailed`）を表す。大規模リポジトリで進捗出力が 64 KiB を超えても `ExitKind == Exited && ExitCode == 0` であれば Fetch 成功（`Succeeded`）として `refs/remotes/` を再同期し、診断出力切り詰めは診断ログ等でのみ記録する。
   - `Timeout`（60 秒）到達またはユーザー／ワークスペース閉鎖／アプリ終了による `CancellationToken` 発火時は、`GitProcessRunner.KillProcessTree` でプロセスツリーを終了し、500ms グレース待機後にストリームタスクを回収して `TimedOut` または `Cancelled` を返す。
 
 ### 4.5 `stderr` エラー分類（`ClassifyFetchErrorKind`）
@@ -373,13 +389,31 @@ Stage 5（全処理ドレイン完了後）に実行するリモート追跡ブ�
   - リモート追跡新規作成：`targetRef = target.FullRemoteRef`（`refs/remotes/<remote>/<branch>`）
 - Guard 1（`index.lock`・進行中操作）および Guard 3（リポジトリ全体 `status --porcelain=v1 -z -unormal`）は Phase 4 と完全同一。
 
-### 5.3 `AppOperations` の 8 段階排他コア共通化・Fetch 相互排他
+### 5.3 `AppOperations` の 8 段階排他コア共通化・単一原子的状態による Fetch 相互排他
 
 - 内部構造体 `SwitchOperationRequest`（既存ローカル切替 or リモート追跡新規作成の判別子＋ターゲット名＋`GitRemoteCheckoutTarget?`）を導入し、既存の `SwitchLocalBranchAsync` の Stage 1〜8 を `ExecuteBranchSwitchCoreAsync` として共通化する。
-- **Fetch↔ブランチ切替相互排他**：
-  - `GitOperationsCoordinator` に `public bool IsRemoteFetchInProgress => Volatile.Read(ref _isRemoteFetching) != 0;` を追加する。
-  - `ExecuteBranchSwitchCoreAsync` の Stage 1 直後で `GitOperations.IsRemoteFetchInProgress` が `true` の場合、`Blocked`（`RemoteFetchInProgress`）を返して拒否する。
-  - 逆に `GitOperationsCoordinator.FetchRemotesAsync` は `isBranchSwitching()` が `true` の場合、または `_isRemoteFetching` の `Interlocked.CompareExchange` が競合した場合は開始しない。
+- **単一原子的状態による Fetch↔ブランチ切替相互排他（TOCTOU 競合完全排除）**：
+  - 相互に別々の bool 値を確認してから個別にロック／CAS する設計は競合するため、`AppOperations` に単一の原子的状態フィールドを置く：
+    ```csharp
+    private const int GitExclusiveIdle = 0;
+    private const int GitExclusiveFetching = 1;
+    private const int GitExclusiveSwitching = 2;
+    private int _gitExclusiveState = GitExclusiveIdle;
+
+    public bool IsRemoteFetchInProgress => Volatile.Read(ref _gitExclusiveState) == GitExclusiveFetching;
+    public bool IsBranchSwitchInProgress => Volatile.Read(ref _gitExclusiveState) == GitExclusiveSwitching;
+
+    internal bool TryEnterRemoteFetch() =>
+        Interlocked.CompareExchange(ref _gitExclusiveState, GitExclusiveFetching, GitExclusiveIdle) == GitExclusiveIdle;
+
+    internal void ExitRemoteFetch() =>
+        Interlocked.CompareExchange(ref _gitExclusiveState, GitExclusiveIdle, GitExclusiveFetching);
+    ```
+  - **Checkout 側（Stage 1）**：`var previousState = Interlocked.CompareExchange(ref _gitExclusiveState, GitExclusiveSwitching, GitExclusiveIdle);`
+    - `previousState == GitExclusiveFetching` → **`Blocked(RemoteFetchInProgress)`** を返して即拒否。
+    - `previousState == GitExclusiveSwitching` → **`Cancelled`** を返して二重切替を拒否。
+    - `previousState == GitExclusiveIdle` → 切替権を原子的に獲得し、Stage 8 の再開（または中断 `finally`）で `Interlocked.CompareExchange(ref _gitExclusiveState, GitExclusiveIdle, GitExclusiveSwitching)` で解放する（`IsBranchSwitchInProgress` もこの単一状態から導出する）。
+  - **Fetch 側（`GitOperationsCoordinator`）**：コンストラクタ経由で `Func<bool> tryEnterRemoteFetch` / `Action exitRemoteFetch` を受け取り、Fetch 開始時に `tryEnterRemoteFetch()` が `true` を返した場合のみ開始し、`finally` で必ず `exitRemoteFetch()` を呼ぶ。
   - `AppOperations.OpenFolderAsync` / `CloseWorkspace` / 終了時は進行中 Fetch へキャンセル通知（`CancelRemoteFetch()`）を行う（ブランチ切替中のような待機ロックは不要）。
 
 ### 5.4 Stage 6 実行コマンドとエラー分類
@@ -403,18 +437,18 @@ internal Task<GitRemoteFetchSummary?> FetchRemotesAsync(
     CancellationToken ct = default)
 ```
 
-1. **排他チェック**：`IsStopping || IsPaused || !ReferenceEquals(workspace(), owner) || owner.GitSnapshot is not { Repository: not null } snapshot`、または `Interlocked.CompareExchange(ref _isRemoteFetching, 1, 0) != 0` の場合は即時リターンする。
+1. **原子的排他獲得**：`IsStopping || IsPaused || !ReferenceEquals(workspace(), owner) || owner.GitSnapshot is not { Repository: not null } snapshot`、または `tryEnterRemoteFetch()` が `false`（`Fetching` または `Switching` 中）の場合は即時リターンする。
 2. **キャンセル連携**：`owner.Token`・`ct`・専用 `_remoteFetchCancellation` をリンクする。
 3. **事前検証（全体）**：`git remote` 取得＋`FindNamespaceOverlaps`。重複検出時は Fetch を 1 回も開始せず `NamespaceOverlap` で終了する。
 4. **対象決定**：
    - `selectedRemoteFilter is not null`：設定済み集合に厳密一致する場合のみ 1 件対象（不一致時は `InvalidRemoteName` で拒否）。`skipFetchAll` が `true` でも対象に含める。
    - `selectedRemoteFilter is null`：設定済み全リモートを走査し、`skipFetchAll=true` は `SkippedSkipFetchAll` として記録する。
 5. **順次実行ループ**：
-   - 各対象リモートについて `onProgress` を通知し、`GitRemoteFetchGuard` で `local external config`・`credential.helper allowlist`・`mirror`・`fetch refspec` を検証する。違反時は当該リモートのみ `Blocked` として次のリモートへ進む。
-   - `GitFetchProcessRunner` で `git fetch [--atomic] --prune --no-tags --no-recurse-submodules -- <remote>` を実行し、結果を `Items` へ追加する。
+   - 各対象リモートについて `onProgress` を通知し、`GitRemoteFetchGuard` で `local external config`・全スコープ `uploadpack`・`credential.helper allowlist`・`mirror`・`fetch refspec`（source/destination・ワイルドカード）を検証する。違反時は当該リモートのみ `Blocked` として次のリモートへ進む。
+   - `GitFetchProcessRunner` で `git fetch [--atomic] --prune --no-tags --no-recurse-submodules --upload-pack=git-upload-pack -- <remote>` を実行し、結果を `Items` へ追加する（`ExitKind == Exited && ExitCode == 0` なら `StdoutTruncated` / `StderrTruncated` が `true` でも `Succeeded` 扱い）。
    - `linked.IsCancellationRequested` が立った場合は未着手リモートを `Cancelled` としループを抜ける（`wasCancelled = true`）。
 6. **終了後の必須再同期**：
-   - `finally` で `_isRemoteFetching = 0` に戻す前（ワークスペース破棄・終了時・`_disposed` 時はスキップ）に、**成功・失敗・キャンセル・タイムアウトのいずれの終了経路でも** `Client.FetchRemoteBranchesAsync(snapshot, selectedRemoteFilter, owner.Token)` を 1 回実行し、`RefreshedList` を結果に含めて UI へ返す。
+   - `finally` で `exitRemoteFetch()` を呼ぶ前に（ワークスペース破棄・終了時・`_disposed` 時はスキップ）、**成功・失敗・キャンセル・タイムアウトのいずれの終了経路でも** `Client.FetchRemoteBranchesAsync(snapshot, selectedRemoteFilter, owner.Token)` を 1 回実行し、`RefreshedList` を結果に含めて UI へ返す。
 
 ---
 
@@ -479,7 +513,7 @@ internal enum RemoteBranchSelectionCase
 | `GitBranchBadgeCurrent` / `GitBranchBadgeLocalExists` / `GitBranchBadgeMismatch` | `現在` / `ローカルあり` / `別追跡` |
 | `GitBranchRemoteNamespaceOverlap` | `リモート名の名前空間が重複しているため安全に識別できません（{0} / {1}）` |
 | `GitBranchFetchBlockedRefspec` | `安全のため Fetch を中止しました（{0} の refspec または mirror 設定が非標準です）。ターミナルで実行してください。` |
-| `GitBranchFetchBlockedHelper` | `安全のため Fetch を中止しました（未許可の認証設定またはローカル外部設定: {0}）。ターミナルで実行してください。` |
+| `GitBranchFetchBlockedHelper` | `安全のため Fetch を中止しました（未許可の認証設定・外部設定・uploadpack: {0}）。ターミナルで実行してください。` |
 | `GitBranchFetchAuthFailed` | `非対話認証に失敗しました（{0}）。ターミナルで資格情報・SSH 鍵・ホスト鍵を確認してください。` |
 | `GitBranchFetchNetworkFailed` | `リモートへ接続できませんでした（{0}）。` |
 | `GitBranchFetchCancelled` | `Fetch をキャンセルしました。` |
@@ -499,12 +533,12 @@ internal enum RemoteBranchSelectionCase
 | ID | 対象 | 検証項目（正常系・異常系・境界値） |
 | --- | --- | --- |
 | `GIT-21` | `GitBranchListParser`（リモート／Upstream） | 6 フィールド `%(upstream)` 解析（既存 5 フィールド後方互換含む）、`git remote` 解析（0/1/複数/64 上限/制御文字）、`FindNamespaceOverlaps`（`team` vs `team/origin` 検出、非重複 `team/a`・`team/b` 許可、OS 別大小文字比較）、`refs/remotes/` の `%(symref)` 除外・500/501 件・1 MiB 上限・`RemoteBranchFetchCount = 565` 境界 |
-| `GIT-22` | `GitRemoteFetchGuard` | `mirror=true` 拒否、`+refs/heads/*:refs/heads/*`・`+refs/tags/*:refs/tags/*` 拒否、`--single-branch` 制限 refspec 許可、否定 refspec `^` 許可、repo-local `credential.helper` / `core.sshCommand` / `core.askPass` / `uploadpack` 無条件ブロック、グローバル `credential.helper` 累積空文字リセット評価、`!`・任意パス・allowlist 外 helper 拒否、macOS/Windows allowlist 許可、`skipFetchAll=true` 検出、取得失敗・不正出力のフェイルクローズ |
-| `GIT-23` | `GitFetchProcessRunner` | 必須安全引数（`--literal-pathspecs`, `-c core.hooksPath`, `-c core.askPass=`, `-c core.sshCommand=ssh -o BatchMode=yes`）と `--no-optional-locks` / `-c credential.helper=` 非付与、`GIT_ALLOW_PROTOCOL=https:http:ssh:file`・`SSH_ASKPASS_REQUIRE=never`・`GIT_TERMINAL_PROMPT=0` 設定、Git 2.31+ `--atomic` 付与 / 2.23〜2.30 非付与、キャンセル・60 秒タイムアウト時ツリー終了、stdout/stderr 並列ドレイン、`ClassifyFetchErrorKind` 各分岐 |
+| `GIT-22` | `GitRemoteFetchGuard` | `mirror=true` 拒否、`+refs/heads/*:refs/heads/*`・`+refs/tags/*:refs/tags/*` 拒否、**source 側 `+refs/tags/*:refs/remotes/origin/*`・`+refs/notes/*:refs/remotes/origin/*`・`HEAD`・ワイルドカード不一致・複数 `*` 拒否**、`--single-branch` 制限 refspec 許可、否定 refspec `^` 許可、repo-local `credential.helper` / `core.sshCommand` / `core.askPass` / `uploadpack` 無条件ブロック、**全スコープ（global / system 含む）の非既定 `remote.<remote>.uploadpack` 拒否**、グローバル `credential.helper` 累積空文字リセット評価、`!`・任意パス・引数付き・**`store`・`cache`**・allowlist 外 helper 拒否、macOS/Windows OS 資格情報ストア allowlist（`osxkeychain` / `manager` / `manager-core` / `wincred`）許可、`skipFetchAll=true` 検出、取得失敗・不正出力のフェイルクローズ |
+| `GIT-23` | `GitFetchProcessRunner` | 必須安全引数（`--literal-pathspecs`, `-c core.hooksPath`, **`-c maintenance.auto=false`, `-c fetch.writeCommitGraph=false`**, `-c core.askPass=`, `-c core.sshCommand=ssh -o BatchMode=yes`, **`--upload-pack=git-upload-pack`**）と `--no-optional-locks` / `-c credential.helper=` 非付与、`GIT_ALLOW_PROTOCOL=https:http:ssh:file`・`SSH_ASKPASS_REQUIRE=never`・`GIT_TERMINAL_PROMPT=0` 設定、Git 2.31+ `--atomic` 付与 / 2.23〜2.30 非付与、キャンセル・60 秒タイムアウト時ツリー終了、stdout/stderr 並列ドレイン、**stderr 64 KiB 超かつ exit code 0 で `ExitKind == Exited`・`StderrTruncated == true`・Fetch 成功扱いとなること**、`ClassifyFetchErrorKind` 各分岐 |
 | `GIT-24` | `GitBranchSwitchGuard`（リモート追跡 Checkout） | Guard 0（`check-ref-format --branch` 厳密一致・`@{-1}` 拒否・`RemoteBranchNotFound`・`LocalBranchAlreadyExists` TOCTOU・Unborn HEAD）、Guard 1（`index.lock`/進行中操作）、Guard 2（`refs/remotes/` 比較先）、Guard 3（全体追跡変更）、Guard 4（Ignored/未追跡/祖先衝突） |
-| `GIT-25` | `GitOperationsCoordinator` / `AppOperations` | 対象リモート順次 Fetch・`skipFetchAll=true` 除外（全体時）と単体時許可、途中キャンセル時の未着手リモート `Cancelled`、複数リモート一部成功／一部失敗、**成功・失敗・キャンセル・タイムアウト全経路での終了後 `refs/remotes/` 再同期**、Fetch↔ブランチ切替相互排他、8 段階排他コア共通化・`ContentEpoch` 更新 |
+| `GIT-25` | `GitOperationsCoordinator` / `AppOperations` | 対象リモート順次 Fetch・`skipFetchAll=true` 除外（全体時）と単体時許可、途中キャンセル時の未着手リモート `Cancelled`、複数リモート一部成功／一部失敗、**成功・失敗・キャンセル・タイムアウト全経路での終了後 `refs/remotes/` 再同期**、**単一 `_gitExclusiveState` による Fetch 開始↔Checkout 開始の同時進入・逆順競合テスト（両方が同時開始できないこと）**、8 段階排他コア共通化・`ContentEpoch` 更新 |
 | `GIT-26` | `GitBranchSwitcherViewModel` | 初期 `Local` タブ・`Remote` 初回遅延読込、共通フィルタ（リモート名/`remote/branch`/件名）、リモートフィルタ表示条件（0/1 件非表示・2 件以上表示）、Case A〜D 分類・`SuggestUniqueLocalBranchName` 重複回避・クライアント入力検証、Fetch 実行中状態／通知バー文言 |
-| `GIT-27` | 実リポジトリ結合テスト（ローカル bare リモート） | リモート作成→Fetch→`refs/remotes/` 更新、Case A 追跡ブランチ作成・Upstream 設定検証、Case C/D 既存ローカルの履歴・Upstream 不変性、`mirror=true` / 非標準 refspec でのローカルブランチ・タグ保護、`core.hooksPath` 非実行、`core.askPass` 設定済み＆SSH 対話要求時の即時失敗（ハング防止）、`ext::` プロトコル遮断、`skipFetchAll=true` 除外／単体 Fetch、`team` & `team/origin` 重複ブロック、失敗・キャンセル後再同期 |
+| `GIT-27` | 実リポジトリ結合テスト（ローカル bare リモート） | リモート作成→Fetch→`refs/remotes/` 更新、Case A 追跡ブランチ作成・Upstream 設定検証、Case C/D 既存ローカルの履歴・Upstream 不変性、`mirror=true` / 非標準 refspec（**タグ・notes 混入含む**）でのローカルブランチ・タグ保護、**global スコープのカスタム `remote.<name>.uploadpack` 遮断**、`core.hooksPath` 非実行、**`maintenance.auto=true` 環境での自動メンテナンス非実行**、`core.askPass` 設定済み＆SSH 対話要求時の即時失敗（ハング防止）、`ext::` プロトコル遮断、`skipFetchAll=true` 除外／単体 Fetch、`team` & `team/origin` 重複ブロック、失敗・キャンセル後再同期 |
 | `GIT-28` | GUI 回帰・テーマ検証 | `./test-gui-mac.sh` 合格、`SC-0503` タブ切替・リモートフィルタ・キーボード操作（`↑`/`↓`/`Enter`/`Esc`）、ダーク／ライト両テーマ視認性 |
 
 ### 8.2 実装段階
