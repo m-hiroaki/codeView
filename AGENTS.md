@@ -167,6 +167,131 @@ Agent は以下を支援する。
 
 ---
 
+## Git Worktree Policy
+
+### 1. Basic Policy
+
+複数の AI Agent による並列開発では、Git Worktree を使用すること。
+
+各 Agent は独立した Worktree と Git Branch を使用し、同一の作業ディレクトリを共有してはならない。
+
+以下を原則とする。
+
+- 1つの Agent に対して1つの Worktree を割り当てる
+- 1つの Worktree では1つの作業ブランチのみを使用する
+- 異なる Agent が同一の Worktree を同時に操作しない
+- main ブランチ上で直接実装作業を行わない
+- 他の Agent の Worktree やブランチを変更しない
+
+### 2. Worktree Creation
+
+新しい作業を開始するときは、以下の手順で Worktree を作成する。
+
+1. 最新の main ブランチを取得する
+2. main ブランチを基準に作業ブランチを作成する
+3. 作業ブランチ専用の Worktree を作成する
+4. 作成した Worktree に移動して作業する
+
+コマンド例:
+
+```bash
+git fetch origin main
+
+git worktree add \
+  ../codeView-feature-name \
+  -b feature/feature-name \
+  origin/main
+```
+
+ブランチ名と Worktree のディレクトリ名は、作業内容を識別できる名前にすること。
+
+既に割り当てられた Worktree がある場合は、新たに作成せず、割り当てられた Worktree を使用すること。
+
+### 3. Worktree Isolation
+
+各 Agent は割り当てられた Worktree 内でのみファイルを変更すること。
+
+以下を禁止する。
+
+- 他の Agent が作業中のファイルの変更
+- 他の Agent のブランチへのコミット
+- 他の Agent の Worktree に対する checkout、reset、clean
+- main ブランチへの直接コミット
+- 他の Agent の作業を確認せずにファイルを上書きすること
+
+共通ファイルや同一ファイルを複数 Agent が変更する必要がある場合は、事前に担当範囲を調整すること。
+
+### 4. Task Assignment
+
+並列作業を開始する前に、各 Agent の担当範囲を明確にすること。
+
+最低限、以下を定義する。
+
+- 担当する Issue または作業内容
+- 使用する Worktree
+- 使用する Branch
+- 変更対象のファイル・コンポーネント
+- 他の Agent との依存関係
+- 完了条件
+
+作業範囲が重複する場合は、並列実行せず、担当範囲を再調整すること。
+
+### 5. Implementation and Commit
+
+各 Agent は自身の Worktree で実装・テストを完結させること。
+
+- 変更内容に応じた単体テストを実施する
+- GUI テストを実施する
+- ドキュメントを更新する
+- 変更内容を確認してコミットする
+- コミットメッセージは日本語とする
+
+他の Agent の作業成果を前提とする場合は、その依存関係を明示すること。
+
+### 6. Pull Request and Integration
+
+各 Agent は自身の作業ブランチから Pull Request を作成すること。
+
+Pull Request には以下を記載する。
+
+- 実施した作業
+- 変更したファイル・コンポーネント
+- テスト結果
+- 他の作業との依存関係
+- 既知の制約や課題
+
+複数の Pull Request が同じファイルやコンポーネントを変更している場合は、統合時に競合や仕様の不整合がないか確認すること。
+
+main への統合は統合担当者のレビュー・承認後に行うこと。
+
+### 7. Worktree Cleanup
+
+作業完了後、Pull Request が main にマージされたことを確認してから Worktree を削除すること。
+
+```bash
+git worktree remove ../codeView-feature-name
+git branch -d feature/feature-name
+git fetch --prune
+```
+
+他の Agent が使用中の Worktree やブランチを削除してはならない。
+
+未コミットの変更がある場合は、削除前に必ず確認すること。
+
+### 8. Conflict Prevention
+
+複数 Agent による並列作業では、以下に注意すること。
+
+- 同一ファイルへの変更集中を避ける
+- 共通インターフェースの変更は事前に合意する
+- 共有設定ファイルやプロジェクトファイルの変更担当を明確にする
+- 同時に main へマージしない
+- マージ後は必要に応じて他の作業ブランチを最新の main に追従させる
+
+コンフリクトが発生した場合は、独断で他の Agent の変更を破棄せず、変更内容を確認して解決すること。
+
+---
+
 ## Commit Message Policy
 
 コミットメッセージは日本語で記載すること。
