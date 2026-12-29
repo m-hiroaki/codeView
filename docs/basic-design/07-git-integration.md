@@ -149,7 +149,7 @@ Phase 1・2 の読み取り専用 CLI 基盤と Git 履歴パネルを発展さ�
 
 Phase 4 のブランチ切替基盤（`SC-0503`・8 段階排他・5 層フェイルクローズ安全ガード・フック無効化・非 Kill 書込）を拡張し、リモートブランチの確認・明示 Fetch による最新化・ローカル追跡ブランチ作成＆Checkout を codeView 内で完結させる。
 
-- **画面・導線**：既存の `SC-0503`（`GitBranchSwitcherControl`）へ `[ローカル]` / `[リモート]` タブ切替を統合する（既定は `[ローカル]`）。複数リモート時はリモート名バッジとリモートフィルタで識別する。
-- **Fetch 方針**：自動 Fetch は行わず、利用者の明示 `[Fetch]` 操作時のみ実行する（`--prune --no-tags --no-recurse-submodules`、hooks 無効化、60 秒・キャンセル可、非対話 OS 認証のみ許可）。
+- **画面・導線**：既存の `SC-0503`（`GitBranchSwitcherControl`）へ `[ローカル]` / `[リモート]` タブ切替を統合する（既定は `[ローカル]`）。複数リモート時はリモート名バッジとリモートフィルタで識別し、包含重複するリモート名前空間（例：`team` / `team/origin`）は安全ブロックする。
+- **Fetch 方針**：自動 Fetch は行わず、利用者の明示 `[Fetch]` 操作時のみ対象リモートを 1 件ずつ順次実行する（`skipFetchAll=true` は全体 Fetch 時のみ除外・UI 明示。Git 2.31+ は `--atomic` 自動付与、`--prune --no-tags --no-recurse-submodules`、60 秒・キャンセル可、終了経路を問わずローカル一覧再同期）。実行前に `mirror` / `fetch` refspec 検証（`refs/remotes/<remote>/` 限定）、repo-local 外部設定禁止・`credential.helper` allowlist・`GIT_ALLOW_PROTOCOL` 制限・`-c core.askPass=`・`ssh -o BatchMode=yes` で安全性と非対話実行を担保する。
 - **既存ブランチ保護と追跡作成**：同名ローカル不在時は `git switch --track --no-guess --no-recurse-submodules -c <local> -- refs/remotes/<remote>/<branch>` で作成・Checkout する。同名ローカル存在時（Case B〜D）は既存ブランチの上書き・履歴変更・無断 Upstream 変更を行わず、確認ダイアログで「既存へ切替」または「別名で新規追跡ブランチ作成」を選択する。
 - **詳細・承認確認事項**：UI ワイヤーフレーム、コマンド・上限、Case A〜D マトリクス、Guard 0〜4 拡張、エラー分類、および Q-05 例外拡張（明示 Fetch 通信・追跡ブランチ作成）の承認事項は [12 リモートブランチ選択・Fetch・ローカル追跡ブランチ Checkout](12-git-remote-branch-checkout.md) を参照する。

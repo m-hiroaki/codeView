@@ -29,7 +29,7 @@
 - `git switch -C` / `--force` による既存ローカルブランチの強制リセット
 
 **前提条件**：
-- **Git 2.23 以降**：Phase 4 の `git switch` と揃える。2.23 未満の環境では本機能および Phase 4 を安全に無効化する（Phase 1〜3 の閲覧機能は継続利用可能）。
+- **Git 2.23 以降**：Phase 4 の `git switch` と揃える。2.23 未満の環境では本機能および Phase 4 を安全に無効化する（Phase 1〜3 の閲覧機能は継続利用可能）。なお Fetch のトランザクション更新（`--atomic`）は **Git 2.31 以降で自動付与**し、2.23〜2.30 では `--atomic` なしで実行する（いずれのバージョンでも Fetch 終了後のローカル一覧再同期で UI と実状態を整合させる）。
 - **Unborn HEAD（初回コミット前）**：Phase 4 と同様にフェイルクローズで安全ブロックする。
 
 ## 2. 仕様検討の結論（Issue #197 検討事項への回答）
@@ -39,7 +39,7 @@
 | 1 | 画面・導線 | 既存のステータスバー左端ブランチボタン起点のポップアップ（`SC-0503` `GitBranchSwitcherControl`）に `[ローカル]` / `[リモート]` の 2 タブ切替として統合（既定：`[ローカル]`） | 既存導線を増やさず、ローカル／リモート間の比較・切替が 1 箇所で完結する |
 | 2 | Fetch の実行タイミング | 自動 Fetch は行わず、利用者の明示操作（`[Fetch]` ボタン）のみで実行。`[リモート]` タブ表示時はローカル保持済みの `refs/remotes/` を即座にオフライン表示 | Offline-by-Default と UI 応答性を守り、意図しない認証要求・通信待ちを防ぐ |
 | 3 | 既存ローカルブランチ衝突・Upstream 不一致の扱い | Case A〜D の 4 分類とし、既存ブランチの上書き・履歴変更・無断 Upstream 変更を禁止。衝突時は確認ダイアログで「既存へ切替（履歴・Upstream 維持）」または「別名の追跡ブランチを新規作成（既定候補 `<remote>-<branch>`）」を選択 | 既存作業・履歴を壊さず、意図どおりの操作を明示的に選べる |
-| 4 | ブランチ数が多い場合の検索・絞り込み | `VirtualizingStackPanel` 仮想化＋共通のインクリメンタル部分一致（リモート名・ブランチ名・`<remote>/<branch>`・件名）＋複数リモート時のリモートフィルタ＋上限 500 件（501 件目検知で通知、特定リモート選択時は当該リモート単体で最大 500 件再取得） | 数百〜数千ブランチ環境でも軽量に検索・選択できる |
+| 4 | ブランチ数が多い場合の検索・絞り込み | `VirtualizingStackPanel` 仮想化＋共通のインクリメンタル部分一致（リモート名・ブランチ名・`<remote>/<branch>`・件名）＋複数リモート時のリモートフィルタ＋上限 500 件（501 件目検知で通知、特定リモート選択時は当該リモート単体で最大 500 件再取得）。名前空間が包含重複するリモート構成（例：`team` と `team/origin`）は安全ブロック・対象外化 | 数百〜数千ブランチ環境でも軽量に検索でき、誤ったリモート識別・Checkout を防げる |
 
 ## 3. UI・操作設計（`SC-0503` 拡張・衝突確認ダイアログ・通知バー）
 
@@ -71,7 +71,8 @@
   - 再読込ボタン（`↻`）：ローカル状態および表示中タブの一覧をオフラインで再読込（Fetch は実行しない）。
 - **`[リモート]` タブ専用要素**：
   - **リモートフィルタ**：設定済みリモートが **2 件以上** の場合のみ表示（`すべてのリモート` / 各リモート名）。0〜1 件時は非表示。切替時は当該リモート配下（`refs/remotes/<remote>/`）で最大 500 件を再取得する。
-  - **`[Fetch]` ボタン**：明示操作でのみ通信を実行する。フィルタが `すべてのリモート` の場合は全リモート、特定リモート選択時はそのリモートのみを Fetch する。実行中は進行表示（`Fetch 中…`）＋ `[キャンセル]` ボタンへ切り替わる。
+  - **`[Fetch]` ボタン**：明示操作でのみ通信を実行する。`git fetch --all` は使用せず、対象リモートを 1 件ずつ順次 Fetch する。フィルタが `すべてのリモート` の場合は `remote.<name>.skipFetchAll=true` のリモートを除外し、対象件数・スキップ対象リモートをツールチップや完了通知で明示する。特定リモート選択時は `skipFetchAll` の設定にかかわらず当該リモート単体を Fetch 対象とする。実行中は進行表示（`Fetch 中…`）＋ `[キャンセル]` ボタンへ切り替わる。
+  - **名前空間重複時**：設定済みリモート名に包含重複（例：`team` と `team/origin`）を検出した場合は安全ブロックし、ポップアップ内へ「リモート名の名前空間が重複しているため安全に識別できません（`<r1>` / `<r2>`）」と明示案内して誤識別・誤 Checkout を防止する。
   - **鮮度ヒント**：`.git/FETCH_HEAD` の最終更新日時を表示（不在時は「未取得」）。
   - **リモート 0 件時**：`[Fetch]` ボタンを無効化し、「設定されているリモートがありません」と案内する。
 - **リモートブランチ行**：
@@ -115,29 +116,44 @@
 | リモート一覧取得 | `git remote` | 読取専用（`GitProcessRunner`） | 2 秒 / stdout 64 KiB / 最大 64 リモート |
 | ローカル一覧取得（既存拡張） | `git for-each-ref --count=501 --format=%(HEAD)%00%(refname:short)%00%(objectname:short)%00%(committerdate:unix)%00%(contents:subject)%00%(upstream)%00 --sort=-committerdate refs/heads/` | 読取専用（`GitProcessRunner`） | 3 秒 / stdout 1 MiB / 最大 500 件（追加プロセス 0 回） |
 | リモートブランチ一覧取得 | `git for-each-ref --count=501 --format=%(refname)%00%(symref)%00%(objectname:short)%00%(committerdate:unix)%00%(contents:subject)%00 --sort=-committerdate refs/remotes/`（特定リモート時は `refs/remotes/<remote>/`） | 読取専用（`GitProcessRunner`） | 3 秒 / stdout 1 MiB / 最大 500 件 |
-| 明示 Fetch（単一リモート） | `git fetch --prune --no-tags --no-recurse-submodules <remote>` | Fetch 専用経路（7.2 節） | 60 秒 / キャンセル可 / stdout 1 MiB / stderr 64 KiB |
-| 明示 Fetch（全リモート） | `git fetch --all --prune --no-tags --no-recurse-submodules` | Fetch 専用経路（7.2 節） | 60 秒 / キャンセル可 / stdout 1 MiB / stderr 64 KiB |
+| Fetch 事前検証（refspec / mirror / skipFetchAll / 外部実行設定） | `git config --bool --get remote.<remote>.mirror`<br/>`git config --null --get-all remote.<remote>.fetch`<br/>`git config --bool --get remote.<remote>.skipFetchAll`<br/>`git config --null --get-regexp "^credential(\..*)?\.helper$"`<br/>`git config --local --null --get-regexp "^(credential(\..*)?\.helper\|core\.sshCommand\|core\.askPass\|remote\..*\.uploadpack)$"` | 読取専用（`GitProcessRunner`） | 各 2 秒 / stdout 64 KiB（失敗・不正形式はフェイルクローズ） |
+| 明示 Fetch（対象リモートごとの個別順次実行） | `git fetch [--atomic] --prune --no-tags --no-recurse-submodules -- <remote>`<br/>（※`--atomic` は Git 2.31 以降で自動付与。`git fetch --all` は不使用） | Fetch 専用経路（7.2 節） | 60 秒/リモート / キャンセル可 / stdout 1 MiB / stderr 64 KiB |
 
 **パース・整合ルール**：
 - **シンボリック参照の除外**：`%(symref)` が非空のエントリ（例：`refs/remotes/origin/HEAD`）を除外し、実ブランチのみを表示する。
-- **`/` を含むリモート名の厳密分離**：単純に最初の `/` で分割せず、`git remote` で取得したリモート名一覧を **長い順（最長一致）** に照合して `refs/remotes/<remote>/<branch>` から `(RemoteName, BranchName)` を分離する（例：リモート `team/origin` とブランチ `feat/a` を正しく分離）。
+- **リモート名前空間の包含重複検出と分離**：Git のリモート名には `/` を含められるため、`team` のブランチ `origin/feature/x` と `team/origin` のブランチ `feature/x` が共存すると、どちらも `refs/remotes/team/origin/feature/x` になり最長一致では帰属を復元できない。したがって、`git remote` で取得したリモート名集合 `R` 内に、`r2` が `r1 + "/"` で始まる包含ペアが存在する場合は **安全ブロック／対象外** とする（独自 namespace 分離は通常の Git CLI・Upstream と乖離するため不採用）。包含重複がない場合（`/` を含む単一リモート、または互いに素な `team/a`・`team/b` 等）のみ、`refs/remotes/<remote>/` プレフィックス一致で一意に `(RemoteName, BranchName)` へ分離する。
 - **500 件上限**：501 件目の有効レコード検知または stdout 1 MiB 到達時は先頭 500 件を採用し `IsTruncated = true` を返す。特定リモート選択時は当該リモート単体（`refs/remotes/<remote>/`）で再取得することで、全体 500 件上限で隠れていたリモートブランチも閲覧可能にする。
 - **サニタイズ**：`%(contents:subject)` は Phase 4 と同一規則で制御文字・改行・Bidi 制御文字を無害化し、最大 200 文字へ丸める。
 
-### 4.2 Fetch の安全性・認証・排他・キャンセル方針
+### 4.2 Fetch の安全性・refspec 検証・認証許可範囲・非対話保証・再同期方針
 
-- **安全引数・環境変数**：
-  - `--literal-pathspecs`、`-c core.quotepath=false`、`-c core.fsmonitor=false`、`-c gc.auto=0`、`-c core.hooksPath=<disabledHooksPath>`（Phase 4 と同一：Unix/macOS `/dev/null`、Windows 排他ハンドルロック付き 0 バイト空センチネルファイル）を付与する。
-  - 環境変数から `GitProcessRunner.StrippedEnvironmentVariables`（`GIT_DIR` / `GIT_WORK_TREE` / `GIT_ASKPASS` / `SSH_ASKPASS` 等）を除去し、`GIT_TERMINAL_PROMPT=0`、`GIT_PAGER=cat`、`LC_ALL=C` を設定する。
-- **認証方針（credential helper）**：
-  - **明示 Fetch 時のみ** `-c credential.helper=` による無効化を外し、利用者の OS 資格情報マネージャー（macOS Keychain / Windows Credential Manager）や `ssh-agent` 等の **非対話認証** を利用可能にする。
-  - 対話入力が必要な場合でも `GIT_TERMINAL_PROMPT=0` および `GIT_ASKPASS` / `SSH_ASKPASS` 除去によりプロンプト待ちでハングせず即失敗させ、認証失敗メッセージとして通知する。
-  - 既存の読取専用 `GitProcessRunner` および Checkout（`git switch`）の `-c credential.helper=` は引き続き厳格に維持する。
+- **Refspec / Mirror 事前検証（フェイルクローズ）**：
+  - Fetch 実行前に対象リモートの `remote.<remote>.mirror` および `remote.<remote>.fetch` の全エントリを検査する。
+  - `mirror=true`、または destination が `refs/remotes/<remote>/` 配下以外（`refs/heads/*`・`refs/tags/*` 等）を指す refspec（否定 refspec 除く通常マッピング）が 1 件でも存在する場合、あるいは設定取得・解析に失敗した場合は **Fetch を開始せず安全ブロック** する（`--single-branch` クローン等の `refs/remotes/<remote>/` 配下に収まる制限付き refspec はそのまま維持する）。
+  - これにより、`git fetch --prune` による既存ローカルブランチ・ローカルタグの意図しない更新／削除を防止する。
+- **安全引数・環境変数・プロトコル制限**：
+  - `--literal-pathspecs`、`-c core.quotepath=false`、`-c core.fsmonitor=false`、`-c gc.auto=0`、`-c core.hooksPath=<disabledHooksPath>`（Phase 4 と同一：Unix/macOS `/dev/null`、Windows 排他ハンドルロック付き 0 バイト空センチネルファイル）、`-c core.askPass=`、`-c core.sshCommand="ssh -o BatchMode=yes"` を付与する。
+  - 環境変数から `GitProcessRunner.StrippedEnvironmentVariables`（`GIT_DIR` / `GIT_WORK_TREE` / `GIT_ASKPASS` / `SSH_ASKPASS` 等）を除去し、`GIT_TERMINAL_PROMPT=0`、`SSH_ASKPASS_REQUIRE=never`、`GIT_PAGER=cat`、`GIT_ALLOW_PROTOCOL=https:http:ssh:file`、`LC_ALL=C` を固定設定する。
+  - `GIT_ALLOW_PROTOCOL` の制限により、`ext::` や外部カスタム remote helper 経由の任意コマンド起動を遮断する。
+- **外部コマンド・`credential.helper` 許可範囲（allowlist 方式）**：
+  - **リポジトリローカル（`.git/config`）での外部実行設定は全面ブロック**：`credential.helper`（`credential.<url>.helper` 含む）・`core.sshCommand`・`core.askPass`・`remote.<name>.uploadpack` に非空のローカル定義が存在する場合は、リポジトリによる任意コマンド実行を防ぐため安全ブロックする。
+  - **グローバル／システム設定の `credential.helper` は明示的 allowlist のみ許可**：最終有効値（空文字リセット後の有効定義）を評価し、`!` で始まる shell snippet や任意実行ファイルパスを拒否したうえで、以下の OS 標準・既知の非対話ヘルパーのみ許可する。
+    - macOS：`osxkeychain` / `manager` / `manager-core` / `cache` / `store`
+    - Windows：`manager` / `manager-core` / `wincred` / `cache` / `store`
+  - allowlist 外のカスタム helper（例：`gh auth git-credential`・1Password 等）が有効な場合は、**初期版では安全ブロック**し、ターミナルで `git fetch` を実行するよう案内する（初回明示同意による許可は将来拡張候補）。
+  - 既存の読取専用 `GitProcessRunner` および Checkout（`git switch`）の `-c credential.helper=` 無効化は引き続き厳格に維持する。
+- **完全非対話実行の保証（ハング防止）**：
+  - `GIT_TERMINAL_PROMPT=0`・環境変数 `GIT_ASKPASS`/`SSH_ASKPASS` 除去に加え、`-c core.askPass=` および `SSH_ASKPASS_REQUIRE=never` で Git / SSH 双方の askpass 起動を遮断する。
+  - SSH 接続時は **`-c core.sshCommand="ssh -o BatchMode=yes"`**（または同等の安全な固定 `GIT_SSH_COMMAND`）を適用し、`ssh-agent` に登録済みの鍵・`~/.ssh/config` の利用を維持したまま、鍵パスフレーズ入力や未知ホスト確認が発生した場合は即座に失敗させる。
 - **リモート名インジェクション防止**：
-  - `<remote>` 引数には、`git remote` が返した設定済みリモート集合と完全一致する名前のみを許可する。`-` 始まりや任意 URL・外部パス指定は拒否し、`ProcessStartInfo.ArgumentList` 経由で渡す。
-- **キャンセル・タイムアウト・相互排他**：
-  - Fetch は作業ツリー・`.git/index`・`HEAD` を変更しないため、タイムアウト（60 秒）・ユーザーによる `[キャンセル]`・ワークスペース切替／閉鎖・アプリ終了時にプロセスツリー終了（`Kill(entireProcessTree: true)`）による安全キャンセルを許可する。
-  - Fetch 実行中はブランチ切替（ローカル／リモートとも）と二重 Fetch を相互排他とし、Fetch 完了または失敗後はリモートブランチ一覧を自動再取得（またはエラー通知）する。
+  - `<remote>` 引数には、`git remote` が返した設定済みリモート集合と完全一致する名前のみを許可する。`-` 始まりや任意 URL・外部パス指定は拒否し、`ProcessStartInfo.ArgumentList` 経由で `--` 以降に渡す。
+- **複数リモート順次 Fetch・`skipFetchAll`・`--atomic`・終了後再同期**：
+  - `git fetch --all` は使用せず、対象リモートを **1 件ずつ順次 Fetch** する。
+  - 「すべてのリモート」選択時は `remote.<name>.skipFetchAll=true` のリモートを除外（`Skipped` 扱い）し、UI 上で対象件数とスキップされたリモート名を明示する。特定リモートをフィルタ選択して `[Fetch]` した場合は、`skipFetchAll=true` でも当該リモート単体を Fetch する。
+  - 単一リモート Fetch では Git 2.31 以降で **`--atomic`** を自動付与し、ref 更新をトランザクション化する（Git 2.23〜2.30 では `--atomic` なしで実行）。
+  - 複数リモート実行時はリモートごとの結果（`Succeeded` / `Failed` / `Blocked` / `Skipped` / `Cancelled`）を保持し、一部成功・一部失敗・スキップを UI 通知へ明示する。
+  - Fetch は作業ツリー・`.git/index`・`HEAD` を変更しないため、タイムアウト（60 秒/リモート）・ユーザーによる `[キャンセル]`・ワークスペース切替／閉鎖・アプリ終了時にプロセスツリー終了（`Kill(entireProcessTree: true)`）による安全キャンセルを許可する。
+  - Fetch 実行中はブランチ切替（ローカル／リモートとも）と二重 Fetch を相互排他とする。**成功・失敗・キャンセル・タイムアウトのいずれの終了経路でも（ワークスペース閉鎖／終了時を除く）、完了後に必ずローカルの `refs/remotes/`・`FETCH_HEAD` を再取得して UI 一覧を実状態と再同期する**。
 
 ### 4.3 明示 Fetch シーケンス図
 
@@ -154,20 +170,21 @@ sequenceDiagram
     User->>UI: [Fetch] をクリック
     UI->>VM: FetchRemotesAsync(selectedRemote?)
     VM->>Ops: FetchRemotesAsync(workspace, selectedRemote, ct)
-    Ops->>Git: 設定済みリモート厳密検証
-    Git->>Fetch: git fetch [--all | <remote>] --prune --no-tags --no-recurse-submodules<br/>(hooksPath無効化・非対話認証・60秒/取消可)
-    Fetch->>Remote: リモート参照を取得
-    alt 成功
-        Remote-->>Fetch: refs/remotes/* 更新
-        Fetch-->>Git: Exited (0)
-        Git-->>Ops: 成功
-        Ops->>Git: リモートブランチ一覧を再取得
-        Git-->>VM: 最新 RemoteBranchListResult
-        VM-->>UI: 一覧・FETCH_HEAD 更新時刻を更新
-    else キャンセル / タイムアウト / 認証・通信失敗
-        Fetch-->>Git: Cancelled / TimedOut / Failed (stderr 分類)
-        Git-->>VM: 構造化エラー結果
-        VM-->>UI: 既存一覧を壊さず原因を通知
+    Ops->>Git: 事前検証 (名前空間重複 / mirror / refspec / helper allowlist / skipFetchAll)
+    alt 事前検証ブロック
+        Git-->>VM: Blocked (理由・対象リモート)
+        VM-->>UI: Fetch を開始せず理由を通知
+    else 対象リモート確定 (1..N 件)
+        loop 対象リモートごとに順次実行
+            Git->>Fetch: git fetch [--atomic] --prune --no-tags --no-recurse-submodules -- <remote><br/>(hooks/askPass無効・BatchMode=yes・GIT_ALLOW_PROTOCOL制限・60s/取消可)
+            Fetch->>Remote: リモート参照を取得
+            Remote-->>Fetch: refs/remotes/* 更新 または 失敗
+            Fetch-->>Git: Exited / Cancelled / TimedOut (stderr 分類)
+            Note over Git: リモート別結果 (Succeeded/Failed/Blocked/Skipped/Cancelled) を記録
+        end
+        Git->>Git: 成否・キャンセルにかかわらず refs/remotes/・FETCH_HEAD を再取得
+        Git-->>VM: Fetch結果要約 + 最新 RemoteBranchListResult
+        VM-->>UI: 一覧・FETCH_HEAD を実状態へ再同期し、結果／一部成功／失敗原因を通知
     end
 ```
 
@@ -249,15 +266,21 @@ sequenceDiagram
 
 ### 6.1 Fetch エラー分類
 
+すべての終了経路（成功・失敗・キャンセル・タイムアウト。ワークスペース閉鎖／終了時を除く）でローカルの `refs/remotes/`・`FETCH_HEAD` を再取得し、画面と実状態の乖離を防ぐ。
+
 | 分類 | 主な検出条件 | ユーザー通知と状態 |
 | --- | --- | --- |
-| 認証失敗 | `Authentication failed` / `could not read Username` / `Permission denied (publickey)` 等 | 非対話認証に失敗した旨と、ターミナル等で資格情報確認が必要である旨を通知。既存一覧は維持 |
-| ネットワーク・接続不可 | `Could not resolve host` / `Connection refused` / `Failed to connect` / `Network is unreachable` 等 | リモートへ接続できない旨を通知。既存一覧は維持 |
+| 非標準 refspec / mirror 構成ブロック | `remote.<name>.mirror=true`、または destination が `refs/remotes/<name>/` 配下以外の refspec（設定取得・解析失敗含む） | ローカルブランチ・タグ保護のため安全ブロックした旨と理由を通知し、ターミナルでの実行を案内 |
+| 未許可 `credential.helper` / ローカル外部設定ブロック | repo-local 定義（`credential.helper` / `core.sshCommand` / `core.askPass` / `uploadpack`）、`!` 始まり helper、allowlist 外のカスタム helper | 安全のため自動実行をブロックした旨と、ターミナルでの `git fetch` 実行を案内 |
+| リモート名前空間重複ブロック | `git remote` 集合に `r2` が `r1 + "/"` で始まる包含ペア（例：`team` / `team/origin`）を検出 | リモート名の名前空間重複により安全に識別できない旨をポップアップ内へ明示 |
+| 認証失敗 / SSH 対話要求 | `Authentication failed` / `could not read Username` / `Permission denied (publickey)` / `Host key verification failed` 等（`BatchMode=yes`・`core.askPass=` により即失敗） | 非対話認証に失敗した旨（鍵パスフレーズ・未知ホスト鍵・資格情報）と、ターミナル等での確認が必要である旨を通知 |
+| ネットワーク・接続不可 | `Could not resolve host` / `Connection refused` / `Failed to connect` / `Network is unreachable` 等 | リモートへ接続できない旨を通知 |
 | リモート不在 | `does not appear to be a git repository` / リモート設定消失 | 対象リモートにアクセスできない旨を通知 |
-| タイムアウト | 60 秒経過による強制終了 | タイムアウトにより Fetch を中断した旨を通知 |
-| キャンセル | ユーザー操作・ワークスペース閉鎖・終了 | エラー扱いせず「Fetch をキャンセルしました」と通知（閉鎖／終了時は無通知） |
+| タイムアウト | 単一リモートあたり 60 秒経過による強制終了 | タイムアウトにより Fetch を中断した旨を通知し、一覧を再同期 |
+| キャンセル | ユーザー操作・ワークスペース閉鎖・終了 | エラー扱いせず「Fetch をキャンセルしました」と通知し、一覧を再同期（閉鎖／終了時は無通知） |
+| 複数リモートの一部成功・一部失敗 | リモート別結果に `Succeeded` と `Failed` / `Blocked` / `Skipped` が混在 | 成功・スキップ（`skipFetchAll`）・失敗リモートごとの内訳を通知し、最新の一覧へ再同期 |
 | リモート名不正 | 設定済みリモート一覧との不一致 | 実行前に拒否し、安全確認エラーを通知 |
-| その他失敗 | 上記以外の非 0 終了・起動失敗・`hooksPath` 検証失敗 | 原因の要約（制御文字サニタイズ済み）を通知。リポジトリ状態は不整合にしない |
+| その他失敗 | 上記以外の非 0 終了・起動失敗・`hooksPath` 検証失敗 | 原因の要約（制御文字サニタイズ済み）を通知し、一覧を再同期 |
 
 ### 6.2 Checkout ブロック・失敗分類
 
@@ -295,9 +318,9 @@ sequenceDiagram
 
 | # | 変更項目 | 理由 | メリット | デメリット | 影響範囲と移行計画 |
 | --- | --- | --- | --- | --- | --- |
-| 1 | **Q-05 ネットワーク制約の部分例外拡張**（明示 `git fetch` のみ許可） | リモートブランチ一覧の最新化（Issue #197 要件）には `git fetch` によるリモート参照取得が不可欠 | codeView 内でリモートブランチ確認〜Checkout が完結する。自動通信は依然禁止のため通常閲覧は完全オフラインを維持 | 認証環境によっては非対話認証の失敗案内が必要。要件定義書・アーキテクチャ設計書の Q-05 記載更新が必要 | 承認後に `requirements.md`・`architecture.md`・`architecture-map.md`・詳細設計へ反映 |
+| 1 | **Q-05 ネットワーク制約の部分例外拡張**（明示 `git fetch` のみ許可） | リモートブランチ一覧の最新化（Issue #197 要件）には `git fetch` によるリモート参照取得が不可欠 | codeView 内でリモートブランチ確認〜Checkout が完結する。refspec/mirror 事前検証・allowlist 非対話 helper・`GIT_ALLOW_PROTOCOL`・`-c core.askPass=`・`ssh -o BatchMode=yes` により、ローカル ref 破壊や任意コマンド実行を抑止できる。自動通信は依然禁止のため通常閲覧は完全オフラインを維持 | カスタム `credential.helper` や対話認証環境では安全ブロック／失敗となりターミナル案内が必要。要件定義書・アーキテクチャ設計書の Q-05 記載更新が必要 | 承認後に `requirements.md`・`architecture.md`・`architecture-map.md`・詳細設計へ反映 |
 | 2 | **Q-05 書込制約の部分例外拡張**（新規ローカル追跡ブランチ作成＋Checkout を許可） | リモートブランチから対応ローカルブランチを作成し Upstream を設定して Checkout する（Issue #197 要件） | 既存ブランチを壊さず、Phase 4 と同等の多層安全ガード・hooks 無効化・非 Kill 書込のもとで安全に追跡ブランチを作成できる | 「ブランチ作成なし」制約からの部分緩和（ただし削除・強制リセット・Push/Pull は引き続き対象外） | 同上 |
-| 3 | **`CodeView.Git` への Fetch 実行経路追加**（`GitFetchProcessRunner` 新設または `GitWriteProcessRunner` 拡張） | 読取専用（`--no-optional-locks`・`credential.helper=` 無効・短いタイムアウト）とも、書込 `git switch`（非キャンセル・非 Kill・`credential.helper=` 無効）とも実行特性が異なる（hooks 無効・キャンセル可・60 秒上限・非対話認証許可） | 読取専用および `git switch` の厳格な安全不変条件を 1 行も緩めず、Fetch 固有の認証・キャンセル・エラー分類を局所化できる | ランナー契約とテストフェイクが 1 系統増える | `src/codeView/Git/` 内部と単体テストに限定。詳細設計で新設／拡張を確定 |
+| 3 | **`CodeView.Git` への Fetch 実行経路追加**（`GitFetchProcessRunner` 新設または `GitWriteProcessRunner` 拡張） | 読取専用（`--no-optional-locks`・`credential.helper=` 無効・短いタイムアウト）とも、書込 `git switch`（非キャンセル・非 Kill・`credential.helper=` 無効）とも実行特性が異なる（hooks/askPass 無効・`BatchMode=yes`・`GIT_ALLOW_PROTOCOL` 制限・allowlist helper のみ許可・キャンセル可・60 秒上限・Git 2.31+ `--atomic`） | 読取専用および `git switch` の厳格な安全不変条件を 1 行も緩めず、Fetch 固有の認証・refspec 保護・キャンセル・再同期・エラー分類を局所化できる | ランナー契約とテストフェイクが 1 系統増える | `src/codeView/Git/` 内部と単体テストに限定。詳細設計で新設／拡張を確定 |
 
 ### 7.3 性能・メモリ・I/O 影響
 
@@ -311,8 +334,8 @@ sequenceDiagram
 
 | 観点 | 正常系 | 異常系 | 境界値 |
 | --- | --- | --- | --- |
-| リモート／ブランチ一覧解析 | 複数リモート一覧取得、リモート名とブランチ名の分離、`symref`（`HEAD`）除外、`%(upstream)` 対応付け、subject サニタイズ | 非 0 終了、タイムアウト、不正 NUL フォーマット、制御文字／Bidi 文字含むブランチ名・件名 | リモート 0 件／1 件／複数件、`/` を含むリモート名（最長一致）、500 件ちょうど／501 件目上限検知、stdout 1 MiB 到達 |
-| 明示 Fetch | 単一リモート／全リモート Fetch、`--prune --no-tags --no-recurse-submodules` 付与、`core.hooksPath` 無効化、成功後の自動一覧再取得 | 認証失敗（非対話ハングしないこと）、ネットワーク切断、リモート不在、60 秒タイムアウト、ユーザーキャンセル、不正リモート名拒否、ブランチ切替との相互排他 | Fetch 中にポップアップ閉鎖→通知バー継続、ワークスペース閉鎖／アプリ終了時のプロセスツリー停止 |
+| リモート／ブランチ一覧解析 | 複数リモート一覧取得、非重複 `/` リモートの厳密分離、`symref`（`HEAD`）除外、`%(upstream)` 対応付け、subject サニタイズ | 非 0 終了、タイムアウト、不正 NUL フォーマット、制御文字／Bidi 文字含むブランチ名・件名、**重複名前空間（`team` と `team/origin`）の検出・安全ブロック** | リモート 0 件／1 件／複数件、非重複 `/` リモート（`team/a`・`team/b`）、500 件ちょうど／501 件目上限検知、stdout 1 MiB 到達 |
+| 明示 Fetch・事前検証・非対話認証 | 対象リモート順次 Fetch、`--prune --no-tags --no-recurse-submodules` 付与、**Git 2.31+ での `--atomic` 自動付与**、`core.hooksPath`・`core.askPass` 無効化、`GIT_ALLOW_PROTOCOL` 制限、allowlist helper（空文字上書きリセット後含む）許可、`ssh-agent` 鍵での `BatchMode=yes` 成功、終了後の自動一覧再取得 | **非標準 refspec（`+refs/heads/*:refs/heads/*`・`+refs/tags/*:refs/tags/*`）・`mirror=true` のブロックとローカルブランチ／タグ不変性**、**repo-local `credential.helper` / `core.sshCommand` / `core.askPass` / `uploadpack`・`!` スニペット・allowlist 外 helper・`ext::` プロトコル遮断**、**`core.askPass` 設定済み・SSH パスフレーズ／未知ホスト対話要求時の即時失敗（ハング防止）**、ネットワーク切断、リモート不在、60 秒タイムアウト、ユーザーキャンセル、不正リモート名拒否、ブランチ切替との相互排他、**失敗・キャンセル・タイムアウト後の `refs/remotes/` 再同期** | **Git 2.23〜2.30（`--atomic` なし）と 2.31+（`--atomic` あり）分岐**、**`skipFetchAll=true` の「すべてのリモート」除外・UI 明示・単体選択時 Fetch**、**複数リモートの一部成功・一部失敗表示**、`--single-branch` の正当な制限 refspec、Fetch 中にポップアップ閉鎖→通知バー継続、ワークスペース閉鎖／アプリ終了時のプロセスツリー停止 |
 | 衝突判定・確認ダイアログ | Case A（新規追跡作成・Upstream 設定確認）、Case B（No-op 案内・ハッシュ差補足）、Case C（既存切替／別名作成）、Case D（別名作成／既存切替） | 別名入力不正、既存同名ローカルと衝突、Case D で現在ブランチと同名時に既存切替無効 | Detached HEAD からの Case A / C / D、`<remote>-<branch>` 候補重複時の扱い、複数リモート同名ブランチ |
 | 安全ガード・8 段階排他 | Guard 0〜4 全通過後の `git switch --track -c` 成功、`ContentEpoch` 更新・ツリー／タブ再同期、消失タブ専用表示 | `RemoteBranchNotFound`、`LocalBranchAlreadyExists`（TOCTOU）、未コミット変更、Ignored/未追跡/祖先パス衝突、進行中操作、`index.lock`、外部 filter、5 秒ドレインタイムアウト、30 秒非 Kill 継続通知、異常終了後ロック非削除 | サブフォルダを開いている場合のリポジトリ全体検査、Git 2.22 未満無効化、Unborn HEAD ブロック、ローカルブランチ履歴・Upstream 不変性 |
 | UI・回帰 | タブ切替・共通フィルタ・リモートフィルタ表示条件・状態バッジ・`./test-gui-mac.sh` 回帰 | 非 Git フォルダ／`git` 未導入時の安全な無効化 | ダーク／ライトテーマ視認性、キーボード操作（`↑`/`↓`/`Enter`/`Esc`） |
