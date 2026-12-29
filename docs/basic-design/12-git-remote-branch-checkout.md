@@ -2,7 +2,7 @@
 
 [索引](README.md) / 関連：[02 画面・操作設計・ユースケース](02-ui-and-operations.md)、[03 ワークスペース・ファイル・タブ](03-workspace-files-tabs.md)、[04 エディタ分割](04-split-view.md)、[07 Git 連携](07-git-integration.md)、[08 状態・非同期処理・メモリ管理・性能設計](08-runtime-performance.md)、[09 設定・配布・安全性・エラー・診断ログ](09-settings-distribution-diagnostics.md)、[10 検証設計・実装状況・決定事項](10-validation-and-status.md)、[11 ワークスペースセッションの保存・復元](11-workspace-session.md) / 下位（詳細設計）：[21 リモートブランチ Checkout](../detailed-design/21-git-remote-branch-checkout.md) / 関連 Issue：[#197](https://github.com/m-hiroaki/codeView/issues/197)
 
-> **状態**：基本設計承認済・詳細設計案作成済（#197）。本機能は既存ローカルブランチ切替（[07 Git 連携 Phase 4](07-git-integration.md#6-phase-4安全ガード付きローカルブランチ切替)）を拡張し、リモートブランチの一覧確認・明示 Fetch・ローカル追跡ブランチ作成＆Checkout を codeView 内で安全に完結させる基本方針を定める。
+> **状態**：実装済・ローカル検証済（#197・Stage A〜D 完了）。本機能は既存ローカルブランチ切替（[07 Git 連携 Phase 4](07-git-integration.md#6-phase-4安全ガード付きローカルブランチ切替)）を拡張し、リモートブランチの一覧確認・明示 Fetch・ローカル追跡ブランチ作成＆Checkout を codeView 内で安全に完結させる。
 
 ## 1. 目的・適用範囲・設計原則・対象外
 

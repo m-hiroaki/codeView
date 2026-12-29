@@ -29,7 +29,7 @@
 | Q-02 | 性能効率・操作性：応答と描画           | 要件5.1の数十MB・数万ファイル、非同期検索          | UIとワーカーの分離、仮想化、上限付きキュー、UI反映の時間予算、同時実行制限           | 大量結果の反映や処理全体の完了を待つ場合がある                 |
 | Q-03 | 性能効率：メモリ・資源使用量           | 要件5.1の未表示本文を保持しない、閉じたタブの解放  | タブ単位の本文所有、検索のストリーム処理、結果・抜粋・待機要求の上限、資源の明示解放 | 検索の都度走査、閉じた本文の再読込が必要                       |
 | Q-04 | 信頼性：処理の一貫性と障害局所化       | 要件4.2のキャンセル・逐次表示、5.1の操作継続       | 操作ごとのセッションと世代、結果採用条件、ファイル単位の失敗分離、終了理由の明示     | 外部更新の厳密なスナップショットやOSのI/O即時中断は保証しない  |
-| Q-05 | 安全性・機密性：対象不変と外部送信なし | 要件4.3、5.4                                       | ソース読取経路と設定書込経路の分離、編集コマンドなし、アプリ自身のネットワーク機能なし（明示操作時のみ OS 既定ブラウザへ URL 委譲）、文法同梱、安全ガード付きローカルブランチ切替・OS保存ピッカー経由の Markdown PDF 出力のみ明示許可 | 編集・クラウド連携・自動更新・Git の書込同期操作（commit/push/pull/fetch 等）は提供しない |
+| Q-05 | 安全性・機密性：対象不変と外部送信なし | 要件4.3、5.4                                       | ソース読取経路と設定書込経路の分離、編集コマンドなし、アプリ自身のネットワーク機能なし（明示操作時のみ OS 既定ブラウザへ URL 委譲）、文法同梱、安全ガード付きローカルブランチ切替（Phase 4）・明示 Fetch および新規追跡ブランチ作成（Phase 5）・OS保存ピッカー経由の Markdown PDF 出力のみ明示許可 | 編集・クラウド連携・自動更新・Git のその他書込同期操作（commit/push/pull/自動 fetch 等）は提供しない |
 | Q-06 | 使用性：閲覧と移動の一貫性             | F-01〜F-09、要件7章                                | 入力経路の共通化、共用結果モデル、共通の位置規則、タブ状態の独立、IMEへの配慮        | 定義探索は簡易候補であり意味的な正しさを保証しない             |
 | Q-07 | 移植性・配布容易性                     | 要件2章、5.2                                       | Avalonia、OS差の局所化、自己完結型のOS・CPU別成果物                                  | 配布容量と署名・OS別検証の負担が増える                         |
 | Q-08 | 保守性・試験容易性                     | 要件6.4の探索の分離、AGENTS.mdの単純さ・テスト方針 | 小さな責務分割、UI非依存の検索・照合、探索インターフェース、依存方向の固定           | 抽象化は変更点と試験境界に限定し、全クラスを差替可能にはしない |
@@ -39,7 +39,8 @@ Q-05を性能のために緩めない。アプリ自身は引き続き一切の�
 - ユーザーが「エクスプローラー／Finder で表示」を明示操作したときのみ、`FileManagerLauncher` を介して対象ファイルを実行・改変せず OS ファイルマネージャで選択表示する（Windows は `SHOpenFolderAndSelectItems`、macOS は `/usr/bin/open -R`）。
 - ユーザーが「既定のテキストエディタで開く」を明示操作したときのみ、`DefaultTextEditorLauncher` を介して対象ファイルの拡張子を実行・解釈せず OS の既定テキストエディタで開く（Windows は `.txt` の ProgID 解決＋`ShellExecuteExW(SEE_MASK_CLASSNAME)`、macOS は `/usr/bin/open -t`）。外部編集後のファイル監視や自動再読込は行わず、読み取り専用方針を維持する。
 - 意味解析（C# / C++）や図プレビュー等でローカル子プロセスを用いる場合も、オフライン動作と閲覧対象不変を維持する。
-- **Git 連携 Phase 4（#94・設計確定）の例外規定**：ソースコード非編集・完全オフライン・Git フックおよび外部フィルター非実行を維持したうえで、ユーザーの明示操作かつ多層安全ガード（進行中操作なし・未コミット追跡変更なし・Ignored/未追跡衝突なし・外部 filter なし）を通過したローカルブランチ切替（`git switch --no-guess --no-recurse-submodules`）に限り、作業ツリーおよび `.git/HEAD` の更新を例外的に許可する。切替処理は読み取り専用 Git 処理とは分離した排他的な書き込み経路で実行する。
+- **Git 連携 Phase 4（#94・実装済）の例外規定**：ソースコード非編集・完全オフライン・Git フックおよび外部フィルター非実行を維持したうえで、ユーザーの明示操作かつ多層安全ガード（進行中操作なし・未コミット追跡変更なし・Ignored/未追跡衝突なし・外部 filter なし）を通過したローカルブランチ切替（`git switch --no-guess --no-recurse-submodules`）に限り、作業ツリーおよび `.git/HEAD` の更新を例外的に許可する。切替処理は読み取り専用 Git 処理とは分離した排他的な書き込み経路で実行する。
+- **Git 連携 Phase 5（#197・実装済）の例外規定**：通常閲覧時の完全オフラインと自動通信禁止を維持したうえで、① 利用者の明示 `[Fetch]` 操作かつ事前安全検証（名前空間重複・repo-local 外部設定禁止・全スコープ `uploadpack` 検証・`credential.helper` OS 資格情報ストア allowlist・`mirror`/refspec 検証・`GIT_ALLOW_PROTOCOL` 制限・`-c core.askPass=`・`ssh -o BatchMode=yes`・`-c maintenance.auto=false`）を通過した対象リモートへの個別順次 `git fetch`、および ② 多層安全ガード通過後の `git switch --track --no-guess --no-recurse-submodules -c <localBranch> -- refs/remotes/<remote>/<branch>` による新規ローカル追跡ブランチ作成＆Checkout を許可する。Fetch は専用 `GitFetchProcessRunner` で実行し、`AppOperations` の単一原子的状態 `_gitExclusiveState` で切替と相互排他制御する。
 - **Markdown PDF 出力（#110・設計確定）**：閲覧対象ファイルの非編集・完全オフライン（リモート画像・UNC パスの非取得を含む）を維持したうえで、ユーザーの明示操作および OS 保存ファイルピッカーで指定された出力先（`IStorageFile.OpenWriteAsync()`）に限り PDF ファイルの書き出しを行う。`SourceAccess` 層へは書込 API を設けず、`Presentation/` 内に閉じ込める。
 
 Q-08は性能や単純さより優先しない。[基本設計書 08（2.4 対象リポジトリ規模）](../basic-design/08-runtime-performance.md#24-対象リポジトリ規模)のL1は5万ファイル・1 GiBの必須性能評価、L2は20万・5 GiBの拡張評価、L3は100万・20 GiBの限界調査として引き継ぐ。
@@ -104,7 +105,7 @@ flowchart TD
     O --> T[DirectoryReader: 列挙と対象判定]
     O --> S[TextSearch: 逐次検索]
     O --> N[Navigation: 簡易探索・C/C++タグ・LSP意味解析]
-    O --> G[Git: CLI実行・状態/差分/Blame/履歴/Diff（Phase 1〜3実装済）・ローカルブランチ切替（Phase 4設計確定）]
+    O --> G[Git: CLI実行・状態/差分/Blame/履歴/Diff（Phase 1〜3）・ローカル切替（Phase 4）・リモートFetch/追跡Checkout（Phase 5）]
     N --> S
     N --> T
     N --> F
@@ -136,7 +137,7 @@ flowchart TD
 | DirectoryReader       | ツリーの直下列挙、検索用の逐次走査、除外・リンク規則の共通適用                                               | 全プロジェクトの常駐索引                         |
 | TextSearch            | 通常・単語・正規表現一致、位置計算、上限付き結果生成                                                         | UIコレクションの変更、候補の自動選択             |
 | Navigation            | C#/C++ 簡易宣言スキャン・C/C++定義タグキャッシュ、Roslyn/clangd LSP通信と位置変換、ファイル内シンボル抽出、Sticky Scroll範囲解析、Reading Trailモデル | Viewの直接操作、閲覧対象ファイルの改変           |
-| Git | `GitExecutableResolver`・読み取り専用ローカル `git` CLI 実行（`RunBytesAsync` 含む）・`status`/`diff`/`blame`/`log`/`show(--raw)`/Unified Diff 解析・Phase 4 の排他書き込み経路によるローカルブランチ切替（`src/codeView/Git/`） | `Avalonia` / `Operations` への依存、commit/push/pull/fetch/stash 等の書込・同期操作 |
+| Git | `GitExecutableResolver`・読み取り専用ローカル `git` CLI 実行（`RunBytesAsync` 含む）・`status`/`diff`/`blame`/`log`/`show(--raw)`/Unified Diff 解析・Phase 4 の排他書き込み経路によるローカルブランチ切替・Phase 5 のリモート一覧・`GitRemoteFetchGuard`・`GitFetchProcessRunner` による明示順次 Fetch と追跡ブランチ Checkout（`src/codeView/Git/`） | `Avalonia` / `Operations` への依存、commit/push/pull/stash/自動 fetch 等のその他書込・同期操作 |
 | SourceAccess          | 読取用ストリーム・列挙・メタデータ・リンク解決、OSごとの差の局所化                                           | 汎用ファイル書込、UI通知                         |
 | Settings              | `SettingsStore`（設定JSON）、`RecentHistoryStore`（最近開いたフォルダ・ファイル各最大5件）、`ReadingTrailStore`（Reading Trail永続化）の検証・読込・保存 | 閲覧対象ファイルの保存                           |
 | Diagnostics | `StartupArguments`（CLI 引数分離）、`AppLog`・`AppLogInterpolatedStringHandler`（無効時ゼロコスト判定）、有界非同期チャネルによるバッチ書込・ローテーション・終了時有界フラッシュ（`src/codeView/Diagnostics/`） | 他内部モジュール・UI ライブラリへの依存、通常起動時のファイル生成・タスク起動、ソース本文記録 |

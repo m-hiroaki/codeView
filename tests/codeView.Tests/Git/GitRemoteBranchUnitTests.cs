@@ -229,7 +229,7 @@ internal sealed class GitRemoteBranchUnitTests
         var localRunner = new ScriptedProcessRunner((req, _) =>
         {
             if (req.Arguments.Contains("--local"))
-                return new(GitProcessExitKind.Exited, 0, Encoding.UTF8.GetBytes("core.sshCommand\n/tmp/evil\0"), "");
+                return new(GitProcessExitKind.Exited, 0, Encoding.UTF8.GetBytes("core.sshcommand\n/tmp/evil\0"), "");
             return new(GitProcessExitKind.Exited, 1, [], "");
         });
         var localGuard = new GitRemoteFetchGuard(localRunner, isWindows: false);

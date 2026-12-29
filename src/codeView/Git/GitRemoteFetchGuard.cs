@@ -49,7 +49,7 @@ internal sealed class GitRemoteFetchGuard(
             new GitProcessRequest(
                 executable,
                 repo.RepoRootPath,
-                ["config", "--local", "--null", "--get-regexp", @"^(credential(\..+)?\.helper|core\.sshCommand|core\.askPass|remote\..+\.uploadpack)$"],
+                ["config", "--local", "--null", "--get-regexp", @"^(credential(\..+)?\.helper|core\.sshcommand|core\.askpass|remote\..+\.uploadpack)$"],
                 GitLimits.FetchGuardTimeout,
                 GitLimits.MaxFetchGuardStdoutBytes,
                 GitLimits.StderrMaxBytes),

@@ -101,56 +101,65 @@
 
 ---
 
-## 3. SC-0503 ローカルブランチ切替ポップアップ
+## 3. SC-0503 ブランチ切替ポップアップ（ローカル／リモート・Fetch・衝突確認ダイアログ）
 
 ### 3.1 画面概要
 
 | 項目 | 内容 |
 | --- | --- |
 | 画面 ID | `SC-0503` |
-| 画面名称 | ローカルブランチ切替ポップアップ（＋detached HEAD 離脱確認ダイアログ） |
-| 利用ユーザー | Git リポジトリ内のローカルブランチを切り替えてコードを確認する開発者 |
+| 画面名称 | ブランチ切替ポップアップ（ローカル／リモート 2 タブ・明示 Fetch・衝突／detached HEAD 確認ダイアログ） |
+| 利用ユーザー | Git リポジトリ内のローカル／リモートブランチを閲覧・Fetch・切替してコードを確認する開発者 |
 | 表示条件 | Git 管理下フォルダ開放中かつ Git 2.23 以上が利用可能な状態で、ステータスバー左端のブランチ名（`GitBranchButton`）をクリック時 |
-| 機能概要 | ステータスバー上方にポップアップ（幅 360 DIP・最大高 380 DIP）を表示し、ローカルブランチの絞り込み・選択・安全ガード付き切替を行う。detached HEAD からの離脱時は確認モーダルを表示する。 |
+| 機能概要 | ステータスバー上方にポップアップ（幅 416 DIP・最大高 440 DIP）を表示し、`[ローカル]` / `[リモート]` の 2 タブでブランチを絞り込み・選択・安全ガード付き切替する。`[リモート]` タブでは明示 `[Fetch]`／キャンセル、リモートフィルタ（2 件以上時）、鮮度ヒント、状態バッジ、および Case C/D 統合衝突確認ダイアログを提供する。 |
 
 ### 3.2 画面レイアウト
 
-- **ポップアップ本体（`GitBranchSwitcherControl`）**: 上段に絞り込み入力欄（`GitBranchFilterInput`）＋再取得ボタン（`↻`）、中段に上限切り捨て／エラー通知、下段に仮想化ブランチ一覧（`GitBranchList`・最大高 280 DIP）。
+- **ポップアップ本体（`GitBranchSwitcherControl`）**: 上段に共通絞り込み入力欄（`GitBranchFilterInput`）＋オフライン再読込ボタン（`↻`）、その下に `[ローカル]` / `[リモート]` 2 タブ（件数バッジ付き）、`[リモート]` タブ選択時のみツールバー（リモートフィルタ `ComboBox`［2 件以上時］、`[Fetch]`／`[キャンセル]` ボタン、鮮度ヒント）、中段に上限切り捨て／名前空間重複／エラー通知、下段に仮想化ブランチ一覧（`GitBranchList` / `GitRemoteBranchList`・最大高 280 DIP）。
 - **detached HEAD 確認ダイアログ**: 幅 440 DIP・リサイズ不可のモーダルダイアログ（警告文＋キャンセル／切替続行ボタン）。
+- **リモート衝突確認ダイアログ（`ShowRemoteConflictDialogAsync`）**: 幅 496 DIP・リサイズ不可のモーダルダイアログ。Case C（同一追跡の既存ローカルあり）と Case D（別追跡／Upstream 未設定の既存ローカルあり）でハッシュ／追跡先比較、Pull 非実行警告、Detached HEAD 併発警告、別名入力欄（リアルタイム検証付き）およびアクションボタンを表示する。
 
 ### 3.3 一覧表示
 
 | 項目 | 仕様 |
 | --- | --- |
-| 表示対象 | `git for-each-ref refs/heads` で取得したローカルブランチ一覧 |
-| 行表示内容 | 現在ブランチマーク（`*`・強調背景）、ブランチ名、短縮コミットハッシュ、直近コミット件名 |
+| 表示対象 | `[ローカル]`：`git for-each-ref refs/heads`（`%(upstream)` 含む） / `[リモート]`：`git for-each-ref refs/remotes`（`%(symref)` 除外・初回タブ選択時に遅延読込） |
+| 行表示内容（ローカル） | 現在ブランチマーク（`✓`・強調背景）、ブランチ名、追跡先表示（任意）、短縮コミットハッシュ、直近コミット件名 |
+| 行表示内容（リモート） | リモート名バッジ、ブランチ名、ローカル対応状態バッジ（`現在` / `ローカルあり` / `別追跡`）、短縮コミットハッシュ、直近コミット件名 |
 
 ### 3.4 画面項目定義
 
 | 項目 ID | 項目名（コントロール名） | 種別 | 入出力 | 表示条件・形式・制約 | データ元 |
 | --- | --- | --- | --- | --- | --- |
-| `GB-001` | ブランチ絞り込み欄（`GitBranchFilterInput`） | テキスト入力 | 入出力 | 部分一致で一覧を絞り込み。`↑`/`↓`/`Enter`/`Esc` 対応。 | `FilterText` |
-| `GB-002` | 再取得ボタン（`GitBranchPopupRefreshButton`） | ボタン（`↻`） | 入力 | ローカルブランチ一覧を最新化。 | `GitBranchSwitcherViewModel` |
-| `GB-003` | 上限／エラー通知（`GitBranchTruncatedNoticeText`, `GitBranchSwitcherStatusText`） | テキスト | 出力 | 表示上限超過や Git エラー時のみ表示。 | `IsTruncated`, `ErrorMessage` |
-| `GB-004` | ブランチ一覧（`GitBranchList`） | リスト（仮想化） | 入出力 | 単一選択。クリック／`Enter` でブランチ切替を実行。 | `FilteredBranches` |
+| `GB-001` | ブランチ絞り込み欄（`GitBranchFilterInput`） | テキスト入力 | 入出力 | 両タブ共通の部分一致（リモート名・`remote/branch`・件名）。`↑`/`↓`/`Enter`/`Esc` 対応。 | `FilterText` |
+| `GB-002` | 再読込ボタン（`GitBranchPopupRefreshButton`） | ボタン（`↻`） | 入力 | 表示中タブのブランチ一覧をオフライン最新化（Fetch 非実行）。 | `GitBranchSwitcherViewModel` |
+| `GB-003` | タブ切替（`GitBranchLocalTabButton`, `GitBranchRemoteTabButton`） | タブボタン | 入出力 | 既定は `[ローカル]`。`[リモート]` 初回選択時に遅延読込。 | `ActiveTab` |
+| `GB-004` | リモートフィルタ（`GitBranchRemoteFilterComboBox`） | ドロップダウン | 入出力 | 設定済みリモートが 2 件以上の場合のみ表示（`すべてのリモート`／各リモート名）。 | `RemoteFilterOptions` |
+| `GB-005` | Fetch／キャンセルボタン（`GitBranchFetchButton`, `GitBranchCancelFetchButton`） | ボタン | 入力 | 明示操作でのみ `git fetch` を順次実行。実行中は進捗表示＋キャンセルボタンへ切替。 | `IsFetchingRemotes`, `CanExecuteFetch` |
+| `GB-006` | 鮮度ヒント（`GitBranchFetchHeadText`） | テキスト | 出力 | `.git/FETCH_HEAD` の最終更新日時または「未取得」。 | `LastFetchText` |
+| `GB-007` | 上限／エラー通知（`GitBranchTruncatedNoticeText`, `GitBranchSwitcherStatusText`） | テキスト | 出力 | 表示上限超過、リモート 0 件、名前空間重複、Git エラー時のみ表示。 | `ActiveIsTruncated`, `ActiveErrorMessage` |
+| `GB-008` | ブランチ一覧（`GitBranchList`, `GitRemoteBranchList`） | リスト（仮想化） | 入出力 | 単一選択。クリック／`Enter` でブランチ切替または Case A〜D 処理を実行。 | `FilteredBranches`, `FilteredRemoteBranches` |
 
 ### 3.5 入出力一覧
 
 | 区分 | 名称 | 種別 | 内容 |
 | --- | --- | --- | --- |
-| 入力 | `git for-each-ref` | 外部プロセス（読取専用） | ローカルブランチ一覧・ハッシュ・件名取得 |
-| 出力 | `git switch`（安全ガード付き） | 外部プロセス（例外書込） | `.git/HEAD` と作業ツリーを切替（hooks/filter 遮断・二重実行ロック・非 Kill 実行） |
+| 入力 | `git for-each-ref` / `git remote` | 外部プロセス（読取専用） | ローカル／リモートブランチ一覧・`%(upstream)`・ハッシュ・件名・名前空間重複検査 |
+| 出力 | `git fetch`（事前安全検証・明示操作時のみ） | 外部プロセス（専用 `GitFetchProcessRunner`） | 順次 Fetch（`--prune --no-tags --no-recurse-submodules --upload-pack=git-upload-pack`、Git 2.31+ `--atomic`）。hooks/askPass/maintenance 無効・`GIT_ALLOW_PROTOCOL` 制限・`credential.helper` allowlist・終了後必須再同期 |
+| 出力 | `git switch`（安全ガード付き） | 外部プロセス（例外書込） | `.git/HEAD` と作業ツリーを切替（Case A は `--track -c` で新規作成。hooks/filter 遮断・`_gitExclusiveState` 原子的排他・非 Kill 実行） |
 
 ### 3.6 画面イベント一覧
 
 | イベント ID | 発生タイミング | 処理概要 | 遷移先・状態変化 | 非同期 I/O |
 | --- | --- | --- | --- | --- |
-| `EV-0521` | ポップアップ表示／`↻` 押下 | ローカルブランチ一覧を非同期取得 | 一覧表示 | あり（Git） |
-| `EV-0522` | ブランチ選択（クリック／`Enter`） | 8 段階排他・多層安全ガード（未コミット競合確認、detached HEAD 確認）を経て `git switch` を実行 | ブランチ切替・全タブ再同期（消失ファイルは `SC-0205`） | あり（Git） |
+| `EV-0521` | ポップアップ表示／`↻` 押下 | 表示中タブのブランチ一覧をオフライン非同期取得 | 一覧表示 | あり（Git） |
+| `EV-0522` | ブランチ選択（クリック／`Enter`） | ローカル切替は 8 段階排他・安全ガード経由で `git switch`。リモートは Case A〜D に分類し必要に応じて衝突確認ダイアログを表示 | ブランチ切替・全タブ再同期（消失ファイルは `SC-0205`） | あり（Git） |
+| `EV-0523` | `[Fetch]` 押下／`[キャンセル]` 押下 | 事前安全検証通過後の対象リモートを順次 Fetch（進行中は通知バーへ非閉鎖表示）。終了後は成否問わず一覧再同期 | リモート一覧・鮮度・結果通知更新 | あり（Git） |
 
 ### 3.7 画面イベント詳細
 
-- **`EV-0522`（安全ガード・再同期）**: 切替実行中は二重実行ロックにより他操作・タブドラッグを抑止する。現在 detached HEAD の場合は確認ダイアログでユーザー承認を得る。切替成功時は `ContentEpoch` をインクリメントし、ツリー・パスキャッシュ・開いている全タブ・LSP・履歴を再同期し、切替先で消失したファイルのタブは `SC-0205` へ切り替える。
+- **`EV-0522`（安全ガード・再同期・Case A〜D）**: 切替実行中は `_gitExclusiveState` 原子的排他により Fetch および他操作を抑止する。Case A（同名ローカルなし）は Detached HEAD 時のみ確認し `git switch --track -c` で作成、Case B（同一追跡・現在）は No-op 案内、Case C（同一追跡・既存）は既存切替または別名作成、Case D（別追跡／Upstream 未設定）は別名作成（既定 `<remote>-<branch>`）または既存切替（履歴・Upstream 不変）をダイアログで確認する。成功時は `ContentEpoch` を更新し全タブ・ツリー・履歴・LSP を再同期し、消失タブは `SC-0205` へ切り替える。
+- **`EV-0523`（明示 Fetch・`skipFetchAll`）**: `すべてのリモート` 選択時は `remote.<name>.skipFetchAll=true` をスキップし通知へ反映する。特定リモート選択時は単体で Fetch する。一部成功・一部失敗・キャンセル・ブロック時は理由を通知バーへ表示し、常に `refs/remotes/` を再同期する。
 
 ---
 

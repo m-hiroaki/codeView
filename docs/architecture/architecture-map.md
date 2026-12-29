@@ -157,7 +157,7 @@ flowchart TB
 | Files | SourceAccess、FileReader、DirectoryReader、ImageFileReader | ローカル読取、文字コード判定と逐次デコード、ディレクトリ列挙、画像読込 |
 | Search | TextSearch、WorkspaceSearch、InFileSearch、Matcher 群 | 本文・フォルダー横断の文字列照合、検索結果位置・抜粋の生成 |
 | Navigation | SimpleSymbolNavigator、RoslynNavigation、ClangdNavigation、LanguageServerSession 等 | C# / C / C++ の定義・参照探索、LSP 通信、シンボル抽出、Reading Trail、C++ 定義タグ |
-| Git | GitClient、GitProcessRunner、GitWriteProcessRunner、GitBranchSwitchGuard 等 | ローカル Git CLI、状態・差分・履歴・Blame、ガード付きブランチ切替 |
+| Git | GitClient、GitProcessRunner、GitWriteProcessRunner、GitFetchProcessRunner、GitBranchSwitchGuard、GitRemoteFetchGuard、GitBranchListParser 等 | ローカル Git CLI、状態・差分・履歴・Blame、ガード付きブランチ切替、事前検証付き明示順次 Fetch、リモート追跡ブランチ Checkout |
 | Settings | SettingsStore、RecentHistoryStore、ReadingTrailStore | アプリ設定、最近開いた項目、Reading Trail の検証・読込・保存 |
 | Diagnostics（#147・設計案） | AppLog、AppLogInterpolatedStringHandler、StartupArguments、LogFileWriter | CLI 引数分離、通常起動時ゼロコスト・オプトイン有界非同期診断ログ出力（他内部モジュール非依存） |
 | Contracts | OperationResult、SourcePath、TextPosition 等 | モジュール境界で共有する小さな UI 非依存データ契約 |
@@ -388,7 +388,7 @@ flowchart TB
 ## 4.3 外部接続とネットワーク境界
 
 - 基本機能はローカルファイルとローカルプロセスで完結する。アプリ自身が一般的な Web API やクラウドサービスへ接続する構成ではない。
-- 定義・参照の意味解析は同梱の Roslyn / clangd、Git 連携はローカル Git を利用する。
+- 定義・参照の意味解析は同梱の Roslyn / clangd、Git 連携はローカル Git を利用する。Git 連携 Phase 5 のリモート更新（`git fetch`）は利用者の明示操作時のみ、事前安全検証（`GitRemoteFetchGuard`）・`GIT_ALLOW_PROTOCOL` 制限・非対話保証のもとで実行する。
 - 本文の「選択範囲を Web で検索」は利用者の明示操作に限り、生成した URL を OS の既定ブラウザーへ渡す。アプリ内の汎用 HTTP クライアントでソース本文を送信する機構ではない。
 - OS のファイル選択・保存ピッカー、ファイルマネージャー、既定のテキストエディタ起動、クリップボード等は OS の機能へ委譲する。
 
@@ -543,7 +543,7 @@ sequenceDiagram
     end
 ~~~
 
-ブランチ切替はローカルリポジトリを実際に変更する限定的な例外である。安全確認には進行中 Git 操作、index.lock、外部 filter、追跡対象の変更、未追跡 / ignored ファイルとの衝突等を含む。切替処理は読み取り用 Runner と分離され、Git フックを無効化する。commit / push / pull / fetch / stash 等は提供しない。
+ブランチ切替・リモート追跡ブランチ Checkout（Phase 5）はローカルリポジトリを実際に変更する限定的な例外である。安全確認には進行中 Git 操作、index.lock、外部 filter、追跡対象の変更、未追跡 / ignored ファイルとの衝突、リモート参照存在・ローカル重複検証等を含む。切替処理は読み取り用 Runner と分離され、Git フックを無効化する。また明示 `[Fetch]` 操作は専用 `GitFetchProcessRunner` と `GitRemoteFetchGuard`（名前空間重複・repo-local 外部設定禁止・全スコープ `uploadpack`・`credential.helper` allowlist・`mirror`/refspec 検証）を経由して順次実行し、終了後は全経路で `refs/remotes/` を再同期する（Fetch と切替は `_gitExclusiveState` で原子的に相互排他）。commit / push / pull / stash / 自動 fetch 等は提供しない。
 
 ## 5.6 S5：Markdown PDF 出力
 
@@ -564,7 +564,7 @@ sequenceDiagram
 | 並行実行 | 非同期 Task と有界な処理枠・キューを使用。専用スレッドを機能数だけ増やさない |
 | データ | 閲覧対象、アプリ専用データ、明示的な PDF 出力、Git ブランチ切替を別の書込境界として扱う |
 | ネットワーク | アプリ自身による一般的なクラウド通信なし。明示した Web 検索は URL を OS 既定ブラウザーへ委譲 |
-| Git | ローカル Git の参照機能と、安全ガード付きローカルブランチ切替のみ |
+| Git | ローカル Git の参照機能、安全ガード付きローカルブランチ切替（Phase 4）、および明示操作・事前検証付き `git fetch` と新規追跡ブランチ作成＆Checkout（Phase 5） |
 | 配布 | Windows x64、macOS arm64 / x64 の Native AOT self-contained 配布。Linux は現行配布対象に含めない |
 | 拡張方針 | 性能・単純さを優先し、将来の差替だけを理由にプロジェクトやレイヤーを増やさない |
 

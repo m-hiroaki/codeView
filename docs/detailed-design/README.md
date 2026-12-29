@@ -33,7 +33,7 @@
 | [問題解析用の軽量ログ出力モード（Phase 1 設計案 #147）](18-diagnostic-logging.md) | `Diagnostics` モジュール新設・`ArchUnitNET` 単方向依存、CLI 引数分離（`StartupArguments`）、`[InterpolatedStringHandler]` ゼロコスト判定、有界 `Channel`（2,048 件・`DropWrite`・`AllowSynchronousContinuations=false`）＋適応タイマーフラッシュ、10 MiB / 5 世代・リパースポイント検証・500ms 終了フラッシュ、Phase 1 意味解析優先計装（#147） |
 | [ステータスバーへの意味解析進行中表示（設計案 #151）](19-semantic-progress-status.md) | ステータスバー既存 `Grid.Column="5"` 軽量テキスト表示（ポーリング・アニメーションなし）、`clangd` `backgroundIndexProgress`・`Roslyn` `workspace/projectInitializationComplete` 状態遷移重複排除、`onReset` フック＋`Epoch`/セッション参照ガードによる即時クリア（#151） |
 | [ワークスペースセッションの保存・復元（設計案 #191）](20-workspace-session.md) | OS 専用領域 `sessions/` 永続化・4 種削除整理・`sessionRestoreMode`・`TabStatus.Deferred` 遅延復元・デバウンス／確定フラッシュ（500ms 上限）・Git `HeadHash` 整合・テスト ID `WS-01`〜`WS-12`（#191） |
-| [Git 連携 Phase 5（リモートブランチ Checkout 設計案 #197）](21-git-remote-branch-checkout.md) | `GitFetchProcessRunner`・`GitRemoteFetchGuard`（名前空間重複・repo-local 禁止・`credential.helper` allowlist・`mirror`/refspec 検証）・順次 `--atomic` Fetch・全終了経路再同期・Case A〜D・8 段階排他統合・テスト ID `GIT-21`〜`GIT-28`（#197） |
+| [Git 連携 Phase 5（リモートブランチ Checkout 実装済 #197）](21-git-remote-branch-checkout.md) | `GitFetchProcessRunner`・`GitRemoteFetchGuard`（名前空間重複・repo-local 禁止・`credential.helper` allowlist・`mirror`/refspec 検証）・順次 `--atomic` Fetch・全終了経路再同期・Case A〜D・8 段階排他統合・テスト ID `GIT-21`〜`GIT-28`（#197） |
 
 ## 2. 上位設計との関係
 
@@ -45,7 +45,7 @@ Operationsの将来のCoordinator分割やDocumentNavigatorの分離は実施し
 
 ## 3. 実装上の不変条件
 
-1. ソースを変更せず、本文保存契約を持たない。書込は専用設定に限定する設計案を引き継ぐ（例外規定：Git 連携 Phase 4［#94］の安全ガード付きローカルブランチ切替に限り、[12 Git 連携 Phase 4](12-git-branch-switch.md) の規則下で `.git/HEAD` と作業ツリーを更新する。また Git 連携 Phase 5［#197 設計案］では [21 Git 連携 Phase 5](21-git-remote-branch-checkout.md) の規則下で明示 Fetch および新規追跡ブランチ作成を許可する。さらにオプトイン診断ログ［#147 設計案］に限り、[18 問題解析用の軽量ログ出力モード](18-diagnostic-logging.md) の規則下で CLI 明示指定時のみ専用ログ領域または検証済み指定先へ出力し、ソース本文非記録・`SourceAccess` 非拡張を維持する）。
+1. ソースを変更せず、本文保存契約を持たない。書込は専用設定に限定する設計案を引き継ぐ（例外規定：Git 連携 Phase 4［#94］の安全ガード付きローカルブランチ切替に限り、[12 Git 連携 Phase 4](12-git-branch-switch.md) の規則下で `.git/HEAD` と作業ツリーを更新する。また Git 連携 Phase 5［#197 実装済］では [21 Git 連携 Phase 5](21-git-remote-branch-checkout.md) の規則下で明示 Fetch および新規追跡ブランチ作成を許可する。さらにオプトイン診断ログ［#147 設計案］に限り、[18 問題解析用の軽量ログ出力モード](18-diagnostic-logging.md) の規則下で CLI 明示指定時のみ専用ログ領域または検証済み指定先へ出力し、ソース本文非記録・`SourceAccess` 非拡張を維持する）。
 2. I/O・走査・照合をUIスレッドで実行しない。状態の採用はUI側の短い直列処理で行う。
 3. 設定が確定する前にOpen・列挙・検索を開始しない。
 4. 非同期結果は所有者・世代・文書版が有効な場合だけ採用する。
@@ -101,6 +101,6 @@ Operationsの将来のCoordinator分割やDocumentNavigatorの分離は実施し
 | 問題解析用の軽量ログ出力モード（設計案 #147） | 18・02・06・07・08 | `Diagnostics` モジュール新設・`ArchUnitNET` 単方向依存、`StartupArguments` 事前分離、`[InterpolatedStringHandler]` ゼロコスト判定、有界 `Channel`（2,048 件・`DropWrite`）・10 MiB / 5 世代・500ms 終了フラッシュ、Phase 1 意味解析（Roslyn / clangd / LSP `stderr`）優先計装 |
 | 意味解析の進行中ステータス表示（設計案 #151） | 19・02・06 | ステータスバー既存 `Grid.Column="5"` 軽量テキスト表示、`clangd`/`Roslyn` 状態遷移重複排除、`onReset` フック＋`Epoch`/セッション参照ガードによる即時クリア、既存レイヤ維持 |
 | ワークスペースセッションの保存・復元（設計案 #191） | 20・02・04・07・08 | `WorkspaceSessionStore`/`Validator`、`sessionRestoreMode`、`TabStatus.Deferred` 遅延読込、デバウンス（2s/5s）・確定フラッシュ（500ms）、Git `HeadHash` 整合・差異バナー、既存レイヤ維持 |
-| Git 連携（Phase 5 設計案 #197） | 21・02・04・08・12 | `GitFetchProcessRunner`・`GitRemoteFetchGuard`・名前空間重複検出・順次 `--atomic` Fetch・終了後再同期・Case A〜D 衝突保護・8 段階排他統合・`GIT-21`〜`GIT-28` |
+| Git 連携（Phase 5 実装済 #197） | 21・02・04・08・12 | `GitFetchProcessRunner`・`GitRemoteFetchGuard`・名前空間重複検出・順次 `--atomic` Fetch・終了後再同期・Case A〜D 衝突保護・8 段階排他統合・`GIT-21`〜`GIT-28` |
 
 詳細設計だけで性能・精度の達成を宣言しない。各文書のテストIDは[試験設計](08-validation.md)で実装・実行状態を追跡する。

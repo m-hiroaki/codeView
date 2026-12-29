@@ -1,6 +1,6 @@
 # 07 Git 連携
 
-[索引](README.md) / 関連：[02 画面・操作設計・ユースケース](02-ui-and-operations.md)、[03 ワークスペース・ファイル・タブ](03-workspace-files-tabs.md)、[04 エディタ分割](04-split-view.md)、[08 状態・非同期処理・メモリ管理・性能設計](08-runtime-performance.md)、[12 リモートブランチ Checkout（Phase 5・基本設計案）](12-git-remote-branch-checkout.md) / 下位（詳細設計）：[09 Git 連携 Phase 1](../detailed-design/09-git.md)、[10 履歴・過去リビジョン Phase 2](../detailed-design/10-git-history.md)、[11 Diff ビューア Phase 3](../detailed-design/11-git-diff.md)、[12 ブランチ切替 Phase 4](../detailed-design/12-git-branch-switch.md)
+[索引](README.md) / 関連：[02 画面・操作設計・ユースケース](02-ui-and-operations.md)、[03 ワークスペース・ファイル・タブ](03-workspace-files-tabs.md)、[04 エディタ分割](04-split-view.md)、[08 状態・非同期処理・メモリ管理・性能設計](08-runtime-performance.md)、[12 リモートブランチ Checkout（Phase 5・実装済）](12-git-remote-branch-checkout.md) / 下位（詳細設計）：[09 Git 連携 Phase 1](../detailed-design/09-git.md)、[10 履歴・過去リビジョン Phase 2](../detailed-design/10-git-history.md)、[11 Diff ビューア Phase 3](../detailed-design/11-git-diff.md)、[12 ブランチ切替 Phase 4](../detailed-design/12-git-branch-switch.md)、[21 リモートブランチ Checkout Phase 5](../detailed-design/21-git-remote-branch-checkout.md)
 
 コードリーディング時の文脈把握を補助するため、完全読み取り専用・完全オフラインの範囲で Git 情報を表示する。起動速度・UI 応答・メモリ効率および自動監視なし（[03 外部更新と手動再読み込み](03-workspace-files-tabs.md#4-外部更新と手動再読み込み)）を優先し、起動時には `git` を一切呼び出さない。
 
@@ -145,7 +145,7 @@ Phase 1・2 の読み取り専用 CLI 基盤と Git 履歴パネルを発展さ�
   - `TabManager` で通常タブを再読込する（切替先に存在しないファイルは閉じずに専用状態表示「元のブランチへ戻す」「このタブを閉じる」を提示）。過去リビジョン仮想タブは維持し、作業ツリー対 `HEAD` の Diff のみ再取得する。
   - `GitHistoryPageCache` を破棄し、C/C++ タグキャッシュを無効化する。LSP は次回探索時にオンデマンド再起動する。
 
-## 7. Phase 5：リモートブランチ一覧・明示 Fetch・ローカル追跡ブランチ Checkout（#197・基本設計案）
+## 7. Phase 5：リモートブランチ一覧・明示 Fetch・ローカル追跡ブランチ Checkout（#197・実装済）
 
 Phase 4 のブランチ切替基盤（`SC-0503`・8 段階排他・5 層フェイルクローズ安全ガード・フック無効化・非 Kill 書込）を拡張し、リモートブランチの確認・明示 Fetch による最新化・ローカル追跡ブランチ作成＆Checkout を codeView 内で完結させる。
 
