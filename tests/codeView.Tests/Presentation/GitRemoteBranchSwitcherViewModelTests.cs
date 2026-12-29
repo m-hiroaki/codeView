@@ -152,11 +152,14 @@ public sealed class GitRemoteBranchSwitcherViewModelTests
 
         vm.ActiveTab = GitBranchSwitcherTab.Remote;
 
+        Assert.That(vm.SelectedRemoteBranch, Is.Null);
+
         vm.FilterText = "upstream/release";
         Assert.Multiple(() =>
         {
             Assert.That(vm.FilteredRemoteBranches, Has.Count.EqualTo(1));
             Assert.That(vm.FilteredRemoteBranches[0].FullRefName, Is.EqualTo("refs/remotes/upstream/release/v2"));
+            Assert.That(vm.SelectedRemoteBranch?.FullRefName, Is.EqualTo("refs/remotes/upstream/release/v2"));
             Assert.That(vm.FilteredBranches, Is.Empty);
         });
 
@@ -178,7 +181,15 @@ public sealed class GitRemoteBranchSwitcherViewModelTests
         Assert.Multiple(() =>
         {
             Assert.That(vm.FilteredRemoteBranches, Is.Empty);
+            Assert.That(vm.SelectedRemoteBranch, Is.Null);
             Assert.That(vm.ShowEmptyRemoteFilterMessage, Is.True);
+        });
+
+        vm.FilterText = "";
+        Assert.Multiple(() =>
+        {
+            Assert.That(vm.FilteredRemoteBranches, Has.Count.EqualTo(3));
+            Assert.That(vm.SelectedRemoteBranch, Is.Null);
         });
     }
 

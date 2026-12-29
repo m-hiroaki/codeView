@@ -651,7 +651,7 @@ internal sealed class GitBranchSwitcherViewModel : INotifyPropertyChanged, IDisp
             }
         }
 
-        SelectedBranch = FilteredBranches.Count > 0 ? FilteredBranches[0] : null;
+        SelectedBranch = query.Length > 0 && FilteredBranches.Count > 0 ? FilteredBranches[0] : null;
         PropertyChanged?.Invoke(this, new(nameof(ShowEmptyFilterMessage)));
     }
 
@@ -676,7 +676,7 @@ internal sealed class GitBranchSwitcherViewModel : INotifyPropertyChanged, IDisp
             }
         }
 
-        SelectedRemoteBranch = FilteredRemoteBranches.Count > 0 ? FilteredRemoteBranches[0] : null;
+        SelectedRemoteBranch = query.Length > 0 && FilteredRemoteBranches.Count > 0 ? FilteredRemoteBranches[0] : null;
         PropertyChanged?.Invoke(this, new(nameof(ShowEmptyRemoteFilterMessage)));
     }
 

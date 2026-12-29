@@ -63,6 +63,7 @@ public sealed class GitBranchSwitcherViewModelTests
                 IsVersionUnsupported: false,
                 version),
             CreateRepo());
+        vm.SelectedBranch = vm.FilteredBranches[0];
 
         var changed = new List<string?>();
         vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
@@ -157,7 +158,7 @@ public sealed class GitBranchSwitcherViewModelTests
         {
             Assert.That(vm.IsTruncated, Is.True);
             Assert.That(vm.FilteredBranches, Has.Count.EqualTo(3));
-            Assert.That(vm.SelectedBranch?.Name, Is.EqualTo("main"));
+            Assert.That(vm.SelectedBranch, Is.Null);
             Assert.That(vm.ShowEmptyFilterMessage, Is.False);
         });
 
@@ -200,7 +201,7 @@ public sealed class GitBranchSwitcherViewModelTests
         {
             Assert.That(vm.FilterText, Is.EqualTo(""));
             Assert.That(vm.FilteredBranches, Has.Count.EqualTo(3));
-            Assert.That(vm.SelectedBranch?.Name, Is.EqualTo("main"));
+            Assert.That(vm.SelectedBranch, Is.Null);
             Assert.That(vm.ShowEmptyFilterMessage, Is.False);
         });
     }
@@ -292,7 +293,7 @@ public sealed class GitBranchSwitcherViewModelTests
             Assert.That(vm.IsLoading, Is.False);
             Assert.That(vm.HasErrorMessage, Is.False);
             Assert.That(vm.FilteredBranches, Has.Count.EqualTo(2));
-            Assert.That(vm.SelectedBranch?.Name, Is.EqualTo("main"));
+            Assert.That(vm.SelectedBranch, Is.Null);
         });
     }
 

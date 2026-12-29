@@ -129,6 +129,12 @@
                                  Background="Transparent" BorderThickness="0" Padding="0"
                                  Tapped="GitBranchListTapped"
                                  KeyDown="GitBranchListKeyDown">
+                            <ListBox.Styles>
+                                <Style Selector="ListBoxItem">
+                                    <Setter Property="Padding" Value="6,4" />
+                                    <Setter Property="CornerRadius" Value="6" />
+                                </Style>
+                            </ListBox.Styles>
                             <ListBox.ItemsPanel>
                                 <ItemsPanelTemplate>
                                     <VirtualizingStackPanel />
@@ -136,14 +142,8 @@
                             </ListBox.ItemsPanel>
                             <ListBox.ItemTemplate>
                                 <DataTemplate x:DataType="vm:GitBranchRowViewModel">
-                                    <Grid Classes.current="{Binding IsCurrent}"
-                                          ColumnDefinitions="16,*,Auto,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="6" Margin="2,3"
+                                    <Grid ColumnDefinitions="16,*,Auto,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="6" Margin="0,1"
                                           AutomationProperties.Name="{Binding AccessibleName}">
-                                        <Grid.Styles>
-                                            <Style Selector="Grid.current">
-                                                <Setter Property="Background" Value="{DynamicResource GitBranchPopupCurrentBackground}" />
-                                            </Style>
-                                        </Grid.Styles>
                                         <TextBlock Grid.Column="0" Grid.RowSpan="2" Text="{Binding CurrentMarker}"
                                                    FontSize="11" FontWeight="Bold" Foreground="{DynamicResource ReadingAccent}"
                                                    VerticalAlignment="Center" HorizontalAlignment="Center" />
@@ -181,6 +181,12 @@
                                  Background="Transparent" BorderThickness="0" Padding="0"
                                  Tapped="GitRemoteBranchListTapped"
                                  KeyDown="GitRemoteBranchListKeyDown">
+                            <ListBox.Styles>
+                                <Style Selector="ListBoxItem">
+                                    <Setter Property="Padding" Value="6,4" />
+                                    <Setter Property="CornerRadius" Value="6" />
+                                </Style>
+                            </ListBox.Styles>
                             <ListBox.ItemsPanel>
                                 <ItemsPanelTemplate>
                                     <VirtualizingStackPanel />
@@ -188,14 +194,8 @@
                             </ListBox.ItemsPanel>
                             <ListBox.ItemTemplate>
                                 <DataTemplate x:DataType="vm:GitRemoteBranchRowViewModel">
-                                    <Grid Classes.current="{Binding IsCurrent}"
-                                          ColumnDefinitions="Auto,*,Auto,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="6" Margin="2,3"
+                                    <Grid ColumnDefinitions="Auto,*,Auto,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="6" Margin="0,1"
                                           AutomationProperties.Name="{Binding AccessibleName}">
-                                        <Grid.Styles>
-                                            <Style Selector="Grid.current">
-                                                <Setter Property="Background" Value="{DynamicResource GitBranchPopupCurrentBackground}" />
-                                            </Style>
-                                        </Grid.Styles>
                                         <Border Grid.Column="0" Grid.Row="0"
                                                 Background="{DynamicResource GitRemoteBadgeBackground}"
                                                 BorderBrush="{DynamicResource GitRemoteBadgeBorder}"
