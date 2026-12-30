@@ -35,8 +35,10 @@ internal sealed class GitRemoteBranchUnitTests
         }
     }
 
-    private static GitRepositoryInfo MakeRepo(bool hasHead = true, string root = "/repo") =>
-        new(root, "main", "1234567", IsDetachedHead: false, HasHeadCommit: hasHead, IsWorktree: false, HeadHash: hasHead ? "1234567890123456789012345678901234567890" : null);
+    private static readonly string DefaultTestRepoRoot = Path.Combine(Path.GetTempPath(), "codeview-grb-unit");
+
+    private static GitRepositoryInfo MakeRepo(bool hasHead = true, string? root = null) =>
+        new(root ?? DefaultTestRepoRoot, "main", "1234567", IsDetachedHead: false, HasHeadCommit: hasHead, IsWorktree: false, HeadHash: hasHead ? "1234567890123456789012345678901234567890" : null);
 
     // --- GIT-21: Upstream parsing, remotes, namespace overlaps, remote branch parsing ---
 

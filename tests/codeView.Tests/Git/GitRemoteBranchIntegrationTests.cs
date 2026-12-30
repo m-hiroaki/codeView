@@ -45,16 +45,21 @@ internal sealed class GitRemoteBranchIntegrationTests
         Environment.SetEnvironmentVariable("PATH", _originalPath);
         Environment.SetEnvironmentVariable("GIT_SSH_COMMAND", _originalGitSshCommand);
 
-        if (Directory.Exists(_root))
+        DeleteDirectoryForce(_root);
+    }
+
+    private static void DeleteDirectoryForce(string path)
+    {
+        if (!Directory.Exists(path))
+            return;
+
+        foreach (var file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
         {
-            foreach (var file in Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories))
-            {
-                try { File.SetAttributes(file, FileAttributes.Normal); }
-                catch (Exception) { }
-            }
-            try { Directory.Delete(_root, recursive: true); }
+            try { File.SetAttributes(file, FileAttributes.Normal); }
             catch (Exception) { }
         }
+        try { Directory.Delete(path, recursive: true); }
+        catch (Exception) { }
     }
 
     [Test]
@@ -106,7 +111,8 @@ internal sealed class GitRemoteBranchIntegrationTests
         });
 
         // Removing the bare remote causes Fetch to fail, yet RefreshedList is still resynced.
-        Directory.Delete(bareDir, recursive: true);
+        DeleteDirectoryForce(bareDir);
+        Assert.That(Directory.Exists(bareDir), Is.False);
         var failSummary = await ops.FetchRemotesAsync(ws, selectedRemoteFilter: "origin");
         Assert.That(failSummary, Is.Not.Null);
         Assert.Multiple(() =>
@@ -201,7 +207,7 @@ internal sealed class GitRemoteBranchIntegrationTests
         {
             Assert.That(caseC.Status, Is.EqualTo(GitBranchSwitchStatus.Succeeded));
             Assert.That(RunGitOutput(workDir, "rev-parse", "refs/heads/shared").Trim(), Is.EqualTo(localSharedHash));
-            Assert.That(File.ReadAllText(Path.Combine(workDir, "shared.txt")), Is.EqualTo("local v1\n"));
+            Assert.That(File.ReadAllText(Path.Combine(workDir, "shared.txt")).ReplaceLineEndings("\n"), Is.EqualTo("local v1\n"));
             Assert.That(TryGetGitConfig(workDir, "branch.shared.remote"), Is.EqualTo("origin"));
             Assert.That(TryGetGitConfig(workDir, "branch.shared.merge"), Is.EqualTo("refs/heads/shared"));
         });
@@ -212,7 +218,7 @@ internal sealed class GitRemoteBranchIntegrationTests
         {
             Assert.That(caseD.Status, Is.EqualTo(GitBranchSwitchStatus.Succeeded));
             Assert.That(ws.GitSnapshot?.Repository?.BranchName, Is.EqualTo("origin-diverged"));
-            Assert.That(File.ReadAllText(Path.Combine(workDir, "div.txt")), Is.EqualTo("remote diverged\n"));
+            Assert.That(File.ReadAllText(Path.Combine(workDir, "div.txt")).ReplaceLineEndings("\n"), Is.EqualTo("remote diverged\n"));
             Assert.That(TryGetGitConfig(workDir, "branch.origin-diverged.remote"), Is.EqualTo("origin"));
             Assert.That(TryGetGitConfig(workDir, "branch.origin-diverged.merge"), Is.EqualTo("refs/heads/diverged"));
 
@@ -322,7 +328,7 @@ internal sealed class GitRemoteBranchIntegrationTests
 
         // Put core.askPass in global config so Fetch guard allows the repo and runner neutralizes it with -c core.askPass=.
         var globalConfig = Path.Combine(_root, "askpass-global.gitconfig");
-        File.WriteAllText(globalConfig, $"[core]\n\taskPass = {askPassScript}\n");
+        File.WriteAllText(globalConfig, $"[core]\n\taskPass = {askPassScript.Replace('\\', '/')}\n");
         Environment.SetEnvironmentVariable("GIT_CONFIG_NOSYSTEM", "1");
         Environment.SetEnvironmentVariable("GIT_CONFIG_GLOBAL", globalConfig);
 
@@ -378,7 +384,9 @@ internal sealed class GitRemoteBranchIntegrationTests
         RunGit(_root, "clone", "--bare", workDir, teamBare);
         RunGit(_root, "clone", "--bare", workDir, teamOriginBare);
         RunGit(workDir, "remote", "add", "team", teamBare);
-        RunGit(workDir, "remote", "add", "team/origin", teamOriginBare);
+        // Newer Git rejects `git remote add team/origin` directly when `team` exists; configure via git config to test legacy/hand-edited configs.
+        RunGit(workDir, "config", "remote.team/origin.url", teamOriginBare);
+        RunGit(workDir, "config", "remote.team/origin.fetch", "+refs/heads/*:refs/remotes/team/origin/*");
 
         using var ops = CreateOps();
         var ws = await OpenWorkspaceAsync(ops, workDir);
@@ -518,6 +526,7 @@ internal sealed class GitRemoteBranchIntegrationTests
 
         RunGit(bareDir, "init", "--bare", "-b", "main");
         RunGit(workDir, "init", "-b", "main");
+        RunGit(workDir, "config", "core.autocrlf", "false");
         ConfigureIdentity(workDir);
 
         File.WriteAllText(Path.Combine(workDir, "main.cs"), "class Main {}\n");
