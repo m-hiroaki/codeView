@@ -549,10 +549,3 @@ internal enum RemoteBranchSelectionCase
 | `GIT-26` | `GitBranchSwitcherViewModel` | 初期 `Local` タブ・`Remote` 初回遅延読込、共通フィルタ（リモート名/`remote/branch`/件名）、リモートフィルタ表示条件（0/1 件非表示・2 件以上表示）、Case A〜D 分類・`SuggestUniqueLocalBranchName` 重複回避・クライアント入力検証、Fetch 実行中状態／通知バー文言 |
 | `GIT-27` | 実リポジトリ結合テスト（ローカル bare リモート） | リモート作成→Fetch→`refs/remotes/` 更新、Case A 追跡ブランチ作成・Upstream 設定検証、Case C/D 既存ローカルの履歴・Upstream 不変性、`mirror=true` / 非標準 refspec（**タグ・notes 混入含む**）でのローカルブランチ・タグ保護、**global スコープのカスタム `remote.<name>.uploadpack` 遮断**、`core.hooksPath` 非実行、**`maintenance.auto=true` 環境での自動メンテナンス非実行**、`core.askPass` 設定済み＆SSH 対話要求時の即時失敗（ハング防止）、`ext::` プロトコル遮断、`skipFetchAll=true` 除外／単体 Fetch、`team` & `team/origin` 重複ブロック、失敗・キャンセル後再同期 |
 | `GIT-28` | GUI 回帰・テーマ検証 | `./test-gui-mac.sh` 合格、`SC-0503` タブ切替・リモートフィルタ・キーボード操作（`↑`/`↓`/`Enter`/`Esc`）、ダーク／ライト両テーマ視認性 |
-
-### 8.2 実装段階
-
-1. **Stage A（`Git/`）**：`GitContracts`、`GitBranchListParser`、`GitRemoteFetchGuard`、`GitFetchProcessRunner`、`GitBranchSwitchGuard`、`GitClient` ＋ 単体テスト（`GIT-21`〜`GIT-24`）。
-2. **Stage B（`Operations/`）**：`GitOperationsCoordinator`、`AppOperations`（`ExecuteBranchSwitchCoreAsync` 共通化・相互排他・再同期）＋ 競合・結合テスト（`GIT-25`）。
-3. **Stage C（`Presentation/` & `Resources/`）**：`GitBranchSwitcherViewModel`、`GitBranchSwitcherControl.axaml(.cs)`、`MainWindow.GitBranchSwitch.cs`、`MainWindowViewModel.Git.cs`、`UiStrings.resx` ＋ VM 単体テスト（`GIT-26`）。
-4. **Stage D（結合検証・ドキュメント整備）**：一時 bare リモートを用いた実リポジトリ結合テスト（`GIT-27`）、`./test-mac.sh` / `./test-gui-mac.sh`（`GIT-28`）、画面設計書（`docs/screen-design/` へ正式実機スクショ追加）・`docs/requirements.md`・`docs/architecture/architecture*.md`・`README.md` 更新、公開コードレビュー・`run-actions`。
