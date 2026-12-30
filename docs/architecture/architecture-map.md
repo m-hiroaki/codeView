@@ -151,7 +151,7 @@ flowchart TB
 | コンポーネント | 主な実装 | 責務 |
 | --- | --- | --- |
 | Bootstrap | Program.cs / App.axaml.cs | Avalonia 起動、依存オブジェクトの組立、設定先読み、テーマ初期化、メインウィンドウ生成 |
-| Presentation | MainWindow、MainWindowViewModel、GitHistoryPanelControl、GitBranchSwitcherControl、GitWorkspaceUiCoordinator、GitDiffUiCoordinator、GitHistoryPanelViewModel、GitBranchSwitcherViewModel、DiffViewerControl / ViewModel、各 Panel / Renderer | 画面、入力、表示状態、タブ・ツリー・検索結果・シンボル一覧、Markdown / 画像 / PDF 表示（Phase 5 #140 完了：#164・#165・#166 で Git UI を Shell から分離し、`GitWorkspaceUiCoordinator`・`GitDiffUiCoordinator`・`GitHistoryPanelViewModel`・`GitBranchSwitcherViewModel` の一方向 DAG および `GitHistoryPanelControl`・`GitBranchSwitcherControl` へ整理。8段階ブランチ切替調停は `MainWindowViewModel` が担当） |
+| Presentation | MainWindow、MainWindowViewModel、GitHistoryPanelControl、GitBranchSwitcherControl、GitWorkspaceUiCoordinator、GitDiffUiCoordinator、GitHistoryPanelViewModel、GitBranchSwitcherViewModel、DiffViewerControl / ViewModel、各 Panel / Renderer | 画面、入力、表示状態、タブ・ツリー・検索結果・シンボル一覧、Markdown / 画像 / PDF 表示 |
 | Operations | AppOperations、TabManager、SearchCoordinator、GitOperationsCoordinator、SemanticNavigationCoordinator、CallHierarchyCoordinator、WorkspaceState、TreeSession 等 | ユースケース調整、タブ・ワークスペース状態、要求世代、取消、処理枠、結果の採否、子プロセス寿命（Git 読み取り系は `GitOperationsCoordinator`、LSP・合成 DB・C++ 定義索引は `SemanticNavigationCoordinator`、Call Hierarchy 枠・取消・要求世代は `CallHierarchyCoordinator` へ分離。ブランチ切替の排他書き込みと F1/F12・Call Hierarchy 優先割り込み調停は `AppOperations` が担当） |
 | Documents | DocumentAdapter、DocumentHandle、DocumentNavigation、SyntaxHighlighting 等 | 本文文書の構築・表示接続・読取ビュー・位置変換・構文情報 |
 | Files | SourceAccess、FileReader、DirectoryReader、ImageFileReader | ローカル読取、文字コード判定と逐次デコード、ディレクトリ列挙、画像読込 |
@@ -229,7 +229,7 @@ flowchart TB
 | 構文ハイライト | AppOperations / Documents | 対象文法を遅延初期化。文法キャッシュは最大2文法 |
 | LSP要求 | SemanticNavigationCoordinator / CallHierarchyCoordinator / LanguageServerSession | `SemanticNavigationCoordinator` が Roslyn / clangd セッション寿命・退役・活動通知・合成 DB 枠・C++ 定義索引を所有。`CallHierarchyCoordinator` がコール階層のデバウンス・処理枠・要求世代・取消・ジャンプ検証を所有（一方向依存 DAG）。`LanguageServerSession` 内で要求を直列化しタイムアウトと終了処理を持つ |
 | Git操作 | GitOperationsCoordinator / AppOperations / GitWorkspaceUiCoordinator / GitDiffUiCoordinator / GitHistoryPanelViewModel / GitBranchSwitcherViewModel / Git Runner | 読み取り系は `GitOperationsCoordinator` がワークスペース・本文・履歴・Diff 等の用途別枠・要求世代・取消・Task 追跡を所有。UI 側では `GitWorkspaceUiCoordinator` が `_gitSnapshot`・3 CTS・Blame/Gutter・`PendingWork`、`GitDiffUiCoordinator` が Diff ビューア 2 CTS・1世代・全コンテキスト不可タブ・`PendingWork`、`GitHistoryPanelViewModel` が履歴一覧/詳細のデバウンス・2 CTS・2世代・`PendingWork`、`GitBranchSwitcherViewModel` がブランチ一覧読込 CTS・要求世代・通知バナー・`PendingWork` を所有。ブランチ切替の排他書き込み経路（8 段階調停）は `AppOperations` / `MainWindowViewModel` が担当 |
-| 診断ログ出力（#147・設計案） | Diagnostics（AppLog / LogFileWriter） | 通常起動時は未起動（コストゼロ）。CLI 明示有効時のみ有界 Channel（2,048 件・DropWrite）＋単一非同期コンシューマ Task（専用 OS スレッド非占有）でバッチ書込し、終了時に上限 500ms でフラッシュ |
+| 診断ログ出力 | Diagnostics（AppLog / LogFileWriter） | 通常起動時は未起動（コストゼロ）。CLI 明示有効時のみ有界 Channel（2,048 件・DropWrite）＋単一非同期コンシューマ Task（専用 OS スレッド非占有）でバッチ書込し、終了時に上限 500ms でフラッシュ |
 
 ### 2.3 非同期処理の共通原則
 
@@ -576,7 +576,7 @@ sequenceDiagram
 | ディレクトリ | SourceAccess / DirectoryReader | なし |
 | アプリ設定・最近開いた項目 | Settings の Store 群 | アプリ専用データ領域へ保存 |
 | Reading Trail・探索キャッシュ | Settings / Navigation | アプリ専用データ領域へ保存 |
-| 診断ログ（#147・設計案） | なし | CLI 明示指定時のみ Diagnostics がアプリ専用ログ領域または検証済み指定パスへ非同期書込（通常起動時は未生成・本文非記録） |
+| 診断ログ | なし | CLI 明示指定時のみ Diagnostics がアプリ専用ログ領域または検証済み指定パスへ非同期書込（通常起動時は未生成・本文非記録） |
 | Markdown PDF | 表示中の Markdown とローカル参照資源 | 利用者がピッカーで指定した別ファイルへ出力 |
 | Git 作業ツリー | Git の status / diff / log / show 等 | 安全確認済みのブランチ切替のみ |
 
