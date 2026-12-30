@@ -21,7 +21,7 @@
 | [05 中央閲覧領域・各種ビューア](05-main-editor-and-viewers.md) | `SC-0201` コード閲覧・左右 2 ペイン分割、`SC-0202` Markdown 整形プレビュー／画像ライトボックス、`SC-0203` Git Diff ビューア、`SC-0204` 画像ファイルビューア、`SC-0205` ブランチ不在タブオーバーレイ |
 | [06 左ペイン（ファイルツリー／クイックファイルオープン）](06-file-tree-and-quick-open.md) | `SC-0301` ファイルツリー、`SC-0302` クイックファイルオープン |
 | [07 右サイドバー・下部ペイン](07-right-sidebar-and-call-hierarchy.md) | `SC-0401` 共用検索・参照結果パネル、`SC-0402` シンボル一覧パネル、`SC-0403` Markdown 目次パネル、`SC-0404` Reading Trail パネル、`SC-0405` Git 履歴パネル、`SC-0406` コール階層パネル |
-| [08 バー・ポップアップ・ダイアログ・オーバーレイ](08-overlays-and-dialogs.md) | `SC-0501` ファイル内検索バー、`SC-0502` 指定行移動バー、`SC-0503` ローカルブランチ切替ポップアップ（＋detached HEAD 確認ダイアログ）、`SC-0504` 意味解析の設定ダイアログ、`SC-0505` 除外フォルダの設定ダイアログ、`SC-0506` Markdown PDF 印刷プレビューダイアログ、`SC-0507` Reading Trail 確認ダイアログ、`SC-0508` ドラッグ＆ドロップオーバーレイ |
+| [08 バー・ポップアップ・ダイアログ・オーバーレイ](08-overlays-and-dialogs.md) | `SC-0501` ファイル内検索バー、`SC-0502` 指定行移動バー、`SC-0503` ブランチ切替ポップアップ（ローカル／リモート・明示 Fetch・衝突／detached HEAD 確認ダイアログ）、`SC-0504` 意味解析の設定ダイアログ、`SC-0505` 除外フォルダの設定ダイアログ、`SC-0506` Markdown PDF 印刷プレビューダイアログ、`SC-0507` Reading Trail 確認ダイアログ、`SC-0508` ドラッグ＆ドロップオーバーレイ |
 
 ## 2. 画面 ID 体系
 
@@ -58,4 +58,6 @@
 | [14-symbols-panel.png](images/14-symbols-panel.png) | `SC-0402` シンボル一覧パネル |
 | [15-in-file-search.png](images/15-in-file-search.png) | `SC-0501` ファイル内検索バー |
 | [16-reading-trail-and-call-hierarchy.png](images/16-reading-trail-and-call-hierarchy.png) | `SC-0404` Reading Trail（記録中）・`SC-0406` コール階層パネル |
+| [17-git-branch-switcher.png](images/17-git-branch-switcher.png) | `SC-0503` ブランチ切替ポップアップ（リモートタブ表示） |
+| [18-git-remote-conflict-dialog.png](images/18-git-remote-conflict-dialog.png) | `SC-0503` リモートブランチ衝突確認ダイアログ（Case D） |
 | [../screenshot-light.png](../screenshot-light.png) | ライトテーマ全体レイアウト |

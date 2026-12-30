@@ -1590,6 +1590,33 @@
           ]
         }
       ]
+    },
+    {
+      "output": "17-git-branch-switcher.png",
+      "mode": "full",
+      "source": "images/raw/17-git-branch-switcher.png",
+      "badge_radius": 14,
+      "box_width": 2.2,
+      "items": [
+        { "num": 1, "id": "GB-001", "box": [100, 297, 462, 328], "badge": [64, 312.5], "leader": "left" },
+        { "num": 2, "id": "GB-002", "box": [466, 298, 496, 328], "badge": [538, 313], "leader": "right" },
+        { "num": 3, "id": "GB-003", "box": [101, 334, 495, 366.5], "badge": [538, 350.25], "leader": "right" },
+        { "num": 4, "id": "GB-004", "box": [100, 372.5, 233, 406.5], "badge": [64, 389.5], "leader": "left" },
+        { "num": 5, "id": "GB-005", "box": [237, 374.5, 289, 404.5], "badge": [328, 389.5], "leader": "right" },
+        { "num": 6, "id": "GB-006", "box": [391, 378, 497, 401], "badge": [538, 389.5], "leader": "right" },
+        { "num": 7, "id": "GB-008", "box": [98, 420, 498, 680], "badge": [538, 550], "leader": "right" }
+      ]
+    },
+    {
+      "output": "18-git-remote-conflict-dialog.png",
+      "mode": "full",
+      "source": "images/raw/18-git-remote-conflict-dialog.png",
+      "badge_radius": 14,
+      "box_width": 2.2,
+      "items": [
+        { "num": 8, "id": "GB-009", "box": [408, 384.5, 872, 416.5], "badge": [362, 400.5], "leader": "left" },
+        { "num": 9, "id": "GB-010", "box": [498, 427, 874, 463], "badge": [686, 508], "leader": "bottom" }
+      ]
     }
   ]
 }
