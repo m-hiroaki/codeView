@@ -1,8 +1,6 @@
-# 21 Git 連携 Phase 5（リモートブランチ選択・明示 Fetch・ローカル追跡ブランチ Checkout・実装済 #197）
+# 21 Git 連携 Phase 5（リモートブランチ選択・明示 Fetch・ローカル追跡ブランチ Checkout）
 
 [索引](README.md) / 関連：[共通契約・規約](01-contracts.md)、[起動・操作・画面状態](02-runtime-ui.md)、[本文・タブ・表示](04-documents-tabs.md)、[試験・性能評価](08-validation.md)、[Git 連携基盤・Phase 1](09-git.md)、[Git 連携 Phase 4（ローカルブランチ切替）](12-git-branch-switch.md)、[ワークスペースセッション](20-workspace-session.md) / 上位：[基本設計 12 リモートブランチ選択・Fetch・ローカル追跡ブランチ Checkout](../basic-design/12-git-remote-branch-checkout.md)、[基本設計 07 Git 連携（Phase 5）](../basic-design/07-git-integration.md#7-phase-5リモートブランチ一覧明示-fetchローカル追跡ブランチ-checkout197基本設計案)、[アーキテクチャ設計書](../architecture/architecture.md)、[Issue #197](https://github.com/m-hiroaki/codeView/issues/197)
-
-> **状態**：実装済（#197・Stage A〜D 完了・`GIT-21`〜`GIT-28` 検証済）。本書の型名・メソッド署名は実装用の C# 内部設計であり、外部公開 API ではない。
 
 - **Q-05 例外規定の拡張範囲**：
   1. **明示 Fetch 通信例外**：利用者の明示 `[Fetch]` 操作に限り、事前安全検証（名前空間重複・`mirror` / `fetch` refspec［`refs/heads/`→`refs/remotes/<remote>/`］・全スコープ `uploadpack` 検証・repo-local 外部設定禁止・`credential.helper` OS 資格情報ストア allowlist・`GIT_ALLOW_PROTOCOL` 制限・`-c core.askPass=`・`ssh -o BatchMode=yes`・`-c maintenance.auto=false`）を通過した対象リモートへの個別順次 `git fetch` を許可する。
