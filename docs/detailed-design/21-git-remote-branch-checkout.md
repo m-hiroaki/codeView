@@ -284,6 +284,7 @@ git config --null --get-regexp "^credential(\..+)?\.helper$"
        - **macOS**：`osxkeychain`、`manager`、`manager-core`
        - **Windows**：`manager`、`manager-core`、`wincred`
 - 1 件でも違反があれば **`CredentialHelperNotAllowed`** としてブロックし、`Detail` に helper 名（サニタイズ済み）を入れてターミナルでの `git fetch` 実行を案内する。
+- さらに許可名に一致した全 helper について、信頼ディレクトリ（`git --exec-path`・検証済み `git` 親ディレクトリ・OS 既定システム領域）内に実バイナリ（`git-credential-<name>` / Windows は `.exe`）が存在することを確認する（親 `PATH` 先頭の偽バイナリを絶対に使わない）。未存在時は **`CredentialHelperNotAllowed`** でブロックする。
 - 取得失敗・タイムアウト・`Truncated`・パース不正はフェイルクローズでブロックする（将来の明示同意によるカスタム／`store`／`cache` 許可は将来拡張候補）。
 
 ### 4.3 リモート単位の `skipFetchAll`・`mirror`・`fetch` refspec 厳格検証
@@ -309,6 +310,7 @@ git config --null --get-regexp "^credential(\..+)?\.helper$"
      - `<src>` が **`refs/heads/`** で始まること（`refs/tags/`・`refs/notes/`・`refs/pull/`・`HEAD` 等を拒否し、ブランチ以外の参照混入を防止）。
      - `<dst>` が **`refs/remotes/<remote>/`** で始まること（`Ordinal` 一致）。
      - `<src>`・`<dst>` それぞれのワイルドカード `*` の個数が **`0` または `1`** であり、かつ両側の個数が一致すること（`*` が 1 個の場合、`*` を除くプレフィックスがそれぞれ `refs/heads/`・`refs/remotes/<remote>/` 配下に収まること）。
+     - `<src>` の `"refs/heads/"` 以降と `<dst>` の `"refs/remotes/<remote>/"` 以降が **`StringComparison.Ordinal` で完全一致**すること（`+refs/heads/foo:refs/remotes/origin/bar` や `+refs/heads/release/*:refs/remotes/origin/prod/*` 等の rename mapping を拒否し、誤った Upstream 設定を防止）。
      - `<src>`・`<dst>` のいずれにも制御文字・空白・`..`・`@{`・末尾 `/` を含まないこと、`refs/heads/`（`<dst>` 側）や `refs/tags/` を一切指さないこと。
    - 1 件でも上記条件を満たさない場合は **`NonStandardRefspec`** でフェイルクローズブロックする。これにより `--single-branch` 等の正当な制限付き refspec はそのまま維持しつつ、ローカルブランチ／タグへの書込・`--prune` 削除およびタグ・notes の誤混入を完全遮断する。
 
@@ -323,10 +325,12 @@ internal static readonly string[] FetchGlobalSafetyArguments =
     "-c", "gc.auto=0",
     "-c", "maintenance.auto=false",
     "-c", "fetch.writeCommitGraph=false",
-    "-c", "core.askPass=",
-    "-c", "core.sshCommand=ssh -o BatchMode=yes"
+    "-c", "core.askPass="
 ];
-// -c core.hooksPath=<disabledHooksPath> を起動直前に追加付与する
+// 起動直前に以下を追加付与する:
+// -c core.sshCommand=<trustedSsh> -F /dev/null(Win:NUL) -o BatchMode=yes -o ProxyCommand=none -o ProxyJump=none -o PermitLocalCommand=no
+// -c core.hooksPath=<disabledHooksPath>
+// 環境変数 PATH は信頼済みディレクトリのみに上書きし、GIT_EXEC_PATH は検証済み絶対パスのみ再設定する
 // --no-optional-locks / GIT_OPTIONAL_LOCKS=0 および -c credential.helper= は意図的に付与しない
 // 補足: Git 2.23〜2.29 では未知の -c maintenance.auto=false 等は無害に無視されるため分岐不要
 ```
@@ -395,19 +399,26 @@ Stage 5（全処理ドレイン完了後）に実行するリモート追跡ブ�
 - **単一原子的状態による Fetch↔ブランチ切替相互排他（TOCTOU 競合完全排除）**：
   - 相互に別々の bool 値を確認してから個別にロック／CAS する設計は競合するため、`AppOperations` に単一の原子的状態フィールドを置く：
     ```csharp
-    private const int GitExclusiveIdle = 0;
-    private const int GitExclusiveFetching = 1;
-    private const int GitExclusiveSwitching = 2;
-    private int _gitExclusiveState = GitExclusiveIdle;
+    private enum GitExclusiveState
+    {
+        Idle = 0,
+        Fetching = 1,
+        Switching = 2
+    }
 
-    public bool IsRemoteFetchInProgress => Volatile.Read(ref _gitExclusiveState) == GitExclusiveFetching;
-    public bool IsBranchSwitchInProgress => Volatile.Read(ref _gitExclusiveState) == GitExclusiveSwitching;
+    private int _gitExclusiveState = (int)GitExclusiveState.Idle;
+    private GitExclusiveState CurrentGitExclusiveState => (GitExclusiveState)Volatile.Read(ref _gitExclusiveState);
+    private GitExclusiveState CompareExchangeGitExclusiveState(GitExclusiveState target, GitExclusiveState expected) =>
+        (GitExclusiveState)Interlocked.CompareExchange(ref _gitExclusiveState, (int)target, (int)expected);
+
+    public bool IsRemoteFetchInProgress => CurrentGitExclusiveState == GitExclusiveState.Fetching;
+    public bool IsBranchSwitchInProgress => CurrentGitExclusiveState == GitExclusiveState.Switching;
 
     internal bool TryEnterRemoteFetch() =>
-        Interlocked.CompareExchange(ref _gitExclusiveState, GitExclusiveFetching, GitExclusiveIdle) == GitExclusiveIdle;
+        CompareExchangeGitExclusiveState(GitExclusiveState.Fetching, GitExclusiveState.Idle) == GitExclusiveState.Idle;
 
     internal void ExitRemoteFetch() =>
-        Interlocked.CompareExchange(ref _gitExclusiveState, GitExclusiveIdle, GitExclusiveFetching);
+        CompareExchangeGitExclusiveState(GitExclusiveState.Idle, GitExclusiveState.Fetching);
     ```
   - **Checkout 側（Stage 1）**：`var previousState = Interlocked.CompareExchange(ref _gitExclusiveState, GitExclusiveSwitching, GitExclusiveIdle);`
     - `previousState == GitExclusiveFetching` → **`Blocked(RemoteFetchInProgress)`** を返して即拒否。

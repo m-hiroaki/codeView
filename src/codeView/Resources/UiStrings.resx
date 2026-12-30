@@ -1644,6 +1644,9 @@
   <data name="GitBranchFetchBlockedRefspec" xml:space="preserve">
     <value>安全のため Fetch を中止しました（{0} の refspec または mirror 設定が非標準です）。ターミナルで実行してください。</value>
   </data>
+  <data name="GitBranchFetchBlockedTooManyRemotes" xml:space="preserve">
+    <value>設定済みリモートが上限（{0} 件）を超えているため「すべてのリモート」の Fetch を中止しました。個別リモートを選択するかターミナルで実行してください。</value>
+  </data>
   <data name="GitBranchFetchBlockedHelper" xml:space="preserve">
     <value>安全のため Fetch を中止しました（未許可の認証設定・外部設定・uploadpack: {0}）。ターミナルで実行してください。</value>
   </data>
@@ -1662,6 +1665,9 @@
   <data name="GitBranchFetchCancelled" xml:space="preserve">
     <value>Fetch をキャンセルしました。</value>
   </data>
+  <data name="GitBranchFetchCancelledPartial" xml:space="preserve">
+    <value>Fetch を中断しました（成功 {0} / 失敗・中止 {1} / 未実行 {2}）。</value>
+  </data>
   <data name="GitBranchFetchTimedOut" xml:space="preserve">
     <value>Fetch がタイムアウトしたため中断しました（{0}）。</value>
   </data>
@@ -1670,6 +1676,9 @@
   </data>
   <data name="GitBranchFetchSucceededWithSkip" xml:space="preserve">
     <value>リモートブランチ情報を更新しました（成功 {0} / スキップ {1}）。</value>
+  </data>
+  <data name="GitBranchFetchAllSkipped" xml:space="preserve">
+    <value>すべてのリモートが skipFetchAll 設定のためスキップされました（{0} 件）。</value>
   </data>
   <data name="GitBranchFetchPartialSummary" xml:space="preserve">
     <value>Fetch 完了（成功 {0} / スキップ {1} / 失敗・中止 {2}）。</value>

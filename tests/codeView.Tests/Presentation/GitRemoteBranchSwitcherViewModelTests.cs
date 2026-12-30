@@ -518,12 +518,40 @@ public sealed class GitRemoteBranchSwitcherViewModelTests
                 emptyList,
                 WasCancelled: false));
 
+        var (cancelAfterSuccessMsg, cancelAfterSuccessErr) = GitBranchSwitcherViewModel.FormatFetchSummaryMessage(
+            new GitRemoteFetchSummary(
+                [
+                    new GitRemoteFetchItemResult("origin", GitRemoteFetchItemStatus.Succeeded, GitFetchErrorKind.None),
+                    new GitRemoteFetchItemResult("upstream", GitRemoteFetchItemStatus.Cancelled, GitFetchErrorKind.Cancelled)
+                ],
+                emptyList,
+                WasCancelled: true));
+        var (cancelAfterFailureMsg, cancelAfterFailureErr) = GitBranchSwitcherViewModel.FormatFetchSummaryMessage(
+            new GitRemoteFetchSummary(
+                [
+                    new GitRemoteFetchItemResult("bad", GitRemoteFetchItemStatus.Failed, GitFetchErrorKind.NetworkUnreachable),
+                    new GitRemoteFetchItemResult("upstream", GitRemoteFetchItemStatus.Cancelled, GitFetchErrorKind.Cancelled)
+                ],
+                emptyList,
+                WasCancelled: true));
+        var (allSkippedMsg, allSkippedErr) = GitBranchSwitcherViewModel.FormatFetchSummaryMessage(
+            new GitRemoteFetchSummary(
+                [new GitRemoteFetchItemResult("mirror", GitRemoteFetchItemStatus.SkippedSkipFetchAll, GitFetchErrorKind.None)],
+                emptyList,
+                WasCancelled: false));
+
         Assert.Multiple(() =>
         {
             Assert.That(partialErr, Is.True);
             Assert.That(partialMsg, Does.Contain("1"));
             Assert.That(cancelErr, Is.False);
             Assert.That(cancelMsg, Is.EqualTo(UiStrings.GitBranchFetchCancelled));
+            Assert.That(cancelAfterSuccessErr, Is.False);
+            Assert.That(cancelAfterSuccessMsg, Does.Contain("中断").And.Contain("成功 1").And.Contain("未実行 1"));
+            Assert.That(cancelAfterFailureErr, Is.True);
+            Assert.That(cancelAfterFailureMsg, Does.Contain("中断").And.Contain("失敗・中止 1").And.Contain("未実行 1"));
+            Assert.That(allSkippedErr, Is.False);
+            Assert.That(allSkippedMsg, Does.Contain("skipFetchAll").And.Contain("1"));
             Assert.That(okErr, Is.False);
             Assert.That(okMsg, Is.EqualTo(UiStrings.GitBranchFetchSucceeded));
             Assert.That(failErr, Is.True);
@@ -532,6 +560,9 @@ public sealed class GitRemoteBranchSwitcherViewModelTests
             Assert.That(
                 GitBranchSwitcherViewModel.FormatFetchErrorMessage(new GitRemoteFetchItemResult("r", GitRemoteFetchItemStatus.Blocked, GitFetchErrorKind.NamespaceOverlap, "a / a/b")),
                 Does.Contain("a").And.Contain("a/b"));
+            Assert.That(
+                GitBranchSwitcherViewModel.FormatFetchErrorMessage(new GitRemoteFetchItemResult("", GitRemoteFetchItemStatus.Blocked, GitFetchErrorKind.TooManyRemotes, "64")),
+                Does.Contain("64"));
             Assert.That(
                 GitBranchSwitcherViewModel.FormatFetchErrorMessage(new GitRemoteFetchItemResult("r", GitRemoteFetchItemStatus.Blocked, GitFetchErrorKind.MirrorRemoteNotSupported)),
                 Does.Contain("r"));

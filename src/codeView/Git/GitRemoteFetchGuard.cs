@@ -16,7 +16,9 @@ internal sealed record GitFetchGuardOutcome(
 
 internal sealed class GitRemoteFetchGuard(
     IGitProcessRunner runner,
-    bool? isWindows = null)
+    bool? isWindows = null,
+    Func<string, bool>? fileExists = null,
+    Func<string, bool>? directoryExists = null)
 {
     private static readonly Encoding Utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false);
     private static readonly HashSet<string> MacOsAllowedCredentialHelpers = new(StringComparer.OrdinalIgnoreCase)
@@ -34,11 +36,14 @@ internal sealed class GitRemoteFetchGuard(
 
     private readonly IGitProcessRunner _runner = runner ?? throw new ArgumentNullException(nameof(runner));
     private readonly bool _isWindows = isWindows ?? OperatingSystem.IsWindows();
+    private readonly Func<string, bool> _fileExists = fileExists ?? File.Exists;
+    private readonly Func<string, bool> _directoryExists = directoryExists ?? Directory.Exists;
 
     public async Task<GitFetchGuardOutcome> EvaluateGlobalCredentialAndLocalConfigAsync(
         string executable,
         GitRepositoryInfo repo,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? trustedExecPath = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(executable);
         ArgumentNullException.ThrowIfNull(repo);
@@ -104,8 +109,14 @@ internal sealed class GitRemoteFetchGuard(
         if (helpers.ExitKind != GitProcessExitKind.Exited || helpers.ExitCode != 0)
             return GitFetchGuardOutcome.Block(GitFetchErrorKind.CredentialHelperNotAllowed, "config-read");
 
-        if (!TryValidateCredentialHelpers(helpers.StdoutBytes, _isWindows, out var blockedHelper))
+        if (!TryValidateCredentialHelpers(helpers.StdoutBytes, _isWindows, out var blockedHelper, out var allowedHelpers))
             return GitFetchGuardOutcome.Block(GitFetchErrorKind.CredentialHelperNotAllowed, blockedHelper);
+
+        foreach (var helperName in allowedHelpers)
+        {
+            if (!TryResolveTrustedCredentialHelper(helperName, _isWindows, executable, trustedExecPath, _fileExists, _directoryExists, out _))
+                return GitFetchGuardOutcome.Block(GitFetchErrorKind.CredentialHelperNotAllowed, helperName);
+        }
 
         return GitFetchGuardOutcome.Allowed;
     }
@@ -227,9 +238,17 @@ internal sealed class GitRemoteFetchGuard(
         return GitFetchGuardOutcome.Allowed;
     }
 
-    internal static bool TryValidateCredentialHelpers(byte[] stdoutBytes, bool isWindows, out string? blockedDetail)
+    internal static bool TryValidateCredentialHelpers(byte[] stdoutBytes, bool isWindows, out string? blockedDetail) =>
+        TryValidateCredentialHelpers(stdoutBytes, isWindows, out blockedDetail, out _);
+
+    internal static bool TryValidateCredentialHelpers(
+        byte[] stdoutBytes,
+        bool isWindows,
+        out string? blockedDetail,
+        out List<string> allowedHelpers)
     {
         blockedDetail = null;
+        allowedHelpers = [];
         if (!TryParseConfigKeyValueNull(stdoutBytes, out var entries))
         {
             blockedDetail = "config-parse";
@@ -253,6 +272,7 @@ internal sealed class GitRemoteFetchGuard(
         }
 
         var allowlist = isWindows ? WindowsAllowedCredentialHelpers : MacOsAllowedCredentialHelpers;
+        var seenHelpers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (_, values) in effectiveByKey)
         {
             foreach (var rawValue in values)
@@ -279,10 +299,53 @@ internal sealed class GitRemoteFetchGuard(
                     blockedDetail = GitBranchListParser.SanitizeSubject(value, 80);
                     return false;
                 }
+
+                if (seenHelpers.Add(value))
+                    allowedHelpers.Add(value);
             }
         }
 
         return true;
+    }
+
+    internal static bool TryResolveTrustedCredentialHelper(
+        string helperName,
+        bool isWindows,
+        string executablePath,
+        string? trustedExecPath,
+        Func<string, bool>? fileExists,
+        Func<string, bool>? directoryExists,
+        out string? resolvedPath)
+    {
+        resolvedPath = null;
+        if (string.IsNullOrWhiteSpace(helperName))
+            return false;
+
+        var allowlist = isWindows ? WindowsAllowedCredentialHelpers : MacOsAllowedCredentialHelpers;
+        if (!allowlist.Contains(helperName))
+            return false;
+
+        var exists = fileExists ?? File.Exists;
+        var fileName = isWindows ? $"git-credential-{helperName}.exe" : $"git-credential-{helperName}";
+        var trustedDirs = GitFetchProcessRunner.BuildTrustedDirectories(isWindows, executablePath, trustedExecPath, directoryExists);
+
+        foreach (var dir in trustedDirs)
+        {
+            var candidate = Path.Combine(dir, fileName);
+            try
+            {
+                if (exists(candidate))
+                {
+                    resolvedPath = candidate;
+                    return true;
+                }
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        return false;
     }
 
     internal static bool TryValidateFetchRefspecs(byte[] stdoutBytes, string remoteName, out string? invalidSpec)
@@ -339,6 +402,14 @@ internal sealed class GitRemoteFetchGuard(
             if (!IsValidRefspecPattern(src, "refs/heads/", out var srcWildcards)
                 || !IsValidRefspecPattern(dst, expectedDstPrefix, out var dstWildcards)
                 || srcWildcards != dstWildcards)
+            {
+                invalidSpec = spec;
+                return false;
+            }
+
+            var srcSuffix = src["refs/heads/".Length..];
+            var dstSuffix = dst[expectedDstPrefix.Length..];
+            if (!string.Equals(srcSuffix, dstSuffix, StringComparison.Ordinal))
             {
                 invalidSpec = spec;
                 return false;

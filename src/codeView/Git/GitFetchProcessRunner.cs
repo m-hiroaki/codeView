@@ -27,14 +27,163 @@ internal sealed class GitFetchProcessRunner(
         "-c", "gc.auto=0",
         "-c", "maintenance.auto=false",
         "-c", "fetch.writeCommitGraph=false",
-        "-c", "core.askPass=",
-        "-c", "core.sshCommand=ssh -o BatchMode=yes"
+        "-c", "core.askPass="
     ];
 
-    internal static ProcessStartInfo BuildStartInfo(GitFetchProcessRequest request, string disabledHooksPath)
+    internal static IReadOnlyList<string> BuildTrustedDirectories(
+        bool isWindows,
+        string executablePath,
+        string? trustedExecPath,
+        Func<string, bool>? directoryExists = null)
+    {
+        var dirExists = directoryExists ?? Directory.Exists;
+        var seen = new HashSet<string>(isWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        var result = new List<string>();
+
+        void AddIfValid(string? dir, bool checkExists = true)
+        {
+            if (string.IsNullOrWhiteSpace(dir))
+                return;
+            var trimmed = dir.Trim();
+            if (!Path.IsPathRooted(trimmed))
+                return;
+            if (checkExists && !SafeDirectoryExists(dirExists, trimmed))
+                return;
+            if (seen.Add(trimmed))
+                result.Add(trimmed);
+        }
+
+        // 1. Validated git --exec-path (highest priority so git-core built-ins resolve cleanly).
+        AddIfValid(trustedExecPath, checkExists: true);
+
+        // 2. Parent directory of the resolved git executable.
+        if (!string.IsNullOrWhiteSpace(executablePath) && Path.IsPathRooted(executablePath))
+            AddIfValid(Path.GetDirectoryName(executablePath), checkExists: true);
+
+        if (isWindows)
+        {
+            var systemDir = Environment.GetFolderPath(Environment.SpecialFolder.System);
+            AddIfValid(systemDir, checkExists: true);
+            if (!string.IsNullOrWhiteSpace(systemDir))
+                AddIfValid(Path.Combine(systemDir, "OpenSSH"), checkExists: true);
+
+            // Derive Git-for-Windows companion directories from the resolved git.exe root.
+            if (TryFindWindowsGitRoot(executablePath) is { } gitRoot)
+            {
+                AddIfValid(Path.Combine(gitRoot, "mingw64", "bin"), checkExists: true);
+                AddIfValid(Path.Combine(gitRoot, "mingw64", "libexec", "git-core"), checkExists: true);
+                AddIfValid(Path.Combine(gitRoot, "usr", "bin"), checkExists: true);
+                AddIfValid(Path.Combine(gitRoot, "cmd"), checkExists: true);
+            }
+        }
+        else
+        {
+            AddIfValid("/usr/bin", checkExists: true);
+            AddIfValid("/bin", checkExists: true);
+            AddIfValid("/usr/local/share/gcm-core", checkExists: true);
+        }
+
+        return result;
+    }
+
+    internal static string BuildTrustedPath(
+        bool isWindows,
+        string executablePath,
+        string? trustedExecPath,
+        Func<string, bool>? directoryExists = null)
+    {
+        var dirs = BuildTrustedDirectories(isWindows, executablePath, trustedExecPath, directoryExists);
+        var separator = isWindows ? ";" : ":";
+        return dirs.Count > 0
+            ? string.Join(separator, dirs)
+            : isWindows
+                ? Environment.GetFolderPath(Environment.SpecialFolder.System)
+                : "/usr/bin:/bin";
+    }
+
+    internal static string BuildTrustedSshCommand(
+        bool isWindows,
+        string executablePath,
+        Func<string, bool>? fileExists = null)
+    {
+        var exists = fileExists ?? File.Exists;
+        string sshPath;
+        if (isWindows)
+        {
+            var systemDir = Environment.GetFolderPath(Environment.SpecialFolder.System);
+            var systemOpenSsh = !string.IsNullOrWhiteSpace(systemDir)
+                ? Path.Combine(systemDir, "OpenSSH", "ssh.exe")
+                : null;
+            var gitBundledSsh = TryFindWindowsGitRoot(executablePath) is { } gitRoot
+                ? Path.Combine(gitRoot, "usr", "bin", "ssh.exe")
+                : null;
+
+            if (systemOpenSsh is not null && SafeFileExists(exists, systemOpenSsh))
+                sshPath = systemOpenSsh;
+            else if (gitBundledSsh is not null && SafeFileExists(exists, gitBundledSsh))
+                sshPath = gitBundledSsh;
+            else
+                sshPath = "ssh.exe";
+        }
+        else
+        {
+            sshPath = "/usr/bin/ssh";
+        }
+
+        var nullConfig = isWindows ? "NUL" : "/dev/null";
+        var quotedSsh = sshPath.Contains(' ') ? $"\"{sshPath}\"" : sshPath;
+        return $"{quotedSsh} -F {nullConfig} -o BatchMode=yes -o ProxyCommand=none -o ProxyJump=none -o PermitLocalCommand=no";
+    }
+
+    private static string? TryFindWindowsGitRoot(string executablePath)
+    {
+        if (string.IsNullOrWhiteSpace(executablePath))
+            return null;
+        var dir = Path.GetDirectoryName(executablePath);
+        if (string.IsNullOrWhiteSpace(dir))
+            return null;
+
+        var leaf = Path.GetFileName(dir);
+        if (leaf.Equals("cmd", StringComparison.OrdinalIgnoreCase)
+            || leaf.Equals("bin", StringComparison.OrdinalIgnoreCase))
+        {
+            var parent = Path.GetDirectoryName(dir);
+            if (!string.IsNullOrWhiteSpace(parent))
+            {
+                if (Path.GetFileName(parent).Equals("mingw64", StringComparison.OrdinalIgnoreCase))
+                    return Path.GetDirectoryName(parent) ?? parent;
+                return parent;
+            }
+        }
+
+        return dir;
+    }
+
+    private static bool SafeFileExists(Func<string, bool> fileExists, string path)
+    {
+        try { return fileExists(path); }
+        catch (Exception) { return false; }
+    }
+
+    private static bool SafeDirectoryExists(Func<string, bool> dirExists, string path)
+    {
+        try { return dirExists(path); }
+        catch (Exception) { return false; }
+    }
+
+    internal static ProcessStartInfo BuildStartInfo(
+        GitFetchProcessRequest request,
+        string disabledHooksPath,
+        bool? isWindows = null,
+        Func<string, bool>? fileExists = null,
+        Func<string, bool>? directoryExists = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentException.ThrowIfNullOrWhiteSpace(disabledHooksPath);
+
+        var windows = isWindows ?? OperatingSystem.IsWindows();
+        var trustedSshCommand = BuildTrustedSshCommand(windows, request.ExecutablePath, fileExists);
+        var trustedPath = BuildTrustedPath(windows, request.ExecutablePath, request.TrustedExecPath, directoryExists);
 
         var startInfo = new ProcessStartInfo
         {
@@ -51,6 +200,8 @@ internal sealed class GitFetchProcessRunner(
         foreach (var globalArg in FetchGlobalSafetyArguments)
             startInfo.ArgumentList.Add(globalArg);
         startInfo.ArgumentList.Add("-c");
+        startInfo.ArgumentList.Add($"core.sshCommand={trustedSshCommand}");
+        startInfo.ArgumentList.Add("-c");
         startInfo.ArgumentList.Add($"core.hooksPath={disabledHooksPath}");
         foreach (var arg in request.Arguments)
             startInfo.ArgumentList.Add(arg);
@@ -58,7 +209,12 @@ internal sealed class GitFetchProcessRunner(
         foreach (var stripped in GitProcessRunner.StrippedEnvironmentVariables)
             startInfo.Environment.Remove(stripped);
         startInfo.Environment.Remove("GIT_OPTIONAL_LOCKS");
+        startInfo.Environment.Remove("GIT_EXEC_PATH");
 
+        if (!string.IsNullOrWhiteSpace(request.TrustedExecPath) && Path.IsPathRooted(request.TrustedExecPath))
+            startInfo.Environment["GIT_EXEC_PATH"] = request.TrustedExecPath;
+
+        startInfo.Environment["PATH"] = trustedPath;
         startInfo.Environment["GIT_TERMINAL_PROMPT"] = "0";
         startInfo.Environment["SSH_ASKPASS_REQUIRE"] = "never";
         startInfo.Environment["GIT_PAGER"] = "cat";
@@ -80,7 +236,7 @@ internal sealed class GitFetchProcessRunner(
             if (!GitWriteProcessRunner.TryAcquireDisabledHooksHandle(_isWindows, _windowsSentinelPath, out var disabledHooksPath, out lockHandle))
                 return new GitFetchProcessResult(GitFetchProcessExitKind.HooksPathPreparationFailed, -1, "", "");
 
-            var startInfo = BuildStartInfo(request, disabledHooksPath);
+            var startInfo = BuildStartInfo(request, disabledHooksPath, _isWindows);
             using var process = new Process { StartInfo = startInfo };
             try
             {

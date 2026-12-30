@@ -1010,6 +1010,16 @@ internal sealed class GitBranchSwitcherViewModel : INotifyPropertyChanged, IDisp
         if (summary.Items.Count == 0)
             return ("", false);
 
+        if (summary.WasCancelled && (summary.SucceededCount > 0 || summary.FailedOrBlockedCount > 0))
+        {
+            return (string.Format(
+                CultureInfo.CurrentCulture,
+                UiStrings.GitBranchFetchCancelledPartial,
+                summary.SucceededCount,
+                summary.FailedOrBlockedCount,
+                summary.CancelledCount), summary.FailedOrBlockedCount > 0);
+        }
+
         if (summary.IsPartialSuccess)
         {
             return (string.Format(
@@ -1020,14 +1030,14 @@ internal sealed class GitBranchSwitcherViewModel : INotifyPropertyChanged, IDisp
                 summary.FailedOrBlockedCount), true);
         }
 
-        if (summary.WasCancelled && summary.SucceededCount == 0)
-            return (UiStrings.GitBranchFetchCancelled, false);
-
         if (summary.FailedOrBlockedCount > 0)
         {
             var firstFailure = summary.Items.First(static i => i.Status is GitRemoteFetchItemStatus.Failed or GitRemoteFetchItemStatus.Blocked);
             return (FormatFetchErrorMessage(firstFailure), true);
         }
+
+        if (summary.WasCancelled)
+            return (UiStrings.GitBranchFetchCancelled, false);
 
         if (summary.SkippedCount > 0 && summary.SucceededCount > 0)
         {
@@ -1041,6 +1051,14 @@ internal sealed class GitBranchSwitcherViewModel : INotifyPropertyChanged, IDisp
         if (summary.SucceededCount > 0)
             return (UiStrings.GitBranchFetchSucceeded, false);
 
+        if (summary.SkippedCount > 0)
+        {
+            return (string.Format(
+                CultureInfo.CurrentCulture,
+                UiStrings.GitBranchFetchAllSkipped,
+                summary.SkippedCount), false);
+        }
+
         return (UiStrings.GitBranchFetchCancelled, false);
     }
 
@@ -1051,6 +1069,10 @@ internal sealed class GitBranchSwitcherViewModel : INotifyPropertyChanged, IDisp
             UiStrings.GitBranchRemoteNamespaceOverlap,
             item.Detail?.Split(" / ").FirstOrDefault() ?? item.RemoteName,
             item.Detail?.Split(" / ").LastOrDefault() ?? ""),
+        GitFetchErrorKind.TooManyRemotes => string.Format(
+            CultureInfo.CurrentCulture,
+            UiStrings.GitBranchFetchBlockedTooManyRemotes,
+            item.Detail ?? GitLimits.MaxConfiguredRemotes.ToString(CultureInfo.InvariantCulture)),
         GitFetchErrorKind.NonStandardRefspec or GitFetchErrorKind.MirrorRemoteNotSupported => string.Format(
             CultureInfo.CurrentCulture, UiStrings.GitBranchFetchBlockedRefspec, item.RemoteName),
         GitFetchErrorKind.LocalExternalConfigBlocked

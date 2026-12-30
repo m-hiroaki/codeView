@@ -612,7 +612,8 @@ internal sealed record GitFetchProcessRequest(
     IReadOnlyList<string> Arguments,
     TimeSpan Timeout,
     int MaxStdoutBytes,
-    int MaxStderrBytes);
+    int MaxStderrBytes,
+    string? TrustedExecPath = null);
 
 internal enum GitFetchProcessExitKind
 {
@@ -636,6 +637,7 @@ internal enum GitFetchErrorKind
     None,
     InvalidRemoteName,
     NamespaceOverlap,
+    TooManyRemotes,
     NonStandardRefspec,
     MirrorRemoteNotSupported,
     LocalExternalConfigBlocked,
@@ -674,6 +676,7 @@ internal sealed record GitRemoteFetchSummary(
     public int SucceededCount => Items.Count(static i => i.Status == GitRemoteFetchItemStatus.Succeeded);
     public int SkippedCount => Items.Count(static i => i.Status == GitRemoteFetchItemStatus.SkippedSkipFetchAll);
     public int FailedOrBlockedCount => Items.Count(static i => i.Status is GitRemoteFetchItemStatus.Failed or GitRemoteFetchItemStatus.Blocked);
+    public int CancelledCount => Items.Count(static i => i.Status == GitRemoteFetchItemStatus.Cancelled);
     public bool IsPartialSuccess => SucceededCount > 0 && FailedOrBlockedCount > 0;
 }
 

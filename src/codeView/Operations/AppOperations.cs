@@ -66,11 +66,20 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         public int Waiters = 1;
         public Task<(SyntaxHighlighting? Highlighting, string Status)> Task { get; set; } = null!;
     }
-    private const int GitExclusiveIdle = 0;
-    private const int GitExclusiveFetching = 1;
-    private const int GitExclusiveSwitching = 2;
+    private enum GitExclusiveState
+    {
+        Idle = 0,
+        Fetching = 1,
+        Switching = 2
+    }
+
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
-    private int _gitExclusiveState = GitExclusiveIdle;
+    private int _gitExclusiveState = (int)GitExclusiveState.Idle;
+
+    private GitExclusiveState CurrentGitExclusiveState => (GitExclusiveState)Volatile.Read(ref _gitExclusiveState);
+
+    private GitExclusiveState CompareExchangeGitExclusiveState(GitExclusiveState target, GitExclusiveState expected) =>
+        (GitExclusiveState)Interlocked.CompareExchange(ref _gitExclusiveState, (int)target, (int)expected);
     private Task _activeGitWriteWork = Task.CompletedTask;
     private GitOperationsCoordinator? _gitOperations;
     private SyntaxGrammarCache? _grammarCache;
@@ -466,16 +475,16 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
     public WorkspaceState? Workspace { get; private set; }
     public long WorkspaceSearchEpoch => _workspaceSearchEpoch.Current;
     public Task PendingTreeWork => Task.WhenAll(_retiredTreeWork.Append(Workspace?.Tree?.PendingWork ?? Task.CompletedTask));
-    public bool IsBranchSwitchInProgress => Volatile.Read(ref _gitExclusiveState) == GitExclusiveSwitching;
-    public bool IsRemoteFetchInProgress => Volatile.Read(ref _gitExclusiveState) == GitExclusiveFetching;
+    public bool IsBranchSwitchInProgress => CurrentGitExclusiveState == GitExclusiveState.Switching;
+    public bool IsRemoteFetchInProgress => CurrentGitExclusiveState == GitExclusiveState.Fetching;
     public Task PendingGitWriteWork => _activeGitWriteWork;
     public Task PendingGitWork => _gitOperations?.PendingWork ?? Task.CompletedTask;
 
     internal bool TryEnterRemoteFetch() =>
-        Interlocked.CompareExchange(ref _gitExclusiveState, GitExclusiveFetching, GitExclusiveIdle) == GitExclusiveIdle;
+        CompareExchangeGitExclusiveState(GitExclusiveState.Fetching, GitExclusiveState.Idle) == GitExclusiveState.Idle;
 
     internal void ExitRemoteFetch() =>
-        Interlocked.CompareExchange(ref _gitExclusiveState, GitExclusiveIdle, GitExclusiveFetching);
+        CompareExchangeGitExclusiveState(GitExclusiveState.Idle, GitExclusiveState.Fetching);
 
     private GitOperationsCoordinator GitOperations => _gitOperations ??= new(
         reader,
@@ -826,8 +835,8 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         var targetBranchName = request.TargetBranchName;
 
         // Stage 1: acquire single atomic exclusive state (Idle -> Switching)
-        var previousState = Interlocked.CompareExchange(ref _gitExclusiveState, GitExclusiveSwitching, GitExclusiveIdle);
-        if (previousState == GitExclusiveFetching)
+        var previousState = CompareExchangeGitExclusiveState(GitExclusiveState.Switching, GitExclusiveState.Idle);
+        if (previousState == GitExclusiveState.Fetching)
         {
             return new GitBranchSwitchResult(
                 GitBranchSwitchStatus.Blocked,
@@ -839,7 +848,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
                 UpdatedSnapshot: null,
                 HasIndexLock: false);
         }
-        if (previousState != GitExclusiveIdle)
+        if (previousState != GitExclusiveState.Idle)
         {
             return new GitBranchSwitchResult(
                 GitBranchSwitchStatus.Cancelled,
@@ -1118,7 +1127,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
                 pausedTree?.SetIntakePaused(false);
                 _tabs?.SetIntakePaused(false);
             }
-            Interlocked.CompareExchange(ref _gitExclusiveState, GitExclusiveIdle, GitExclusiveSwitching);
+            CompareExchangeGitExclusiveState(GitExclusiveState.Idle, GitExclusiveState.Switching);
         }
     }
 
@@ -1164,7 +1173,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
             {
                 pausedTree?.SetIntakePaused(false);
                 _tabs?.SetIntakePaused(false);
-                Interlocked.CompareExchange(ref _gitExclusiveState, GitExclusiveIdle, GitExclusiveSwitching);
+                CompareExchangeGitExclusiveState(GitExclusiveState.Idle, GitExclusiveState.Switching);
                 pauseApplied = false;
             }
         }

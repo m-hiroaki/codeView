@@ -1213,6 +1213,41 @@ internal sealed class GitClient
         }
     }
 
+    private async Task<string?> ProbeGitExecPathAsync(string executable, string workingDirectory, CancellationToken ct)
+    {
+        try
+        {
+            var result = await _runner.RunAsync(
+                new GitProcessRequest(
+                    executable,
+                    workingDirectory,
+                    ["--exec-path"],
+                    GitLimits.ProbeTimeout,
+                    GitLimits.MaxFetchGuardStdoutBytes,
+                    GitLimits.StderrMaxBytes),
+                ct).ConfigureAwait(false);
+
+            if (result.ExitKind == GitProcessExitKind.Cancelled)
+                throw new OperationCanceledException(ct);
+
+            if (result.ExitKind != GitProcessExitKind.Exited || result.ExitCode != 0)
+                return null;
+
+            var path = result.Stdout.Trim();
+            return path.Length > 0 && Path.IsPathRooted(path) && !path.Any(char.IsControl)
+                ? path
+                : null;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
     public async Task<GitRemoteFetchSummary> ExecuteRemoteFetchAsync(
         GitWorkspaceSnapshot snapshot,
         string? selectedRemoteFilter,
@@ -1282,6 +1317,15 @@ internal sealed class GitClient
                 }
                 targets = [selectedRemoteFilter!];
             }
+            else if (remoteList.IsTruncated)
+            {
+                items.Add(new GitRemoteFetchItemResult(
+                    "",
+                    GitRemoteFetchItemStatus.Blocked,
+                    GitFetchErrorKind.TooManyRemotes,
+                    GitLimits.MaxConfiguredRemotes.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+                return new GitRemoteFetchSummary(items, await SafeResyncRemoteBranchesAsync(snapshot, selectedRemoteFilter, resyncCt).ConfigureAwait(false), WasCancelled: false);
+            }
             else
             {
                 targets = remoteList.Remotes;
@@ -1292,8 +1336,10 @@ internal sealed class GitClient
                 return new GitRemoteFetchSummary(items, await SafeResyncRemoteBranchesAsync(snapshot, selectedRemoteFilter, resyncCt).ConfigureAwait(false), WasCancelled: false);
             }
 
+            var trustedExecPath = await ProbeGitExecPathAsync(executable, repo.RepoRootPath, ct).ConfigureAwait(false);
+
             // Global/local external command & credential.helper validation once per fetch session.
-            var globalGuard = await _fetchGuard.EvaluateGlobalCredentialAndLocalConfigAsync(executable, repo, ct).ConfigureAwait(false);
+            var globalGuard = await _fetchGuard.EvaluateGlobalCredentialAndLocalConfigAsync(executable, repo, ct, trustedExecPath).ConfigureAwait(false);
             if (!globalGuard.IsAllowed)
             {
                 foreach (var remote in targets)
@@ -1355,7 +1401,8 @@ internal sealed class GitClient
                         args,
                         GitLimits.RemoteFetchTimeout,
                         GitLimits.MaxFetchStdoutBytes,
-                        GitLimits.StderrMaxBytes),
+                        GitLimits.StderrMaxBytes,
+                        trustedExecPath),
                     ct).ConfigureAwait(false);
 
                 switch (fetchResult.ExitKind)

@@ -253,7 +253,7 @@ internal static class GitBranchListParser
                 remoteList.Overlaps,
                 [],
                 lastFetchAtUtc,
-                IsTruncated: false,
+                IsTruncated: remoteList.IsTruncated,
                 IsVersionUnsupported: false,
                 version);
         }
@@ -282,7 +282,7 @@ internal static class GitBranchListParser
         {
             return wasStreamTruncated
                 ? GitRemoteBranchListResult.Failed(version)
-                : new GitRemoteBranchListResult(GitFetchState.Complete, remoteList.Remotes, [], [], lastFetchAtUtc, IsTruncated: false, IsVersionUnsupported: false, version);
+                : new GitRemoteBranchListResult(GitFetchState.Complete, remoteList.Remotes, [], [], lastFetchAtUtc, IsTruncated: remoteList.IsTruncated, IsVersionUnsupported: false, version);
         }
 
         var remotePrefixes = remoteList.Remotes
@@ -291,7 +291,7 @@ internal static class GitBranchListParser
 
         var span = stdoutBytes.AsSpan();
         var branches = new List<GitRemoteBranchEntry>();
-        var isTruncated = false;
+        var isTruncated = remoteList.IsTruncated;
         var pos = 0;
 
         while (pos < span.Length)

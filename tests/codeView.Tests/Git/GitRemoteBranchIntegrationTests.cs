@@ -15,6 +15,8 @@ internal sealed class GitRemoteBranchIntegrationTests
     private string _gitExe = null!;
     private string? _originalGlobalConfig;
     private string? _originalNoSystem;
+    private string? _originalPath;
+    private string? _originalGitSshCommand;
 
     [SetUp]
     public async Task SetUp()
@@ -27,6 +29,8 @@ internal sealed class GitRemoteBranchIntegrationTests
         Directory.CreateDirectory(_root);
         _originalGlobalConfig = Environment.GetEnvironmentVariable("GIT_CONFIG_GLOBAL");
         _originalNoSystem = Environment.GetEnvironmentVariable("GIT_CONFIG_NOSYSTEM");
+        _originalPath = Environment.GetEnvironmentVariable("PATH");
+        _originalGitSshCommand = Environment.GetEnvironmentVariable("GIT_SSH_COMMAND");
 
         var version = await new GitClient().ProbeGitVersionAsync(_gitExe, _root, CancellationToken.None);
         if (version is null || !version.Value.SupportsSwitch)
@@ -38,6 +42,8 @@ internal sealed class GitRemoteBranchIntegrationTests
     {
         Environment.SetEnvironmentVariable("GIT_CONFIG_GLOBAL", _originalGlobalConfig);
         Environment.SetEnvironmentVariable("GIT_CONFIG_NOSYSTEM", _originalNoSystem);
+        Environment.SetEnvironmentVariable("PATH", _originalPath);
+        Environment.SetEnvironmentVariable("GIT_SSH_COMMAND", _originalGitSshCommand);
 
         if (Directory.Exists(_root))
         {
@@ -240,12 +246,14 @@ internal sealed class GitRemoteBranchIntegrationTests
         });
         RunGit(workDir, "config", "--unset", "remote.origin.mirror");
 
-        // 2. Non-standard refspecs (heads overwrite, tags->remotes, notes->remotes)
+        // 2. Non-standard refspecs (heads overwrite, tags->remotes, notes->remotes, mismatched suffixes)
         foreach (var badSpec in new[]
                  {
                      "+refs/heads/*:refs/heads/*",
                      "+refs/tags/*:refs/remotes/origin/*",
-                     "+refs/notes/*:refs/remotes/origin/*"
+                     "+refs/notes/*:refs/remotes/origin/*",
+                     "+refs/heads/foo:refs/remotes/origin/bar",
+                     "+refs/heads/release/*:refs/remotes/origin/prod/*"
                  })
         {
             RunGit(workDir, "config", "--replace-all", "remote.origin.fetch", badSpec);
@@ -428,7 +436,77 @@ internal sealed class GitRemoteBranchIntegrationTests
 
         // 4. Missing remote branch
         var missingRes = await ops.CheckoutRemoteBranchAsync(ws, new GitRemoteCheckoutTarget("origin", "does-not-exist", "does-not-exist"));
-        Assert.That(missingRes.BlockReason, Is.EqualTo(GitBranchSwitchBlockReason.RemoteBranchNotFound));
+        Assert.Multiple(() =>
+        {
+            Assert.That(missingRes.BlockReason, Is.EqualTo(GitBranchSwitchBlockReason.RemoteBranchNotFound));
+        });
+    }
+
+    [Test]
+    public async Task FetchBlocksSshProxyCommandAndFakeSshAndFakeCredentialHelperOnPath()
+    {
+        if (OperatingSystem.IsWindows())
+            Assert.Ignore("POSIX shell-script shim test runs on macOS/Linux.");
+
+        var (_, workDir) = CreateRepoWithBareRemote("path-hijack");
+        var fakeBinDir = Path.Combine(_root, "fake-bin");
+        Directory.CreateDirectory(fakeBinDir);
+
+        var proxyMarker = Path.Combine(_root, "proxy-cmd-ran.txt");
+        var fakeSshMarker = Path.Combine(_root, "fake-ssh-ran.txt");
+        var fakeHelperMarker = Path.Combine(_root, "fake-helper-ran.txt");
+
+        var sshConfig = Path.Combine(_root, "ssh_config");
+        File.WriteAllText(sshConfig, $"Host *\n  ProxyCommand sh -c 'echo ran > \"{proxyMarker}\"; exit 1'\n");
+
+        var fakeSsh = Path.Combine(fakeBinDir, "ssh");
+        File.WriteAllText(fakeSsh, $"#!/bin/sh\necho ran > \"{fakeSshMarker}\"\nexit 1\n");
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(fakeSsh, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+        foreach (var helperName in new[] { "git-credential-manager", "git-credential-osxkeychain" })
+        {
+            var fakeHelper = Path.Combine(fakeBinDir, helperName);
+            File.WriteAllText(fakeHelper, $"#!/bin/sh\necho ran > \"{fakeHelperMarker}\"\nexit 1\n");
+            if (!OperatingSystem.IsWindows())
+                File.SetUnixFileMode(fakeHelper, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        // Put ProxyCommand via GIT_SSH_COMMAND & global core.sshCommand, plus fake ssh/helpers first on PATH.
+        var globalConfig = Path.Combine(_root, "hijack-global.gitconfig");
+        File.WriteAllText(globalConfig, $"[core]\n\tsshCommand = ssh -F \"{sshConfig}\"\n[credential]\n\thelper = manager\n");
+        Environment.SetEnvironmentVariable("GIT_CONFIG_NOSYSTEM", "1");
+        Environment.SetEnvironmentVariable("GIT_CONFIG_GLOBAL", globalConfig);
+        Environment.SetEnvironmentVariable("GIT_SSH_COMMAND", $"ssh -F \"{sshConfig}\"");
+        Environment.SetEnvironmentVariable("PATH", $"{fakeBinDir}:{_originalPath}");
+
+        RunGit(workDir, "remote", "add", "sshtest", "ssh://127.0.0.1:1/nonexistent.git");
+
+        using var ops = CreateOps();
+        var ws = await OpenWorkspaceAsync(ops, workDir);
+
+        // Even with fake helper prepended to PATH, Guard must reject untrusted/missing helper
+        // OR if real helper exists in trusted dirs, runner's sanitized PATH prevents fake helper execution.
+        var res = await ops.FetchRemotesAsync(ws, "sshtest");
+        Assert.Multiple(() =>
+        {
+            Assert.That(res, Is.Not.Null);
+            Assert.That(res!.SucceededCount, Is.Zero);
+            Assert.That(File.Exists(proxyMarker), Is.False, "SSH ProxyCommand must NEVER execute");
+            Assert.That(File.Exists(fakeSshMarker), Is.False, "Fake ssh on PATH must NEVER execute");
+            Assert.That(File.Exists(fakeHelperMarker), Is.False, "Fake credential helper on PATH must NEVER execute");
+        });
+
+        // Also test SSH directly with empty credential.helper to ensure core.sshCommand=-F /dev/null blocks ProxyCommand & fake ssh.
+        File.WriteAllText(globalConfig, $"[core]\n\tsshCommand = ssh -F \"{sshConfig}\"\n");
+        var sshRes = await ops.FetchRemotesAsync(ws, "sshtest");
+        Assert.Multiple(() =>
+        {
+            Assert.That(sshRes, Is.Not.Null);
+            Assert.That(sshRes!.Items[0].Status, Is.EqualTo(GitRemoteFetchItemStatus.Failed));
+            Assert.That(File.Exists(proxyMarker), Is.False, "SSH ProxyCommand must NEVER execute");
+            Assert.That(File.Exists(fakeSshMarker), Is.False, "Fake ssh on PATH must NEVER execute");
+        });
     }
 
     private (string BareDir, string WorkDir) CreateRepoWithBareRemote(string name)

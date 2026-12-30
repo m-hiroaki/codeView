@@ -196,6 +196,8 @@ internal sealed class GitRemoteBranchUnitTests
         Assert.That(GitRemoteFetchGuard.TryValidateFetchRefspecs(
             Encoding.UTF8.GetBytes("+refs/heads/main:refs/remotes/origin/main\0"), "origin", out _), Is.True);
         Assert.That(GitRemoteFetchGuard.TryValidateFetchRefspecs(
+            Encoding.UTF8.GetBytes("+refs/heads/release/*:refs/remotes/origin/release/*\0"), "origin", out _), Is.True);
+        Assert.That(GitRemoteFetchGuard.TryValidateFetchRefspecs(
             Encoding.UTF8.GetBytes("+refs/heads/*:refs/remotes/origin/*\0^refs/heads/tmp/*\0"), "origin", out _), Is.True);
 
         foreach (var bad in new[]
@@ -209,6 +211,8 @@ internal sealed class GitRemoteBranchUnitTests
             "+refs/heads/*:refs/remotes/origin/main",
             "+refs/heads/*/*:refs/remotes/origin/*/*",
             "+refs/heads/../heads/*:refs/remotes/origin/*",
+            "+refs/heads/foo:refs/remotes/origin/bar",
+            "+refs/heads/release/*:refs/remotes/origin/prod/*",
             "^refs/tags/*"
         })
         {
@@ -270,40 +274,149 @@ internal sealed class GitRemoteBranchUnitTests
         });
     }
 
+    [Test]
+    public async Task RemoteFetchGuardRejectsHelperMissingFromTrustedDirsAndAcceptsTrustedBinary()
+    {
+        var repo = MakeRepo();
+        var runner = new ScriptedProcessRunner((req, _) =>
+        {
+            if (req.Arguments.Contains("--local"))
+                return new(GitProcessExitKind.Exited, 1, [], "");
+            return new(GitProcessExitKind.Exited, 0, Encoding.UTF8.GetBytes("credential.helper\nmanager\0"), "");
+        });
+
+        var trustedExecPath = "/opt/git/libexec/git-core";
+        var missingGuard = new GitRemoteFetchGuard(
+            runner,
+            isWindows: false,
+            fileExists: p => p == "/tmp/fake-path/git-credential-manager",
+            directoryExists: d => d == trustedExecPath || d == "/usr/bin" || d == "/bin");
+        var missingOutcome = await missingGuard.EvaluateGlobalCredentialAndLocalConfigAsync("/opt/git/bin/git", repo, CancellationToken.None, trustedExecPath);
+
+        var trustedGuard = new GitRemoteFetchGuard(
+            runner,
+            isWindows: false,
+            fileExists: p => p == Path.Combine(trustedExecPath, "git-credential-manager"),
+            directoryExists: d => d == trustedExecPath || d == "/usr/bin" || d == "/bin");
+        var trustedOutcome = await trustedGuard.EvaluateGlobalCredentialAndLocalConfigAsync("/opt/git/bin/git", repo, CancellationToken.None, trustedExecPath);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(missingOutcome.IsAllowed, Is.False);
+            Assert.That(missingOutcome.ErrorKind, Is.EqualTo(GitFetchErrorKind.CredentialHelperNotAllowed));
+            Assert.That(trustedOutcome.IsAllowed, Is.True);
+        });
+    }
+
+    [Test]
+    public async Task TooManyRemotesPropagatesIsTruncatedAndBlocksAllRemotesFetch()
+    {
+        var remoteNames = Enumerable.Range(1, GitLimits.MaxConfiguredRemotes + 1).Select(i => $"r{i:D2}").ToArray();
+        var remoteStdout = string.Join('\n', remoteNames) + "\n";
+        var parsedRemotes = GitBranchListParser.ParseRemotes(remoteStdout, GitProcessExitKind.Exited, 0, new GitVersionInfo(2, 45, 0, "2.45.0"));
+        var parsedBranches = GitBranchListParser.ParseRemoteBranches(
+            Encoding.UTF8.GetBytes("refs/remotes/r01/main\0\0abc\01700000000\0msg\0\n"),
+            GitProcessExitKind.Exited,
+            0,
+            parsedRemotes,
+            null,
+            new GitVersionInfo(2, 45, 0, "2.45.0"));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(parsedRemotes.IsTruncated, Is.True);
+            Assert.That(parsedRemotes.Remotes, Has.Count.EqualTo(GitLimits.MaxConfiguredRemotes));
+            Assert.That(parsedBranches.IsTruncated, Is.True);
+        });
+
+        var runner = new ScriptedProcessRunner((req, _) =>
+        {
+            if (req.Arguments.SequenceEqual(["--version"]))
+                return new(GitProcessExitKind.Exited, 0, Encoding.UTF8.GetBytes("git version 2.45.0\n"), "");
+            if (req.Arguments.SequenceEqual(["remote"]))
+                return new(GitProcessExitKind.Exited, 0, Encoding.UTF8.GetBytes(remoteStdout), "");
+            if (req.Arguments.Contains("FETCH_HEAD"))
+                return new(GitProcessExitKind.Exited, 1, [], "");
+            if (req.Arguments[0] == "for-each-ref")
+                return new(GitProcessExitKind.Exited, 0, Encoding.UTF8.GetBytes("refs/remotes/r01/main\0\0abc\01700000000\0msg\0\n"), "");
+            return new(GitProcessExitKind.Exited, 1, [], "");
+        });
+
+        var fetchRunner = new FakeFetchRunner((_, _) =>
+            throw new AssertionException("Fetch must not run when all-remotes exceeds configured limit."));
+        var client = new GitClient(
+            resolver: new GitExecutableResolver(isMacOS: true, isWindows: false, fileExists: _ => true, isExecutable: _ => true, configuredPath: "/opt/homebrew/bin/git"),
+            runner: runner,
+            fetchRunner: fetchRunner);
+
+        var snapshot = new GitWorkspaceSnapshot(1, GitFetchState.Complete, MakeRepo(), DateTimeOffset.UtcNow, new Dictionary<string, GitFileStatus>(), null, new HashSet<string>(), null, 0);
+        var summary = await client.ExecuteRemoteFetchAsync(snapshot, null, null, CancellationToken.None);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(summary.Items, Has.Count.EqualTo(1));
+            Assert.That(summary.Items[0].Status, Is.EqualTo(GitRemoteFetchItemStatus.Blocked));
+            Assert.That(summary.Items[0].ErrorKind, Is.EqualTo(GitFetchErrorKind.TooManyRemotes));
+            Assert.That(summary.RefreshedList.IsTruncated, Is.True);
+        });
+    }
+
     // --- GIT-23: GitFetchProcessRunner safety args, env, atomic gating & truncation separation ---
 
     [Test]
     public void FetchRunnerStartInfoSetsAllSafetyGuardsAndOmitsOptionalLocksAndCredentialOverride()
     {
         var req = new GitFetchProcessRequest(
-            "git",
+            "/opt/homebrew/bin/git",
             "/repo",
             ["fetch", "--atomic", "--prune", "--no-tags", "--no-recurse-submodules", "--upload-pack=git-upload-pack", "--", "origin"],
             GitLimits.RemoteFetchTimeout,
             GitLimits.MaxFetchStdoutBytes,
-            GitLimits.StderrMaxBytes);
+            GitLimits.StderrMaxBytes,
+            TrustedExecPath: "/opt/homebrew/libexec/git-core");
 
-        var psi = GitFetchProcessRunner.BuildStartInfo(req, "/dev/null");
-        var args = psi.ArgumentList.ToArray();
-
-        Assert.Multiple(() =>
+        var originalPath = Environment.GetEnvironmentVariable("PATH");
+        Environment.SetEnvironmentVariable("PATH", "/tmp/untrusted-bin:" + (originalPath ?? ""));
+        try
         {
-            Assert.That(args, Does.Contain("--literal-pathspecs"));
-            Assert.That(args, Does.Contain("maintenance.auto=false"));
-            Assert.That(args, Does.Contain("fetch.writeCommitGraph=false"));
-            Assert.That(args, Does.Contain("core.askPass="));
-            Assert.That(args, Does.Contain("core.sshCommand=ssh -o BatchMode=yes"));
-            Assert.That(args, Does.Contain("core.hooksPath=/dev/null"));
-            Assert.That(args, Does.Contain("--upload-pack=git-upload-pack"));
-            Assert.That(args, Does.Not.Contain("--no-optional-locks"));
-            Assert.That(args, Has.None.StartWith("credential.helper="));
-            Assert.That(psi.Environment["GIT_TERMINAL_PROMPT"], Is.EqualTo("0"));
-            Assert.That(psi.Environment["SSH_ASKPASS_REQUIRE"], Is.EqualTo("never"));
-            Assert.That(psi.Environment["GIT_ALLOW_PROTOCOL"], Is.EqualTo("https:http:ssh:file"));
-            Assert.That(psi.Environment.ContainsKey("GIT_OPTIONAL_LOCKS"), Is.False);
-            Assert.That(psi.Environment.ContainsKey("GIT_ASKPASS"), Is.False);
-            Assert.That(psi.Environment.ContainsKey("SSH_ASKPASS"), Is.False);
-        });
+            var psi = GitFetchProcessRunner.BuildStartInfo(
+                req,
+                "/dev/null",
+                isWindows: false,
+                fileExists: _ => true,
+                directoryExists: d => d is "/opt/homebrew/libexec/git-core" or "/opt/homebrew/bin" or "/usr/bin" or "/bin");
+            var args = psi.ArgumentList.ToArray();
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(args, Does.Contain("--literal-pathspecs"));
+                Assert.That(args, Does.Contain("maintenance.auto=false"));
+                Assert.That(args, Does.Contain("fetch.writeCommitGraph=false"));
+                Assert.That(args, Does.Contain("core.askPass="));
+                Assert.That(args, Does.Contain("core.sshCommand=/usr/bin/ssh -F /dev/null -o BatchMode=yes -o ProxyCommand=none -o ProxyJump=none -o PermitLocalCommand=no"));
+                Assert.That(args, Does.Contain("core.hooksPath=/dev/null"));
+                Assert.That(args, Does.Contain("--upload-pack=git-upload-pack"));
+                Assert.That(args, Does.Not.Contain("--no-optional-locks"));
+                Assert.That(args, Has.None.StartWith("credential.helper="));
+                Assert.That(psi.Environment["GIT_TERMINAL_PROMPT"], Is.EqualTo("0"));
+                Assert.That(psi.Environment["SSH_ASKPASS_REQUIRE"], Is.EqualTo("never"));
+                Assert.That(psi.Environment["GIT_ALLOW_PROTOCOL"], Is.EqualTo("https:http:ssh:file"));
+                Assert.That(psi.Environment["GIT_EXEC_PATH"], Is.EqualTo("/opt/homebrew/libexec/git-core"));
+                Assert.That(psi.Environment["PATH"], Does.Not.Contain("/tmp/untrusted-bin"));
+                Assert.That(psi.Environment["PATH"], Does.Contain("/opt/homebrew/libexec/git-core"));
+                Assert.That(psi.Environment.ContainsKey("GIT_OPTIONAL_LOCKS"), Is.False);
+                Assert.That(psi.Environment.ContainsKey("GIT_ASKPASS"), Is.False);
+                Assert.That(psi.Environment.ContainsKey("SSH_ASKPASS"), Is.False);
+            });
+
+            var winReq = req with { ExecutablePath = @"C:\Program Files\Git\cmd\git.exe", TrustedExecPath = null };
+            var winSsh = GitFetchProcessRunner.BuildTrustedSshCommand(isWindows: true, winReq.ExecutablePath, p => p.EndsWith("ssh.exe", StringComparison.OrdinalIgnoreCase));
+            Assert.That(winSsh, Does.Contain("-F NUL").And.Contain("-o ProxyCommand=none").And.Contain("-o ProxyJump=none").And.Contain("-o PermitLocalCommand=no"));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PATH", originalPath);
+        }
     }
 
     [Test]

@@ -129,30 +129,31 @@
 
 - **Refspec / Mirror 事前検証（フェイルクローズ）**：
   - Fetch 実行前に対象リモートの `remote.<remote>.mirror` および `remote.<remote>.fetch` の全エントリを検査する。
-  - `mirror=true`、または正の refspec で source が `refs/heads/` 配下以外（`refs/tags/`・`refs/notes/` 等）または destination が `refs/remotes/<remote>/` 配下以外を指すもの、ワイルドカード `*` の個数不一致（0 または 1 個以外）、あるいは設定取得・解析に失敗した場合は **Fetch を開始せず安全ブロック** する（`--single-branch` クローン等の `refs/heads/`→`refs/remotes/<remote>/` 範囲に収まる制限付き refspec はそのまま維持する）。
-  - これにより、`git fetch --prune` による既存ローカルブランチ・ローカルタグの意図しない更新／削除や非ブランチ参照の混入を防止する。
+  - `mirror=true`、または正の refspec で source が `refs/heads/` 配下以外（`refs/tags/`・`refs/notes/` 等）、destination が `refs/remotes/<remote>/` 配下以外、ワイルドカード `*` の個数不一致（0 または 1 個以外）、**source と destination のプレフィックス除去後サフィックスが完全一致しないもの**、あるいは設定取得・解析に失敗した場合は **Fetch を開始せず安全ブロック** する（`--single-branch` クローン等の `refs/heads/`→`refs/remotes/<remote>/` で同名対応する制限付き refspec はそのまま維持する）。
+  - これにより、`git fetch --prune` による既存ローカルブランチ・ローカルタグの意図しない更新／削除、非ブランチ参照の混入、および追跡先 Upstream の誤設定を防止する。
 - **安全引数・環境変数・プロトコル制限**：
-  - `--literal-pathspecs`、`-c core.quotepath=false`、`-c core.fsmonitor=false`、`-c gc.auto=0`、`-c maintenance.auto=false`、`-c fetch.writeCommitGraph=false`、`-c core.hooksPath=<disabledHooksPath>`（Phase 4 と同一：Unix/macOS `/dev/null`、Windows 排他ハンドルロック付き 0 バイト空センチネルファイル）、`-c core.askPass=`、`-c core.sshCommand="ssh -o BatchMode=yes"` を付与し、`--upload-pack=git-upload-pack` を明示固定する。
-  - 環境変数から `GitProcessRunner.StrippedEnvironmentVariables`（`GIT_DIR` / `GIT_WORK_TREE` / `GIT_ASKPASS` / `SSH_ASKPASS` 等）を除去し、`GIT_TERMINAL_PROMPT=0`、`SSH_ASKPASS_REQUIRE=never`、`GIT_PAGER=cat`、`GIT_ALLOW_PROTOCOL=https:http:ssh:file`、`LC_ALL=C` を固定設定する。
+  - `--literal-pathspecs`、`-c core.quotepath=false`、`-c core.fsmonitor=false`、`-c gc.auto=0`、`-c maintenance.auto=false`、`-c fetch.writeCommitGraph=false`、`-c core.hooksPath=<disabledHooksPath>`（Phase 4 と同一：Unix/macOS `/dev/null`、Windows 排他ハンドルロック付き 0 バイト空センチネルファイル）、`-c core.askPass=`、および信頼済み絶対パス `ssh`＋`-F /dev/null`（Windows は `-F NUL`）による `-c core.sshCommand` を付与し、`--upload-pack=git-upload-pack` を明示固定する。
+  - 環境変数から `GitProcessRunner.StrippedEnvironmentVariables`（`GIT_DIR` / `GIT_WORK_TREE` / `GIT_ASKPASS` / `SSH_ASKPASS` 等）および `GIT_EXEC_PATH`（検証済み `git --exec-path` 取得時のみ再設定）を除去し、**子プロセスの `PATH` を検証済みディレクトリのみに制限**して親 `PATH` の差し替え実行ファイル起動を防止する。あわせて `GIT_TERMINAL_PROMPT=0`、`SSH_ASKPASS_REQUIRE=never`、`GIT_PAGER=cat`、`GIT_ALLOW_PROTOCOL=https:http:ssh:file`、`LC_ALL=C` を固定設定する。
   - `GIT_ALLOW_PROTOCOL` の制限により、`ext::` や外部カスタム remote helper 経由の任意コマンド起動を遮断する。
 - **外部コマンド・`credential.helper` 許可範囲（allowlist 方式）**：
   - **リポジトリローカル（`.git/config`）での外部実行設定は全面ブロック**：`credential.helper`（`credential.<url>.helper` 含む）・`core.sshCommand`・`core.askPass`・`remote.<name>.uploadpack` に非空のローカル定義が存在する場合は安全ブロックする。
   - **全スコープでの `remote.<remote>.uploadpack` 検証**：global / system 設定を含む有効値が未設定または `"git-upload-pack"` 完全一致以外の場合は安全ブロックし、`file` transport 等による任意ローカルプログラム起動を遮断する。
-  - **グローバル／システム設定の `credential.helper` は OS 資格情報ストア連携 allowlist のみ許可**：最終有効値（空文字リセット後の有効定義）を評価し、`!` で始まる shell snippet・任意実行ファイルパス・引数付き指定・平文保存の `store`・常駐 daemon が残り得る `cache` を拒否したうえで、以下のみ許可する。
+  - **グローバル／システム設定の `credential.helper` は OS 資格情報ストア連携 allowlist＋信頼ディレクトリ実在検証のみ許可**：最終有効値（空文字リセット後の有効定義）を評価し、`!` で始まる shell snippet・任意実行ファイルパス・引数付き指定・平文保存の `store`・常駐 daemon が残り得る `cache` を拒否したうえで、以下のみ許可し、**かつ検証済みディレクトリ（`git --exec-path`・解決済み `git` 親ディレクトリ・OS 既定システム領域）内に実バイナリが存在することを確認**する（未存在・親 `PATH` のみに存在する偽バイナリはブロック）。
     - macOS：`osxkeychain` / `manager` / `manager-core`
     - Windows：`manager` / `manager-core` / `wincred`
   - allowlist 外のカスタム helper（例：`gh auth git-credential`・1Password・`store`・`cache` 等）が有効な場合は、**初期版では安全ブロック**し、ターミナルで `git fetch` を実行するよう案内する（初回明示同意による許可は将来拡張候補）。
   - 既存の読取専用 `GitProcessRunner` および Checkout（`git switch`）の `-c credential.helper=` 無効化は引き続き厳格に維持する。
 - **完全非対話実行の保証（ハング防止）**：
   - `GIT_TERMINAL_PROMPT=0`・環境変数 `GIT_ASKPASS`/`SSH_ASKPASS` 除去に加え、`-c core.askPass=` および `SSH_ASKPASS_REQUIRE=never` で Git / SSH 双方の askpass 起動を遮断する。
-  - SSH 接続時は **`-c core.sshCommand="ssh -o BatchMode=yes"`**（または同等の安全な固定 `GIT_SSH_COMMAND`）を適用し、`ssh-agent` に登録済みの鍵・`~/.ssh/config` の利用を維持したまま、鍵パスフレーズ入力や未知ホスト確認が発生した場合は即座に失敗させる。
+  - SSH 接続時は **信頼済み絶対パスの `ssh`（macOS/Unix: `/usr/bin/ssh`、Windows: `System32\OpenSSH\ssh.exe` または Git 同梱 `usr\bin\ssh.exe`）＋ `-F /dev/null`（Windows は `-F NUL`）＋ `-o BatchMode=yes -o ProxyCommand=none -o ProxyJump=none -o PermitLocalCommand=no`** を適用する。これにより `~/.ssh/config` の `ProxyCommand` / `ProxyJump` / `Match exec` / `LocalCommand` 等による任意コマンド実行を完全遮断しつつ、`ssh-agent` 鍵・既定 `~/.ssh/id_*`・`known_hosts` による通常の SSH 認証を維持する（カスタム `Host` エイリアスや `ProxyCommand` が必要な環境ではターミナルでの `git fetch` を案内する）。
 - **リモート名インジェクション防止**：
   - `<remote>` 引数には、`git remote` が返した設定済みリモート集合と完全一致する名前のみを許可する。`-` 始まりや任意 URL・外部パス指定は拒否し、`ProcessStartInfo.ArgumentList` 経由で `--` 以降に渡す。
 - **複数リモート順次 Fetch・`skipFetchAll`・`--atomic`・終了後再同期**：
   - `git fetch --all` は使用せず、対象リモートを **1 件ずつ順次 Fetch** する。
   - 「すべてのリモート」選択時は `remote.<name>.skipFetchAll=true` のリモートを除外（`Skipped` 扱い）し、UI 上で対象件数とスキップされたリモート名を明示する。特定リモートをフィルタ選択して `[Fetch]` した場合は、`skipFetchAll=true` でも当該リモート単体を Fetch する。
+  - 設定済みリモート数が上限（64 件）を超えている場合、一覧に上限超過を表示するとともに、「すべてのリモート」の Fetch は **黙って 65 件目以降を欠落させず `TooManyRemotes` で安全ブロック** する（特定リモート単体選択時は実行可）。
   - 単一リモート Fetch では Git 2.31 以降で **`--atomic`** を自動付与し、ref 更新をトランザクション化する（Git 2.23〜2.30 では `--atomic` なしで実行）。
-  - 複数リモート実行時はリモートごとの結果（`Succeeded` / `Failed` / `Blocked` / `Skipped` / `Cancelled`）を保持し、一部成功・一部失敗・スキップを UI 通知へ明示する。
+  - 複数リモート実行時はリモートごとの結果（`Succeeded` / `Failed` / `Blocked` / `Skipped` / `Cancelled`）を保持し、一部成功・一部失敗・一部キャンセル中断（先行失敗を隠蔽しない）・全件スキップを UI 通知へ明示する。
   - Fetch は作業ツリー・`.git/index`・`HEAD` を変更しないため、タイムアウト（60 秒/リモート）・ユーザーによる `[キャンセル]`・ワークスペース切替／閉鎖・アプリ終了時にプロセスツリー終了（`Kill(entireProcessTree: true)`）による安全キャンセルを許可する。
   - 出力保存上限（stdout 1 MiB / stderr 64 KiB）到達は診断出力の切り詰めフラグとしてのみ扱い、Fetch 自体の終了成否（exit code 0）とは分離する。
   - Fetch 実行中はブランチ切替（ローカル／リモートとも）と二重 Fetch を単一原子的状態（`Idle` / `Fetching` / `Switching`）で相互排他とする。**成功・失敗・キャンセル・タイムアウトのいずれの終了経路でも（ワークスペース閉鎖／終了時を除く）、完了後に必ずローカルの `refs/remotes/`・`FETCH_HEAD` を再取得して UI 一覧を実状態と再同期する**。
