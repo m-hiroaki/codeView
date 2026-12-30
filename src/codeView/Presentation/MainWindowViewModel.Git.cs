@@ -102,7 +102,10 @@ internal sealed partial class MainWindowViewModel
             isStopping: () => _stopping,
             isBranchSwitchInProgress: () => IsBranchSwitchInProgress,
             fetchLocalBranches: operations.FetchLocalBranchesAsync,
-            lifetimeToken: _lifetime.Token);
+            lifetimeToken: _lifetime.Token,
+            fetchRemoteBranches: operations.FetchRemoteBranchesAsync,
+            fetchRemotes: operations.FetchRemotesAsync,
+            cancelRemoteFetch: operations.CancelRemoteFetch);
         switcher.PropertyChanged += OnBranchSwitcherPropertyChanged;
         return switcher;
     }
@@ -149,6 +152,7 @@ internal sealed partial class MainWindowViewModel
         && operations.TryResolveTrackedRepoRelativePath(snapshot, tab.Path, out _);
 
     public bool IsBranchSwitchInProgress => operations.IsBranchSwitchInProgress;
+    public bool IsRemoteFetchInProgress => operations.IsRemoteFetchInProgress;
     public Task PendingGitWriteWork => operations.PendingGitWriteWork;
     public bool IsDetachedHead => _gitWorkspaceUi?.IsDetachedHead == true;
     public string CurrentDetachedShortHash => _gitWorkspaceUi?.CurrentDetachedShortHash ?? "?";
@@ -661,8 +665,23 @@ internal sealed partial class MainWindowViewModel
 
     public Task OpenBranchSwitcherAsync() => TrackManualAsync(BranchSwitcher.LoadLocalBranchesAsync());
 
+    public Task RefreshActiveBranchSwitcherTabAsync() =>
+        BranchSwitcher.IsRemoteTabActive
+            ? TrackManualAsync(Task.WhenAll(BranchSwitcher.LoadLocalBranchesAsync(), BranchSwitcher.LoadRemoteBranchesAsync()))
+            : OpenBranchSwitcherAsync();
+
+    public Task FetchRemotesFromSwitcherAsync() => TrackManualAsync(BranchSwitcher.FetchRemotesAsync());
+
+    public void CancelRemoteFetch() => BranchSwitcher.CancelFetch();
+
     public Task<GitBranchSwitchResult> SwitchLocalBranchAsync(string targetBranchName) =>
-        SwitchLocalBranchCoreAsync(targetBranchName);
+        ExecuteBranchSwitchUiCoreAsync(targetBranchName, remoteTarget: null);
+
+    public Task<GitBranchSwitchResult> CheckoutRemoteBranchAsync(GitRemoteCheckoutTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        return ExecuteBranchSwitchUiCoreAsync(target.TargetLocalBranchName, target);
+    }
 
     public async Task SwitchBackFromMissingTabAsync()
     {
@@ -692,7 +711,9 @@ internal sealed partial class MainWindowViewModel
         catch (Exception) { }
     }
 
-    private async Task<GitBranchSwitchResult> SwitchLocalBranchCoreAsync(string targetBranchName)
+    private async Task<GitBranchSwitchResult> ExecuteBranchSwitchUiCoreAsync(
+        string targetBranchName,
+        GitRemoteCheckoutTarget? remoteTarget)
     {
         if (_stopping || operations.Workspace is not { Status: WorkspaceStatus.Ready } workspace
             || CurrentGitSnapshot?.Repository is not { } repo)
@@ -708,7 +729,7 @@ internal sealed partial class MainWindowViewModel
                 HasIndexLock: false);
         }
 
-        if (!repo.IsDetachedHead && string.Equals(repo.BranchName, targetBranchName, StringComparison.Ordinal))
+        if (remoteTarget is null && !repo.IsDetachedHead && string.Equals(repo.BranchName, targetBranchName, StringComparison.Ordinal))
         {
             return new GitBranchSwitchResult(
                 GitBranchSwitchStatus.NoOpSameBranch,
@@ -736,37 +757,65 @@ internal sealed partial class MainWindowViewModel
                 action();
         }
 
-        var task = operations.SwitchLocalBranchAsync(
-            workspace,
-            targetBranchName,
-            onSlowRunning: () => PostToUi(() =>
-            {
-                if (!_stopping)
-                    ShowGitBranchNotice(UiStrings.GitBranchSwitchSlowNotice, isError: false, canDismiss: false);
-            }),
-            beforeResumeUiSync: (nextContentEpoch, updatedSnapshot, newTree) =>
-            {
-                // Operations already paused intake and invalidated TabState.File / cleared search & caches.
-                // Synchronously clear UI state & detach old document before intake resumes!
-                ClearWorkspaceUiForBranchSwitch(workspace, updatedSnapshot, newTree);
-            },
-            cancelPresentationWork: () =>
-            {
-                CancelGitPresentationWork();
-                SearchPanel.Clear();
-                QuickFileOpen.CancelPendingAndStop();
-                QuickFileOpen.RefreshInteractState();
-                LeftPane.CancelPendingWork();
-                _rightPane?.CancelPendingWork();
-                return Task.CompletedTask;
-            },
-            getPresentationPendingWork: () => Task.WhenAll(
-                PendingPresentationGitWork,
-                SearchPanel.PendingWork,
-                QuickFileOpen.PendingWork,
-                LeftPane.PendingWork,
-                _rightPane?.PendingWork ?? Task.CompletedTask),
-            preStartCt: preStartCts.Token);
+        var task = remoteTarget is not null
+            ? operations.CheckoutRemoteBranchAsync(
+                workspace,
+                remoteTarget,
+                onSlowRunning: () => PostToUi(() =>
+                {
+                    if (!_stopping)
+                        ShowGitBranchNotice(UiStrings.GitBranchSwitchSlowNotice, isError: false, canDismiss: false);
+                }),
+                beforeResumeUiSync: (nextContentEpoch, updatedSnapshot, newTree) =>
+                {
+                    ClearWorkspaceUiForBranchSwitch(workspace, updatedSnapshot, newTree);
+                },
+                cancelPresentationWork: () =>
+                {
+                    CancelGitPresentationWork();
+                    SearchPanel.Clear();
+                    QuickFileOpen.CancelPendingAndStop();
+                    QuickFileOpen.RefreshInteractState();
+                    LeftPane.CancelPendingWork();
+                    _rightPane?.CancelPendingWork();
+                    return Task.CompletedTask;
+                },
+                getPresentationPendingWork: () => Task.WhenAll(
+                    PendingPresentationGitWork,
+                    SearchPanel.PendingWork,
+                    QuickFileOpen.PendingWork,
+                    LeftPane.PendingWork,
+                    _rightPane?.PendingWork ?? Task.CompletedTask),
+                preStartCt: preStartCts.Token)
+            : operations.SwitchLocalBranchAsync(
+                workspace,
+                targetBranchName,
+                onSlowRunning: () => PostToUi(() =>
+                {
+                    if (!_stopping)
+                        ShowGitBranchNotice(UiStrings.GitBranchSwitchSlowNotice, isError: false, canDismiss: false);
+                }),
+                beforeResumeUiSync: (nextContentEpoch, updatedSnapshot, newTree) =>
+                {
+                    ClearWorkspaceUiForBranchSwitch(workspace, updatedSnapshot, newTree);
+                },
+                cancelPresentationWork: () =>
+                {
+                    CancelGitPresentationWork();
+                    SearchPanel.Clear();
+                    QuickFileOpen.CancelPendingAndStop();
+                    QuickFileOpen.RefreshInteractState();
+                    LeftPane.CancelPendingWork();
+                    _rightPane?.CancelPendingWork();
+                    return Task.CompletedTask;
+                },
+                getPresentationPendingWork: () => Task.WhenAll(
+                    PendingPresentationGitWork,
+                    SearchPanel.PendingWork,
+                    QuickFileOpen.PendingWork,
+                    LeftPane.PendingWork,
+                    _rightPane?.PendingWork ?? Task.CompletedTask),
+                preStartCt: preStartCts.Token);
 
         _activeBranchSwitchTask = task;
         _ = TrackManualAsync(task);

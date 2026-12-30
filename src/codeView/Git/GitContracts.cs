@@ -47,6 +47,15 @@ internal static class GitLimits
     public static readonly TimeSpan BranchSwitchDrainTimeout = TimeSpan.FromSeconds(5);
     public static readonly TimeSpan SwitchSlowNotificationThreshold = TimeSpan.FromSeconds(30);
     public const int MaxSwitchStdoutBytes = 1 * 1024 * 1024;
+    public const int MaxConfiguredRemotes = 64;
+    public static readonly TimeSpan RemoteListTimeout = TimeSpan.FromSeconds(2);
+    public const int MaxRemoteListStdoutBytes = 64 * 1024;
+    // 最大 500 ブランチ + 最大 64 リモートの HEAD symref + 上限検知 1 件
+    public const int RemoteBranchFetchCount = 565;
+    public static readonly TimeSpan FetchGuardTimeout = TimeSpan.FromSeconds(2);
+    public const int MaxFetchGuardStdoutBytes = 64 * 1024;
+    public static readonly TimeSpan RemoteFetchTimeout = TimeSpan.FromSeconds(60);
+    public const int MaxFetchStdoutBytes = 1 * 1024 * 1024;
 }
 
 internal enum GitFetchState
@@ -533,6 +542,7 @@ internal sealed record GitUnifiedDiffDocument(
 internal readonly record struct GitVersionInfo(int Major, int Minor, int Patch, string RawText)
 {
     public bool SupportsSwitch => Major > 2 || (Major == 2 && Minor >= 23);
+    public bool SupportsAtomicFetch => Major > 2 || (Major == 2 && Minor >= 31);
 }
 
 internal sealed record GitLocalBranchEntry(
@@ -540,7 +550,135 @@ internal sealed record GitLocalBranchEntry(
     string ShortHash,
     DateTimeOffset? CommitterDateUtc,
     string Subject,
-    bool IsCurrent);
+    bool IsCurrent,
+    string? UpstreamRef = null);
+
+internal sealed record GitRemoteBranchEntry(
+    string RemoteName,
+    string BranchName,
+    string FullRefName,
+    string ShortHash,
+    DateTimeOffset? CommitterDateUtc,
+    string Subject);
+
+internal sealed record GitRemoteNamespaceOverlap(
+    string ShorterRemote,
+    string LongerRemote);
+
+internal sealed record GitRemoteListResult(
+    GitFetchState FetchState,
+    IReadOnlyList<string> Remotes,
+    IReadOnlyList<GitRemoteNamespaceOverlap> Overlaps,
+    bool IsTruncated,
+    GitVersionInfo? DetectedVersion)
+{
+    public bool HasNamespaceOverlap => Overlaps.Count > 0;
+
+    public static GitRemoteListResult Failed(GitVersionInfo? version = null) =>
+        new(GitFetchState.Failed, [], [], IsTruncated: false, version);
+}
+
+internal sealed record GitRemoteBranchListResult(
+    GitFetchState FetchState,
+    IReadOnlyList<string> Remotes,
+    IReadOnlyList<GitRemoteNamespaceOverlap> Overlaps,
+    IReadOnlyList<GitRemoteBranchEntry> Branches,
+    DateTimeOffset? LastFetchAtUtc,
+    bool IsTruncated,
+    bool IsVersionUnsupported,
+    GitVersionInfo? DetectedVersion)
+{
+    public bool HasNamespaceOverlap => Overlaps.Count > 0;
+
+    public static GitRemoteBranchListResult Failed(GitVersionInfo? version = null) =>
+        new(GitFetchState.Failed, [], [], [], null, IsTruncated: false, IsVersionUnsupported: false, version);
+
+    public static GitRemoteBranchListResult UnsupportedVersion(GitVersionInfo? version) =>
+        new(GitFetchState.NotAvailable, [], [], [], null, IsTruncated: false, IsVersionUnsupported: true, version);
+}
+
+internal sealed record GitRemoteCheckoutTarget(
+    string RemoteName,
+    string RemoteBranchName,
+    string TargetLocalBranchName)
+{
+    public string FullRemoteRef => $"refs/remotes/{RemoteName}/{RemoteBranchName}";
+    public string FullLocalRef => $"refs/heads/{TargetLocalBranchName}";
+}
+
+internal sealed record GitFetchProcessRequest(
+    string ExecutablePath,
+    string WorkingDirectory,
+    IReadOnlyList<string> Arguments,
+    TimeSpan Timeout,
+    int MaxStdoutBytes,
+    int MaxStderrBytes,
+    string? TrustedExecPath = null);
+
+internal enum GitFetchProcessExitKind
+{
+    Exited,
+    TimedOut,
+    Cancelled,
+    LaunchFailed,
+    HooksPathPreparationFailed
+}
+
+internal sealed record GitFetchProcessResult(
+    GitFetchProcessExitKind ExitKind,
+    int ExitCode,
+    string Stdout,
+    string Stderr,
+    bool StdoutTruncated = false,
+    bool StderrTruncated = false);
+
+internal enum GitFetchErrorKind
+{
+    None,
+    InvalidRemoteName,
+    NamespaceOverlap,
+    TooManyRemotes,
+    NonStandardRefspec,
+    MirrorRemoteNotSupported,
+    LocalExternalConfigBlocked,
+    UnsafeUploadPackBlocked,
+    CredentialHelperNotAllowed,
+    AuthenticationOrSshFailed,
+    NetworkUnreachable,
+    RemoteNotFound,
+    TimedOut,
+    Cancelled,
+    HooksPathPreparationFailed,
+    LaunchFailed,
+    Failed
+}
+
+internal enum GitRemoteFetchItemStatus
+{
+    Succeeded,
+    SkippedSkipFetchAll,
+    Blocked,
+    Failed,
+    Cancelled
+}
+
+internal sealed record GitRemoteFetchItemResult(
+    string RemoteName,
+    GitRemoteFetchItemStatus Status,
+    GitFetchErrorKind ErrorKind,
+    string? Detail = null);
+
+internal sealed record GitRemoteFetchSummary(
+    IReadOnlyList<GitRemoteFetchItemResult> Items,
+    GitRemoteBranchListResult RefreshedList,
+    bool WasCancelled)
+{
+    public int SucceededCount => Items.Count(static i => i.Status == GitRemoteFetchItemStatus.Succeeded);
+    public int SkippedCount => Items.Count(static i => i.Status == GitRemoteFetchItemStatus.SkippedSkipFetchAll);
+    public int FailedOrBlockedCount => Items.Count(static i => i.Status is GitRemoteFetchItemStatus.Failed or GitRemoteFetchItemStatus.Blocked);
+    public int CancelledCount => Items.Count(static i => i.Status == GitRemoteFetchItemStatus.Cancelled);
+    public bool IsPartialSuccess => SucceededCount > 0 && FailedOrBlockedCount > 0;
+}
 
 internal sealed record GitBranchListResult(
     GitFetchState FetchState,
@@ -592,7 +730,11 @@ internal enum GitBranchSwitchBlockReason
     DirtyWorkingTree,
     UntrackedOrIgnoredCollision,
     DrainTimeout,
-    SafetyCheckFailed
+    SafetyCheckFailed,
+    RemoteBranchNotFound,
+    LocalBranchAlreadyExists,
+    InvalidBranchName,
+    RemoteFetchInProgress
 }
 
 internal sealed record GitBranchSwitchSafetyResult(

@@ -61,6 +61,12 @@
                     <BoxShadows x:Key="CardShadow">0 2 6 0 #40000000</BoxShadows>
                     <BoxShadows x:Key="PopupShadow">0 4 12 0 #55000000</BoxShadows>
                     <SolidColorBrush x:Key="GitBranchPopupCurrentBackground" Color="#1E2C3E" />
+                    <SolidColorBrush x:Key="GitRemoteBadgeBackground" Color="#1D2B42" />
+                    <SolidColorBrush x:Key="GitRemoteBadgeForeground" Color="#8BB8FF" />
+                    <SolidColorBrush x:Key="GitRemoteBadgeBorder" Color="#314C75" />
+                    <SolidColorBrush x:Key="GitBranchBadgeLocalBackground" Color="#1C3325" />
+                    <SolidColorBrush x:Key="GitBranchBadgeLocalForeground" Color="#79CC8E" />
+                    <SolidColorBrush x:Key="GitBranchBadgeLocalBorder" Color="#336044" />
                     <SolidColorBrush x:Key="GitNoticeBarWarningBackground" Color="#2B2316" />
                     <SolidColorBrush x:Key="GitNoticeBarWarningBorder" Color="#664D24" />
                     <SolidColorBrush x:Key="GitNoticeBarErrorBackground" Color="#311B1D" />
@@ -92,6 +98,12 @@
                     <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundChecked" Color="#FFFFFF" />
                     <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundCheckedPointerOver" Color="#FFFFFF" />
                     <SolidColorBrush x:Key="GitBranchPopupCurrentBackground" Color="#E6F0FA" />
+                    <SolidColorBrush x:Key="GitRemoteBadgeBackground" Color="#E6F0FF" />
+                    <SolidColorBrush x:Key="GitRemoteBadgeForeground" Color="#0969DA" />
+                    <SolidColorBrush x:Key="GitRemoteBadgeBorder" Color="#B6D4FE" />
+                    <SolidColorBrush x:Key="GitBranchBadgeLocalBackground" Color="#E6F6EC" />
+                    <SolidColorBrush x:Key="GitBranchBadgeLocalForeground" Color="#1A7F37" />
+                    <SolidColorBrush x:Key="GitBranchBadgeLocalBorder" Color="#ACE0B9" />
                     <SolidColorBrush x:Key="GitNoticeBarWarningBackground" Color="#FFF6E5" />
                     <SolidColorBrush x:Key="GitNoticeBarWarningBorder" Color="#E2B96F" />
                     <SolidColorBrush x:Key="GitNoticeBarErrorBackground" Color="#FDECEC" />

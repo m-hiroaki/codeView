@@ -58,6 +58,7 @@
 | [basic-design/09-settings-distribution-diagnostics.md](basic-design/09-settings-distribution-diagnostics.md) | 設定 JSON・アプリ専用保存・配布・安全性／プライバシー・エラー設計・軽量診断ログ出力モード |
 | [basic-design/10-validation-and-status.md](basic-design/10-validation-and-status.md) | 単体／結合／受け入れ／長時間試験、実装段階と現在地、決定済み・継続検証事項、レビュー対応記録 |
 | [basic-design/11-workspace-session.md](basic-design/11-workspace-session.md) | ワークスペースセッションの保存・復元（保存対象、デバウンス・確定保存、遅延復元、Git 整合、安全性・復元モード、#191 基本設計） |
+| [basic-design/12-git-remote-branch-checkout.md](basic-design/12-git-remote-branch-checkout.md) | リモートブランチ選択・Fetch・ローカル追跡ブランチ Checkout（`SC-0503` 統合、明示 Fetch、既存ローカル衝突保護、多層ガード拡張、Q-05 拡張承認事項、#197 基本設計案） |
 
 ### 3.3 画面設計書（`screen-design/`）
 
@@ -109,6 +110,7 @@
 | [detailed-design/18-diagnostic-logging.md](detailed-design/18-diagnostic-logging.md) | 問題解析用の軽量診断ログ出力モード（`Diagnostics` モジュール、ゼロコスト判定、有界チャネル） |
 | [detailed-design/19-semantic-progress-status.md](detailed-design/19-semantic-progress-status.md) | ステータスバーへの意味解析進行中表示（状態遷移重複排除・即時クリア） |
 | [detailed-design/20-workspace-session.md](detailed-design/20-workspace-session.md) | ワークスペースセッションの保存・復元（永続化・遅延復元・Git 整合・テスト ID `WS-01`〜`WS-12`、#191 設計案） |
+| [detailed-design/21-git-remote-branch-checkout.md](detailed-design/21-git-remote-branch-checkout.md) | Git 連携 Phase 5（リモートブランチ一覧・明示 Fetch・安全ガード・追跡 Checkout・テスト ID `GIT-21`〜`GIT-28`、#197 詳細設計案） |
 
 ### 3.6 検証手順・性能ベースライン（`validation/`）
 

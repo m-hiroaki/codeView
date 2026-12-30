@@ -1,5 +1,8 @@
+using System.Globalization;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using CodeView.Git;
+using CodeView.Resources;
 
 namespace CodeView.Presentation;
 
@@ -15,9 +18,12 @@ internal sealed partial class MainWindow
         {
             await _viewModel.RefreshGitWorkspaceAsync();
             if (!_closing && _gitBranchSwitcher.IsPopupOpen)
-                await _viewModel.OpenBranchSwitcherAsync();
+                await _viewModel.RefreshActiveBranchSwitcherTabAsync();
         });
         _gitBranchSwitcher.BranchSelected += row => RunAsync(() => ActivateSelectedBranchAsync(row));
+        _gitBranchSwitcher.RemoteBranchSelected += row => RunAsync(() => ActivateSelectedRemoteBranchAsync(row));
+        _gitBranchSwitcher.FetchRemotesRequested += () => RunAsync(_viewModel.FetchRemotesFromSwitcherAsync);
+        _gitBranchSwitcher.CancelFetchRequested += () => Run(_viewModel.CancelRemoteFetch);
     }
 
     private async void GitBranchButtonClicked(object? sender, RoutedEventArgs args) =>
@@ -66,5 +72,76 @@ internal sealed partial class MainWindow
         }
 
         await _viewModel.SwitchLocalBranchAsync(row.Name);
+    }
+
+    private async Task ActivateSelectedRemoteBranchAsync(GitRemoteBranchRowViewModel? row)
+    {
+        _gitBranchSwitcher.ClosePopup();
+        if (row is null || _viewModel.IsBranchSwitchInProgress)
+            return;
+
+        if (_viewModel.IsRemoteFetchInProgress)
+        {
+            _viewModel.ShowGitBranchNotice(UiStrings.GitBranchBlockedFetchInProgress, isError: false, canDismiss: true);
+            return;
+        }
+
+        switch (row.SelectionCase)
+        {
+            case RemoteBranchSelectionCase.CaseB_CurrentSameTrack:
+            {
+                var localHash = row.MatchingLocal?.ShortHash;
+                var message = !string.IsNullOrEmpty(localHash)
+                    && !string.Equals(localHash, row.ShortHash, StringComparison.OrdinalIgnoreCase)
+                    ? string.Format(CultureInfo.CurrentCulture, UiStrings.GitBranchCaseBSameCurrentBehind, row.BranchName, row.ShortHash)
+                    : string.Format(CultureInfo.CurrentCulture, UiStrings.GitBranchCaseBSameCurrent, row.BranchName);
+                _viewModel.ShowGitBranchNotice(message, isError: false, canDismiss: true);
+                return;
+            }
+
+            case RemoteBranchSelectionCase.CaseA_CreateNew:
+            {
+                if (_viewModel.IsDetachedHead)
+                {
+                    var confirmed = await GitBranchSwitcherControl.ConfirmDetachedHeadSwitchAsync(
+                        this,
+                        _viewModel.CurrentDetachedShortHash,
+                        row.BranchName);
+                    if (!confirmed || _closing)
+                        return;
+                }
+
+                await _viewModel.CheckoutRemoteBranchAsync(
+                    new GitRemoteCheckoutTarget(row.RemoteName, row.BranchName, row.BranchName));
+                return;
+            }
+
+            case RemoteBranchSelectionCase.CaseC_ExistingSameTrack:
+            case RemoteBranchSelectionCase.CaseD_UpstreamMismatch:
+            {
+                var existingNames = _viewModel.BranchSwitcher.AllLocalBranches
+                    .Select(static b => b.Name)
+                    .ToArray();
+                var choice = await GitBranchSwitcherControl.ShowRemoteConflictDialogAsync(
+                    this,
+                    row,
+                    existingNames,
+                    _viewModel.IsDetachedHead,
+                    _viewModel.CurrentDetachedShortHash);
+                if (_closing || choice.Action == RemoteConflictDialogAction.Cancel)
+                    return;
+
+                if (choice.Action == RemoteConflictDialogAction.SwitchExisting)
+                {
+                    await _viewModel.SwitchLocalBranchAsync(row.BranchName);
+                }
+                else if (choice.Action == RemoteConflictDialogAction.CreateAlias && !string.IsNullOrEmpty(choice.AliasBranchName))
+                {
+                    await _viewModel.CheckoutRemoteBranchAsync(
+                        new GitRemoteCheckoutTarget(row.RemoteName, row.BranchName, choice.AliasBranchName));
+                }
+                return;
+            }
+        }
     }
 }

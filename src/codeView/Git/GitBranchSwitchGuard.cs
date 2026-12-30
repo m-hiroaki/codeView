@@ -57,6 +57,93 @@ internal sealed class GitBranchSwitchGuard(
         if (showRef.ExitKind != GitProcessExitKind.Exited || showRef.ExitCode != 0)
             return GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.SafetyCheckFailed, targetBranch);
 
+        return await EvaluateGuards1To4Async(executable, repo, $"refs/heads/{targetBranch}", ct).ConfigureAwait(false);
+    }
+
+    public async Task<GitBranchSwitchSafetyResult> EvaluateRemoteCheckoutAsync(
+        string executable,
+        GitRepositoryInfo repo,
+        GitRemoteCheckoutTarget target,
+        CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(executable);
+        ArgumentNullException.ThrowIfNull(repo);
+        ArgumentNullException.ThrowIfNull(target);
+        ct.ThrowIfCancellationRequested();
+
+        // Guard 0: input validation, unborn HEAD, strict branch name format, remote ref exists, local ref absent (TOCTOU protection)
+        if (!IsValidRemoteTargetComponent(target.RemoteName)
+            || !IsValidRemoteTargetComponent(target.RemoteBranchName)
+            || !IsValidRemoteTargetComponent(target.TargetLocalBranchName))
+        {
+            return GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.InvalidBranchName, target.TargetLocalBranchName);
+        }
+
+        if (!repo.HasHeadCommit)
+            return GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.UnbornHead);
+
+        var checkFormat = await _runner.RunAsync(
+            new GitProcessRequest(
+                executable,
+                repo.RepoRootPath,
+                ["check-ref-format", "--branch", target.TargetLocalBranchName],
+                GitLimits.SwitchGuardTimeout,
+                16 * 1024,
+                GitLimits.StderrMaxBytes),
+            ct).ConfigureAwait(false);
+
+        if (checkFormat.ExitKind == GitProcessExitKind.Cancelled)
+            throw new OperationCanceledException(ct);
+        if (checkFormat.ExitKind != GitProcessExitKind.Exited
+            || checkFormat.ExitCode != 0
+            || !string.Equals(checkFormat.Stdout.Trim(), target.TargetLocalBranchName, StringComparison.Ordinal))
+        {
+            return GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.InvalidBranchName, target.TargetLocalBranchName);
+        }
+
+        var remoteShowRef = await _runner.RunAsync(
+            new GitProcessRequest(
+                executable,
+                repo.RepoRootPath,
+                ["show-ref", "--verify", "--quiet", "--", target.FullRemoteRef],
+                GitLimits.SwitchGuardTimeout,
+                GitLimits.StdoutMaxBytes,
+                GitLimits.StderrMaxBytes),
+            ct).ConfigureAwait(false);
+
+        if (remoteShowRef.ExitKind == GitProcessExitKind.Cancelled)
+            throw new OperationCanceledException(ct);
+        if (remoteShowRef.ExitKind == GitProcessExitKind.Exited && remoteShowRef.ExitCode == 1)
+            return GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.RemoteBranchNotFound, $"{target.RemoteName}/{target.RemoteBranchName}");
+        if (remoteShowRef.ExitKind != GitProcessExitKind.Exited || remoteShowRef.ExitCode != 0)
+            return GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.SafetyCheckFailed, target.FullRemoteRef);
+
+        var localShowRef = await _runner.RunAsync(
+            new GitProcessRequest(
+                executable,
+                repo.RepoRootPath,
+                ["show-ref", "--verify", "--quiet", "--", target.FullLocalRef],
+                GitLimits.SwitchGuardTimeout,
+                GitLimits.StdoutMaxBytes,
+                GitLimits.StderrMaxBytes),
+            ct).ConfigureAwait(false);
+
+        if (localShowRef.ExitKind == GitProcessExitKind.Cancelled)
+            throw new OperationCanceledException(ct);
+        if (localShowRef.ExitKind == GitProcessExitKind.Exited && localShowRef.ExitCode == 0)
+            return GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.LocalBranchAlreadyExists, target.TargetLocalBranchName);
+        if (!(localShowRef.ExitKind == GitProcessExitKind.Exited && localShowRef.ExitCode == 1))
+            return GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.SafetyCheckFailed, target.FullLocalRef);
+
+        return await EvaluateGuards1To4Async(executable, repo, target.FullRemoteRef, ct).ConfigureAwait(false);
+    }
+
+    private async Task<GitBranchSwitchSafetyResult> EvaluateGuards1To4Async(
+        string executable,
+        GitRepositoryInfo repo,
+        string targetRef,
+        CancellationToken ct)
+    {
         // Guard 1: in-progress git operations & index.lock
         var gitPathArgs = new List<string> { "rev-parse" };
         foreach (var marker in InProgressOperationMarkers)
@@ -101,7 +188,7 @@ internal sealed class GitBranchSwitchGuard(
         }
 
         // Guard 2: external smudge/process filter check
-        var filterGuard = await EvaluateExternalFilterGuardAsync(executable, repo, targetBranch, ct).ConfigureAwait(false);
+        var filterGuard = await EvaluateExternalFilterGuardAsync(executable, repo, targetRef, ct).ConfigureAwait(false);
         if (!filterGuard.IsSafe)
             return filterGuard;
 
@@ -127,12 +214,12 @@ internal sealed class GitBranchSwitchGuard(
         if (firstDirtyPath is not null)
             return GitBranchSwitchSafetyResult.Block(GitBranchSwitchBlockReason.DirtyWorkingTree, firstDirtyPath);
 
-        // Guard 4: untracked/ignored & file/dir/ancestor collisions against newly placed files on targetBranch
+        // Guard 4: untracked/ignored & file/dir/ancestor collisions against newly placed files on targetRef
         var diffAddedResult = await _runner.RunBytesAsync(
             new GitProcessRequest(
                 executable,
                 repo.RepoRootPath,
-                ["diff", "--no-renames", "--name-only", "--diff-filter=A", "-z", "HEAD", $"refs/heads/{targetBranch}", "--"],
+                ["diff", "--no-renames", "--name-only", "--diff-filter=A", "-z", "HEAD", targetRef, "--"],
                 GitLimits.SwitchDiffTimeout,
                 GitLimits.MaxSwitchDiffStdoutBytes,
                 GitLimits.StderrMaxBytes),
@@ -207,6 +294,13 @@ internal sealed class GitBranchSwitchGuard(
         return true;
     }
 
+    private static bool IsValidRemoteTargetComponent(string? value)
+    {
+        if (!IsValidBranchNameInput(value))
+            return false;
+        return value![0] != '-' && !value.Contains("@{", StringComparison.Ordinal);
+    }
+
     internal static bool TryInspectPorcelainStatusZ(string stdout, bool isWindows, out string? firstDirtyPath)
     {
         firstDirtyPath = null;
@@ -275,7 +369,7 @@ internal sealed class GitBranchSwitchGuard(
     private async Task<GitBranchSwitchSafetyResult> EvaluateExternalFilterGuardAsync(
         string executable,
         GitRepositoryInfo repo,
-        string targetBranch,
+        string targetRef,
         CancellationToken ct)
     {
         var globalAndLocalResult = await _runner.RunBytesAsync(
@@ -344,7 +438,7 @@ internal sealed class GitBranchSwitchGuard(
             new GitProcessRequest(
                 executable,
                 repo.RepoRootPath,
-                ["diff", "--no-renames", "--name-only", "-z", "HEAD", $"refs/heads/{targetBranch}", "--"],
+                ["diff", "--no-renames", "--name-only", "-z", "HEAD", targetRef, "--"],
                 GitLimits.SwitchDiffTimeout,
                 GitLimits.MaxSwitchDiffStdoutBytes,
                 GitLimits.StderrMaxBytes),

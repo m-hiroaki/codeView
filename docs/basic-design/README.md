@@ -21,11 +21,12 @@
 | [04 左右 2 ペイン限定のエディタ分割（Split View）](04-split-view.md) | 左右 2 ペイン分割・共有ドキュメントモデル・特殊タブ併用・タブドラッグ移動・順序入れ替え／ドロップ分割 | 4.5 節（4.5.1〜4.5.8） | [17 エディタ分割](../detailed-design/17-split-view.md) |
 | [05 ファイルツリー・クイックファイルオープン](05-file-tree-and-quick-open.md) | 遅延列挙ツリー・除外・リンク規則・クイックファイルオープン | 5 章・5.1 節 | [03 ファイル・文字コード・ツリー](../detailed-design/03-files-tree.md)、[14 クイックファイルオープン](../detailed-design/14-quick-file-open.md) |
 | [06 検索・定義ジャンプ・意味解析・コール階層](06-search-and-navigation.md) | 全文／ファイル内検索・簡易定義／参照・LSP 意味解析・仮想 `compile_commands.json`・コール階層・進行中ステータス表示・Reading Trail | 6.1〜6.6・6.8・6.9・6.11 節 | [05 検索](../detailed-design/05-search.md)、[06 定義・参照](../detailed-design/06-navigation.md)、[15 仮想 DB](../detailed-design/15-synthetic-compile-commands.md)、[16 コール階層](../detailed-design/16-call-hierarchy.md)、[19 進行中表示](../detailed-design/19-semantic-progress-status.md) |
-| [07 Git 連携](07-git-integration.md) | 実行ファイル検出・安全制約・UI 仕様・Phase 1〜4（状態/差分/Blame・履歴/過去リビジョン・Diff ビューア・ローカルブランチ切替） | 6.7 節（6.7.1〜6.7.6） | [09 Git](../detailed-design/09-git.md)、[10 履歴](../detailed-design/10-git-history.md)、[11 Diff](../detailed-design/11-git-diff.md)、[12 ブランチ切替](../detailed-design/12-git-branch-switch.md) |
+| [07 Git 連携](07-git-integration.md) | 実行ファイル検出・安全制約・UI 仕様・Phase 1〜5（状態/差分/Blame・履歴/過去リビジョン・Diff ビューア・ローカルブランチ切替・リモートブランチ Checkout 概要） | 6.7 節（6.7.1〜6.7.6） | [09 Git](../detailed-design/09-git.md)、[10 履歴](../detailed-design/10-git-history.md)、[11 Diff](../detailed-design/11-git-diff.md)、[12 ブランチ切替](../detailed-design/12-git-branch-switch.md) |
 | [08 状態・非同期処理・メモリ管理・性能設計](08-runtime-performance.md) | 主要な論理データ・実行とキャンセル・性能対策とリスク・計測条件・大容量評価・対象リポジトリ規模 | 7・8 章 | [02 起動・操作・画面状態](../detailed-design/02-runtime-ui.md)、[08 試験・性能評価](../detailed-design/08-validation.md) |
 | [09 設定・配布・安全性・エラー・診断ログ](09-settings-distribution-diagnostics.md) | 設定 JSON・アプリ専用保存・配布・安全性／プライバシー・エラー設計・軽量診断ログ出力モード | 9・10 章・6.10 節 | [07 設定・配布](../detailed-design/07-settings-distribution.md)、[18 診断ログ](../detailed-design/18-diagnostic-logging.md) |
 | [10 検証設計・実装状況・決定事項](10-validation-and-status.md) | 単体／結合／受け入れ／長時間試験・実装段階と現在地・決定済み／継続検証事項・レビュー対応記録 | 11.1・11.2・12・13・14 章 | [08 試験・性能評価](../detailed-design/08-validation.md) |
 | [11 ワークスペースセッションの保存・復元](11-workspace-session.md) | ワークスペース単位のタブ・Split View・閲覧位置・軽量 UI 状態のデバウンス保存、遅延復元（`Deferred`）、Git 状態整合、安全性・復元モード（#191・基本設計） | - | [20 ワークスペースセッション](../detailed-design/20-workspace-session.md) |
+| [12 リモートブランチ選択・Fetch・ローカル追跡ブランチ Checkout](12-git-remote-branch-checkout.md) | リモート一覧・リモートブランチ表示、明示 Fetch、既存ローカル衝突保護（Case A〜D）、8 段階排他・多層安全ガード拡張、Q-05 拡張承認事項（#197・基本設計承認済） | - | [21 リモートブランチ Checkout](../detailed-design/21-git-remote-branch-checkout.md) |
 
 ## 2. 上位文書・詳細設計書との関係
 
@@ -50,6 +51,7 @@
 | F-09 ファイル内検索 | [02 画面・操作設計](02-ui-and-operations.md)、[06 検索・定義ジャンプ](06-search-and-navigation.md) | タブ別条件、前後移動、ハイライト、Markdown プレビュー内検索 |
 | 読解支援・外観（拡張） | [02 画面・操作設計](02-ui-and-operations.md)、[03 Markdown PDF 出力](03-workspace-files-tabs.md)、[06 コール階層・進行中表示](06-search-and-navigation.md)、[09 設定](09-settings-distribution-diagnostics.md) | シンボル一覧、Sticky Scroll、括弧折りたたみ、指定行移動、Reading Trail、Markdown プレビュー・PDF 出力、コール階層、ダーク／ライトテーマ |
 | Git 連携（Phase 1〜4） | [07 Git 連携](07-git-integration.md) | ブランチ表示、ツリーバッジ、ガター差分、簡易 Blame、履歴・過去リビジョン、Diff ビューア、安全ガード付きローカルブランチ切替 |
+| Git 連携 Phase 5（リモートブランチ Checkout・#197 基本設計案） | [12 リモートブランチ選択・Fetch・ローカル追跡ブランチ Checkout](12-git-remote-branch-checkout.md) | リモート一覧、明示 Fetch、ローカル追跡ブランチ作成＆Checkout、衝突・Upstream 不一致保護、Q-05 拡張承認待ち |
 | 起動・描画・検索・メモリ | [08 状態・非同期処理・性能設計](08-runtime-performance.md)、[10 検証設計](10-validation-and-status.md) | 単体試験・`tests/GuiProbe`・実測と負荷試験 |
 | 配布・オフライン・安全性・診断ログ | [09 設定・配布・安全性・エラー・診断ログ](09-settings-distribution-diagnostics.md) | Native AOT 配布・別 PC 起動、通信不要、対象ファイル不変、CLI オプトイン診断ログ |
 | 文字コード | [03 ワークスペース・ファイル・タブ](03-workspace-files-tabs.md) | 自動判定、手動変更、不正入力 |

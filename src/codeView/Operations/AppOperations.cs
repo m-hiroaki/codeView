@@ -66,9 +66,20 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         public int Waiters = 1;
         public Task<(SyntaxHighlighting? Highlighting, string Status)> Task { get; set; } = null!;
     }
-    private readonly SemaphoreSlim _branchSwitchLock = new(1, 1);
+    private enum GitExclusiveState
+    {
+        Idle = 0,
+        Fetching = 1,
+        Switching = 2
+    }
+
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
-    private volatile bool _isBranchSwitching;
+    private int _gitExclusiveState = (int)GitExclusiveState.Idle;
+
+    private GitExclusiveState CurrentGitExclusiveState => (GitExclusiveState)Volatile.Read(ref _gitExclusiveState);
+
+    private GitExclusiveState CompareExchangeGitExclusiveState(GitExclusiveState target, GitExclusiveState expected) =>
+        (GitExclusiveState)Interlocked.CompareExchange(ref _gitExclusiveState, (int)target, (int)expected);
     private Task _activeGitWriteWork = Task.CompletedTask;
     private GitOperationsCoordinator? _gitOperations;
     private SyntaxGrammarCache? _grammarCache;
@@ -91,7 +102,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         documents,
         Semantic,
         () => Workspace,
-        () => _isBranchSwitching,
+        () => IsBranchSwitchInProgress,
         () => _stopping,
         _timeProvider);
     internal Task PendingCallHierarchyWork => _callHierarchy?.PendingWork ?? Task.CompletedTask;
@@ -145,7 +156,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
             documents,
             directories,
             () => Workspace,
-            () => _isBranchSwitching,
+            () => IsBranchSwitchInProgress,
             () => _stopping,
             () => Volatile.Read(ref _searches)?.HasSearchWork == true,
             _timeProvider,
@@ -171,9 +182,9 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
         : throw new ObjectDisposedException(nameof(AppOperations));
     public Task PendingTabWork => _tabs?.PendingWork ?? Task.CompletedTask;
     public SearchCoordinator Searches => !_stopping ? _searches ??= new(StartSearch,
-        () => Workspace, _workspaceSearchEpoch, _requestIds, StartReferences, StartCppDefinitions, () => _isBranchSwitching) : throw new ObjectDisposedException(nameof(AppOperations));
+        () => Workspace, _workspaceSearchEpoch, _requestIds, StartReferences, StartCppDefinitions, () => IsBranchSwitchInProgress) : throw new ObjectDisposedException(nameof(AppOperations));
     public QuickFileOpenCoordinator QuickFileOpen => !_stopping ? _quickFileOpen ??= new(directories,
-        () => Workspace, _quickFileOpenEpoch, () => _isBranchSwitching) : throw new ObjectDisposedException(nameof(AppOperations));
+        () => Workspace, _quickFileOpenEpoch, () => IsBranchSwitchInProgress) : throw new ObjectDisposedException(nameof(AppOperations));
     public Task PendingQuickFileOpenWork => _quickFileOpen?.PendingWork ?? Task.CompletedTask;
 
     internal void InvalidateQuickFileOpenCache()
@@ -464,16 +475,25 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
     public WorkspaceState? Workspace { get; private set; }
     public long WorkspaceSearchEpoch => _workspaceSearchEpoch.Current;
     public Task PendingTreeWork => Task.WhenAll(_retiredTreeWork.Append(Workspace?.Tree?.PendingWork ?? Task.CompletedTask));
-    public bool IsBranchSwitchInProgress => _isBranchSwitching;
+    public bool IsBranchSwitchInProgress => CurrentGitExclusiveState == GitExclusiveState.Switching;
+    public bool IsRemoteFetchInProgress => CurrentGitExclusiveState == GitExclusiveState.Fetching;
     public Task PendingGitWriteWork => _activeGitWriteWork;
     public Task PendingGitWork => _gitOperations?.PendingWork ?? Task.CompletedTask;
+
+    internal bool TryEnterRemoteFetch() =>
+        CompareExchangeGitExclusiveState(GitExclusiveState.Fetching, GitExclusiveState.Idle) == GitExclusiveState.Idle;
+
+    internal void ExitRemoteFetch() =>
+        CompareExchangeGitExclusiveState(GitExclusiveState.Idle, GitExclusiveState.Fetching);
 
     private GitOperationsCoordinator GitOperations => _gitOperations ??= new(
         reader,
         () => Workspace,
-        () => _isBranchSwitching,
+        () => IsBranchSwitchInProgress,
         () => _stopping,
-        gitClient);
+        gitClient,
+        tryEnterRemoteFetch: TryEnterRemoteFetch,
+        exitRemoteFetch: ExitRemoteFetch);
     private GitClient Git => GitOperations.Client;
 
     internal bool TryResolveTrackedRepoRelativePath(GitWorkspaceSnapshot snapshot, SourcePath filePath, out string repoRelativeSlash) =>
@@ -525,7 +545,8 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
     {
         ArgumentNullException.ThrowIfNull(path);
         ArgumentNullException.ThrowIfNull(settings);
-        if (_stopping || _isBranchSwitching) return OperationResult<WorkspaceState>.Cancelled();
+        if (_stopping || IsBranchSwitchInProgress) return OperationResult<WorkspaceState>.Cancelled();
+        _gitOperations?.CancelRemoteFetch();
         var epoch = _workspaceEpoch.Advance();
         _workspaceSearchEpoch.Advance();
         _resultNavigator?.Clear();
@@ -580,8 +601,9 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
 
     public void CloseWorkspace()
     {
-        if (_isBranchSwitching && !_stopping)
+        if (IsBranchSwitchInProgress && !_stopping)
             return;
+        _gitOperations?.CancelRemoteFetch();
         _workspaceEpoch.Advance();
         _workspaceSearchEpoch.Advance();
         List<Exception>? failures = null;
@@ -741,19 +763,92 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
     internal Task<GitBranchListResult> FetchLocalBranchesAsync(WorkspaceState owner, CancellationToken ct = default) =>
         GitOperations.FetchLocalBranchesAsync(owner, ct);
 
-    internal async Task<GitBranchSwitchResult> SwitchLocalBranchAsync(
+    internal Task<GitRemoteBranchListResult> FetchRemoteBranchesAsync(
+        WorkspaceState owner,
+        string? remoteFilter = null,
+        CancellationToken ct = default) =>
+        GitOperations.FetchRemoteBranchesAsync(owner, remoteFilter, ct);
+
+    internal Task<GitRemoteFetchSummary?> FetchRemotesAsync(
+        WorkspaceState owner,
+        string? selectedRemoteFilter = null,
+        Action<string, int, int>? onProgress = null,
+        CancellationToken ct = default) =>
+        GitOperations.FetchRemotesAsync(owner, selectedRemoteFilter, onProgress, ct);
+
+    internal void CancelRemoteFetch() => _gitOperations?.CancelRemoteFetch();
+
+    private readonly record struct SwitchOperationRequest(
+        string TargetBranchName,
+        GitRemoteCheckoutTarget? RemoteTarget)
+    {
+        public bool IsRemoteCreate => RemoteTarget is not null;
+    }
+
+    internal Task<GitBranchSwitchResult> SwitchLocalBranchAsync(
         WorkspaceState owner,
         string targetBranchName,
         Action? onSlowRunning = null,
         Action<long, GitWorkspaceSnapshot?, TreeSession?>? beforeResumeUiSync = null,
         Func<Task>? cancelPresentationWork = null,
         Func<Task>? getPresentationPendingWork = null,
+        CancellationToken preStartCt = default) =>
+        ExecuteBranchSwitchCoreAsync(
+            owner,
+            new SwitchOperationRequest(targetBranchName ?? "", RemoteTarget: null),
+            onSlowRunning,
+            beforeResumeUiSync,
+            cancelPresentationWork,
+            getPresentationPendingWork,
+            preStartCt);
+
+    internal Task<GitBranchSwitchResult> CheckoutRemoteBranchAsync(
+        WorkspaceState owner,
+        GitRemoteCheckoutTarget target,
+        Action? onSlowRunning = null,
+        Action<long, GitWorkspaceSnapshot?, TreeSession?>? beforeResumeUiSync = null,
+        Func<Task>? cancelPresentationWork = null,
+        Func<Task>? getPresentationPendingWork = null,
         CancellationToken preStartCt = default)
     {
-        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentNullException.ThrowIfNull(target);
+        return ExecuteBranchSwitchCoreAsync(
+            owner,
+            new SwitchOperationRequest(target.TargetLocalBranchName, target),
+            onSlowRunning,
+            beforeResumeUiSync,
+            cancelPresentationWork,
+            getPresentationPendingWork,
+            preStartCt);
+    }
 
-        // Stage 1: acquire exclusive switch lock cleanly
-        if (!_branchSwitchLock.Wait(0))
+    private async Task<GitBranchSwitchResult> ExecuteBranchSwitchCoreAsync(
+        WorkspaceState owner,
+        SwitchOperationRequest request,
+        Action? onSlowRunning,
+        Action<long, GitWorkspaceSnapshot?, TreeSession?>? beforeResumeUiSync,
+        Func<Task>? cancelPresentationWork,
+        Func<Task>? getPresentationPendingWork,
+        CancellationToken preStartCt)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        var targetBranchName = request.TargetBranchName;
+
+        // Stage 1: acquire single atomic exclusive state (Idle -> Switching)
+        var previousState = CompareExchangeGitExclusiveState(GitExclusiveState.Switching, GitExclusiveState.Idle);
+        if (previousState == GitExclusiveState.Fetching)
+        {
+            return new GitBranchSwitchResult(
+                GitBranchSwitchStatus.Blocked,
+                GitBranchSwitchBlockReason.RemoteFetchInProgress,
+                PreviousBranchName: null,
+                PreviousShortHash: null,
+                WasDetachedHead: false,
+                TargetBranchName: targetBranchName,
+                UpdatedSnapshot: null,
+                HasIndexLock: false);
+        }
+        if (previousState != GitExclusiveState.Idle)
         {
             return new GitBranchSwitchResult(
                 GitBranchSwitchStatus.Cancelled,
@@ -761,7 +856,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
                 PreviousBranchName: null,
                 PreviousShortHash: null,
                 WasDetachedHead: false,
-                TargetBranchName: targetBranchName ?? "",
+                TargetBranchName: targetBranchName,
                 UpdatedSnapshot: null,
                 HasIndexLock: false);
         }
@@ -786,7 +881,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
                     PreviousBranchName: null,
                     PreviousShortHash: null,
                     WasDetachedHead: false,
-                    TargetBranchName: targetBranchName ?? "",
+                    TargetBranchName: targetBranchName,
                     UpdatedSnapshot: null,
                     HasIndexLock: false);
             }
@@ -796,7 +891,9 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
             previousHash = repo.HeadShortHash;
             wasDetached = repo.IsDetachedHead;
 
-            if (!repo.IsDetachedHead && string.Equals(repo.BranchName, targetBranchName, StringComparison.Ordinal))
+            if (!request.IsRemoteCreate
+                && !repo.IsDetachedHead
+                && string.Equals(repo.BranchName, targetBranchName, StringComparison.Ordinal))
             {
                 return new GitBranchSwitchResult(
                     GitBranchSwitchStatus.NoOpSameBranch,
@@ -824,7 +921,6 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
             }
 
             // Stage 2: pause new intake for search, tree, tabs, Git reads, LSP, and workspace lifecycle
-            _isBranchSwitching = true;
             _tabs?.SetIntakePaused(true);
             pausedTree = owner.Tree;
             pausedTree?.SetIntakePaused(true);
@@ -886,13 +982,17 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
             }
 
             // Stage 5: multi-layer fail-closed safety guards
-            var (safety, liveRepo) = await Git.CheckBranchSwitchSafetyAsync(snapshot, targetBranchName, preStartCt);
+            var (safety, liveRepo) = request.RemoteTarget is { } remoteTarget
+                ? await Git.CheckRemoteCheckoutSafetyAsync(snapshot, remoteTarget, preStartCt)
+                : await Git.CheckBranchSwitchSafetyAsync(snapshot, targetBranchName, preStartCt);
             var activeRepo = liveRepo ?? repo;
             previousBranch = activeRepo.BranchName ?? previousBranch;
             previousHash = activeRepo.HeadShortHash ?? previousHash;
             wasDetached = activeRepo.IsDetachedHead;
 
-            if (!activeRepo.IsDetachedHead && string.Equals(activeRepo.BranchName, targetBranchName, StringComparison.Ordinal))
+            if (!request.IsRemoteCreate
+                && !activeRepo.IsDetachedHead
+                && string.Equals(activeRepo.BranchName, targetBranchName, StringComparison.Ordinal))
             {
                 return new GitBranchSwitchResult(
                     GitBranchSwitchStatus.NoOpSameBranch,
@@ -938,7 +1038,9 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
             _activeGitWriteWork = writeScope.Task;
             try
             {
-                var writeResult = await Git.ExecuteSwitchAsync(activeRepo, targetBranchName, onSlowRunning);
+                var writeResult = request.RemoteTarget is { } createTarget
+                    ? await Git.ExecuteCreateTrackingSwitchAsync(activeRepo, createTarget, onSlowRunning)
+                    : await Git.ExecuteSwitchAsync(activeRepo, targetBranchName, onSlowRunning);
 
                 if (writeResult.ExitKind == GitWriteProcessExitKind.HooksPathPreparationFailed)
                 {
@@ -972,7 +1074,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
                         : GitClient.ClassifySwitchErrorDetail(writeResult.Stderr, targetBranchName);
 
                     var status = writeResult.ExitKind == GitWriteProcessExitKind.Exited
-                        && detail is "worktree-in-use" or "index-lock" or "external-change-conflict"
+                        && detail is "worktree-in-use" or "index-lock" or "external-change-conflict" or "local-branch-already-exists"
                         ? GitBranchSwitchStatus.Failed
                         : GitBranchSwitchStatus.Indeterminate;
 
@@ -1024,9 +1126,8 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
             {
                 pausedTree?.SetIntakePaused(false);
                 _tabs?.SetIntakePaused(false);
-                _isBranchSwitching = false;
             }
-            _branchSwitchLock.Release();
+            CompareExchangeGitExclusiveState(GitExclusiveState.Idle, GitExclusiveState.Switching);
         }
     }
 
@@ -1072,7 +1173,7 @@ internal sealed class AppOperations(FileReader reader, IDocumentAdapter document
             {
                 pausedTree?.SetIntakePaused(false);
                 _tabs?.SetIntakePaused(false);
-                _isBranchSwitching = false;
+                CompareExchangeGitExclusiveState(GitExclusiveState.Idle, GitExclusiveState.Switching);
                 pauseApplied = false;
             }
         }

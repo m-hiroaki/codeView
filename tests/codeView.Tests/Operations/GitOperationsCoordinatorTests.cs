@@ -108,7 +108,7 @@ internal sealed class GitOperationsCoordinatorTests
                 new GitProcessResult(GitProcessExitKind.Exited, 0,
                     "init body\n\x1e\0\n:100644 100644 aaa bbb M\0sample.cs\0", ""),
             "for-each-ref" =>
-                new GitProcessResult(GitProcessExitKind.Exited, 0, "*\0main\01234567\01700000000\0init\0\n", ""),
+                new GitProcessResult(GitProcessExitKind.Exited, 0, "*\0main\01234567\01700000000\0init\0\0\n", ""),
             "cat-file" =>
                 new GitProcessResult(GitProcessExitKind.Exited, 0, "42\n", ""),
             _ => new GitProcessResult(GitProcessExitKind.Exited, 0, "", "")

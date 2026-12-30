@@ -86,7 +86,7 @@ flowchart LR
     end
 
     subgraph PopupsDialogs ["ポップアップ・モーダルダイアログ"]
-        SC0503["SC-0503<br/>ローカルブランチ切替<br/>（＋detached HEAD 確認）"]
+        SC0503["SC-0503<br/>ブランチ切替<br/>（ローカル／リモート・Fetch・確認）"]
         SC0504["SC-0504<br/>意味解析の設定"]
         SC0505["SC-0505<br/>除外フォルダの設定"]
         SC0506["SC-0506<br/>Markdown PDF 印刷プレビュー"]

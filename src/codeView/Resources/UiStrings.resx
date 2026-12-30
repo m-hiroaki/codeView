@@ -1587,6 +1587,156 @@
   <data name="GitBranchIndexLockManualHint" xml:space="preserve">
     <value>.git/index.lock が残存しています。他の Git 操作が完了していることを確認のうえ手動で対処してください</value>
   </data>
+  <data name="GitBranchTabLocal" xml:space="preserve">
+    <value>ローカル</value>
+  </data>
+  <data name="GitBranchTabRemote" xml:space="preserve">
+    <value>リモート</value>
+  </data>
+  <data name="GitBranchAllRemotes" xml:space="preserve">
+    <value>すべてのリモート</value>
+  </data>
+  <data name="GitBranchRemoteFilterPlaceholder" xml:space="preserve">
+    <value>リモートで絞り込み</value>
+  </data>
+  <data name="GitBranchFetchButton" xml:space="preserve">
+    <value>Fetch</value>
+  </data>
+  <data name="GitBranchFetchCancel" xml:space="preserve">
+    <value>キャンセル</value>
+  </data>
+  <data name="GitBranchFetching" xml:space="preserve">
+    <value>Fetch 中…</value>
+  </data>
+  <data name="GitBranchFetchingProgress" xml:space="preserve">
+    <value>Fetch 中（{0}: {1}/{2}）…</value>
+  </data>
+  <data name="GitBranchFetchHeadEmpty" xml:space="preserve">
+    <value>未取得</value>
+  </data>
+  <data name="GitBranchFetchHeadFormat" xml:space="preserve">
+    <value>最終取得: {0}</value>
+  </data>
+  <data name="GitBranchNoRemotes" xml:space="preserve">
+    <value>設定されているリモートがありません</value>
+  </data>
+  <data name="GitBranchRemoteNoMatch" xml:space="preserve">
+    <value>一致するリモートブランチがありません</value>
+  </data>
+  <data name="GitBranchRemoteListFailed" xml:space="preserve">
+    <value>リモートブランチ一覧を取得できませんでした</value>
+  </data>
+  <data name="GitBranchBadgeCurrent" xml:space="preserve">
+    <value>現在</value>
+  </data>
+  <data name="GitBranchBadgeLocalExists" xml:space="preserve">
+    <value>ローカルあり</value>
+  </data>
+  <data name="GitBranchBadgeMismatch" xml:space="preserve">
+    <value>別追跡</value>
+  </data>
+  <data name="GitBranchUpstreamNone" xml:space="preserve">
+    <value>追跡なし</value>
+  </data>
+  <data name="GitBranchRemoteNamespaceOverlap" xml:space="preserve">
+    <value>リモート名の名前空間が重複しているため安全に識別できません（{0} / {1}）</value>
+  </data>
+  <data name="GitBranchFetchBlockedRefspec" xml:space="preserve">
+    <value>安全のため Fetch を中止しました（{0} の refspec または mirror 設定が非標準です）。ターミナルで実行してください。</value>
+  </data>
+  <data name="GitBranchFetchBlockedTooManyRemotes" xml:space="preserve">
+    <value>設定済みリモートが上限（{0} 件）を超えているため「すべてのリモート」の Fetch を中止しました。個別リモートを選択するかターミナルで実行してください。</value>
+  </data>
+  <data name="GitBranchFetchBlockedHelper" xml:space="preserve">
+    <value>安全のため Fetch を中止しました（未許可の認証設定・外部設定・uploadpack: {0}）。ターミナルで実行してください。</value>
+  </data>
+  <data name="GitBranchFetchAuthFailed" xml:space="preserve">
+    <value>非対話認証に失敗しました（{0}）。ターミナルで資格情報・SSH 鍵・ホスト鍵を確認してください。</value>
+  </data>
+  <data name="GitBranchFetchNetworkFailed" xml:space="preserve">
+    <value>リモートへ接続できませんでした（{0}）。</value>
+  </data>
+  <data name="GitBranchFetchRemoteNotFound" xml:space="preserve">
+    <value>対象リモートが見つかりませんでした（{0}）。</value>
+  </data>
+  <data name="GitBranchFetchFailed" xml:space="preserve">
+    <value>Fetch に失敗しました（{0}）。</value>
+  </data>
+  <data name="GitBranchFetchCancelled" xml:space="preserve">
+    <value>Fetch をキャンセルしました。</value>
+  </data>
+  <data name="GitBranchFetchCancelledPartial" xml:space="preserve">
+    <value>Fetch を中断しました（成功 {0} / 失敗・中止 {1} / 未実行 {2}）。</value>
+  </data>
+  <data name="GitBranchFetchTimedOut" xml:space="preserve">
+    <value>Fetch がタイムアウトしたため中断しました（{0}）。</value>
+  </data>
+  <data name="GitBranchFetchSucceeded" xml:space="preserve">
+    <value>リモートブランチ情報を更新しました。</value>
+  </data>
+  <data name="GitBranchFetchSucceededWithSkip" xml:space="preserve">
+    <value>リモートブランチ情報を更新しました（成功 {0} / スキップ {1}）。</value>
+  </data>
+  <data name="GitBranchFetchAllSkipped" xml:space="preserve">
+    <value>すべてのリモートが skipFetchAll 設定のためスキップされました（{0} 件）。</value>
+  </data>
+  <data name="GitBranchFetchPartialSummary" xml:space="preserve">
+    <value>Fetch 完了（成功 {0} / スキップ {1} / 失敗・中止 {2}）。</value>
+  </data>
+  <data name="GitBranchCaseBSameCurrent" xml:space="preserve">
+    <value>すでに「{0}」をチェックアウトしています。</value>
+  </data>
+  <data name="GitBranchCaseBSameCurrentBehind" xml:space="preserve">
+    <value>すでに「{0}」をチェックアウトしています（リモート {1} とは異なります。Pull は対象外です）。</value>
+  </data>
+  <data name="GitBranchConflictCaseCTitle" xml:space="preserve">
+    <value>既存ローカルブランチの確認</value>
+  </data>
+  <data name="GitBranchConflictCaseCBody" xml:space="preserve">
+    <value>同名のローカルブランチ「{0}」がすでに存在します（追跡先: {1}）。既存のローカルブランチは上書き・更新されません。</value>
+  </data>
+  <data name="GitBranchConflictCaseCHashDiff" xml:space="preserve">
+    <value>ローカル（{0}）とリモート（{1}）のコミットが異なります。既存ブランチへの切替では Pull は実行されません。</value>
+  </data>
+  <data name="GitBranchConflictCaseDTitle" xml:space="preserve">
+    <value>ローカルブランチの追跡先が異なります</value>
+  </data>
+  <data name="GitBranchConflictCaseDBody" xml:space="preserve">
+    <value>同名のローカルブランチ「{0}」は現在「{1}」を追跡中です（選択:「{2}」）。既存ブランチの履歴・追跡先は変更されません。</value>
+  </data>
+  <data name="GitBranchConflictDetachedNote" xml:space="preserve">
+    <value>現在は Detached HEAD（@ {0}）です。切り替えると元のコミット位置へ戻りづらくなります。</value>
+  </data>
+  <data name="GitBranchConflictNewBranchLabel" xml:space="preserve">
+    <value>新しく作成するローカルブランチ名（追跡先: {0}）</value>
+  </data>
+  <data name="GitBranchConflictSwitchExisting" xml:space="preserve">
+    <value>既存ブランチへ切替</value>
+  </data>
+  <data name="GitBranchConflictCreateAlias" xml:space="preserve">
+    <value>別名で作成して切替</value>
+  </data>
+  <data name="GitBranchConflictNameInvalid" xml:space="preserve">
+    <value>ブランチ名が不正です（空・空白・先頭「-」・「..」・「@{」・末尾「/」・.lock は使用不可）</value>
+  </data>
+  <data name="GitBranchConflictNameExists" xml:space="preserve">
+    <value>同名のローカルブランチがすでに存在します</value>
+  </data>
+  <data name="GitBranchBlockedRemoteNotFound" xml:space="preserve">
+    <value>選択したリモートブランチが見つかりません。一覧を更新してください。</value>
+  </data>
+  <data name="GitBranchBlockedLocalExists" xml:space="preserve">
+    <value>同名のローカルブランチ「{0}」がすでに存在するため作成を中断しました。</value>
+  </data>
+  <data name="GitBranchBlockedInvalidName" xml:space="preserve">
+    <value>ブランチ名「{0}」は使用できません。</value>
+  </data>
+  <data name="GitBranchBlockedFetchInProgress" xml:space="preserve">
+    <value>Fetch の実行中はブランチを切り替えられません。</value>
+  </data>
+  <data name="GitBranchSwitchLocalExistsFailed" xml:space="preserve">
+    <value>同名のローカルブランチ「{0}」がすでに存在するため作成できませんでした。</value>
+  </data>
   <data name="GitOperationMerge" xml:space="preserve">
     <value>マージ</value>
   </data>
